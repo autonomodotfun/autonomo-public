@@ -5,6 +5,13 @@ repo gets a copy of each release.
 
 ## November 28, 2026
 
+- **Payment Check only counts a splitter that Autonomo's factories derive.**
+  [Payment Check](https://autonomo.fun/x/payment-check) used to take a payee for a splitter when the payee said
+  it was one, so a contract naming a seller as its recipient could pass for a payment to that seller. It now asks
+  the splitter factories which address belongs to the wallet, on Robinhood Chain and on Base, and matches only
+  that address or the wallet itself. A payment to a new creator is recognised before their splitter is deployed,
+  a "no" is never remembered, and when the money went to a look-alike contract the answer says so. Splitters on
+  Base are now named too.
 - **The docs menu is drawn as a file tree.** The side menu in the [docs](https://autonomo.fun/docs) now reads like
   a project folder: the three sides are path segments (`agents/`, `creators/`, `reference/`), each group is a
   folder, and its guides hang off a line, with a yellow dot on the page you are reading. Rows are tighter, so a
