@@ -47,34 +47,39 @@ export function DocsNav({ groups }: { groups: NavGroup[] }) {
 
   const home = pathname === "/docs";
   const shown = groups.filter((g) => g.side === side);
+  // The menu is drawn as a file tree, in the site's monospace: the three sides are path segments, each group is a
+  // folder, and its guides hang off a line (`.docs-tree` in globals.css). Rows are tight, so a whole side fits a laptop
+  // screen without the menu scrolling on its own.
   const list = (
-    <div className="docs-menu-list space-y-5">
-      <div className="space-y-3">
+    <div className="docs-menu-list space-y-2.5 font-mono text-[13px]">
+      <div className="space-y-2">
         <Link
           href="/docs"
           aria-current={home ? "page" : undefined}
-          className={`block rounded py-1 lg:px-2 ${home ? "font-medium text-ink lg:bg-surface" : "text-muted hover:text-ink"}`}
+          className={`flex items-center gap-1.5 leading-5 ${home ? "font-medium text-ink" : "text-muted hover:text-ink"}`}
         >
           Docs home
+          {home && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-accent" />}
         </Link>
-        <div role="group" aria-label="Show the guides for" className="grid grid-cols-3 gap-0.5 rounded-lg border border-line p-0.5">
+        <div role="group" aria-label="Show the guides for" className="flex flex-wrap gap-x-2.5 gap-y-1 border-b border-line pb-2 text-xs">
           {SIDES.map((s) => (
             <button
               key={s.id}
               type="button"
               aria-pressed={s.id === side}
+              aria-label={s.label}
               onClick={() => setPicked({ side: s.id, on: pathname })}
-              className={`rounded-md px-1 py-1.5 text-center text-[13px] ${s.id === side ? "bg-brand font-medium text-on-brand" : "text-muted hover:text-ink"}`}
+              className={s.id === side ? "font-medium text-accent" : "text-muted hover:text-ink"}
             >
-              {s.label}
+              {s.id}/
             </button>
           ))}
         </div>
       </div>
       {shown.map((g) => (
         <div key={g.title}>
-          <h2 className="mb-1.5 text-xs font-medium tracking-wide text-muted uppercase lg:px-2">{g.title}</h2>
-          <ul className="space-y-0.5">
+          <h2 className="text-xs leading-5 font-normal text-ink lowercase">{g.title}</h2>
+          <ul className="docs-tree">
             {g.items.map((item) => {
               const active = item.href === pathname;
               return (
@@ -82,9 +87,10 @@ export function DocsNav({ groups }: { groups: NavGroup[] }) {
                   <Link
                     href={item.href}
                     aria-current={active ? "page" : undefined}
-                    className={`block rounded py-1 lg:px-2 ${active ? "font-medium text-ink lg:bg-surface" : "text-muted hover:text-ink"}`}
+                    className={`flex items-center gap-1.5 leading-5 ${active ? "font-medium text-ink" : "text-muted hover:text-ink"}`}
                   >
-                    {item.label}
+                    <span className="truncate">{item.label}</span>
+                    {active && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-accent" />}
                   </Link>
                 </li>
               );
@@ -96,7 +102,7 @@ export function DocsNav({ groups }: { groups: NavGroup[] }) {
   );
 
   return (
-    <aside className="docs-menu text-sm lg:sticky lg:top-6 lg:max-h-[calc(100vh-3rem)] lg:self-start lg:overflow-y-auto">
+    <aside className="docs-menu text-sm lg:sticky lg:top-6 lg:max-h-[calc(100vh-3rem)] lg:self-start lg:overflow-y-auto lg:[scrollbar-color:var(--color-line)_transparent] lg:[scrollbar-width:thin]">
       <details className="rounded-lg border border-line px-4 py-3 lg:hidden">
         <summary className="cursor-pointer font-medium">Docs menu</summary>
         <div className="mt-4">{list}</div>

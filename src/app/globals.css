@@ -101,6 +101,37 @@ textarea:focus-visible {
 }
 
 /*
+ * The docs menu's tree: each guide hangs off a line that runs down from its group's name, and the line stops at the
+ * last guide. Drawn with borders, so the lines stay whole at any line height.
+ */
+.docs-tree > li {
+  position: relative;
+  padding-left: 1.125rem;
+}
+.docs-tree > li::before,
+.docs-tree > li::after {
+  content: "";
+  position: absolute;
+  left: 0.25rem;
+  border-color: color-mix(in srgb, var(--color-faint) 70%, transparent);
+}
+.docs-tree > li::before {
+  top: 0;
+  bottom: 0;
+  border-left-width: 1px;
+  border-left-style: solid;
+}
+.docs-tree > li:last-child::before {
+  bottom: 50%;
+}
+.docs-tree > li::after {
+  top: 50%;
+  width: 0.5rem;
+  border-top-width: 1px;
+  border-top-style: solid;
+}
+
+/*
  * Docs pages that need more room than a guide, from xl (80rem) up. These sit outside the layers on purpose, so they
  * win over the layout's own utility classes.
  *
@@ -110,7 +141,7 @@ textarea:focus-visible {
  */
 @media (width >= 80rem) {
   .docs-shell:has([data-wide]) {
-    grid-template-columns: 13rem minmax(0, 1fr);
+    grid-template-columns: 14rem minmax(0, 1fr);
   }
 
   .docs-shell:has([data-full]) {

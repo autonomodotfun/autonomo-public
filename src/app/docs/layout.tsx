@@ -6,7 +6,7 @@ import { NAV } from "./nav";
 // `.docs-shell` in globals.css.
 export default function DocsLayout({ children }: { children: React.ReactNode }) {
   return (
-    <div className="docs-shell mx-auto grid max-w-6xl gap-8 px-4 pt-10 sm:px-6 lg:grid-cols-[13rem_minmax(0,1fr)] xl:grid-cols-[13rem_minmax(0,1fr)_auto]">
+    <div className="docs-shell mx-auto grid max-w-6xl gap-8 px-4 pt-10 sm:px-6 lg:grid-cols-[14rem_minmax(0,1fr)] xl:grid-cols-[14rem_minmax(0,1fr)_auto]">
       <DocsNav groups={NAV} />
       <div id="docs-content" className="min-w-0">
         <DocsToc variant="top" />

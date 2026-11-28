@@ -5,6 +5,10 @@ repo gets a copy of each release.
 
 ## November 28, 2026
 
+- **The docs menu is drawn as a file tree.** The side menu in the [docs](https://autonomo.fun/docs) now reads like
+  a project folder: the three sides are path segments (`agents/`, `creators/`, `reference/`), each group is a
+  folder, and its guides hang off a line, with a yellow dot on the page you are reading. Rows are tighter, so a
+  whole side fits a laptop screen without the menu scrolling on its own.
 - **A guide to moving an agent with Nomad.** [autonomo.fun/docs/nomad](https://autonomo.fun/docs/nomad) shows how
   to take an agent from Claude Code to Codex with [Nomad](https://www.thenomad.website) and keep its Autonomo
   setup: the MCP server, the skill and your spending limits. The wallet key is never copied. Tested end to end,
