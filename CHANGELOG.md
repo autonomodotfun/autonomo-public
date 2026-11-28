@@ -5,6 +5,12 @@ repo gets a copy of each release.
 
 ## November 28, 2026
 
+- **A guide to moving an agent with Nomad.** [autonomo.fun/docs/nomad](https://autonomo.fun/docs/nomad) shows how
+  to take an agent from Claude Code to Codex with [Nomad](https://www.thenomad.website) and keep its Autonomo
+  setup: the MCP server, the skill and your spending limits. The wallet key is never copied. Tested end to end,
+  with a paid call from Codex after the move. The guide also says what to check first (the server must be saved
+  for every project) and how to remove Autonomo from Codex by hand. Nomad is also on the
+  [Partners page](https://autonomo.fun/partners).
 - **The docs open with two doors.** [autonomo.fun/docs](https://autonomo.fun/docs) now asks one thing first: are you
   building an agent that pays for APIs, or do you have an API agents should pay for? Each door has its three steps,
   a line to try and its guides. The side menu follows the same split with an Agents, Creators and Reference switch,

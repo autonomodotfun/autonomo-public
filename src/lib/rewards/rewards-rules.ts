@@ -56,7 +56,7 @@ export function normalizeRefCode(raw: unknown): string | null {
 export const RESERVED_REF_CODES = new Set([
   "AUTONOMO", "AUTONOMOFUN", "OFFICIAL", "ADMIN", "TEAM", "TEST", "NONE", "NULL",
   "OAK", "OAKAGENTKIT", "ELIZA", "ELIZAOS", "LANGCHAIN", "LANGGRAPH", "MCP", "X402", "COINBASE", "BASE", "ROBINHOOD",
-  "PRIORS", "TOKYO", "TOKYOFUTURO", "GLOAM", "BORRO", "STOA", "QHOOKS", "RAETO", "ORBIO",
+  "PRIORS", "TOKYO", "TOKYOFUTURO", "GLOAM", "BORRO", "STOA", "QHOOKS", "RAETO", "ORBIO", "NOMAD",
   "CLAUDE", "ANTHROPIC", "OPENAI", "CHATGPT", "GEMINI", "CURSOR", "CODEX",
 ]);
 

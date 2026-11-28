@@ -66,6 +66,11 @@ export const NAV: NavGroup[] = [
     items: [{ href: "/docs/tokyo-futuro", label: "Tokyo Futuro", about: "Find open paid jobs your agent can take, with the Job Finder." }],
   },
   {
+    title: "Move between apps",
+    side: "agents",
+    items: [{ href: "/docs/nomad", label: "Nomad", about: "Take an agent from Claude Code to Codex and keep its Autonomo setup." }],
+  },
+  {
     title: "Trading",
     side: "agents",
     items: [{ href: "/docs/qhooks", label: "QHooks' MCP server", about: "Let an agent trade, signing on its own machine." }],

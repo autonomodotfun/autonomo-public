@@ -19,6 +19,7 @@ import { metadata as launch } from "../docs/launch/page";
 import { metadata as router } from "../docs/router/page";
 import { metadata as officialApis } from "../docs/official-apis/page";
 import { metadata as quickstart } from "../docs/quickstart/page";
+import { metadata as nomad } from "../docs/nomad/page";
 import { metadata as qhooks } from "../docs/qhooks/page";
 import { metadata as qwallet } from "../docs/qwallet/page";
 import { metadata as docs } from "../docs/page";
@@ -65,6 +66,7 @@ const DOCS: Page[] = [
   { path: "/docs/borro", meta: borro },
   { path: "/docs/tokyo-futuro", meta: tokyoFuturo },
   { path: "/docs/qwallet", meta: qwallet },
+  { path: "/docs/nomad", meta: nomad },
   { path: "/docs/qhooks", meta: qhooks },
   { path: "/docs/launch", meta: launch },
   { path: "/docs/self-hosted", meta: selfHosted },

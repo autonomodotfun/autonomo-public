@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { BorroLogo } from "@/components/borro-logo";
 import { GloamLogo } from "@/components/gloam-logo";
+import { NomadLogo } from "@/components/nomad-logo";
 import { OakLogo } from "@/components/oak-logo";
 import { PriorsLogo } from "@/components/priors-logo";
 import { QHooksLogo } from "@/components/qhooks-logo";
@@ -102,6 +103,15 @@ export const PARTNERS: Partner[] = [
     about:
       "Oak Agent Kit is a local wallet and tool kit for AI agents on Robinhood Chain, for Claude Code, Codex, Cursor and others. Keys stay on your computer, and every action is shown in chat for a yes before it is signed. From chat, an agent can get USDG, by a swap or a bridge in from Base, and top up the wallet that pays for Autonomo's APIs.",
     guides: [{ href: "/docs/quickstart#oak", label: "Fund your agent's wallet with Oak" }],
+  },
+  {
+    name: "Nomad",
+    Logo: NomadLogo,
+    href: "https://www.thenomad.website",
+    what: "Agent moves",
+    about:
+      "Nomad moves an AI agent between apps such as Claude Code and Codex: its instructions, skills and tools. It runs on your own computer, shows a preview before it changes anything and takes a backup first. An agent's Autonomo setup moves with it, the MCP server, the skill and your spending limits, and the wallet key is never copied.",
+    guides: [{ href: "/docs/nomad", label: "Move your agent with Nomad" }],
   },
 ];
 
