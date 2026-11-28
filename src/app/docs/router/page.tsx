@@ -4,7 +4,9 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { CAPABILITIES, CAPABILITY_INPUTS, type Capability } from "@/lib/router/router";
 import { OFFICIAL_ROUTES } from "@/lib/router/router-apis";
-import { Code, Page, Section, Step, Table } from "../ui";
+import { Split } from "../split";
+import { Code, Page, Section, Table } from "../ui";
+import { parts } from "./parts";
 
 export const metadata: Metadata = {
   title: "The Router",
@@ -16,6 +18,8 @@ export const metadata: Metadata = {
 // runs that same file against a stand-in router, so what is on the page is what was tested.
 export const dynamic = "force-static";
 const example = readFileSync(join(process.cwd(), "src", "app", "docs", "router", "route.mjs"), "utf8").replace(/\r\n/g, "\n").trimEnd();
+// The JavaScript beside each step is cut from that file too.
+const js = parts(example);
 
 const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? "https://autonomo.fun";
 const TOKEN_ADDRESS = "0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96";
@@ -44,7 +48,10 @@ X-Autonomo-Routed-To: token-risk
 
 {
   "x402Version": 2,
-  "accepts": [ { "scheme": "exact", "network": "eip155:4663", "amount": "10000", "payTo": "0x...", "...": "..." } ],
+  "accepts": [
+    { "scheme": "exact", "network": "eip155:4663",
+      "amount": "10000", "payTo": "0x...", "...": "..." }
+  ],
   "resource": { "...": "..." },
   "route_id": "Zk3vQ1b8...",
   "routed_to": "token-risk"
@@ -90,6 +97,13 @@ X-Autonomo-Route-Id: Hm4tW7yQ...
   "next": { "...": "the same API's price list", "route_id": "Hm4tW7yQ...", "routed_to": "safe-swap" }
 }`;
 
+const NONE = `HTTP/1.1 503 Service Unavailable
+
+{
+  "error": "no API can serve this right now",
+  "capability": "token-risk"
+}`;
+
 const RUN = `npm install viem
 AUTONOMO_WALLET_KEY=0x... node route.mjs token-risk token=${TOKEN_ADDRESS}`;
 const RUN_MORE = `# another service, with two inputs
@@ -121,7 +135,7 @@ export default function RouterGuidePage() {
   ]);
 
   return (
-    <Page title="The Router">
+    <Page title="The Router" wide>
       <p>
         With the Router you ask for a service, not an API. You say what you need, such as a token&apos;s risk, and Autonomo
         picks the API with the best record for it. You pay that API&apos;s own price, and the payment only goes through
@@ -154,55 +168,110 @@ export default function RouterGuidePage() {
         </p>
       </Section>
 
-      <Section id="steps" title="A call, step by step">
-        <Step n={1} title="Ask">
-          <p>Send the request with no payment.</p>
-          <Code code={ASK} lang="bash" />
-          <p>
-            The Router picks an API and answers <code>402</code> with that API&apos;s price list, exactly as the API
-            would send it, and a <b>route id</b>. The price and the address to pay are the API&apos;s own.
-          </p>
-          <Code code={PICKED} lang="http" />
-        </Step>
-        <Step n={2} title="Pay the API that was picked">
-          <p>
-            Sign a payment for one option on that price list, the way the{" "}
-            <Link href="/docs/http">plain HTTP guide</Link> shows. Then send the same request again with the payment and
-            the route id.
-          </p>
-          <Code code={PAY} lang="bash" />
-          <p>
-            A route id works once and for 60 seconds, so pay right after you get it. A client that can&apos;t send the
-            route id still works: the Router finds the route from the request and the API the payment is made out to.
-          </p>
-        </Step>
-        <Step n={3} title="Read the answer">
-          <p>
-            The Router calls the API, checks that the answer has every field the service promises, and only then lets
-            the payment through. <code>X-Autonomo-Routed-To</code> names the API that answered.{" "}
-            <code>X-Autonomo-Bonded</code> says whether its creator has a <Link href="/bond">bond</Link> locked.
-          </p>
-          <Code code={ANSWER} lang="http" />
-        </Step>
+      <Section id="steps" title="A call, step by step" wide>
+        <Split
+          numbered
+          items={[
+            {
+              title: "Ask for a service",
+              body: <p>Send the request with no payment: the service in the path, its inputs in the query.</p>,
+              run: { curl: ASK, JavaScript: js.ask },
+              back: PICKED,
+            },
+            {
+              title: "Read the price and the route id",
+              body: (
+                <>
+                  <p>
+                    The Router picks an API and answers <code>402</code> with that API&apos;s price list, exactly as the
+                    API would send it, and a <b>route id</b>. The price and the address to pay are the API&apos;s own.
+                  </p>
+                  <p>A route id works once and for 60 seconds, so pay right after you get it.</p>
+                </>
+              ),
+              run: { curl: ASK, JavaScript: js.ask },
+              back: PICKED,
+              lit: ["payment-required", "route-id", "routed-to", "route_id", "routed_to"],
+            },
+            {
+              title: "Pay, with the route id",
+              body: (
+                <>
+                  <p>
+                    Sign a payment for one option on that price list, the way the{" "}
+                    <Link href="/docs/http">plain HTTP guide</Link> shows. Then send the same request again with the
+                    payment and the route id. In the JavaScript, <code>sign</code> is the function in{" "}
+                    <a href="#example">the whole example</a>.
+                  </p>
+                  <p>
+                    A client that can&apos;t send the route id still works: the Router finds the route from the request
+                    and the API the payment is made out to.
+                  </p>
+                </>
+              ),
+              run: { curl: PAY, JavaScript: js.pay },
+              back: ANSWER,
+              lit: ["payment-signature", "x-autonomo-route-id"],
+            },
+            {
+              title: "Read the checked answer",
+              body: (
+                <p>
+                  The Router calls the API, checks that the answer has every field the service promises, and only then
+                  lets the payment through. <code>X-Autonomo-Routed-To</code> names the API that answered.{" "}
+                  <code>X-Autonomo-Bonded</code> says whether its creator has a <Link href="/bond">bond</Link> locked.
+                </p>
+              ),
+              run: { curl: PAY, JavaScript: js.read },
+              back: ANSWER,
+              lit: ["payment-response", "x-autonomo-routed-to", "x-autonomo-bonded"],
+            },
+          ]}
+        />
       </Section>
 
-      <Section id="answers" title="The three answers to handle">
-        <p>
-          <b>The API failed.</b> A <code>502</code> with <code>next</code>: nothing was charged, and <code>next</code> is
-          the price list and route id of another API. Sign a new payment for it, since each API is paid at its own
-          address, and send the request again. After three APIs the Router stops and says so.
-        </p>
-        <Code code={FAILED} lang="http" />
-        <p>
-          <b>The API isn&apos;t ready yet.</b> A <code>503</code> with <code>Retry-After</code> and <code>next</code>:
-          nothing was charged. Wait the seconds it names, at most two minutes, then pay <code>next</code>, which is the
-          same API. Coming back early only gets the same answer.
-        </p>
-        <Code code={NOT_READY} lang="http" />
-        <p>
-          <b>Nothing can serve it.</b> A <code>503</code> with no <code>next</code>, on the very first request: no API
-          has the record to be picked yet. Call an API directly, or try later.
-        </p>
+      <Section id="answers" title="The three answers to handle" wide>
+        <Split
+          label="Answer"
+          items={[
+            {
+              tag: "502 with next",
+              title: "The API failed",
+              body: (
+                <p>
+                  Nothing was charged, and <code>next</code> is the price list and route id of another API. Sign a new
+                  payment for it, since each API is paid at its own address, and send the request again. After three
+                  APIs the Router stops and says so.
+                </p>
+              ),
+              back: FAILED,
+              lit: ['"next"', '"accepts"', "route_id", "routed_to"],
+            },
+            {
+              tag: "503 with Retry-After and next",
+              title: "The API isn't ready yet",
+              body: (
+                <p>
+                  Nothing was charged. Wait the seconds it names, at most two minutes, then pay <code>next</code>, which
+                  is the same API. Coming back early only gets the same answer.
+                </p>
+              ),
+              back: NOT_READY,
+              lit: ["retry-after", "retry_after_seconds", '"next"'],
+            },
+            {
+              tag: "503 with no next",
+              title: "Nothing can serve it",
+              body: (
+                <p>
+                  On the very first request: no API has the record to be picked yet. Call an API directly, or try
+                  later.
+                </p>
+              ),
+              back: NONE,
+            },
+          ]}
+        />
         <Table
           mono
           rows={[

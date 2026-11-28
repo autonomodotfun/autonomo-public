@@ -4,7 +4,7 @@ import { compact } from "@/components/project-row";
 import { TOKEN } from "@/lib/constants";
 import { getStats } from "@/lib/directory/queries";
 import { group, type NavItem } from "./nav";
-import { Card, Cards, Code, Page, Section } from "./ui";
+import { Code } from "./ui";
 
 export const metadata: Metadata = {
   title: "Docs",
@@ -12,97 +12,136 @@ export const metadata: Metadata = {
     "Autonomo's docs: make a first paid call, build an agent that finds and pays for APIs, launch an API that agents pay for per call, and how $AUTONOMO, the burn and Verified work.",
 };
 
+const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? "https://autonomo.fun";
 const TRY = "npx autonomo-sdk risk 0x86b57bcb9d249cf096cf8e21426c9dc9cafdec49 --dry-run";
+const CHECK = `curl -i ${SITE}/x/your-api/`;
 
+// The docs have two kinds of reader, so the home is two doors: one for someone building an agent, one for someone
+// with an API. The side menu follows the same split (nav.ts), and the reference both use is one line below.
 export default async function DocsPage() {
   const stats = await getStats();
-  // The Overview is the "I'm building an agent" card above, so the tiles start at the tools.
+  // The Overview is the agents' door's second link, so its chips start at the tools.
   const tools = [...group("Build an agent").filter((i) => i.href !== "/docs/agents"), ...group("Frameworks")];
 
   return (
-    <Page eyebrow="Docs" title="Autonomo docs">
-      <p>
-        Autonomo is the agentic x402 launchpad for APIs. Agents find an API here and pay for each call from their own
-        wallet, in USDG or {TOKEN.symbol} on {TOKEN.chainName} or USDC on Base, with no API keys, accounts or invoices. Creators put a
-        price on an API and get paid per call.
-      </p>
-      <p className="text-sm text-muted">
-        The directory tracks {compact(stats.projects)} x402 projects and {compact(stats.endpoints)} paid endpoints, which
-        handled {compact(stats.calls30d)} paid calls in the last 30 days.
-      </p>
-
-      <Section id="start" title="Start here">
-        <div className="space-y-3 rounded-lg border border-accent p-4">
-          <p className="font-medium text-ink">Your first paid call, in three steps</p>
-          <ol className="grid gap-x-6 gap-y-1 text-sm text-muted sm:grid-cols-3">
-            <li>
-              <span className="font-mono text-xs text-accent">01</span> Try it free, with no wallet
-            </li>
-            <li>
-              <span className="font-mono text-xs text-accent">02</span> Give your agent a wallet
-            </li>
-            <li>
-              <span className="font-mono text-xs text-accent">03</span> Pay for a call
-            </li>
-          </ol>
-          <Code code={TRY} lang="Step 1: see what a risk check would cost" />
-          <p className="text-sm">
-            <Link href="/docs/quickstart">Open the quickstart →</Link>
+    <article data-wide className="min-w-0">
+      <p className="font-mono text-xs tracking-wide text-accent uppercase">Docs</p>
+      <h1 className="heading mt-2 text-4xl sm:text-5xl">Two ways in. Pick yours.</h1>
+      <div className="docs-body mt-6 space-y-6">
+        <div className="max-w-3xl space-y-3">
+          <p>
+            Autonomo is the agentic x402 launchpad for APIs. Agents find an API here and pay for each call from their
+            own wallet, in USDG or {TOKEN.symbol} on {TOKEN.chainName} or USDC on Base, with no API keys, accounts or
+            invoices. Creators put a price on an API and get paid per call.
+          </p>
+          <p className="text-sm text-muted">
+            The directory tracks {compact(stats.projects)} x402 projects and {compact(stats.endpoints)} paid endpoints,
+            which handled {compact(stats.calls30d)} paid calls in the last 30 days.
           </p>
         </div>
-        <Cards cols={2}>
-          <Card title="I'm building an agent" href="/docs/agents" body="Let it find and pay for APIs, with the SDK, the CLI or the MCP server." />
-          <Card title="I have an API" href="/docs/launch" body="Launch it from the dashboard and get paid per call." />
-        </Cards>
-        <p className="text-sm text-muted">
-          Just curious? Ask the <Link href="/playground">Agent Playground</Link> a question and watch an agent pay for the
-          answer. No wallet needed.
-        </p>
-      </Section>
 
-      <Section id="tools" title="Use it with your tools">
-        <Tiles items={tools} />
-      </Section>
+        <div className="grid gap-5 md:grid-cols-2">
+          <Door
+            main
+            eyebrow="For agent builders"
+            title="My agent pays for APIs"
+            steps={["Try a call for free, with no wallet", "Give your agent a small wallet of its own", "Pay for a call, inside your own limits"]}
+            cta={{ href: "/docs/quickstart", label: "Open the quickstart" }}
+            alt={{ href: "/docs/agents", label: "or see every way to build" }}
+            chips={tools}
+          >
+            <Code code={TRY} lang="Step 1: see what a risk check would cost" />
+          </Door>
+          <Door
+            eyebrow="For API creators"
+            title="Agents pay for my API"
+            steps={["Put a gateway in front of your API, with no code", "Set a price for each call", "Get paid per call, to your wallet or a Safe"]}
+            cta={{ href: "/docs/launch", label: "Launch from the dashboard" }}
+            alt={{ href: "/docs/self-hosted", label: "or run x402 yourself" }}
+            chips={group("Launch an API")}
+          >
+            <Code code={CHECK} lang="Once it's live, it answers 402 with your price" />
+          </Door>
+        </div>
 
-      <Section id="ways-to-pay" title="Ways to pay">
-        <p>
-          An agent pays from its own wallet by default. These add a private payment, a credit line and a place to keep
-          its savings.
-        </p>
-        <Tiles items={group("Ways to pay")} />
-      </Section>
+        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2 rounded-xl border border-line px-5 py-4">
+          <p className="text-muted">
+            Just curious? Ask the Agent Playground a question and watch an agent pay for the answer. No wallet needed.
+          </p>
+          <Link href="/playground" className="font-medium whitespace-nowrap">
+            Open the Playground →
+          </Link>
+        </div>
 
-      <Section id="agent-jobs" title="Agent jobs">
-        <Tiles items={group("Agent jobs")} />
-      </Section>
-
-      <Section id="launch" title="Launch an API">
-        <Tiles items={group("Launch an API")} />
-      </Section>
-
-      <Section id="reference" title="Reference">
-        <Tiles items={group("Reference")} />
-      </Section>
-
-      <p className="pt-6 text-sm text-muted">
-        New to x402? <Link href="/docs/x402">How x402 works</Link>. Questions? <Link href="/docs/faq">FAQ</Link>. What&apos;s
-        coming? <Link href="/roadmap">Roadmap</Link>.
-      </p>
-    </Page>
+        <nav aria-label="Reference" className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
+          <span className="text-muted">Reference:</span>
+          {group("Reference").map((i) => (
+            <Link key={i.href} href={i.href}>
+              {i.label}
+            </Link>
+          ))}
+          <Link href="/roadmap">Roadmap</Link>
+        </nav>
+      </div>
+    </article>
   );
 }
 
-/** Tiles for a group of guides, from the docs menu. Empty cells fill the last row, so the grid stays whole. */
-function Tiles({ items }: { items: NavItem[] }) {
-  const fill = (3 - (items.length % 3)) % 3;
+type To = { href: string; label: string };
+
+/** One of the home's two doors: who it is for, the three steps, a line to try, where to start and that side's guides. */
+function Door({
+  main = false,
+  eyebrow,
+  title,
+  steps,
+  cta,
+  alt,
+  chips,
+  children,
+}: {
+  main?: boolean;
+  eyebrow: string;
+  title: string;
+  steps: string[];
+  cta: To;
+  alt: To;
+  chips: NavItem[];
+  children: React.ReactNode;
+}) {
   return (
-    <Cards>
-      {items.map((i) => (
-        <Card key={i.href} title={i.label} href={i.href} body={i.about ?? ""} />
-      ))}
-      {Array.from({ length: fill }, (_, n) => (
-        <div key={n} aria-hidden className="hidden bg-bg sm:block" />
-      ))}
-    </Cards>
+    <section className={`flex min-w-0 flex-col gap-4 rounded-xl border p-5 sm:p-6 ${main ? "border-accent" : "border-line"}`}>
+      <p className="font-mono text-xs tracking-wide text-accent uppercase">{eyebrow}</p>
+      <h2 className="heading text-3xl leading-none">{title}</h2>
+      <ol className="space-y-2 text-[15px] text-muted">
+        {steps.map((step, i) => (
+          <li key={step} className="flex gap-3">
+            <span className="pt-0.5 font-mono text-xs text-accent">{String(i + 1).padStart(2, "0")}</span>
+            <span>{step}</span>
+          </li>
+        ))}
+      </ol>
+      {children}
+      <div className="mt-auto flex flex-wrap items-center gap-x-4 gap-y-2 pt-1">
+        <Link
+          href={cta.href}
+          className={`no-underline px-4 py-3 text-sm ${main ? "btn-brand" : "rounded-md border border-ink font-semibold tracking-wide text-ink uppercase hover:bg-surface"}`}
+        >
+          {cta.label}
+        </Link>
+        <Link href={alt.href} className="text-sm text-muted">
+          {alt.label}
+        </Link>
+      </div>
+      <ul className="flex flex-wrap gap-2 text-[13px]">
+        {chips.map((chip) => (
+          <li key={chip.href}>
+            <Link href={chip.href} title={chip.about} className="no-underline block rounded-full border border-line px-3 py-1.5 text-muted hover:border-ink hover:text-ink">
+              {chip.label}
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

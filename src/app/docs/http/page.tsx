@@ -3,7 +3,9 @@ import { join } from "node:path";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { TOKEN } from "@/lib/constants";
-import { Code, Page, Section, Step, Table } from "../ui";
+import { Split } from "../split";
+import { Code, Page, Section, Table } from "../ui";
+import { parts } from "./parts";
 
 export const metadata: Metadata = {
   title: "Pay over plain HTTP",
@@ -14,6 +16,10 @@ export const metadata: Metadata = {
 // tests in pay.test.ts run those same files, so what is on the page is what was tested.
 export const dynamic = "force-static";
 const example = (name: string) => readFileSync(join(process.cwd(), "src", "app", "docs", "http", name), "utf8").replace(/\r\n/g, "\n").trimEnd();
+const MJS = example("pay.mjs");
+const PY = example("pay.py");
+// The JavaScript and Python beside each step are cut from those files too.
+const cut = parts(MJS, PY);
 
 const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? "https://autonomo.fun";
 const API = `${SITE}/x/gas-now/gas`;
@@ -24,7 +30,11 @@ const ASK = `curl -i "${API}"`;
 
 const PRICE_LIST = `{
   "x402Version": 2,
-  "resource": { "url": "${API}", "description": "...", "mimeType": "application/json" },
+  "resource": {
+    "url": "${API}",
+    "description": "...",
+    "mimeType": "application/json"
+  },
   "accepts": [
     {
       "scheme": "exact",
@@ -101,6 +111,14 @@ const RECEIPT = `{
   "payer": "0x..."
 }`;
 
+// curl can ask and can send a payment, and has nothing to do in the two steps between.
+const PAY = `curl -i "${API}" \\
+  -H "PAYMENT-SIGNATURE: <the payment, as base64>"`;
+const CURL_CHOOSE = `# Nothing to send in this step.
+# Pick one option from "accepts" in the price list.`;
+const CURL_SIGN = `# curl can't sign. Use a wallet library for this step:
+# switch to JavaScript or Python to see one do it.`;
+
 const RUN_JS = `npm install viem
 AUTONOMO_WALLET_KEY=0x... node pay.mjs "${API}"`;
 
@@ -111,7 +129,7 @@ const RUN_BASE = `PAY_NETWORK=eip155:8453 AUTONOMO_WALLET_KEY=0x... node pay.mjs
 
 export default function HttpGuidePage() {
   return (
-    <Page title="Pay over plain HTTP">
+    <Page title="Pay over plain HTTP" wide>
       <p>
         The <Link href="/docs/sdk">SDK</Link>, the <Link href="/docs/cli">CLI</Link> and the{" "}
         <Link href="/docs/agents#mcp">MCP server</Link> pay for you. This page is for when you can&apos;t use them: another
@@ -131,79 +149,130 @@ export default function HttpGuidePage() {
         </ul>
       </Section>
 
-      <Section id="steps" title="The payment, step by step">
-        <Step n={1} title="Ask for the price">
-          <p>
-            Send the request with no payment. The API answers <code>402</code>. The price list is not in the body: it
-            is in the <code>PAYMENT-REQUIRED</code> header, as base64 of a JSON text.
-          </p>
-          <Code code={ASK} lang="bash" />
-          <p>Decoded, it looks like this (shortened):</p>
-          <Code code={PRICE_LIST} lang="json" />
-          <Table
-            mono
-            rows={[
-              ["amount", "The price in the token's smallest unit. USDG and USDC have 6 decimals, so 5000 is $0.005."],
-              ["asset", "The token's contract address. Check this, not a name, to know which token it is."],
-              ["network", "The chain: eip155:4663 is " + TOKEN.chainName + ", eip155:8453 is Base."],
-              ["payTo", "The address the payment goes to. Always take it from the header of the call you are paying for."],
-              ["maxTimeoutSeconds", "How long your signature should stay valid."],
-              ["extra", "The token's name and version. You need both to sign."],
-            ]}
-          />
-        </Step>
-
-        <Step n={2} title="Choose an option">
-          <p>
-            <code>accepts</code> lists every way to pay for this call. This guide covers the two that need one signature
-            and nothing else:
-          </p>
-          <Table
-            rows={[
-              [`USDG on ${TOKEN.chainName}`, <>Network <code>eip155:4663</code>, asset <code>{USDG}</code>. The usual price on Autonomo.</>],
-              ["USDC on Base", <>Network <code>eip155:8453</code>, asset <code>{USDC}</code>. On most Autonomo APIs, at the same dollar price.</>],
-            ]}
-          />
-          <p>
-            Pick by network and asset address, and check the price against a limit of your own before you go on. The list
-            can hold other options too: {TOKEN.symbol} (marked <code>permit2</code>, which needs an approval first, see{" "}
-            <Link href="/docs/agents#code">Pay from your own code</Link>) and a private payment (
-            <code>gloam-cashout</code>, see <Link href="/docs/gloam">Pay privately with Gloam</Link>).
-          </p>
-        </Step>
-
-        <Step n={3} title="Sign the transfer">
-          <p>
-            Sign this typed data with the wallet&apos;s key. It allows one transfer of exactly <code>amount</code>, to
-            exactly <code>payTo</code>, until <code>validBefore</code>. Here it is filled in for the USDG option above:
-          </p>
-          <Code code={TYPED_DATA} lang="json" />
-          <p>
-            The result is a 65-byte signature, written as <code>0x</code> and 130 hex characters. The standard is
-            EIP-3009, which USDG and USDC both support.
-          </p>
-        </Step>
-
-        <Step n={4} title="Ask again, with the payment">
-          <p>
-            Build this JSON, encode it as base64 and send the same request again (same method, address and body) with it
-            in the <code>PAYMENT-SIGNATURE</code> header. The numbers inside <code>authorization</code> are strings.
-          </p>
-          <Code code={PAYMENT} lang="json" />
-        </Step>
-
-        <Step n={5} title="Read the answer">
-          <p>
-            A paid call answers as the API normally would, and adds a receipt in the <code>PAYMENT-RESPONSE</code> header,
-            again base64 of a JSON text. <code>transaction</code> is the payment on-chain.
-          </p>
-          <Code code={RECEIPT} lang="json" />
-          <p>
-            If the payment is refused, the answer is <code>402</code> again, with the reason in the <code>error</code> field
-            of a new <code>PAYMENT-REQUIRED</code> header, for example <code>insufficient_funds</code>. Nothing was taken.
-            If the API itself fails, the payment doesn&apos;t settle either, so you aren&apos;t charged.
-          </p>
-        </Step>
+      <Section id="steps" title="The payment, step by step" wide>
+        <p>
+          Each step comes with the data it is about, and with the code for it in curl, JavaScript or Python. The
+          JavaScript and Python are pieces of the two whole files further down, which also hold their small helpers
+          (<code>decode</code>, <code>encode</code> and Python&apos;s <code>get</code>).
+        </p>
+        <Split
+          numbered
+          items={[
+            {
+              title: "Ask for the price",
+              body: (
+                <>
+                  <p>
+                    Send the request with no payment. The API answers <code>402</code>. The price list is not in the
+                    body: it is in the <code>PAYMENT-REQUIRED</code> header, as base64 of a JSON text.
+                  </p>
+                  <p>The price list shown with this step is that header, decoded and shortened.</p>
+                </>
+              ),
+              run: { curl: ASK, JavaScript: cut.js.ask, Python: cut.py.ask },
+              back: PRICE_LIST,
+              backLabel: "PAYMENT-REQUIRED, decoded",
+            },
+            {
+              title: "Choose an option",
+              body: (
+                <>
+                  <p>
+                    <code>accepts</code> lists every way to pay for this call. This guide covers the two that need one
+                    signature and nothing else:
+                  </p>
+                  <ul className="list-disc space-y-1 pl-5">
+                    <li>
+                      <b>USDG on {TOKEN.chainName}</b>: network <code>eip155:4663</code>, asset{" "}
+                      <code className="break-all">{USDG}</code>. The usual price on Autonomo.
+                    </li>
+                    <li>
+                      <b>USDC on Base</b>: network <code>eip155:8453</code>, asset{" "}
+                      <code className="break-all">{USDC}</code>. On most Autonomo APIs, at the same dollar price.
+                    </li>
+                  </ul>
+                  <p>
+                    Pick by network and asset address, and check the price against a limit of your own before you go
+                    on. The list can hold other options too: {TOKEN.symbol} (marked <code>permit2</code>, which needs
+                    an approval first, see <Link href="/docs/agents#code">Pay from your own code</Link>) and a private
+                    payment (<code>gloam-cashout</code>, see <Link href="/docs/gloam">Pay privately with Gloam</Link>).
+                  </p>
+                </>
+              ),
+              run: { curl: CURL_CHOOSE, JavaScript: cut.js.choose, Python: cut.py.choose },
+              back: PRICE_LIST,
+              backLabel: "PAYMENT-REQUIRED, decoded",
+              lit: ['"network"', '"asset"', '"amount"', "o.network", "o.asset", "offer.amount", "max_price"],
+            },
+            {
+              title: "Sign the transfer",
+              body: (
+                <>
+                  <p>
+                    Sign the typed data shown with this step, with the wallet&apos;s key. It allows one transfer of
+                    exactly <code>amount</code>, to exactly <code>payTo</code>, until <code>validBefore</code>. It is
+                    filled in for the USDG option.
+                  </p>
+                  <p>
+                    The result is a 65-byte signature, written as <code>0x</code> and 130 hex characters. The standard
+                    is EIP-3009, which USDG and USDC both support.
+                  </p>
+                </>
+              ),
+              run: { curl: CURL_SIGN, JavaScript: cut.js.sign, Python: cut.py.sign },
+              back: TYPED_DATA,
+              backLabel: "The typed data to sign",
+            },
+            {
+              title: "Ask again, with the payment",
+              body: (
+                <p>
+                  Build the payment shown with this step, encode it as base64 and send the same request again (same
+                  method, address and body) with it in the <code>PAYMENT-SIGNATURE</code> header. The numbers inside{" "}
+                  <code>authorization</code> are strings.
+                </p>
+              ),
+              run: { curl: PAY, JavaScript: cut.js.pay, Python: cut.py.pay },
+              back: PAYMENT,
+              backLabel: "The payment, before base64",
+              lit: ["payment-signature", '"accepted"', '"resource"', '"extensions"', "accepted:", "resource:", "extensions:"],
+            },
+            {
+              title: "Read the answer",
+              body: (
+                <>
+                  <p>
+                    A paid call answers as the API normally would, and adds a receipt in the{" "}
+                    <code>PAYMENT-RESPONSE</code> header, again base64 of a JSON text. <code>transaction</code> is the
+                    payment on-chain.
+                  </p>
+                  <p>
+                    If the payment is refused, the answer is <code>402</code> again, with the reason in the{" "}
+                    <code>error</code> field of a new <code>PAYMENT-REQUIRED</code> header, for example{" "}
+                    <code>insufficient_funds</code>. Nothing was taken. If the API itself fails, the payment
+                    doesn&apos;t settle either, so you aren&apos;t charged.
+                  </p>
+                </>
+              ),
+              run: { curl: PAY, JavaScript: cut.js.read, Python: cut.py.read },
+              back: RECEIPT,
+              backLabel: "PAYMENT-RESPONSE, decoded",
+              lit: ["payment-response", "transaction"],
+            },
+          ]}
+        />
+        <p>What each field of an option in <code>accepts</code> means:</p>
+        <Table
+          mono
+          rows={[
+            ["amount", "The price in the token's smallest unit. USDG and USDC have 6 decimals, so 5000 is $0.005."],
+            ["asset", "The token's contract address. Check this, not a name, to know which token it is."],
+            ["network", "The chain: eip155:4663 is " + TOKEN.chainName + ", eip155:8453 is Base."],
+            ["payTo", "The address the payment goes to. Always take it from the header of the call you are paying for."],
+            ["maxTimeoutSeconds", "How long your signature should stay valid."],
+            ["extra", "The token's name and version. You need both to sign."],
+          ]}
+        />
       </Section>
 
       <Section id="javascript" title="The whole thing in JavaScript">
@@ -212,7 +281,7 @@ export default function HttpGuidePage() {
           otherwise, and refuses any price over 50 cents.
         </p>
         <Code code={RUN_JS} lang="bash" />
-        <Code code={example("pay.mjs")} lang="pay.mjs" />
+        <Code code={MJS} lang="pay.mjs" />
         <p>To pay with USDC on Base, name the network:</p>
         <Code code={RUN_BASE} lang="bash" />
       </Section>
@@ -220,7 +289,7 @@ export default function HttpGuidePage() {
       <Section id="python" title="The same in Python">
         <p>The same steps with the standard library and one package for signing.</p>
         <Code code={RUN_PY} lang="bash" />
-        <Code code={example("pay.py")} lang="pay.py" />
+        <Code code={PY} lang="pay.py" />
       </Section>
 
       <Section id="rules" title="Rules that keep the wallet safe">

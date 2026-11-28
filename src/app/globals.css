@@ -100,6 +100,61 @@ textarea:focus-visible {
   }
 }
 
+/*
+ * Docs pages that need more room than a guide, from xl (80rem) up. These sit outside the layers on purpose, so they
+ * win over the layout's own utility classes.
+ *
+ * [data-wide] is the docs home: no "On this page", so its column goes to the page.
+ * [data-full] is a guide with code beside its steps (<Page wide>): it takes the whole width. The side menu folds into
+ * the "Docs menu" button it already is on a phone, in one row with "On this page", and opens as columns.
+ */
+@media (width >= 80rem) {
+  .docs-shell:has([data-wide]) {
+    grid-template-columns: 13rem minmax(0, 1fr);
+  }
+
+  .docs-shell:has([data-full]) {
+    grid-template-columns: auto minmax(0, 1fr);
+    row-gap: 1.5rem;
+  }
+  /* The guide's own parts become rows of the page, so "On this page" can sit beside the menu button. */
+  .docs-shell:has([data-full]) > #docs-content {
+    display: contents;
+  }
+  .docs-shell:has([data-full]) > #docs-content > :not(.docs-toc-top) {
+    grid-column: 1 / -1;
+  }
+  .docs-shell:has([data-full]) .docs-menu {
+    position: static;
+    max-height: none;
+    overflow: visible;
+  }
+  .docs-shell:has([data-full]) .docs-menu > nav {
+    display: none;
+  }
+  .docs-shell:has([data-full]) .docs-menu > details {
+    display: block;
+  }
+  .docs-shell:has([data-full]) .docs-menu > details[open] .docs-menu-list {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 13rem));
+    gap: 1.25rem 1.5rem;
+  }
+  .docs-shell:has([data-full]) .docs-menu > details[open] .docs-menu-list > * {
+    margin-top: 0;
+  }
+  .docs-shell:has([data-full]) .docs-toc-side {
+    display: none;
+  }
+  .docs-shell:has([data-full]) .docs-toc-top {
+    display: block;
+    width: fit-content;
+    max-width: 100%;
+    margin-bottom: 0;
+    align-self: start;
+  }
+}
+
 /* The homepage's payment demo: its lines appear one after another, once. Still, and all there, with motion turned off. */
 @keyframes pay-step {
   from {

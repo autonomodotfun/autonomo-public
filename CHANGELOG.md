@@ -5,6 +5,16 @@ repo gets a copy of each release.
 
 ## November 28, 2026
 
+- **The docs open with two doors.** [autonomo.fun/docs](https://autonomo.fun/docs) now asks one thing first: are you
+  building an agent that pays for APIs, or do you have an API agents should pay for? Each door has its three steps,
+  a line to try and its guides. The side menu follows the same split with an Agents, Creators and Reference switch,
+  so a reader sees the guides for their side and not all 24 at once, and previous and next stay on that side.
+- **Two guides show the code beside the steps.** In the [Router](https://autonomo.fun/docs/router) and
+  [plain HTTP](https://autonomo.fun/docs/http) guides, on a wide screen, the steps sit on the left, and what you
+  run and what comes back for the step you are reading stay in view on the right, with the lines that matter for
+  that step lit. Pick curl, JavaScript or Python once and it is remembered (the Router guide has curl and
+  JavaScript). The JavaScript and Python are cut from the same tested examples the guides print in full. On a
+  phone each step carries its code under it, as before.
 - **A guide to the Router.** [autonomo.fun/docs/router](https://autonomo.fun/docs/router) shows how to ask Autonomo
   for a service, such as a token's risk or a swap quote, and let it pick the API. It lists every service with its
   inputs and the fields it answers, every status and header, and what to do when an API fails or isn't ready yet:

@@ -19,6 +19,7 @@ import { toClientEvmSigner } from "@x402/evm";
 import { ExactEvmScheme } from "@x402/evm/exact/client";
 import { hexToBytes, type Hex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
+import { STEPS, parts } from "./parts";
 
 const here = join(process.cwd(), "src", "app", "docs", "http");
 const key = generatePrivateKey();
@@ -201,6 +202,34 @@ for (const example of EXAMPLES) {
     assert.match(result.err, /Usage: AUTONOMO_WALLET_KEY=/);
   });
 }
+
+// The JavaScript and Python beside the guide's five steps are cut from the two examples by their first and last
+// lines (parts.ts). Together the five pieces of a file are its whole payment, from the first request to the receipt.
+test("the pieces of the examples shown beside the guide's steps are still in them, in order and with nothing left out", () => {
+  const read = (name: string) => readFileSync(join(here, name), "utf8").replace(/\r\n/g, "\n");
+  const files = { js: read("pay.mjs"), py: read("pay.py") };
+  const shown = parts(files.js, files.py);
+  for (const lang of ["js", "py"] as const) {
+    const lines = files[lang].split("\n");
+    let from = lines.findIndex((line) => line.startsWith(lang === "js" ? "// 1. Ask." : "# 1. Ask."));
+    assert.ok(from > 0, `${lang}: the numbered steps start`);
+    for (const step of STEPS) {
+      const piece = shown[lang][step].split("\n");
+      const at = lines.indexOf(piece[0], from);
+      assert.ok(at >= from, `${lang} ${step}: comes after the piece before it`);
+      // Between two pieces there are only comments and blank lines: no line of the payment is skipped.
+      const skipped = lines.slice(from + 1, at).filter((line) => line.trim() && !/^(\/\/|#)/.test(line.trim()));
+      assert.deepEqual(skipped, [], `${lang} ${step}: nothing between it and the piece before`);
+      from = at + piece.length - 1;
+    }
+    assert.equal(from, lines.findLastIndex((line) => line.trim() !== ""), `${lang}: the last piece ends where the file does`);
+  }
+  assert.ok(shown.js.ask.includes('first.headers.get("payment-required")') && shown.py.ask.includes('first.headers["payment-required"]'));
+  assert.ok(shown.js.choose.includes("MAX_PRICE") && shown.py.choose.includes("MAX_PRICE"), "choosing checks the price limit");
+  assert.ok(shown.js.sign.includes("signTypedData") && shown.py.sign.includes("sign_typed_data"));
+  assert.ok(shown.js.pay.includes('"PAYMENT-SIGNATURE"') && shown.py.pay.includes('"PAYMENT-SIGNATURE"'));
+  assert.ok(shown.js.read.includes('"payment-response"') && shown.py.read.includes('"payment-response"'));
+});
 
 // The sample in the agents guide ("Pay from your own code") uses the official client. That client pays only tokens on
 // its own list, and USDG on Robinhood Chain is not on it, so the sample has to allow USDG. If the client's list or

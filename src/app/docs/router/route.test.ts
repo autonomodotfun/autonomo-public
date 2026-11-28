@@ -19,6 +19,7 @@ import { ExactEvmScheme } from "@x402/evm/exact/client";
 import { hexToBytes, type Hex } from "viem";
 import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { CAPABILITIES, CAPABILITY_INPUTS, ROUTER } from "@/lib/router/router";
+import { parts } from "./parts";
 
 const here = join(process.cwd(), "src", "app", "docs", "router");
 const file = join(here, "route.mjs");
@@ -299,6 +300,18 @@ test("it asks for a key and a service instead of failing oddly", async () => {
   });
   assert.equal(result.code, 1);
   assert.match(result.err, /Usage: AUTONOMO_WALLET_KEY=/);
+});
+
+// The JavaScript beside the guide's steps is cut from the example by its first and last lines (parts.ts).
+test("the pieces of the example shown beside the guide's steps are still in it", () => {
+  const shown = parts(readFileSync(file, "utf8"));
+  assert.match(shown.ask, /^const first = await fetch\(url\);\n/);
+  assert.ok(shown.ask.includes('first.headers.get("x-autonomo-route-id")') && shown.ask.endsWith("\n};"), "asking ends with the route id it was given");
+  assert.ok(shown.pay.includes('"PAYMENT-SIGNATURE": header') && shown.pay.includes('"X-Autonomo-Route-Id": step.routeId'), "paying sends the payment and the route id");
+  assert.ok(!shown.pay.startsWith(" "), "the indent is taken off");
+  assert.match(shown.read, /^if \(res\.status === 200\) \{\n/);
+  assert.ok(shown.read.includes('res.headers.get("x-autonomo-routed-to")') && shown.read.endsWith("\n}"), "reading ends where the 200 branch does");
+  for (const piece of Object.values(shown)) assert.ok(piece.split("\n").length <= 12, "a piece stays short enough to sit beside a step");
 });
 
 // The guide's own facts, held to the router's code.
