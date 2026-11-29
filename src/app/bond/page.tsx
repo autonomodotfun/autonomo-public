@@ -127,7 +127,7 @@ export default async function BondPage() {
         </li>
         <li>
           After that anyone can run it. {refund}% goes to the payer and the rest to the dead address. A slash nobody runs
-          within 7 days expires.
+          within 7 days expires, and an expired slash holds no withdrawal back.
         </li>
         <li>
           The creator&apos;s APIs lose the Bonded badge for 30 days{routerOn ? " and are left out of the Router for the same 30 days" : ""}.
@@ -157,7 +157,7 @@ export default async function BondPage() {
       <p className="mt-4 text-muted">
         A person decides a slash, not code: the contract can&apos;t see whether an API answered well. Today that is Autonomo,
         from the gateway&apos;s logs. The owner can replace the slasher and change the settings inside the limits above, so the
-        owner is who creators trust. The worst an honest creator can lose to a wrong slash is one slash of {maxSlash}%, and
+        owner is who creators trust. Replacing the slasher voids every slash it opened and hasn&apos;t run. The worst an honest creator can lose to a wrong slash is one slash of {maxSlash}%, and
         then they can leave.
       </p>
 

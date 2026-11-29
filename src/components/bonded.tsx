@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { SlashRecord, WalletBond } from "@/lib/trust/bond";
-import { openSlashStatus } from "@/lib/trust/bond-rules";
+import { openSlashStatus, slashIsLive } from "@/lib/trust/bond-rules";
 import { TOKEN } from "@/lib/constants";
 import { fmtAutonomo, shortAddr } from "@/lib/gateway/gateway-format";
 
@@ -28,6 +28,7 @@ const STATUS_LABEL: Record<string, string> = {
   waiting: "In its dispute window",
   ready: "Can run now",
   expired: "Expired, not run",
+  voided: "Voided, can't run",
   executed: "Ran",
   cancelled: "Cancelled",
 };
@@ -37,7 +38,7 @@ export function SlashList({ slashes, now, refundWallet }: { slashes: SlashRecord
   return (
     <ul className="divide-y divide-line rounded-lg border border-line text-sm">
       {slashes.map((s) => {
-        const status = s.state === "open" ? openSlashStatus(s.executableAt, now) : s.state;
+        const status = s.state === "open" ? openSlashStatus(s.executableAt, now, s.voided) : s.state;
         const viaRefundWallet = !!s.payer && !!refundWallet && s.payer === refundWallet.toLowerCase();
         return (
           <li key={s.id} className="p-4">
@@ -62,7 +63,11 @@ export function SlashList({ slashes, now, refundWallet }: { slashes: SlashRecord
                 </a>
               )}
             </p>
-            {s.state === "open" && (
+            {status === "voided" && (
+              <p className="mt-1 text-muted">The slasher that opened it was replaced, or the owner voided the open slashes. It holds no withdrawal back.</p>
+            )}
+            {status === "expired" && <p className="mt-1 text-muted">Nobody ran it within 7 days of its dispute window. It holds no withdrawal back.</p>}
+            {slashIsLive(status) && (
               <p className="mt-1 text-muted">
                 {s.payer ? (
                   <>

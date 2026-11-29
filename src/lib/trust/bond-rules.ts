@@ -17,7 +17,7 @@ export const bondAbi = parseAbi([
   "function withdraw()",
   "function bonds(address) view returns (uint128 amount, uint128 pendingWithdraw, uint64 withdrawReadyAt)",
   "function nextSlashAt(address) view returns (uint64)",
-  "function openSlashOf(address) view returns (uint256)",
+  "function activeSlashOf(address) view returns (uint256)",
   "function slashes(uint256) view returns (address provider, uint64 proposedAt, uint16 refundBps, address payer, uint128 amount, uint64 executableAt, bytes32 reason)",
   "function minBond() view returns (uint128)",
   "function cooldown() view returns (uint64)",
@@ -31,6 +31,7 @@ export const bondAbi = parseAbi([
   "event SlashProposed(uint256 indexed id, address indexed provider, address indexed payer, uint256 amount, bytes32 reason, uint256 executableAt)",
   "event SlashCancelled(uint256 indexed id, address indexed provider)",
   "event SlashExecuted(uint256 indexed id, address indexed provider, uint256 refunded, uint256 burned)",
+  "event SlashesVoided(uint64 newEpoch)",
 ]);
 export const approveAbi = parseAbi(["function approve(address spender, uint256 amount) returns (bool)"]);
 
@@ -41,7 +42,10 @@ export type BondState = {
   withdrawReadyAt: number;
   /** Set when a slash runs: that time plus 30 days. 0 when the wallet was never slashed. */
   nextSlashAt: number;
-  /** The open slash against this wallet, 0 when there is none. */
+  /**
+   * The slash that can still run against this wallet, 0 when there is none: the contract's activeSlashOf. A slash that
+   * expired without running, or that was voided when the slasher was replaced, is not in it, and holds nothing back.
+   */
   openSlashId: bigint;
 };
 
@@ -89,12 +93,94 @@ export function lockStanding(lock: number | null, weekly: number, active: bigint
   return { tokens: meets ? tokens : weekly, locked: meets, change, saveTokens: tokens };
 }
 
-export type SlashStatus = "waiting" | "ready" | "expired" | "executed" | "cancelled";
+export type SlashStatus = "waiting" | "ready" | "expired" | "voided" | "executed" | "cancelled";
 
-/** The state of a slash that is still open on-chain, from its dispute window. */
-export function openSlashStatus(executableAt: number, now: number): SlashStatus {
+/**
+ * The state of a slash that is still open on-chain, from its dispute window. A voided slash can't run whatever its
+ * window says: the owner replaced the slasher that opened it, or voided the open slashes.
+ */
+export function openSlashStatus(executableAt: number, now: number, voided = false): SlashStatus {
+  if (voided) return "voided";
   if (now < executableAt) return "waiting";
   return now > executableAt + EXECUTION_GRACE_S ? "expired" : "ready";
+}
+
+/** Whether an open slash can still run: it is waiting or ready. An expired or voided one can only be cleared. */
+export const slashIsLive = (status: SlashStatus) => status === "waiting" || status === "ready";
+
+/** One of the contract's slash events, as read from the chain. */
+export type SlashLog = { transactionHash: string; blockNumber: bigint } & (
+  | { eventName: "SlashProposed"; args: { id: bigint; provider: string; payer: string; amount: bigint; reason: `0x${string}`; executableAt: bigint } }
+  | { eventName: "SlashCancelled"; args: { id: bigint; provider: string } }
+  | { eventName: "SlashExecuted"; args: { id: bigint; provider: string; refunded: bigint; burned: bigint } }
+  | { eventName: "SlashesVoided"; args: { newEpoch: bigint } }
+);
+
+export type FoldedSlash = {
+  id: number;
+  provider: string;
+  /** Who gets the refund share. Null when the whole slash is burned. */
+  payer: string | null;
+  amount: string;
+  /** The hash of the evidence, as stored on-chain. */
+  reason: `0x${string}`;
+  /** When the dispute window ends, in unix seconds. */
+  executableAt: number;
+  proposedTx: string;
+  /** "open" slashes are waiting, ready to run, expired or voided: see openSlashStatus(). */
+  state: "open" | "executed" | "cancelled";
+  /** Voided while open: the slasher was replaced, or the owner voided the open slashes. It can't run. */
+  voided: boolean;
+  refunded: string | null;
+  burned: string | null;
+  closedTx: string | null;
+  closedBlock: bigint | null;
+};
+
+/**
+ * The slash list from the contract's events, given in chain order: newest slash first. SlashesVoided names no slash,
+ * so it voids every slash open at that point; one opened afterwards is not touched by it.
+ */
+export function foldSlashLogs(logs: SlashLog[]): FoldedSlash[] {
+  const byId = new Map<number, FoldedSlash>();
+  for (const log of logs) {
+    if (log.eventName === "SlashesVoided") {
+      for (const s of byId.values()) if (s.state === "open") s.voided = true;
+      continue;
+    }
+    const id = Number(log.args.id);
+    if (log.eventName === "SlashProposed") {
+      const payer = log.args.payer.toLowerCase();
+      byId.set(id, {
+        id,
+        provider: log.args.provider.toLowerCase(),
+        payer: /^0x0{40}$/.test(payer) ? null : payer,
+        amount: log.args.amount.toString(),
+        reason: log.args.reason,
+        executableAt: Number(log.args.executableAt),
+        proposedTx: log.transactionHash,
+        state: "open",
+        voided: false,
+        refunded: null,
+        burned: null,
+        closedTx: null,
+        closedBlock: null,
+      });
+      continue;
+    }
+    const slash = byId.get(id);
+    if (!slash) continue;
+    slash.closedTx = log.transactionHash;
+    slash.closedBlock = log.blockNumber;
+    if (log.eventName === "SlashExecuted") {
+      slash.state = "executed";
+      slash.refunded = log.args.refunded.toString();
+      slash.burned = log.args.burned.toString();
+    } else {
+      slash.state = "cancelled";
+    }
+  }
+  return [...byId.values()].sort((a, b) => b.id - a.id);
 }
 
 /** How many more tokens a wallet needs to lock to reach the amount it is held to. 0 when it already does. */

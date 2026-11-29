@@ -11,12 +11,15 @@ import {
   bondTokensFor,
   depositCalls,
   EXECUTION_GRACE_S,
+  foldSlashLogs,
   lockStanding,
   openSlashStatus,
   requestWithdrawCall,
   shortOfMinimum,
   SLASH_INTERVAL_S,
+  slashIsLive,
   type BondState,
+  type SlashLog,
 } from "@/lib/trust/bond-rules";
 
 const T = 10n ** 18n;
@@ -61,6 +64,87 @@ test("an open slash waits, can run for 7 days, then is expired", () => {
   assert.equal(openSlashStatus(NOW, NOW), "ready");
   assert.equal(openSlashStatus(NOW - EXECUTION_GRACE_S, NOW), "ready");
   assert.equal(openSlashStatus(NOW - EXECUTION_GRACE_S - 1, NOW), "expired");
+});
+
+test("a voided slash is voided whatever its window says, and only waiting or ready slashes can still run", () => {
+  assert.equal(openSlashStatus(NOW + 1, NOW, true), "voided");
+  assert.equal(openSlashStatus(NOW, NOW, true), "voided");
+  assert.equal(openSlashStatus(NOW - EXECUTION_GRACE_S - 1, NOW, true), "voided");
+  assert.deepEqual(
+    (["waiting", "ready", "expired", "voided", "executed", "cancelled"] as const).filter(slashIsLive),
+    ["waiting", "ready"],
+  );
+});
+
+test("the site reads the slash that can still run, not the last one stored", () => {
+  const reads: string[] = bondAbi.filter((x) => x.type === "function").map((x) => x.name);
+  assert.ok(reads.includes("activeSlashOf"));
+  assert.ok(!reads.includes("openSlashOf"));
+});
+
+const WALLET_A = "0x00000000000000000000000000000000000000Aa";
+const WALLET_B = "0x00000000000000000000000000000000000000bB";
+const PAYER = "0x00000000000000000000000000000000000000Cc";
+const ZERO = "0x0000000000000000000000000000000000000000";
+const REASON = `0x${"ab".repeat(32)}` as const;
+let block = 100n;
+const at = () => ({ transactionHash: `0xtx${block}`, blockNumber: block++ });
+const proposed = (id: bigint, provider: string, payer = PAYER): SlashLog => ({
+  ...at(),
+  eventName: "SlashProposed",
+  args: { id, provider, payer, amount: 5n * T, reason: REASON, executableAt: BigInt(NOW) },
+});
+const voidedAll = (): SlashLog => ({ ...at(), eventName: "SlashesVoided", args: { newEpoch: 1n } });
+
+test("a slash list from the contract's events: newest first, wallets lowercased, a zero payer means all burned", () => {
+  const [two, one] = foldSlashLogs([proposed(1n, WALLET_A), proposed(2n, WALLET_B, ZERO)]);
+  assert.equal(one.id, 1);
+  assert.equal(one.provider, WALLET_A.toLowerCase());
+  assert.equal(one.payer, PAYER.toLowerCase());
+  assert.equal(one.amount, (5n * T).toString());
+  assert.equal(one.state, "open");
+  assert.equal(one.voided, false);
+  assert.equal(two.id, 2);
+  assert.equal(two.payer, null);
+});
+
+test("a slash that ran or was cancelled keeps its closing transaction and amounts", () => {
+  const ran: SlashLog = { ...at(), eventName: "SlashExecuted", args: { id: 1n, provider: WALLET_A, refunded: 2n * T, burned: 3n * T } };
+  const cancelled: SlashLog = { ...at(), eventName: "SlashCancelled", args: { id: 2n, provider: WALLET_B } };
+  const [two, one] = foldSlashLogs([proposed(1n, WALLET_A), proposed(2n, WALLET_B), ran, cancelled]);
+  assert.equal(one.state, "executed");
+  assert.equal(one.refunded, (2n * T).toString());
+  assert.equal(one.burned, (3n * T).toString());
+  assert.equal(one.closedTx, ran.transactionHash);
+  assert.equal(one.closedBlock, ran.blockNumber);
+  assert.equal(two.state, "cancelled");
+  assert.equal(two.refunded, null);
+  assert.equal(two.closedTx, cancelled.transactionHash);
+});
+
+test("replacing the slasher voids the slashes open at that moment, not one that already ran or one opened later", () => {
+  const ran: SlashLog = { ...at(), eventName: "SlashExecuted", args: { id: 1n, provider: WALLET_A, refunded: 0n, burned: 5n * T } };
+  const logs = [proposed(1n, WALLET_A), ran, proposed(2n, WALLET_B), voidedAll(), proposed(3n, WALLET_A)];
+  const [three, two, one] = foldSlashLogs(logs);
+  assert.equal(one.state, "executed");
+  assert.equal(one.voided, false);
+  assert.equal(two.state, "open");
+  assert.equal(two.voided, true);
+  assert.equal(three.state, "open");
+  assert.equal(three.voided, false);
+});
+
+test("a voided slash that is cleared afterwards reads as cancelled", () => {
+  const cleared: SlashLog = { ...at(), eventName: "SlashCancelled", args: { id: 1n, provider: WALLET_A } };
+  const [one] = foldSlashLogs([proposed(1n, WALLET_A), voidedAll(), cleared]);
+  assert.equal(one.state, "cancelled");
+  assert.equal(one.voided, true);
+  assert.equal(one.closedTx, cleared.transactionHash);
+});
+
+test("an event for a slash opened before the search began is skipped, not invented", () => {
+  const cancelled: SlashLog = { ...at(), eventName: "SlashCancelled", args: { id: 9n, provider: WALLET_A } };
+  assert.deepEqual(foldSlashLogs([cancelled, voidedAll()]), []);
 });
 
 test("$100 becomes whole tokens at the weekly price, rounded to 10,000", () => {
