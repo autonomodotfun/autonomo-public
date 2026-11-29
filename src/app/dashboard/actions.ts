@@ -8,17 +8,20 @@ import { getDb, schema } from "@/db";
 import { checkUpstream, encryptSecret, RESERVED_SLUGS, secretsEnabled, ownerPayTo, syncGatewayNetworks, testUpstream, type UpstreamTest } from "@/lib/gateway/gateway";
 import { autonomoAmountFor, headerNameValid, slugError, usdPriceValid } from "@/lib/gateway/gateway-rules";
 import { dayPriceUsd } from "@/lib/payments/pool-price";
-import { applyPayTo, firstSafeMessage } from "@/lib/payments/pay-to";
+import { applyPayTo, firstSafeMessage, safeChangeMessage } from "@/lib/payments/pay-to";
+import { client } from "@/lib/payments/pool-price";
+import { TOKEN } from "@/lib/constants";
 import { currentOwner, seal, unseal } from "@/lib/auth/session";
 import { revalidateCatalog } from "@/lib/directory/queries";
 import { forgetRefCode, rewardsEnabled } from "@/lib/rewards/rewards";
 import { registerRefCode } from "@/lib/rewards/rewards-store";
+import { packSafeSignatures, safeAccepts, safeSignatures } from "@/lib/trust/safe-proof";
 import { safeInfo } from "@/lib/trust/verified";
 
 const { gateways, payToRequests } = schema;
 
-// How long the message to set a first Safe stays valid for signing.
-const SAFE_SIGN_TTL_S = 10 * 60;
+// How long the message to set or change a Safe stays valid for signing. Long enough for a Safe's signers to each sign.
+const SAFE_SIGN_TTL_S = 30 * 60;
 
 export type GatewayFormState = {
   ok: boolean;
@@ -238,6 +241,24 @@ async function checkSafe(owner: string, payTo: string): Promise<SafeCheck> {
   return { safe, current: mine.payTo };
 }
 
+/**
+ * Whether the Safe itself signed `message`: enough of its signers did, and the Safe confirms it. This is what shows
+ * the owner controls the Safe they name. checkSafe alone only shows that the address is a Safe, which anyone's is.
+ * Returns an error to show, or null when the Safe signed.
+ */
+async function safeApproved(safe: { owners: string[]; threshold: number }, address: string, message: string, signatures: unknown): Promise<string | null> {
+  const given = Array.isArray(signatures) ? signatures.filter((s): s is string => typeof s === "string").slice(0, 50) : [];
+  const signed = await safeSignatures(address, TOKEN.chainId, message, given, safe.owners);
+  if (signed.length < safe.threshold) {
+    return `This Safe needs ${safe.threshold} of its signers to sign, and ${signed.length === 0 ? "none has" : signed.length === 1 ? "only 1 has" : `only ${signed.length} have`}. Sign with ${safe.threshold - signed.length} more.`;
+  }
+  const yes = await safeAccepts(client, address, message, packSafeSignatures(signed, safe.threshold)).catch(() => undefined);
+  if (yes === undefined) return "We couldn't read Robinhood Chain just now. Try again in a minute.";
+  if (yes === null) return "This Safe can't confirm signed messages: it has no fallback handler. Safes made at app.safe.global have one. Ask us on Telegram if yours was made another way.";
+  if (!yes) return "The Safe didn't accept those signatures. Its signers may have changed. Check the Safe again and sign the new message.";
+  return null;
+}
+
 export type FirstSafeState = {
   error?: string;
   // Filled once the Safe passes the checks: what to show, what to sign, and a sealed copy of it to send back.
@@ -246,7 +267,7 @@ export type FirstSafeState = {
   token?: string;
 };
 
-/** Checks the owner's first Safe and returns the message their sign-in wallet signs to set it. */
+/** Checks the owner's first Safe and returns the message its signers and the sign-in wallet sign to set it. */
 export async function prepareFirstSafe(rawPayTo: string): Promise<FirstSafeState> {
   const owner = await requireOwner();
   const payTo = rawPayTo.trim().slice(0, 64).toLowerCase();
@@ -257,15 +278,18 @@ export async function prepareFirstSafe(rawPayTo: string): Promise<FirstSafeState
   return {
     safe: { address: payTo, ...check.safe },
     message,
-    token: seal({ o: owner, p: payTo, m: message }, SAFE_SIGN_TTL_S),
+    token: seal({ o: owner, p: payTo, m: message, k: "first" }, SAFE_SIGN_TTL_S),
   };
 }
 
-/** Sets the owner's first Safe once their sign-in wallet has signed the message from prepareFirstSafe. */
-export async function setFirstSafe(token: string, signature: string): Promise<{ error?: string }> {
+/**
+ * Sets the owner's first Safe once the Safe's signers and the sign-in wallet have signed the message from
+ * prepareFirstSafe. `safeSigs` are the signers' signatures, one each, in any order.
+ */
+export async function setFirstSafe(token: string, signature: string, safeSigs: string[]): Promise<{ error?: string }> {
   const owner = await requireOwner();
-  const signed = unseal<{ o: string; p: string; m: string }>(token);
-  if (!signed || signed.o !== owner) return { error: "That took too long. Check the Safe again and sign the new message." };
+  const signed = unseal<{ o: string; p: string; m: string; k: string }>(token);
+  if (!signed || signed.o !== owner || signed.k !== "first") return { error: "That took too long. Check the Safe again and sign the new message." };
   if (!isHex(signature)) return { error: "The signature couldn't be read. Try again." };
   // Signed by the sign-in wallet itself, not just this session's cookie.
   const valid = await verifyMessage({ address: owner as Hex, message: signed.m, signature }).catch(() => false);
@@ -275,8 +299,11 @@ export async function setFirstSafe(token: string, signature: string): Promise<{ 
   const check = await checkSafe(owner, signed.p);
   if ("error" in check) return { error: check.error };
   if (check.current) return { error: "Your APIs already pay a Safe. Changing it needs a request below." };
+  // The Safe signed too: without this, any Safe could be named, including one the owner has no part in.
+  const refused = await safeApproved(check.safe, signed.p, signed.m, safeSigs);
+  if (refused) return { error: refused };
 
-  const slugs = await applyPayTo(owner, signed.p, "pay_to_signed");
+  const slugs = await applyPayTo(owner, signed.p, "pay_to_safe_signed");
   if (!slugs.length) return { error: "Launch an API first, then choose where it gets paid." };
   const db = await getDb();
   await db
@@ -286,26 +313,47 @@ export async function setFirstSafe(token: string, signature: string): Promise<{ 
   return {};
 }
 
-/** Asks /admin to move the owner's APIs from their current Safe to another. Replaces the Safe in any request waiting. */
-export async function requestPayTo(form: FormData) {
+/** Checks the Safe an owner wants to move their APIs to, and returns the message that Safe's signers sign. */
+export async function prepareSafeChange(rawPayTo: string): Promise<FirstSafeState> {
   const owner = await requireOwner();
-  const payTo = str(form, "payTo", 64).toLowerCase();
-  const back = (note: string) => redirect(`/dashboard?${new URLSearchParams({ payTo, payToNote: note })}#payout`);
+  const payTo = rawPayTo.trim().slice(0, 64).toLowerCase();
   const check = await checkSafe(owner, payTo);
-  if ("error" in check) return back(check.error);
-  if (!check.current) return back("Your first Safe doesn't need a request. Set it with a signature above.");
+  if ("error" in check) return { error: check.error };
+  if (!check.current) return { error: "Your first Safe doesn't need a request. Set it with a signature above." };
+  const message = safeChangeMessage(owner, check.current, payTo, new Date());
+  return {
+    safe: { address: payTo, ...check.safe },
+    message,
+    token: seal({ o: owner, p: payTo, m: message, k: "change" }, SAFE_SIGN_TTL_S),
+  };
+}
+
+/**
+ * Asks /admin to move the owner's APIs from their current Safe to another, once the new Safe's signers have signed
+ * the message from prepareSafeChange. Replaces the Safe in any request waiting.
+ */
+export async function requestSafeChange(token: string, safeSigs: string[]): Promise<{ error?: string }> {
+  const owner = await requireOwner();
+  const signed = unseal<{ o: string; p: string; m: string; k: string }>(token);
+  if (!signed || signed.o !== owner || signed.k !== "change") return { error: "That took too long. Check the Safe again and sign the new message." };
+  // Checked again: the Safe or the owner's APIs may have changed since the message was made.
+  const check = await checkSafe(owner, signed.p);
+  if ("error" in check) return { error: check.error };
+  if (!check.current) return { error: "Your first Safe doesn't need a request. Set it with a signature above." };
+  const refused = await safeApproved(check.safe, signed.p, signed.m, safeSigs);
+  if (refused) return { error: refused };
 
   const db = await getDb();
   await db
     .insert(payToRequests)
-    .values({ owner, payTo })
+    .values({ owner, payTo: signed.p })
     .onConflictDoUpdate({
       target: payToRequests.owner,
       targetWhere: sql`${payToRequests.status} = 'pending'`,
-      set: { payTo, createdAt: new Date() },
+      set: { payTo: signed.p, createdAt: new Date() },
     });
   revalidatePath("/dashboard");
-  redirect(`/dashboard?${new URLSearchParams({ payToNote: "Request sent. Your APIs keep paying your current Safe until it's approved." })}#payout`);
+  return {};
 }
 
 /** Registers the signed-in wallet's ref code for the monthly rewards. The wallet it signed in with is who gets paid. */

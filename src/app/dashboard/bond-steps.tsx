@@ -66,7 +66,7 @@ export function BondStepsPrivy(props: BondStepsProps) {
   return <BondSteps {...props} connect={connect} />;
 }
 
-async function onRobinhood(provider: Eip1193) {
+export async function onRobinhood(provider: Eip1193) {
   if (((await provider.request({ method: "eth_chainId" })) as string).toLowerCase() === CHAIN_HEX) return;
   try {
     await provider.request({ method: "wallet_switchEthereumChain", params: [{ chainId: CHAIN_HEX }] });

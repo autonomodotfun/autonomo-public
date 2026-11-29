@@ -88,8 +88,8 @@ export default async function DirectoryGuidePage() {
           </li>
           {verifiedEnabled() && (
             <li>
-              A <b>Verified</b> badge on Autonomo gateways whose provider holds the required{" "}
-              <Link href="/docs/token#verified">amount of $AUTONOMO</Link>. It shows they hold the token; it isn&apos;t a
+              A <b>Verified</b> badge on Autonomo gateways that pay a wallet holding the required{" "}
+              <Link href="/docs/token#verified">amount of $AUTONOMO</Link>. It shows that wallet holds the token; it isn&apos;t a
               review of the API.
             </li>
           )}

@@ -3,6 +3,16 @@
 What shipped on [autonomo.fun](https://autonomo.fun), newest first. Development happens in a private repo; this
 repo gets a copy of each release.
 
+## November 29, 2026
+
+- **If you get paid at a Safe, the Safe now signs for it.** A Safe stays optional: your APIs pay your sign-in
+  wallet unless you choose one. If you do, its signers each sign a free message on the dashboard, as many as
+  the Safe's threshold asks for, and the Safe itself confirms them. Before, any Safe with two signers could be
+  named, including one the creator had no part in, and its Verified badge showed on their APIs. Moving to
+  another Safe needs the new Safe's signatures too, before the request reaches us. The steps are in
+  [Get paid at a Safe](https://autonomo.fun/docs/safe). The docs also say more exactly what Verified shows: the
+  wallet an API pays holds the token.
+
 ## November 28, 2026
 
 - **Payment Check only counts a splitter that Autonomo's factories derive.**

@@ -8,7 +8,8 @@ import { averagePriceEth, client, ethUsd } from "@/lib/payments/pool-price";
 
 // Launching an API is free. A wallet holding about a set dollar value of $AUTONOMO shows as Verified on its APIs;
 // the tokens stay in the wallet, and the badge goes away if the balance drops below the requirement. Balances are read
-// live from the chain. Verified says the provider holds the token, not that the API was reviewed.
+// live from the chain. Verified says the wallet an API pays holds the token, not that the API was reviewed or that
+// its creator controls that wallet.
 //
 // The requirement in tokens is set once a week from the previous full week's average pool price, so badges don't
 // flicker with the market and one trade in a thin pool can't move it.

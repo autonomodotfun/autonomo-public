@@ -373,7 +373,7 @@ async function SwitchWallet({
           <ul className="mt-2 grid gap-2 font-mono text-xs text-muted">
             {switches.map((s) => (
               <li key={s.id} className="break-all">
-                {s.createdAt.toISOString().slice(0, 16).replace("T", " ")} · {s.kind === "pay_to" ? "pay-to · " : s.kind === "pay_to_signed" ? "pay-to, signed by creator · " : ""}
+                {s.createdAt.toISOString().slice(0, 16).replace("T", " ")} · {s.kind === "pay_to" ? "pay-to · " : s.kind === "pay_to_signed" ? "pay-to, signed by creator · " : s.kind === "pay_to_safe_signed" ? "pay-to, signed by creator and the Safe · " : ""}
                 {s.fromOwner} → {s.toOwner} · {s.slugs.length} APIs
               </li>
             ))}

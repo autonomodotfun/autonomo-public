@@ -219,7 +219,8 @@ export const walletSwitches = pgTable("wallet_switches", {
   toOwner: text("to_owner").notNull(),
   slugs: text("slugs").array().notNull(),
   // "owner" moved the gateways to a new owner; "pay_to" changed where the owner's gateways get paid, from /admin;
-  // "pay_to_signed" is an owner setting their first Safe with a signature from their sign-in wallet.
+  // "pay_to_signed" is an owner setting their first Safe with a signature from their sign-in wallet only (before the
+  // Safe had to sign); "pay_to_safe_signed" is the same with the Safe's own signature as well.
   kind: text("kind").notNull().default("owner"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });

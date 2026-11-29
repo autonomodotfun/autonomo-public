@@ -23,7 +23,7 @@ export const metadata: Metadata = { title: "Dashboard", robots: { index: false }
 export default async function DashboardPage({
   searchParams,
 }: {
-  searchParams: Promise<{ payTo?: string; payToNote?: string; refCode?: string; refNote?: string }>;
+  searchParams: Promise<{ refCode?: string; refNote?: string }>;
 }) {
   const owner = await currentOwner();
   const params = await searchParams;
@@ -199,7 +199,7 @@ export default async function DashboardPage({
 
       {rows.length > 0 && burnPercent() && <p className="mt-2 text-xs text-faint">Earnings are your share after the {burnPercent()}% burn.</p>}
 
-      {rows.length > 0 && <PayoutWallet owner={owner} payee={payeeOf(rows[0].gateway)} draft={params.payTo} note={params.payToNote} />}
+      {rows.length > 0 && <PayoutWallet owner={owner} payee={payeeOf(rows[0].gateway)} />}
 
       {rows.length > 0 && <BondPanel owner={owner} payee={payeeOf(rows[0].gateway)} />}
 

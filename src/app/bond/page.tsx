@@ -44,7 +44,7 @@ export default async function BondPage() {
       <p className="mt-4 text-muted">
         An API creator can lock {TOKEN.symbol} as a bond, and their APIs show as <BondedBadge />. If a bonded API takes
         payments and doesn&apos;t deliver, part of the bond is slashed: {refund}% of the slash refunds the payer and the rest is
-        burned. Verified shows a creator holds the token. Bonded shows they have something to lose.
+        burned. Verified shows the wallet an API pays holds the token. Bonded shows it has something to lose.
       </p>
 
       <div className="mt-8 grid gap-px overflow-hidden rounded-lg border border-line bg-line sm:grid-cols-3">
