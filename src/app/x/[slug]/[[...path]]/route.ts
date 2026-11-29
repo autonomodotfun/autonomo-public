@@ -6,7 +6,7 @@ import { bazaarRouteFields } from "@/lib/gateway/bazaar";
 import { baseStatus } from "@/lib/payments/base-pay";
 import { BURN_BPS, noteBaseBurnCall, noteBurnCall, payToFor } from "@/lib/payments/burn";
 import { forward, gatewayOffers, getGateway, isOfficial, recordCall, payeeOf } from "@/lib/gateway/gateway";
-import { finishGloamPayment, gloamEnabledFor, gloamPaymentOf, issueGloamQuote, redeemGloamPayment } from "@/lib/payments/gloam";
+import { finishGloamPayment, gloamEnabledFor, gloamOfferedFor, gloamPaymentOf, issueGloamQuote, redeemGloamPayment } from "@/lib/payments/gloam";
 import { GLOAM_USDG, GLOAM_VAULT } from "@/lib/payments/gloam-check";
 import { acceptsFor, railForAsset, x402Server } from "@/lib/payments/payments";
 import { noteRewardsCall, refHeaderOf } from "@/lib/rewards/rewards";
@@ -115,7 +115,7 @@ async function handle(request: NextRequest, ctx: { params: Promise<{ slug: strin
 
   const basePayTo = (await baseStatus(g)).payTo;
   let res = await paidHandler(g, payTo, basePayTo)(request);
-  if (res.status === 402 && gloamEnabledFor(g)) res = await withGloamOption(res, request, g, payTo, path);
+  if (res.status === 402 && gloamOfferedFor(g)) res = await withGloamOption(res, request, g, payTo, path);
 
   // Record attempts that carried a payment, after the response is sent.
   const payment = decodeHeader(request.headers.get("payment-signature"));
@@ -229,11 +229,22 @@ async function gloamCall(
     if (succeeded && burnBps > 0) await noteBurnCall(payeeOf(g)).catch((e) => console.error("burn flush failed", e));
   });
 
+  const retryUntil = new Date(redeemed.retryUntil * 1000).toISOString();
   const out = new NextResponse(upstream.body, { status: upstream.status, headers: upstream.headers });
   out.headers.set(
     "X-PAYMENT-RESPONSE",
-    Buffer.from(JSON.stringify({ success: succeeded, scheme: "gloam-cashout", transaction: payment.txHash, network: "eip155:4663" })).toString("base64"),
+    Buffer.from(
+      JSON.stringify({
+        success: succeeded,
+        scheme: "gloam-cashout",
+        transaction: payment.txHash,
+        network: "eip155:4663",
+        // The money already moved. A call the API failed can be sent again with the same payment until then.
+        ...(succeeded ? {} : { retryUntil }),
+      }),
+    ).toString("base64"),
   );
+  if (!succeeded) out.headers.set("X-Gloam-Retry-Until", retryUntil);
   return out;
 }
 

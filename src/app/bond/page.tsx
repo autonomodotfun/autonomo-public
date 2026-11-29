@@ -78,6 +78,11 @@ export default async function BondPage() {
         A gateway only charges an agent when the API answers. A call that errors or times out is never charged, so an outage
         is not a reason for a slash. A slash is for calls that were charged and came back empty, wrong, or not as described.
       </p>
+      <p className="mt-4 text-muted">
+        One way of paying is different: a <Link href="/docs/gloam">private payment through Gloam</Link> is made before the
+        call, so a call that fails has already been paid for. It can be sent again with the same payment for 7 days. For
+        that reason Gloam is offered only on Autonomo&apos;s official APIs, not on creators&apos; APIs, for now.
+      </p>
       <ul className="mt-4 list-disc space-y-2 pl-5 text-muted">
         <li>
           <span className="text-ink">Empty.</span> The API answered, and the answer holds no data: an empty body,{" "}

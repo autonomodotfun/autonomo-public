@@ -5,6 +5,7 @@ import { createPublicClient, http, isHex, type Hex, type PublicClient } from "vi
 import { getDb, schema } from "@/db";
 import type { Gateway } from "@/db/schema";
 import { TOKEN } from "@/lib/constants";
+import { OFFICIAL_OWNER } from "@/lib/directory/track-record";
 import { checkCashout, GLOAM_SCHEME, GLOAM_USDG, GLOAM_VAULT, grossFor, MAX_TAG, QUOTE_WINDOW_S, vaultFeeBps } from "@/lib/payments/gloam-check";
 
 // Gloam cash-out payments: an extra payment option on hosted gateways, for agents that pay from a private Gloam
@@ -20,15 +21,21 @@ import { checkCashout, GLOAM_SCHEME, GLOAM_USDG, GLOAM_VAULT, grossFor, MAX_TAG,
 //          delivered at least the price, landed within 10 minutes of the quote, and was never used before.
 //
 // The payment lands before the call, so the transaction is locked while the API runs and only marked used once it
-// answers below 400. A failed call releases it, and the agent can retry with the same transaction while the quote
-// lasts.
+// answers below 400. This is the one way of paying where a call the API fails has already been paid for: the money is
+// in the creator's splitter, and nothing here can send it back. So two things limit the harm until cash-outs go to an
+// escrow that pays out only after a good answer:
+//   - A failed call releases the transaction and keeps it on file. The agent can retry the same request with it for
+//     RETRY_AFTER_FAILURE_S, long after the quote itself has expired, and still get the answer it paid for.
+//   - It is only offered on official APIs, so no creator's API can keep payments by failing on purpose.
 //
 // Env:
-//   GLOAM_CASHOUT            Set to "off" to stop offering it everywhere. Unset: every gateway that accepts USDG.
+//   GLOAM_CASHOUT            Set to "off" to stop offering it everywhere. Unset: official APIs that accept USDG.
 //   ROBINHOOD_RPC_URL        Optional private RPC, as elsewhere.
 
-/** How long after the 402 a quote can still be redeemed, including retries after a failed call. */
+/** How long after the 402 a quote can first be redeemed. Its cash-out must have landed in the first QUOTE_WINDOW_S. */
 const QUOTE_TTL_S = QUOTE_WINDOW_S + 300;
+/** How long after the 402 a payment whose call failed can still be used to retry that request. */
+export const RETRY_AFTER_FAILURE_S = 7 * 24 * 3600;
 /** Open quotes one visitor may hold at once, so nobody can use up a splitter's tags with unpaid 402s. */
 const MAX_OPEN_PER_REQUESTER = 20;
 /** How long a transaction stays locked while its call runs. Longer than the 25 s upstream timeout. */
@@ -38,9 +45,20 @@ const SMALL_TAG = 999n;
 
 const { gloamQuotes, gloamPayments } = schema;
 
-/** Every gateway that accepts USDG offers it, unless GLOAM_CASHOUT=off. */
+/**
+ * Whether a gateway takes a Gloam payment at all: it accepts USDG, and GLOAM_CASHOUT isn't "off". This is what a retry
+ * is checked against, so a payment made before the offer narrowed can still be used.
+ */
 export function gloamEnabledFor(gateway: Pick<Gateway, "acceptUsdg">) {
   return gateway.acceptUsdg && process.env.GLOAM_CASHOUT?.trim().toLowerCase() !== "off";
+}
+
+/**
+ * Whether a gateway's 402 offers a Gloam payment: only official APIs, which Autonomo runs. On any other API the payment
+ * would sit in a creator's splitter before the call, and an API that failed every call would keep every one of them.
+ */
+export function gloamOfferedFor(gateway: Pick<Gateway, "acceptUsdg" | "owner">) {
+  return gloamEnabledFor(gateway) && gateway.owner.toLowerCase() === OFFICIAL_OWNER;
 }
 
 let client: PublicClient | undefined;
@@ -164,11 +182,18 @@ export function gloamPaymentOf(request: Request): GloamPayment | null {
   return { txHash: p.txHash.toLowerCase() as Hex, quoteId: p.quoteId };
 }
 
-export type Redeemed = { ok: true; received: bigint } | { ok: false; status: number; error: string; message: string };
+export type Redeemed =
+  /** `retryUntil`: until when the same payment can be used to retry this request if the call fails, in unix seconds. */
+  | { ok: true; received: bigint; retryUntil: number }
+  | { ok: false; status: number; error: string; message: string };
 
 /**
  * Checks a Gloam payment for this request and, if it's good, locks its transaction for the call. Call
  * finishGloamPayment afterwards with whether the API answered below 400.
+ *
+ * A quote is redeemed within QUOTE_TTL_S. A payment that was accepted in that time and whose call then failed is
+ * "held": its row stays in gloam_payments, unused, and it can retry the same request for RETRY_AFTER_FAILURE_S. A
+ * row only exists once the cash-out passed its check, so a held payment is one that did land in its window.
  */
 export async function redeemGloamPayment(opts: { gateway: Gateway; request: Request; path: string; payment: GloamPayment }): Promise<Redeemed> {
   const { payment } = opts;
@@ -181,12 +206,20 @@ export async function redeemGloamPayment(opts: { gateway: Gateway; request: Requ
     return fail(402, "quote_mismatch", "That quote was issued for a different request.");
   }
   const issuedAt = Math.floor(q.issuedAt.getTime() / 1000);
-  if (!q.open && q.tx !== payment.txHash) return fail(402, "quote_closed", "That quote has been used or has expired. Call the API again for a new 402.");
-  if (Date.now() / 1000 > issuedAt + QUOTE_TTL_S) return fail(402, "quote_expired", "That quote has expired. Call the API again for a new 402.");
+  const now = Date.now() / 1000;
+  const retryUntil = issuedAt + RETRY_AFTER_FAILURE_S;
 
   const [used] = await db.select().from(gloamPayments).where(eq(gloamPayments.tx, payment.txHash)).limit(1);
   if (used?.used) return fail(402, "payment_used", "That transaction has already paid for a call.");
   if (used && used.quoteId !== q.id) return fail(402, "payment_used", "That transaction belongs to another quote.");
+  // On file for this quote and not used: its call failed, or is running right now.
+  const held = !!used;
+
+  if (!q.open && q.tx !== payment.txHash && !held) return fail(402, "quote_closed", "That quote has been used or has expired. Call the API again for a new 402.");
+  if (!held && now > issuedAt + QUOTE_TTL_S) return fail(402, "quote_expired", "That quote has expired. Call the API again for a new 402.");
+  if (held && now > retryUntil) {
+    return fail(402, "retry_expired", "That payment could be used to retry this request for 7 days after its quote, and that time is over.");
+  }
 
   const check = await checkCashout(chain(), payment.txHash, { payTo: q.payTo, gross: BigInt(q.gross), price: BigInt(q.price), issuedAt });
   if (!check.ok) return fail(check.retry ? 503 : 402, check.retry ? "retry" : "payment_invalid", check.reason);
@@ -203,17 +236,23 @@ export async function redeemGloamPayment(opts: { gateway: Gateway; request: Requ
     })
     .returning({ tx: gloamPayments.tx });
   if (!claimed.length) return fail(409, "payment_in_use", "That transaction is already being used for a call. Retry in a moment.");
-  return { ok: true, received: check.received };
+  return { ok: true, received: check.received, retryUntil };
 }
 
-/** Marks the payment used when the API answered below 400; otherwise releases it for a retry. */
+/**
+ * Marks the payment used when the API answered below 400. Otherwise releases its lock and keeps it on file, so the
+ * same transaction can retry the request until RETRY_AFTER_FAILURE_S after its quote.
+ */
 export async function finishGloamPayment(payment: GloamPayment, succeeded: boolean) {
   const db = await getDb();
   if (succeeded) {
     await db.update(gloamPayments).set({ used: true }).where(eq(gloamPayments.tx, payment.txHash));
     await db.update(gloamQuotes).set({ open: false, tx: payment.txHash }).where(eq(gloamQuotes.id, payment.quoteId));
   } else {
-    await db.delete(gloamPayments).where(and(eq(gloamPayments.tx, payment.txHash), eq(gloamPayments.used, false)));
+    await db
+      .update(gloamPayments)
+      .set({ lockedUntil: sql`now() - interval '1 second'` })
+      .where(and(eq(gloamPayments.tx, payment.txHash), eq(gloamPayments.used, false)));
   }
 }
 

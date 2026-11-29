@@ -5,7 +5,7 @@ import { Code, Page, Section, Step, Table } from "../ui";
 
 export const metadata: Metadata = {
   title: "Pay privately with Gloam",
-  description: `Pay any API on Autonomo that accepts USDG from a private Gloam balance on ${TOKEN.chainName}, so the payment doesn't link back to your wallet.`,
+  description: `Pay Autonomo's official APIs from a private Gloam balance on ${TOKEN.chainName}, so the payment doesn't link back to your wallet.`,
 };
 
 const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? "https://autonomo.fun";
@@ -33,11 +33,15 @@ export default function GloamGuidePage() {
   return (
     <Page title="Pay privately with Gloam">
       <p>
-        <a href={GLOAM}>Gloam</a> lets you hold USDG privately on {TOKEN.chainName}. Every API on Autonomo that accepts
-        USDG, including the <Link href="/docs/official-apis">official APIs</Link>, also accepts a Gloam cash-out as
-        payment. It&apos;s sent from
+        <a href={GLOAM}>Gloam</a> lets you hold USDG privately on {TOKEN.chainName}. The{" "}
+        <Link href="/docs/official-apis">official APIs</Link> accept a Gloam cash-out as payment. It&apos;s sent from
         Gloam&apos;s vault through its relay, so the payment doesn&apos;t link back to your wallet. The API gets paid
         the same as with any other payment.
+      </p>
+      <p>
+        Other creators&apos; APIs don&apos;t offer it for now. A Gloam payment is made before the call, not after it, so
+        an API could keep the payment for a call it failed. Until payments are held back until the API has answered,
+        Gloam is offered only on the APIs Autonomo runs.
       </p>
       <Table
         rows={[
@@ -77,7 +81,12 @@ export default function GloamGuidePage() {
       <Section title="Good to know">
         <ul className="list-disc space-y-1 pl-5">
           <li>Each transaction pays for one call. Sending it again is refused.</li>
-          <li>If the API fails, you can retry with the same transaction while the quote lasts.</li>
+          <li>
+            If the API fails, you have already paid: unlike the other ways of paying, a failed call here isn&apos;t free.
+            Send the same request again with the same transaction and quote ID, for up to 7 days after the{" "}
+            <code>402</code>. The failed answer carries an <code>X-Gloam-Retry-Until</code> header with the exact time.
+            After that, the payment is kept.
+          </li>
           <li>A cash-out of the wrong amount, or to the wrong address, isn&apos;t accepted, and the money doesn&apos;t come back automatically.</li>
           <li>APIs priced only in {TOKEN.symbol} don&apos;t offer it, because Gloam pays in USDG.</li>
         </ul>

@@ -110,7 +110,7 @@ export default function LaunchGuidePage() {
           <Step n={5} title="Step 2: set the price per call">
             <ul className="list-disc space-y-1 pl-5">
               <li><b>Your price:</b> one price in dollars, from $0.000001 to $100 per call.</li>
-              <li><b>USDG:</b> agents pay that price. USDG payments are one signature for the agent. Accepting USDG also accepts <Link href="/docs/gloam">private payments through Gloam</Link>, with nothing to set up.</li>
+              <li><b>USDG:</b> agents pay that price. USDG payments are one signature for the agent.</li>
               <li>
                 <b>{TOKEN.symbol}:</b> agents pay your dollar price 20% lower, in tokens at the 24-hour average price.
                 The form shows the amount as you type, and it&apos;s worked out again every day, so it never drifts from

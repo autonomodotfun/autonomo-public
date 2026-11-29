@@ -5,6 +5,13 @@ repo gets a copy of each release.
 
 ## November 29, 2026
 
+- **A Gloam payment for a call that failed stays good for 7 days.** Paying privately through Gloam is the one way
+  of paying where the money moves before the call, so a call the API fails has already been paid for. The same
+  payment could only retry for 15 minutes; after that it was kept, with no answer. It can now be sent again with
+  the same request for 7 days, and the failed answer says until when (`X-Gloam-Retry-Until`). Gloam is also
+  offered only on Autonomo's official APIs for now, not on creators' APIs, so no API can keep payments by failing
+  on purpose. [Pay privately with Gloam](https://autonomo.fun/docs/gloam) and [/bond](https://autonomo.fun/bond)
+  now say this.
 - **The track record now tells verified customers from payers.** A creator can pay their own API from fresh
   wallets and get 95% of it back through their own splitter, so three such wallets used to read as three repeat
   customers. Each record now shows two counts. Outside payers is everyone who paid, as before. Verified customers
