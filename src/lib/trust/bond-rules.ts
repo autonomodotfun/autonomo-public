@@ -183,6 +183,16 @@ export function foldSlashLogs(logs: SlashLog[]): FoldedSlash[] {
   return [...byId.values()].sort((a, b) => b.id - a.id);
 }
 
+/**
+ * When a withdrawal asked for at `now` can be taken out: after the cooldown, and never later than `nextSlashAt`, the
+ * day a second slash becomes possible. So a creator who was slashed can always leave first. This is the time the
+ * contract's requestWithdraw sets. `nextSlashAt` is 0 for a wallet that was never slashed.
+ */
+export function withdrawReadyIfAsked(now: number, cooldownS: number, nextSlashAt: number) {
+  const readyAt = now + cooldownS;
+  return nextSlashAt > now && readyAt > nextSlashAt ? nextSlashAt : readyAt;
+}
+
 /** How many more tokens a wallet needs to lock to reach the amount it is held to. 0 when it already does. */
 export function shortOfMinimum(s: BondState, required: bigint) {
   const active = s.amount - s.pendingWithdraw;

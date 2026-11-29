@@ -5,6 +5,17 @@ repo gets a copy of each release.
 
 ## November 29, 2026
 
+- **The provider bond moved to a second version of its contract.** An outside review of the first contract
+  reported three findings, none above low. Nobody had locked a bond yet, so the fixes went into a new contract,
+  [`0xd76C…0E51`](https://robinhoodchain.blockscout.com/address/0xd76CbD6f38649aA13Ac1817c8451A655f2E90E51),
+  and the reviewer re-checked them. A creator who was slashed can now always take the rest out before a second
+  slash, whenever they ask. A slash that expired without running no longer holds a withdrawal back. And when
+  the slasher is replaced, every slash it opened and didn't run is void. The first contract is retired: nobody
+  can show as bonded on it and nothing in it can be slashed. [/bond](https://autonomo.fun/bond) reads the new
+  contract, and its slash list now says when a slash expired or was voided. On the dashboard, a creator who
+  asked to take out part of a bond can ask for all of it instead, is told to withdraw first once a request is
+  ready, and after a slash sees the date by which the rest can be out. Source and tests are in
+  `contracts/robinhood`.
 - **The directory opens from the cache.** A plain [autonomo.fun/projects](https://autonomo.fun/projects) is now
   served from a cached copy, as the homepage is, and rebuilt when its data changes. Before, every visit rendered
   it again on the server, so a burst of visits, or a flood of automated ones, cost time and money. Searches,

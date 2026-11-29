@@ -34,6 +34,8 @@ export async function BondPanel({ owner, payee }: { owner: string; payee: string
     withdrawReadyAt: bond.withdrawReadyAt,
     short: short.toString(),
     cooldownDays: Math.round(settings.cooldownS / 86400),
+    cooldownS: settings.cooldownS,
+    nextSlashAt: state.nextSlashAt,
     heldBySlash,
   };
 
@@ -72,6 +74,12 @@ export async function BondPanel({ owner, payee }: { owner: string; payee: string
           ? `Your amount is locked at ${bond.required.toLocaleString("en-US")} ${TOKEN.symbol}: it won't go up if the price falls, and it moves down if the weekly amount falls below it.`
           : `That's about $${bondUsd().toLocaleString("en-US")} at last week's average price, set once a week. Once your APIs show as Bonded, your amount is locked and won't go up.`}
       </p>
+      {bond.hiddenUntil !== null && state.amount > 0n && (
+        <p className="mt-3 text-muted">
+          No second slash can be opened before {fmtDay(bond.hiddenUntil)}. If you ask to withdraw at any time before then, the
+          wait ends on that day at the latest, so you can always take the rest out first.
+        </p>
+      )}
       {bond.openSlashId > 0 && (
         <p className="mt-3 text-warn">
           Slash {bond.openSlashId} is open against this bond. See it on{" "}

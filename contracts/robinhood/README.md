@@ -141,15 +141,24 @@ creator gets the rest back after a waiting period. One bond per wallet, for all 
 [`0x27f0271e3Dd8F15Eb2AA34032C05343e3eDF72fA`](https://robinhoodchain.blockscout.com/address/0x27f0271e3Dd8F15Eb2AA34032C05343e3eDF72fA).
 Kann Audits reviewed it in November 2026 and reported three findings on it, none above low. No bond was ever locked in
 version 1, so the fixes went into **version 2**, `ProviderBondV2`. Version 1's source stays beside it, unchanged, as `ProviderBond`. Kann re-checked the three
-fixes on Nov 28, 2026 and found no new issue in them. Version 2 is **not deployed yet**.
+fixes on Nov 28, 2026 and found no new issue in them.
 
-Version 1 is retired once version 2 is live, by its owner, in two separate transactions:
+Version 2 was deployed on Nov 29, 2026 at
+[`0xd76CbD6f38649aA13Ac1817c8451A655f2E90E51`](https://robinhoodchain.blockscout.com/address/0xd76CbD6f38649aA13Ac1817c8451A655f2E90E51),
+in block 125558338, from Remix with [`flat/ProviderBondV2.flat.sol`](flat/ProviderBondV2.flat.sol) (Solidity 0.8.26,
+optimizer on with 10000 runs, EVM version cancun) and the values in the table below. Built from this folder, its code
+matches what's on-chain, apart from the metadata stamp at its end, and its source is verified on Blockscout. The site
+has read it since that day.
 
-- The minimum is set to the largest possible number, so version 1 can never show a wallet as bonded.
-- Its slasher is set to `0x000000000000000000000000000000000000dEaD`, an address nobody controls, so nothing sent to
-  version 1 by mistake can be slashed.
+Version 1 was retired the same day by its owner, in two separate transactions:
 
-Anything sent to version 1 stays withdrawable.
+- [The minimum was set](https://robinhoodchain.blockscout.com/tx/0xc697f687f43ff9454f816b4ef3942ab2034ce5932db57973c112599fb5f180da)
+  to the largest possible number, so version 1 can never show a wallet as bonded.
+- [Its slasher was set](https://robinhoodchain.blockscout.com/tx/0x0986999c2ea858c7bc53861c33faecf27e35cc7186c06a14c83d84efd363bc96)
+  to `0x000000000000000000000000000000000000dEaD`, an address nobody controls, so nothing sent to version 1 by mistake
+  can be slashed.
+
+Version 1 never held a bond. Anything sent to it by mistake stays withdrawable.
 
 What version 2 changes:
 
@@ -211,11 +220,11 @@ What it doesn't solve:
 
 Its constructor takes, in order:
 
-| Constructor value | What it is | Proposed |
+| Constructor value | What it is | Deployed with |
 | --- | --- | --- |
 | `token_` | $AUTONOMO | `0xE83C85E1eaD16FCFe85401E2b337Fb4FB5B5cC96` |
-| `owner_` | A Safe used for nothing else. Cancels slashes, replaces the slasher, changes the settings | `0x17FcE7bf409AAF980bc5f1eCfb927BD53628Ed6D`, the Safe that owns version 1 |
-| `slasher_` | A separate Safe or hardware wallet that proposes slashes, never a key on a server | `0x91516057fc1768326604F969935A98A67ED10c19`, the hardware wallet that is version 1's slasher |
+| `owner_` | A Safe used for nothing else. Cancels slashes, replaces the slasher, changes the settings | `0x17FcE7bf409AAF980bc5f1eCfb927BD53628Ed6D`, the Safe that also owns version 1 |
+| `slasher_` | A separate Safe or hardware wallet that proposes slashes, never a key on a server | `0x91516057fc1768326604F969935A98A67ED10c19`, a hardware wallet |
 | `minBond_` | The floor `isBonded` applies on-chain, in the token's 18 decimals. The site's Bonded badge asks for about $100 of $AUTONOMO instead, set weekly from the previous week's average price and locked per wallet like Verified (`src/lib/trust/bond.ts`), and never less than this floor | `100000000000000000000000` (100,000 tokens) |
 | `cooldown_` | Seconds between asking to withdraw and withdrawing | `1209600` (14 days) |
 | `disputeWindow_` | Seconds a slash waits before it can run | `259200` (3 days) |

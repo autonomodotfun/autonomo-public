@@ -18,6 +18,7 @@ import {
   shortOfMinimum,
   SLASH_INTERVAL_S,
   slashIsLive,
+  withdrawReadyIfAsked,
   type BondState,
   type SlashLog,
 } from "@/lib/trust/bond-rules";
@@ -186,6 +187,20 @@ test("when the price rises, the locked amount moves down with it", () => {
 test("falling below the locked amount drops the lock, and the weekly amount applies again", () => {
   const r = lockStanding(590_000, 710_000, 500_000n * T);
   assert.deepEqual(r, { tokens: 710_000, locked: false, change: "drop", saveTokens: 590_000 });
+});
+
+test("a withdrawal waits out the cooldown, but never past the day a second slash becomes possible", () => {
+  const DAY = 86400;
+  const cooldown = 14 * DAY;
+  // Never slashed, or the 30 days are over: the full cooldown.
+  assert.equal(withdrawReadyIfAsked(NOW, cooldown, 0), NOW + cooldown);
+  assert.equal(withdrawReadyIfAsked(NOW, cooldown, NOW - DAY), NOW + cooldown);
+  assert.equal(withdrawReadyIfAsked(NOW, cooldown, NOW), NOW + cooldown);
+  // Slashed 25 days ago: a second slash is 5 days away, so the wait ends then.
+  assert.equal(withdrawReadyIfAsked(NOW, cooldown, NOW + 5 * DAY), NOW + 5 * DAY);
+  // Slashed 10 days ago: the cooldown ends first, 6 days before a second slash is possible.
+  assert.equal(withdrawReadyIfAsked(NOW, cooldown, NOW + 20 * DAY), NOW + cooldown);
+  assert.equal(withdrawReadyIfAsked(NOW, cooldown, NOW + cooldown), NOW + cooldown);
 });
 
 test("what is missing to reach the minimum", () => {
