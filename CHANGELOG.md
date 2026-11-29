@@ -5,6 +5,10 @@ repo gets a copy of each release.
 
 ## November 29, 2026
 
+- **The directory opens from the cache.** A plain [autonomo.fun/projects](https://autonomo.fun/projects) is now
+  served from a cached copy, as the homepage is, and rebuilt when its data changes. Before, every visit rendered
+  it again on the server, so a burst of visits, or a flood of automated ones, cost time and money. Searches,
+  filters, sorting and later pages work as before.
 - **The daily burn run spends the keeper's gas more carefully.** It now flushes only the splitters of creators
   whose APIs had paid calls in the last week, where before it looked at every wallet any API named. It sends
   the mirror burn for Base and the buyback first, deploys at most 5 new splitters per run, the ones holding the
