@@ -10,7 +10,9 @@ import { RETIRED_SLUGS } from "@/lib/gateway/retired";
 import { bondEnabled, readWalletBonds, type WalletBond } from "@/lib/trust/bond";
 import { carriedSlashesOf, type CarriedSlashes } from "@/lib/trust/bond-carry";
 import { holdsMinimum } from "@/lib/trust/verified";
-import { summarize, TRACK_RECORD_DAYS, type TrackRecord } from "@/lib/directory/track-record";
+import { fundersOnFile } from "@/lib/directory/payer-funding";
+import { payerHistory, pastPayees } from "@/lib/directory/customers";
+import { internalWallets, summarize, TRACK_RECORD_DAYS, type PayerFacts, type TrackRecord } from "@/lib/directory/track-record";
 import { summarizeThanks } from "@/lib/directory/thanks";
 import { PRICE_BANDS, priceBand, topic, TOPICS, topicTsQuery, type PriceBand, type Topic } from "@/lib/directory/topics";
 
@@ -404,13 +406,15 @@ async function getAllSlugsFresh() {
     .limit(10000);
 }
 
-// The track record of every listed, active gateway, from its paid calls in the last TRACK_RECORD_DAYS days.
+// The track record of every listed, active gateway, from its paid calls in the last TRACK_RECORD_DAYS days. Who counts
+// as a verified customer is decided in summarize() (track-record.ts), from what is read here: each payer's calls to
+// each gateway, what is known about each payer across Autonomo, and the wallets each API was paid at before.
 async function trackRecordsFresh() {
   const db = await getDb();
   const { gateways, gatewayCalls } = schema;
   const since = sql`now() - make_interval(days => ${TRACK_RECORD_DAYS})`;
   const live = and(eq(gateways.listing, "listed"), eq(gateways.status, "active"), eq(projects.status, "approved"));
-  const [rows, totals, payers] = await Promise.all([
+  const [rows, totals, payers, history, funders, past] = await Promise.all([
     db
       .select({
         id: gateways.id,
@@ -427,8 +431,6 @@ async function trackRecordsFresh() {
     db
       .select({
         gatewayId: gatewayCalls.gatewayId,
-        attempts: sql<number>`count(*) filter (where ${gatewayCalls.createdAt} >= ${since} and ${gatewayCalls.status} <> 402)::int`,
-        answered: sql<number>`count(*) filter (where ${gatewayCalls.createdAt} >= ${since} and ${gatewayCalls.status} <> 402 and ${gatewayCalls.status} < 500)::int`,
         medianMs: sql<number | null>`percentile_cont(0.5) within group (order by ${gatewayCalls.latencyMs}) filter (where ${gatewayCalls.createdAt} >= ${since} and ${gatewayCalls.settled})`,
         settled: sql<number>`count(*) filter (where ${gatewayCalls.createdAt} >= ${since} and ${gatewayCalls.settled})::int`,
         refused: sql<number>`count(*) filter (where ${gatewayCalls.createdAt} >= ${since} and ${gatewayCalls.status} = 402)::int`,
@@ -437,32 +439,58 @@ async function trackRecordsFresh() {
       })
       .from(gatewayCalls)
       .groupBy(gatewayCalls.gatewayId),
+    // Each payer's calls that carried a valid payment (not refused, 402), settled or not: a payer whose calls all failed
+    // still has attempts, which count against the API once the payer is verified.
     db
       .select({
         gatewayId: gatewayCalls.gatewayId,
         payer: gatewayCalls.payer,
-        days: sql<number>`count(distinct date_trunc('day', ${gatewayCalls.createdAt} at time zone 'UTC'))::int`,
-        calls: sql<number>`count(*)::int`,
+        days: sql<number>`count(distinct date_trunc('day', ${gatewayCalls.createdAt} at time zone 'UTC')) filter (where ${gatewayCalls.settled})::int`,
+        calls: sql<number>`count(*) filter (where ${gatewayCalls.settled})::int`,
+        attempts: sql<number>`count(*)::int`,
+        answered: sql<number>`count(*) filter (where ${gatewayCalls.status} < 500)::int`,
+        onBase: sql<boolean>`coalesce(bool_or(${gatewayCalls.rail} = 'usdc_base'), false)`,
+        onRobinhood: sql<boolean>`coalesce(bool_or(${gatewayCalls.rail} is distinct from 'usdc_base'), false)`,
       })
       .from(gatewayCalls)
-      .where(and(gte(gatewayCalls.createdAt, since), eq(gatewayCalls.settled, true), sql`${gatewayCalls.payer} is not null`))
+      .where(and(gte(gatewayCalls.createdAt, since), sql`${gatewayCalls.payer} is not null`, sql`${gatewayCalls.status} <> 402`))
       .groupBy(gatewayCalls.gatewayId, gatewayCalls.payer),
+    payerHistory(),
+    // Without the table (a deploy ahead of its migration) nobody new can be verified; payers kept from before still are.
+    fundersOnFile().catch((e) => (console.error("payer funding read failed", e), new Map() as Awaited<ReturnType<typeof fundersOnFile>>)),
+    pastPayees(),
   ]);
+
+  const payerFacts = new Map<string, PayerFacts>();
+  for (const [payer, h] of history) payerFacts.set(payer, { ...h, funders: funders.get(payer) ?? {} });
+  // A payer whose calls never settled has no row above, but may have been looked up.
+  for (const [payer, known] of funders) if (!payerFacts.has(payer)) payerFacts.set(payer, { firstPaidAt: null, officialUsd: 0, funders: known });
+  const internal = internalWallets();
+  const now = Math.floor(Date.now() / 1000);
+
   const out: Record<string, TrackRecord & { gatewaySlug: string; name: string; owner: string; projectSlug: string }> = {};
   for (const g of rows) {
     const t = totals.find((x) => x.gatewayId === g.id);
     const record = summarize(
       g,
       {
-        attempts: t?.attempts ?? 0,
-        answered: t?.answered ?? 0,
         medianMs: t?.medianMs == null ? null : Number(t.medianMs),
         settled: t?.settled ?? 0,
         refused: t?.refused ?? 0,
         failed: t?.failed ?? 0,
         settledAllTime: t?.settledAllTime ?? 0,
       },
-      payers.filter((p) => p.gatewayId === g.id).map((p) => ({ payer: p.payer!, days: p.days, calls: p.calls })),
+      payers
+        .filter((p) => p.gatewayId === g.id)
+        .map((p) => ({
+          payer: p.payer!,
+          days: p.days,
+          calls: p.calls,
+          attempts: p.attempts,
+          answered: p.answered,
+          chains: [...(p.onRobinhood ? (["robinhood"] as const) : []), ...(p.onBase ? (["base"] as const) : [])],
+        })),
+      { internal, pastPayees: past.get(g.slug) ?? [], facts: payerFacts, now },
     );
     out[g.slug] = { ...record, gatewaySlug: g.slug, name: g.name, owner: g.owner, projectSlug: g.projectSlug };
   }

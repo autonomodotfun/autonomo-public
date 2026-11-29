@@ -5,6 +5,15 @@ repo gets a copy of each release.
 
 ## November 29, 2026
 
+- **The track record now tells verified customers from payers.** A creator can pay their own API from fresh
+  wallets and get 95% of it back through their own splitter, so three such wallets used to read as three repeat
+  customers. Each record now shows two counts. Outside payers is everyone who paid, as before. Verified customers
+  are the payers a creator can't buy: wallets the creator didn't fund, whose first paid call on Autonomo is at
+  least 7 days old, and that have spent $0.50 or more on official APIs, which is money that can't come back to a
+  creator. Payers from before November 28 are kept as verified. The answered rate and the paid-call count, which
+  the SDKs rank on, now come from verified customers' calls only, and a record with fewer than 3 of them is
+  marked unverified. The Router counts a routed call toward an API's record by the same rule. In the public API,
+  `trackRecord` gains `verifiedCustomers` and `repeatCustomers`.
 - **A slash now follows the API, not only the wallet.** The Bonded badge and the slash history are read on the
   wallet an API pays, and that wallet can change. So an API whose wallet was slashed could move to a second bonded
   wallet and show Bonded again, with an empty history. An API now answers for the wallets it was paid at before:

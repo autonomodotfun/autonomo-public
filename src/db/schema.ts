@@ -578,3 +578,23 @@ export const rewardsCalls = pgTable(
   },
   (t) => [index("rewards_calls_ref_created_idx").on(t.refCode, t.createdAt), index("rewards_calls_payer_created_idx").on(t.payer, t.createdAt), index("rewards_calls_gateway_created_idx").on(t.gatewayId, t.createdAt)],
 );
+
+// Who first funded each wallet that pays through the gateways, per chain: the senders of its first incoming transfer
+// of a payment token there, and of its first gas when that can be read. Looked up once, soon after the wallet's first
+// payment (src/lib/directory/payer-funding.ts), and compared every time a track record is read, so a creator can't
+// count wallets it funded as outside customers, and a later payout change can't hide the link. Rows are only added.
+export const payerFunding = pgTable(
+  "payer_funding",
+  {
+    // Lowercased wallet that paid.
+    payer: text("payer").notNull(),
+    // "robinhood" or "base": the chain the wallet paid on.
+    chain: text("chain").notNull(),
+    // Lowercased senders, without repeats. Empty when the wallet has no incoming transfer of a payment token there.
+    funders: text("funders").array().notNull(),
+    // Whether the first gas was looked up too. It needs an explorer key (BLOCKSCOUT_KEY); without one, only tokens are.
+    gasChecked: boolean("gas_checked").notNull().default(false),
+    checkedAt: timestamp("checked_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.payer, t.chain] })],
+);

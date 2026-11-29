@@ -579,12 +579,25 @@ export type Router = {
   /** The routable APIs, from the database. */
   apis: () => Promise<RoutableApi[]> | RoutableApi[];
   isBonded: BondCheck;
+  /**
+   * Whether a payer is a verified customer of an API, by the track record's rule (src/lib/directory/track-record.ts):
+   * not funded by the creator, with a history of its own. A routed call only counts toward the API's record when
+   * its payer is one, good or bad, so a creator can't lift its record from wallets it funded, and nobody can pull
+   * one down from throwaway wallets. Probes are the router's own and always count. Without it, every payer counts.
+   */
+  isCustomer?: (api: RoutableApi, payer: string) => Promise<boolean>;
   /** A number in [0, 1), like Math.random. */
   random: () => number;
 };
 
-export function createRouter(opts: { store: RouterStore; apis: Router["apis"]; isBonded: BondCheck; random?: () => number }): Router {
-  return { store: opts.store, apis: opts.apis, isBonded: opts.isBonded, random: opts.random ?? Math.random };
+export function createRouter(opts: { store: RouterStore; apis: Router["apis"]; isBonded: BondCheck; isCustomer?: Router["isCustomer"]; random?: () => number }): Router {
+  return { store: opts.store, apis: opts.apis, isBonded: opts.isBonded, isCustomer: opts.isCustomer, random: opts.random ?? Math.random };
+}
+
+/** Whether a routed call from this payer counts toward the API's record. A lookup that fails counts as no. */
+async function fromCustomer(router: Router, api: RoutableApi, payer: string) {
+  if (!router.isCustomer) return true;
+  return router.isCustomer(api, payer).catch((e) => (console.error("router customer check failed", e), false));
 }
 
 export type Candidate = { api: RoutableApi; stats: Stats; tier: 1 | 2; score: number };
@@ -1041,7 +1054,7 @@ export async function serveRoute<Payment>(
   // kept on the record but not counted: the input may be the problem, and counting it would let anyone push an API
   // out with junk inputs. Probes catch an API that answers 4xx to everything: the fixed input always has an answer,
   // and so does an agent's input the API answered before (see recordProbe).
-  await recordMeasured(router.store, { slug: api.slug, at: now, ms, kind: "routed", payer, valid: false, settled: false, reason: check.reason, counted: !noData });
+  await recordMeasured(router.store, { slug: api.slug, at: now, ms, kind: "routed", payer, valid: false, settled: false, reason: check.reason, counted: !noData && (await fromCustomer(router, api, payer)) });
   const tried = [...route.tried.filter((t) => t.slug !== api.slug), { slug: api.slug, noData }];
   const failed = `${api.slug} failed (${check.reason}), nothing was charged`;
   if (tried.length > ROUTER.maxRetries) {
@@ -1070,7 +1083,7 @@ export async function finishRoute(
   pausePayer = true,
   route?: Pick<Route, "capability" | "inputs">,
 ): Promise<Finished> {
-  await recordMeasured(router.store, { slug: api.slug, at: now, ms, kind: "routed", payer, valid: true, settled, reason: settled ? "ok" : "settlement failed" });
+  await recordMeasured(router.store, { slug: api.slug, at: now, ms, kind: "routed", payer, valid: true, settled, reason: settled ? "ok" : "settlement failed", counted: await fromCustomer(router, api, payer) });
   if (!settled) {
     if (pausePayer) await router.store.blockPayer(payer, now + ROUTER.payerBlockMs);
     return { ok: false, outcome: { status: 402, body: { error: "settlement failed, no answer returned" }, headers: {} } };

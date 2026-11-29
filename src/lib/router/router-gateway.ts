@@ -6,6 +6,7 @@ import { getDb, schema } from "@/db";
 import type { Gateway } from "@/db/schema";
 import { baseStatus } from "@/lib/payments/base-pay";
 import { bondContract, bondEnabled, readBondState, readWalletBonds } from "@/lib/trust/bond";
+import { isVerifiedCustomer } from "@/lib/directory/customers";
 import { carriedSlashesOf } from "@/lib/trust/bond-carry";
 import { SLASH_INTERVAL_S } from "@/lib/trust/bond-rules";
 import { BURN_BPS, noteBaseBurnCall, noteBurnCall, payToFor } from "@/lib/payments/burn";
@@ -54,11 +55,18 @@ export async function routableGateways(): Promise<Routable<Gateway>[]> {
 // Tier 1 follows the site's Bonded rule (src/lib/trust/bond.ts), the one the badge shows, not the contract's own floor.
 const isBonded = cachedBond(async (wallet) => (bondEnabled() ? (await readWalletBonds([wallet]))[wallet]?.bonded === true : false));
 
+// A routed call counts toward an API's record only when its payer is a verified customer of it, by the track record's
+// rule (src/lib/directory/customers.ts).
+async function isCustomer(api: { slug: string }, payer: string) {
+  const row = (await routableGateways()).find((r) => r.api.slug === api.slug);
+  return row ? isVerifiedCustomer(row.gateway, payer) : false;
+}
+
 let router: Promise<Router> | undefined;
 
 function getRouter() {
   router ??= getDb()
-    .then((db) => createRouter({ store: routerStore(db), apis: async () => (await routableGateways()).map((r) => r.api), isBonded }))
+    .then((db) => createRouter({ store: routerStore(db), apis: async () => (await routableGateways()).map((r) => r.api), isBonded, isCustomer }))
     .catch((e) => {
       router = undefined;
       throw e;

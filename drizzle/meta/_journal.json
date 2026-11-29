@@ -148,6 +148,13 @@
       "when": 1795588804103,
       "tag": "0020_rewards",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1795963958414,
+      "tag": "0021_payer_funding",
+      "breakpoints": true
     }
   ]
 }

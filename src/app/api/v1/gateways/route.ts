@@ -39,7 +39,8 @@ export const GET = withUpdating(async () => {
 });
 
 // The public shape: counts from the last windowDays days of paid calls (see src/lib/directory/track-record.ts). null when the
-// numbers can't be read right now.
+// numbers can't be read right now. `new` is true until an API has 3 verified customers; `paidCalls` and `successRate`
+// count verified customers' calls only, and `settledCalls`, `refusedCalls` and `failedCalls` every payer's.
 function trackRecordOf(r: Awaited<ReturnType<typeof getTrackRecords>>[string] | undefined) {
   if (!r) return null;
   return {
@@ -47,6 +48,8 @@ function trackRecordOf(r: Awaited<ReturnType<typeof getTrackRecords>>[string] | 
     new: r.isNew,
     outsidePayers: r.outsidePayers,
     repeatPayers: r.repeatPayers,
+    verifiedCustomers: r.verifiedCustomers,
+    repeatCustomers: r.repeatCustomers,
     privateCalls: r.privateCalls,
     paidCalls: r.paidCalls,
     settledCalls: r.settledCalls,

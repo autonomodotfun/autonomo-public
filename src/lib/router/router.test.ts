@@ -481,6 +481,39 @@ test("a failed routed call goes on the API's record", async () => {
   assert.ok(Math.abs(st.answerRate - 0.95) < 1e-9);
 });
 
+test("a routed call from a payer that isn't a verified customer is kept on file, but doesn't count either way", async () => {
+  // A failure from a throwaway wallet isn't held against the API.
+  const bad = await ready(flow());
+  bad.w.router.isCustomer = async () => false;
+  const out = await bad.start();
+  const target = out.headers["X-Autonomo-Routed-To"];
+  bad.answers[target] = { status: 500, body: null, ms: 1000 };
+  await bad.pay(out);
+  assert.equal((await bad.stats(target, NOW + SECOND)).answerRate, 1);
+
+  // And a good answer to a wallet the creator funded doesn't lift it: the record is still the 20 probes, one of them bad.
+  const good = flow();
+  good.w.router.isCustomer = async () => false;
+  for (const a of good.w.apis) await good.w.history(a.slug, 20, { valid: 19 });
+  const offer = await good.start();
+  const served = offer.headers["X-Autonomo-Routed-To"];
+  assert.equal((await good.pay(offer)).status, 200);
+  const st = await good.stats(served, NOW + SECOND);
+  assert.equal(st.measured, 20);
+  assert.ok(Math.abs(st.answerRate - 0.95) < 1e-9);
+
+  // A lookup that fails counts as "not a customer": the call is served and paid for, and left out of the record.
+  const broken = await ready(flow());
+  broken.w.router.isCustomer = async () => {
+    throw new Error("database down");
+  };
+  const third = await broken.start();
+  const hit = third.headers["X-Autonomo-Routed-To"];
+  broken.answers[hit] = { status: 500, body: null, ms: 1000 };
+  await broken.pay(third);
+  assert.equal((await broken.stats(hit, NOW + SECOND)).answerRate, 1);
+});
+
 test("\"no answer for this input\" is not charged and not held against the API", async () => {
   const f = await ready(flow());
   const out = await f.start();

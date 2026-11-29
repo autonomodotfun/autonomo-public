@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { retrySoon } from "@/lib/prerender";
 import { getTrackRecords } from "@/lib/directory/queries";
-import { OFFICIAL_OWNER, TRACK_RECORD_DAYS } from "@/lib/directory/track-record";
+import { MIN_OFFICIAL_SPEND_USD, MIN_PAYER_AGE_DAYS, OFFICIAL_OWNER, TRACK_RECORD_DAYS } from "@/lib/directory/track-record";
 
 export const metadata: Metadata = {
   title: "Numbers",
@@ -48,6 +48,7 @@ export default async function NumbersPage() {
                 <th className="px-4 py-2 text-right font-medium">Failed</th>
                 <th className="px-4 py-2 text-right font-medium">Outside payers</th>
                 <th className="px-4 py-2 text-right font-medium">Came back</th>
+                <th className="px-4 py-2 text-right font-medium">Verified</th>
                 <th className="px-4 py-2 text-right font-medium">Answered</th>
                 <th className="px-4 py-2 text-right font-medium">Typical speed</th>
                 <th className="px-4 py-2 text-right font-medium whitespace-nowrap">Paid since launch</th>
@@ -66,6 +67,7 @@ export default async function NumbersPage() {
                   <td className="px-4 py-3 text-right">{fmt.format(r.failedCalls)}</td>
                   <td className="px-4 py-3 text-right">{fmt.format(r.outsidePayers)}</td>
                   <td className="px-4 py-3 text-right">{fmt.format(r.repeatPayers)}</td>
+                  <td className="px-4 py-3 text-right">{fmt.format(r.verifiedCustomers)}</td>
                   <td className="px-4 py-3 text-right">{pct(r.successRate)}</td>
                   <td className="px-4 py-3 text-right whitespace-nowrap">{speed(r.medianMs)}</td>
                   <td className="px-4 py-3 text-right">{fmt.format(r.settledAllTime)}</td>
@@ -79,7 +81,7 @@ export default async function NumbersPage() {
                   <td className="px-4 py-3 text-right">{fmt.format(sum("settledCalls"))}</td>
                   <td className="px-4 py-3 text-right">{fmt.format(sum("refusedCalls"))}</td>
                   <td className="px-4 py-3 text-right">{fmt.format(sum("failedCalls"))}</td>
-                  <td colSpan={4} />
+                  <td colSpan={5} />
                   <td className="px-4 py-3 text-right">{fmt.format(sum("settledAllTime"))}</td>
                 </tr>
               </tfoot>
@@ -100,7 +102,14 @@ export default async function NumbersPage() {
           Playground and Telegram bot pay from one wallet, so they count as one payer.
         </Term>
         <Term name="Came back">Outside payers who paid on 2 or more different days.</Term>
-        <Term name="Answered">The share of calls with a valid payment that the API answered without a server error.</Term>
+        <Term name="Verified">
+          Outside payers that Autonomo&apos;s own wallets didn&apos;t fund and whose first paid call is at least {MIN_PAYER_AGE_DAYS}{" "}
+          days old. Payers from before Nov 28, 2026 are kept. On a creator&apos;s API, a verified customer has also spent{" "}
+          ${MIN_OFFICIAL_SPEND_USD.toFixed(2)} or more on these official APIs.
+        </Term>
+        <Term name="Answered">
+          The share of verified payers&apos; calls with a valid payment that the API answered without a server error.
+        </Term>
       </dl>
       <p className="mt-6 max-w-3xl text-sm text-faint">
         Calls without a payment, where an agent only checks the price, aren&apos;t counted. Private payments through
