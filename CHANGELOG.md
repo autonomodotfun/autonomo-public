@@ -5,6 +5,12 @@ repo gets a copy of each release.
 
 ## November 29, 2026
 
+- **A slash now follows the API, not only the wallet.** The Bonded badge and the slash history are read on the
+  wallet an API pays, and that wallet can change. So an API whose wallet was slashed could move to a second bonded
+  wallet and show Bonded again, with an empty history. An API now answers for the wallets it was paid at before:
+  a slash opened on one of them, up to 30 days after the move, stays in the API's history, hides its badge for
+  the 30 days after it ran, and keeps it out of the Router for the same time. On the dashboard, a bond left on an
+  earlier wallet stays in view until it's taken out.
 - **The provider bond moved to a second version of its contract.** An outside review of the first contract
   reported three findings, none above low. Nobody had locked a bond yet, so the fixes went into a new contract,
   [`0xd76C…0E51`](https://robinhoodchain.blockscout.com/address/0xd76CbD6f38649aA13Ac1817c8451A655f2E90E51),

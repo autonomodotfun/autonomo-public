@@ -213,7 +213,9 @@ What it doesn't solve:
   what they lost, publishes the transfers, and keeps none of it.
 - A slash that is too small still starts the 30 days.
 - A slashed creator still reads as bonded in the contract if what is left is above the minimum. So after a slash the
-  site hides the Bonded badge for 30 days, and the slash history stays on the API's page.
+  site hides the Bonded badge for 30 days, and the slash history stays on the API's page. Both follow an API that moves to
+  another wallet: a slash opened on a wallet it was paid at, up to 30 days after it left, still counts against it
+  (`src/lib/trust/bond-carry.ts`).
 - Refunds are in $AUTONOMO, whatever the payer paid with.
 - Tokens sent to the contract directly, not through `deposit`, are stuck.
 - If the refund transfer to the payer fails, the slash can't run. It has to be cancelled, or it expires.

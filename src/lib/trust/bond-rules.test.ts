@@ -9,7 +9,10 @@ import {
   bondAbi,
   bondStanding,
   bondTokensFor,
+  carriedHiddenUntil,
+  carriesSlash,
   depositCalls,
+  earlierPayees,
   EXECUTION_GRACE_S,
   foldSlashLogs,
   lockStanding,
@@ -229,4 +232,62 @@ test("a withdrawal request carries its amount", () => {
   const d = decodeFunctionData({ abi: bondAbi, data: call.data });
   assert.equal(d.functionName, "requestWithdraw");
   assert.deepEqual(d.args, [5n * T]);
+});
+
+// ---------- a slash follows the API ----------
+
+const DAY_S = 86400;
+const OWNER = "0x00000000000000000000000000000000000000A1";
+const SAFE_1 = "0x00000000000000000000000000000000000000B2";
+const SAFE_2 = "0x00000000000000000000000000000000000000C3";
+const lower = (a: string) => a.toLowerCase();
+
+test("an API that never moved has no earlier wallets", () => {
+  assert.deepEqual(earlierPayees([], OWNER), []);
+});
+
+test("setting a first Safe leaves the sign-in wallet behind as an earlier wallet", () => {
+  assert.deepEqual(earlierPayees([{ from: OWNER, to: SAFE_1, at: NOW }], SAFE_1), [{ wallet: lower(OWNER), until: NOW }]);
+});
+
+test("a second move leaves the first Safe behind too: a payout change names the sign-in wallet as `from` every time", () => {
+  const switches = [
+    { from: OWNER, to: SAFE_1, at: NOW },
+    { from: OWNER, to: SAFE_2, at: NOW + 10 * DAY_S },
+  ];
+  assert.deepEqual(earlierPayees(switches, SAFE_2), [
+    { wallet: lower(OWNER), until: NOW },
+    { wallet: lower(SAFE_1), until: NOW + 10 * DAY_S },
+  ]);
+});
+
+test("a wallet the API came back to is not an earlier wallet", () => {
+  const switches = [
+    { from: OWNER, to: SAFE_1, at: NOW },
+    { from: OWNER, to: OWNER, at: NOW + 5 * DAY_S },
+  ];
+  assert.deepEqual(earlierPayees(switches, OWNER), [{ wallet: lower(SAFE_1), until: NOW + 5 * DAY_S }]);
+});
+
+test("a slash on an earlier wallet counts when it was opened before the move, or in the 30 days after", () => {
+  const earlier = [{ wallet: lower(OWNER), until: NOW }];
+  assert.equal(carriesSlash(earlier, { provider: lower(OWNER), proposedAt: NOW - 3 * DAY_S }), true, "opened, then the API moved");
+  assert.equal(carriesSlash(earlier, { provider: lower(OWNER), proposedAt: NOW + DAY_S }), true, "moved first, slashed the day after");
+  assert.equal(carriesSlash(earlier, { provider: lower(OWNER), proposedAt: NOW + SLASH_INTERVAL_S }), true);
+  assert.equal(carriesSlash(earlier, { provider: lower(OWNER), proposedAt: NOW + SLASH_INTERVAL_S + 1 }), false, "about what the wallet did without this API");
+  assert.equal(carriesSlash(earlier, { provider: lower(SAFE_2), proposedAt: NOW }), false, "another wallet");
+  assert.equal(carriesSlash([], { provider: lower(OWNER), proposedAt: NOW }), false);
+});
+
+test("a carried slash hides the badge for 30 days from when it ran, and only if it ran", () => {
+  const ran = NOW - 5 * DAY_S;
+  assert.equal(carriedHiddenUntil([{ state: "executed", closedAt: ran }], NOW), ran + SLASH_INTERVAL_S);
+  assert.equal(carriedHiddenUntil([{ state: "executed", closedAt: NOW - SLASH_INTERVAL_S }], NOW), null, "the 30 days are over");
+  assert.equal(carriedHiddenUntil([{ state: "open", closedAt: null }, { state: "cancelled", closedAt: NOW - DAY_S }], NOW), null, "open or cancelled: nothing ran");
+  assert.equal(
+    carriedHiddenUntil([{ state: "executed", closedAt: NOW - 40 * DAY_S }, { state: "executed", closedAt: ran }], NOW),
+    ran + SLASH_INTERVAL_S,
+    "the latest one decides",
+  );
+  assert.equal(carriedHiddenUntil([], NOW), null);
 });

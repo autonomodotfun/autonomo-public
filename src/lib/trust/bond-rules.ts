@@ -127,6 +127,7 @@ export type FoldedSlash = {
   /** When the dispute window ends, in unix seconds. */
   executableAt: number;
   proposedTx: string;
+  proposedBlock: bigint;
   /** "open" slashes are waiting, ready to run, expired or voided: see openSlashStatus(). */
   state: "open" | "executed" | "cancelled";
   /** Voided while open: the slasher was replaced, or the owner voided the open slashes. It can't run. */
@@ -159,6 +160,7 @@ export function foldSlashLogs(logs: SlashLog[]): FoldedSlash[] {
         reason: log.args.reason,
         executableAt: Number(log.args.executableAt),
         proposedTx: log.transactionHash,
+        proposedBlock: log.blockNumber,
         state: "open",
         voided: false,
         refunded: null,
@@ -181,6 +183,49 @@ export function foldSlashLogs(logs: SlashLog[]): FoldedSlash[] {
     }
   }
   return [...byId.values()].sort((a, b) => b.id - a.id);
+}
+
+// ---------- a slash follows the API ----------
+//
+// The bond is on a wallet, and an API can move to another wallet. Without the rules below, an API whose wallet was
+// slashed could move to a second bonded wallet and show Bonded again with an empty slash history.
+
+/** One change of where an API is paid: the wallet the row names as left, the wallet moved to, and when (unix seconds). */
+export type PayeeSwitch = { from: string; to: string; at: number };
+/** A wallet an API was paid at before its current one, and when it left it (unix seconds). */
+export type EarlierPayee = { wallet: string; until: number };
+
+/**
+ * The wallets an API was paid at before `current`, from its payout changes, oldest first. The first change's `from` is
+ * where the API started. After that, each change's `to` is where it was paid until the next one: a payout change names
+ * the sign-in wallet as `from` every time, which is only the paid wallet before the first one. A wallet the API has
+ * come back to is not an earlier one.
+ */
+export function earlierPayees(switches: PayeeSwitch[], current: string): EarlierPayee[] {
+  const left = new Map<string, number>();
+  let payee = switches[0]?.from.toLowerCase();
+  for (const s of switches) {
+    if (payee) left.set(payee, Math.max(left.get(payee) ?? 0, s.at));
+    payee = s.to.toLowerCase();
+  }
+  left.delete(current.toLowerCase());
+  return [...left].map(([wallet, until]) => ({ wallet, until }));
+}
+
+/**
+ * Whether a slash on an earlier wallet counts against the API: it was opened while the API was paid there, or in the
+ * 30 days after it left. That covers a creator who moves once a slash is open, or once the calls that will be slashed
+ * have failed. A slash opened later than that is about what the wallet did without this API.
+ */
+export function carriesSlash(earlier: EarlierPayee[], slash: { provider: string; proposedAt: number }) {
+  return earlier.some((e) => e.wallet === slash.provider && slash.proposedAt <= e.until + SLASH_INTERVAL_S);
+}
+
+/** The day the badge comes back after the slashes an API carries: 30 days after the last one ran. Null when none hides it. */
+export function carriedHiddenUntil(carried: { state: string; closedAt: number | null }[], now: number) {
+  let until = 0;
+  for (const s of carried) if (s.state === "executed" && s.closedAt !== null) until = Math.max(until, s.closedAt + SLASH_INTERVAL_S);
+  return until > now ? until : null;
 }
 
 /**

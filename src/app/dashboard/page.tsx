@@ -2,7 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { BondedBadge } from "@/components/bonded";
 import { VerifiedBadge } from "@/components/verified";
-import { readWalletBonds } from "@/lib/trust/bond";
+import { bondEnabled, readWalletBonds } from "@/lib/trust/bond";
+import { carriedSlashesOf, earlierPayeesOf } from "@/lib/trust/bond-carry";
 import { verifiedStatus } from "@/lib/trust/verified";
 import { baseCoverage, listOwnerGateways, payeeOf } from "@/lib/gateway/gateway";
 import { fmtAutonomo, fmtUsdg, shortAddr } from "@/lib/gateway/gateway-format";
@@ -140,6 +141,14 @@ export default async function DashboardPage({
   const verified = new Map(await Promise.all(holders.map(async (h) => [h, (await verifiedStatus(h)).verified] as const)));
   // A failed read only hides the badges here; the bond panel below says so itself.
   const bonds = await readWalletBonds(holders).catch((e) => (console.error("bond read failed", e), {} as Awaited<ReturnType<typeof readWalletBonds>>));
+  // A slash follows the API (src/lib/trust/bond-carry.ts): one carried from an earlier wallet hides the badge here as
+  // it does in public, and a bond left on an earlier wallet stays in view below until it is taken out.
+  const paidAt = rows.map((r) => ({ slug: r.gateway.slug, holder: payeeOf(r.gateway) }));
+  type BondHistory = [Awaited<ReturnType<typeof carriedSlashesOf>>, Awaited<ReturnType<typeof earlierPayeesOf>>];
+  const [carriedHidden, earlier]: BondHistory = bondEnabled()
+    ? await Promise.all([carriedSlashesOf(paidAt, Math.floor(Date.now() / 1000)), earlierPayeesOf(paidAt)]).catch((e): BondHistory => (console.error("bond history read failed", e), [{}, {}]))
+    : [{}, {}];
+  const earlierWallets = [...new Set(Object.values(earlier).flat().map((e) => e.wallet))];
 
   return (
     <div className="mx-auto max-w-5xl px-4 pt-10 sm:px-6">
@@ -182,7 +191,7 @@ export default async function DashboardPage({
                   <div className="flex items-center gap-2">
                     <span className="font-medium">{g.name}</span>
                     {verified.get(payeeOf(g)) && <VerifiedBadge />}
-                    {bonds[payeeOf(g).toLowerCase()]?.bonded && <BondedBadge />}
+                    {bonds[payeeOf(g).toLowerCase()]?.bonded && !carriedHidden[g.slug]?.hiddenUntil && <BondedBadge />}
                     <Badge tone={g.status === "active" ? "ok" : "muted"}>{g.status}</Badge>
                     {g.listing !== "unlisted" && <Badge tone={g.listing === "listed" ? "ok" : "muted"}>{g.listing}</Badge>}
                   </div>
@@ -202,6 +211,10 @@ export default async function DashboardPage({
       {rows.length > 0 && <PayoutWallet owner={owner} payee={payeeOf(rows[0].gateway)} />}
 
       {rows.length > 0 && <BondPanel owner={owner} payee={payeeOf(rows[0].gateway)} />}
+
+      {earlierWallets.map((wallet) => (
+        <BondPanel key={wallet} owner={owner} payee={wallet} earlier />
+      ))}
 
       {/* For every signed-in wallet: an integrator brings calls without having an API of its own. */}
       {rewardsEnabled() && <RefCodePanel owner={owner} draft={params.refCode} note={params.refNote} />}

@@ -24,7 +24,7 @@ export default async function BondPage() {
   if (!settings) notFound();
   const now = Math.floor(Date.now() / 1000);
   const refundWallet = bondRefundWallet();
-  const bonded = Object.entries(bonds.byProject).filter(([, b]) => b.bonded);
+  const bonded = Object.entries(bonds.byProject).filter(([slug, b]) => b.bonded && !bonds.carried[slug]?.hiddenUntil);
   const maxSlash = settings.maxSlashBps / 100;
   const refund = settings.refundBps / 100;
   // The same switch as routerEnabled() in src/lib/router/router-gateway.ts, read here so this page doesn't load the router.
@@ -131,7 +131,8 @@ export default async function BondPage() {
         </li>
         <li>
           The creator&apos;s APIs lose the Bonded badge for 30 days{routerOn ? " and are left out of the Router for the same 30 days" : ""}.
-          They can still be called by name, and the slash history stays on each API&apos;s page.
+          They can still be called by name, and the slash history stays on each API&apos;s page. All of this follows an API that
+          moves to another wallet: changing where it is paid doesn&apos;t bring the badge back or clear its history.
         </li>
       </ol>
       <p className="mt-4 text-muted">

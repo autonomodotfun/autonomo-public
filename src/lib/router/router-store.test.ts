@@ -9,7 +9,7 @@ import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { schema, type DB } from "@/db";
 import {
-  ROUTER, cachedBond, createRouter, eligible, memoryStore, recordMeasured, recordSlashes, routePaidCall, startRoute, statsFor,
+  ROUTER, cachedBond, createRouter, eligible, memoryStore, recordCarriedSlashes, recordMeasured, recordSlashes, routePaidCall, startRoute, statsFor,
   type MeasuredCall, type RoutableApi, type RouteHooks, type RouterStore, type Stats,
 } from "@/lib/router/router";
 import { pruneRouterRecord, routerStore } from "@/lib/router/router-store";
@@ -148,6 +148,24 @@ for (const [name, open] of stores) {
     assert.deepEqual(await recordSlashes(store, [{ provider: w1, at: NOW }]), [], "already on the record");
     assert.deepEqual(await recordSlashes(store, [{ provider: w1, at: NOW + DAY }, { provider: w2, at: NOW }]), [w1, w2]);
     assert.equal(await store.lastSlash(fresh("api"), w2), NOW);
+  });
+
+  test(`${name}: a slash an API carries from an earlier wallet is recorded for that API alone`, async () => {
+    const store = await open();
+    const [earlier, today] = [fresh("0xw"), fresh("0xw")];
+    const [moved, neighbour] = [fresh("api"), fresh("api")];
+    assert.deepEqual(await recordCarriedSlashes(store, [{ slug: moved, provider: earlier, at: NOW }]), [moved]);
+    assert.equal(await store.lastSlash(moved, today), NOW, "found at the wallet the API pays today");
+    assert.equal(await store.lastSlash(neighbour, today), null, "the new wallet's other APIs are not touched");
+    assert.deepEqual(await recordCarriedSlashes(store, [{ slug: moved, provider: earlier, at: NOW }]), [], "already on the record");
+    assert.deepEqual(await recordCarriedSlashes(store, [{ slug: moved, provider: earlier, at: NOW + DAY }]), [moved], "a later slash is added");
+
+    // The earlier wallet's own record doesn't stand in for the API's: the API is looked up at its new wallet.
+    const [slashedWallet, leftIt] = [fresh("0xw"), fresh("api")];
+    await recordSlashes(store, [{ provider: slashedWallet, at: NOW }]);
+    assert.equal(await store.lastSlash(leftIt, today), null);
+    assert.deepEqual(await recordCarriedSlashes(store, [{ slug: leftIt, provider: slashedWallet, at: NOW }]), [leftIt]);
+    assert.equal(await store.lastSlash(leftIt, today), NOW);
   });
 
   test(`${name}: failed calls sent at the same moment are still capped`, async () => {

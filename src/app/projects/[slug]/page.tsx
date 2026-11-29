@@ -115,7 +115,7 @@ export default async function ProjectPage({ params }: Props) {
 
       {record && <TrackRecordBlock record={record} />}
 
-      {bond && <BondBlock bond={bond} slashes={slashes} now={Math.floor(Date.now() / 1000)} refundWallet={bondRefundWallet()} />}
+      {bond && <BondBlock bond={bond} slashes={slashes} now={Math.floor(Date.now() / 1000)} refundWallet={bondRefundWallet()} carried={bonds.carried[p.slug]} />}
 
       {endpoints.length > 0 && <HowToPay onAutonomo={!!record} networks={p.networks} />}
 

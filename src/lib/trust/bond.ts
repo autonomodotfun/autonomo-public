@@ -233,8 +233,10 @@ export async function walletBondOrNull(wallet: string) {
 
 // ---------- slashes ----------
 
-/** A slash as the events tell it (foldSlashLogs in bond-rules.ts), with when it closed and its published evidence. */
-export type SlashRecord = Omit<FoldedSlash, "closedBlock"> & {
+/** A slash as the events tell it (foldSlashLogs in bond-rules.ts), with when it was opened and closed and its published evidence. */
+export type SlashRecord = Omit<FoldedSlash, "closedBlock" | "proposedBlock"> & {
+  /** When it was opened, in unix seconds. */
+  proposedAt: number;
   closedAt: number | null;
   evidence: SlashEvidence | null;
 };
@@ -288,13 +290,18 @@ async function readSlashes(bond: Address, startBlock: string): Promise<SlashReco
   };
 
   const out: SlashRecord[] = [];
-  for (const { closedBlock, ...slash } of foldSlashLogs(logs)) {
-    out.push({ ...slash, closedAt: closedBlock === null ? null : await timeOf(closedBlock), evidence: SLASH_EVIDENCE[slash.id] ?? null });
+  for (const { closedBlock, proposedBlock, ...slash } of foldSlashLogs(logs)) {
+    out.push({
+      ...slash,
+      proposedAt: await timeOf(proposedBlock),
+      closedAt: closedBlock === null ? null : await timeOf(closedBlock),
+      evidence: SLASH_EVIDENCE[slash.id] ?? null,
+    });
   }
   return out;
 }
 
-const cachedSlashes = unstable_cache(readSlashes, ["bond-slashes"], { revalidate: 300, tags: [BOND_TAG] });
+const cachedSlashes = unstable_cache(readSlashes, ["bond-slashes-2"], { revalidate: 300, tags: [BOND_TAG] });
 
 /**
  * Every slash ever opened, newest first, kept for 5 minutes. Empty while the bond is off. Throws if the chain can't

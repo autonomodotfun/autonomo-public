@@ -780,6 +780,24 @@ export async function recordSlashes(store: RouterStore, executed: { provider: st
   return added;
 }
 
+/**
+ * Puts on the record a slash an API carries from a wallet it was paid at before, against that API alone: the slash
+ * follows the API to its new wallet, and the new wallet's other APIs are not touched. A wallet's own record doesn't
+ * cover this, since the API is looked up by the wallet it pays today. `at` is when the slash ran. The whole list can
+ * be given every time. Returns the slugs it added a slash for.
+ */
+export async function recordCarriedSlashes(store: RouterStore, executed: { slug: string; provider: string; at: number }[]): Promise<string[]> {
+  const added: string[] = [];
+  for (const s of executed) {
+    // Asked for by slug only: an empty wallet matches no record, so a wallet's own slash doesn't stand in for this one.
+    const known = await store.lastSlash(s.slug, "");
+    if (known !== null && known >= s.at) continue;
+    await store.recordSlash(s.slug, s.provider, s.at);
+    added.push(s.slug);
+  }
+  return added;
+}
+
 /** APIs whose free uptime probe is due: every 15 minutes, sent straight to the API's own server. */
 export async function uptimeDue(router: Router, now: number): Promise<RoutableApi[]> {
   const due: RoutableApi[] = [];

@@ -32,6 +32,8 @@ export type BondStepsProps = {
   nextSlashAt: number;
   /** Whether a slash opened before the withdrawal was ready is holding it back. */
   heldBySlash: boolean;
+  /** For a wallet the APIs no longer pay: its bond can only be taken out, not added to. */
+  noDeposit?: boolean;
 };
 
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
@@ -129,6 +131,7 @@ function BondSteps({
   cooldownS,
   nextSlashAt,
   heldBySlash,
+  noDeposit,
   connect,
   safe,
 }: BondStepsProps & { connect?: Connect; safe?: boolean }) {
@@ -186,6 +189,7 @@ function BondSteps({
 
   return (
     <div className="mt-5 grid gap-5">
+      {!noDeposit && (
       <div>
         <label htmlFor="bondDeposit" className="font-medium">
           {locked > 0n ? "Add to your bond" : "Lock your bond"}
@@ -207,6 +211,7 @@ function BondSteps({
         {action(LOCK, depositAmount === null ? null : depositCalls(TOKEN.address, bond, depositAmount))}
         {connect && <p className="mt-1 text-xs text-faint">Two transactions: an approval for exactly this amount, then the deposit.</p>}
       </div>
+      )}
 
       {locked > 0n && pending === 0n && (
         <details>

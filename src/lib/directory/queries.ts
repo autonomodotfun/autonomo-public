@@ -8,6 +8,7 @@ import { TOKEN } from "@/lib/constants";
 import { retrySoon, untilLocalDbIsFree } from "@/lib/prerender";
 import { RETIRED_SLUGS } from "@/lib/gateway/retired";
 import { bondEnabled, readWalletBonds, type WalletBond } from "@/lib/trust/bond";
+import { carriedSlashesOf, type CarriedSlashes } from "@/lib/trust/bond-carry";
 import { holdsMinimum } from "@/lib/trust/verified";
 import { summarize, TRACK_RECORD_DAYS, type TrackRecord } from "@/lib/directory/track-record";
 import { summarizeThanks } from "@/lib/directory/thanks";
@@ -239,19 +240,42 @@ async function verifiedGatewaysFresh() {
   return { slugs: verified.map((r) => r.slug), projectSlugs: verified.map((r) => r.projectSlug) };
 }
 
-export type GatewayBonds = { slugs: string[]; projectSlugs: string[]; byProject: Record<string, WalletBond> };
+export type GatewayBonds = {
+  slugs: string[];
+  projectSlugs: string[];
+  byProject: Record<string, WalletBond>;
+  /**
+   * Projects whose API carries a slash from a wallet it was paid at before (src/lib/trust/bond-carry.ts): those
+   * wallets, and when its badge comes back. A project that carries none is left out.
+   */
+  carried: Record<string, CarriedSlashes>;
+};
 
-// Listed, active gateways whose paid wallet shows as Bonded, and the bond of every wallet that has one, by project.
-// A failed read throws, so it isn't cached.
+const NO_BONDS: GatewayBonds = { slugs: [], projectSlugs: [], byProject: {}, carried: {} };
+
+// Listed, active gateways that show as Bonded, and the bond of every wallet that has one, by project. An API shows as
+// Bonded when its paid wallet does and no slash it carries from an earlier wallet ran in the last 30 days. A failed
+// read throws, so it isn't cached.
 async function gatewayBondsFresh(): Promise<GatewayBonds> {
-  if (!bondEnabled()) return { slugs: [], projectSlugs: [], byProject: {} };
+  if (!bondEnabled()) return NO_BONDS;
   const rows = await listedHolders();
-  const bonds = await readWalletBonds(rows.map((r) => r.holder));
+  const [bonds, carriedBySlug] = await Promise.all([readWalletBonds(rows.map((r) => r.holder)), carriedSlashesOf(rows, Math.floor(Date.now() / 1000))]);
   const of = (holder: string) => bonds[holder.toLowerCase()];
-  const bonded = rows.filter((r) => of(r.holder)?.bonded);
+  const bonded = rows.filter((r) => of(r.holder)?.bonded && !carriedBySlug[r.slug]?.hiddenUntil);
   const byProject: Record<string, WalletBond> = {};
-  for (const r of rows) if (of(r.holder)?.known) byProject[r.projectSlug] = of(r.holder);
-  return { slugs: bonded.map((r) => r.slug), projectSlugs: bonded.map((r) => r.projectSlug), byProject };
+  const carried: Record<string, CarriedSlashes> = {};
+  for (const r of rows) {
+    const c = carriedBySlug[r.slug];
+    if (c) {
+      const seen = carried[r.projectSlug];
+      carried[r.projectSlug] = seen
+        ? { earlier: [...seen.earlier, ...c.earlier.filter((e) => !seen.earlier.some((s) => s.wallet === e.wallet))], hiddenUntil: Math.max(seen.hiddenUntil ?? 0, c.hiddenUntil ?? 0) || null }
+        : c;
+    }
+    // A project with a carried slash is given its current wallet's bond too, so its page can show the history.
+    if (of(r.holder) && (of(r.holder).known || c)) byProject[r.projectSlug] = of(r.holder);
+  }
+  return { slugs: bonded.map((r) => r.slug), projectSlugs: bonded.map((r) => r.projectSlug), byProject, carried };
 }
 
 function escapeLike(s: string) {
@@ -526,7 +550,7 @@ export const getGatewayBonds = cache(async (): Promise<GatewayBonds> => {
   } catch (e) {
     console.error("gateway bonds failed", e);
     await retrySoon();
-    return { slugs: [], projectSlugs: [], byProject: {} };
+    return NO_BONDS;
   }
 });
 export const findAutonomoGateways = cachedRead(findAutonomoGatewaysFresh, "find-autonomo-gateways", 300, CATALOG_TAGS.gateways);

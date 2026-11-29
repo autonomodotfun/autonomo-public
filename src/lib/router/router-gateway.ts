@@ -6,13 +6,14 @@ import { getDb, schema } from "@/db";
 import type { Gateway } from "@/db/schema";
 import { baseStatus } from "@/lib/payments/base-pay";
 import { bondContract, bondEnabled, readBondState, readWalletBonds } from "@/lib/trust/bond";
+import { carriedSlashesOf } from "@/lib/trust/bond-carry";
 import { SLASH_INTERVAL_S } from "@/lib/trust/bond-rules";
 import { BURN_BPS, noteBaseBurnCall, noteBurnCall, payToFor } from "@/lib/payments/burn";
 import { checkUpstream, forward, gatewayOffers, payeeOf, recordCall } from "@/lib/gateway/gateway";
 import { acceptsFor, railForAsset, USDC_BASE, x402Server } from "@/lib/payments/payments";
 import { noteRewardsCall, refHeaderOf } from "@/lib/rewards/rewards";
 import {
-  cachedBond, createRouter, eligible, parseRetryAfter, probeInputFor, probesDue, recordProbe, recordSlashes, refreshStats, statsFor, uptimeDue,
+  cachedBond, createRouter, eligible, parseRetryAfter, probeInputFor, probesDue, recordCarriedSlashes, recordProbe, recordSlashes, refreshStats, statsFor, uptimeDue,
   STILL_NOT_READY,
   type Router, type Stats,
 } from "@/lib/router/router";
@@ -322,21 +323,31 @@ async function pooled<T>(items: T[], size: number, deadline: number, job: (item:
  * record. The contract keeps one date per wallet: the earliest a next slash may be opened, 30 days after the last one
  * ran. So the last slash is that date less 30 days, with no search through the chain's history.
  */
-async function syncSlashes(r: Router, wallets: string[]) {
+async function syncSlashes(r: Router, apis: { slug: string; payTo: string }[]) {
   const bond = bondContract();
   if (!bond) return [];
   const executed: { provider: string; at: number }[] = [];
   await Promise.all(
-    [...new Set(wallets)].map(async (wallet) => {
+    [...new Set(apis.map((a) => a.payTo))].map(async (wallet) => {
       const { nextSlashAt } = await readBondState(bond, wallet);
       if (nextSlashAt > 0) executed.push({ provider: wallet, at: (nextSlashAt - SLASH_INTERVAL_S) * 1000 });
     }),
   );
-  return recordSlashes(r.store, executed);
+  const slashed = await recordSlashes(r.store, executed);
+  // A slash follows the API: one it carries from a wallet it was paid at before (src/lib/trust/bond-carry.ts) keeps
+  // it out of routing too. The badge is hidden until 30 days after that slash ran, so it ran 30 days before that.
+  const carried = await carriedSlashesOf(apis.map((a) => ({ slug: a.slug, holder: a.payTo })), Math.floor(Date.now() / 1000));
+  const moved = Object.entries(carried).flatMap(([slug, c]) =>
+    c.hiddenUntil === null ? [] : [{ slug, provider: c.earlier[0].wallet, at: (c.hiddenUntil - SLASH_INTERVAL_S) * 1000 }],
+  );
+  return [...slashed, ...(await recordCarriedSlashes(r.store, moved))];
 }
 
 export type RouterJobs = {
-  /** Wallets whose slash on the bond contract was put on the record on this run: their APIs leave routing for 30 days. */
+  /**
+   * Wallets whose slash on the bond contract was put on the record on this run: their APIs leave routing for 30 days.
+   * Also the slugs of APIs that carry a slash from a wallet they were paid at before.
+   */
   slashed: string[];
   uptime: { checked: number; down: string[] };
   /**
@@ -369,7 +380,7 @@ export async function runRouterJobs(budgetMs = 45_000): Promise<RouterJobs> {
 
   // First, so a slashed wallet's APIs are out before this run probes them or refreshes their stats. If the chain
   // can't be read, the run goes on and the next one tries again.
-  const slashed = await syncSlashes(r, all.map((row) => row.api.payTo)).catch((e) => {
+  const slashed = await syncSlashes(r, all.map((row) => ({ slug: row.api.slug, payTo: row.api.payTo }))).catch((e) => {
     console.error("router slash sync failed", e);
     return [] as string[];
   });
