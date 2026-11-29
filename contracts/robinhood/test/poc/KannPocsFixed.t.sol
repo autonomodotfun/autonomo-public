@@ -4,7 +4,7 @@ pragma solidity 0.8.26;
 import {Test} from "forge-std/Test.sol";
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import {ProviderBond} from "../../src/ProviderBond.sol";
+import {ProviderBondV2} from "../../src/ProviderBondV2.sol";
 
 /// Kann's three ProviderBond PoCs (issues 2, 4, 5), same steps and amounts, run on v2 without a fork
 /// (a plain ERC20 stands in for $AUTONOMO). Each asserts the fixed outcome.
@@ -14,7 +14,7 @@ contract MockAut is ERC20 {
 }
 
 contract OwnerSafeBatch {
-    function run(ProviderBond bond, address newSlasher, uint256[] calldata cancelIds) external {
+    function run(ProviderBondV2 bond, address newSlasher, uint256[] calldata cancelIds) external {
         if (newSlasher != address(0)) bond.setSlasher(newSlasher);
         for (uint256 i; i < cancelIds.length; i++) bond.cancelSlash(cancelIds[i]);
     }
@@ -26,7 +26,7 @@ contract KannPocsFixedTest is Test {
 
     function setUp() public { AUT = new MockAut(); }
 
-    function _bond(ProviderBond bond, address who, uint256 amt) internal {
+    function _bond(ProviderBondV2 bond, address who, uint256 amt) internal {
         AUT.mint(who, amt);
         vm.startPrank(who);
         AUT.approve(address(bond), amt);
@@ -38,7 +38,7 @@ contract KannPocsFixedTest is Test {
     function test_issue2_lateOrTwoStepExitNoLongerCostsASecondSlash() public {
         address slasher = makeAddr("slasher");
         address payer = makeAddr("payer");
-        ProviderBond bond = new ProviderBond(IERC20(address(AUT)), makeAddr("owner"), slasher, 100_000e18, 14 days, 3 days, 2_000, 5_000);
+        ProviderBondV2 bond = new ProviderBondV2(IERC20(address(AUT)), makeAddr("owner"), slasher, 100_000e18, 14 days, 3 days, 2_000, 5_000);
         address early = makeAddr("asksAtTheDeadline");
         address late = makeAddr("asksOneSecondLater");
         address twoStep = makeAddr("asksEarlyInTwoSteps");
@@ -67,7 +67,7 @@ contract KannPocsFixedTest is Test {
         // at nextSlashAt nobody has anything left in reach of a second slash
         vm.warp(next);
         for (uint256 i; i < 3; i++) {
-            vm.expectRevert(ProviderBond.AmountTooHigh.selector);
+            vm.expectRevert(ProviderBondV2.AmountTooHigh.selector);
             vm.prank(slasher);
             bond.proposeSlash(creators[i], 1, payer, "second");
         }
@@ -80,7 +80,7 @@ contract KannPocsFixedTest is Test {
     /// Issue 4 PoC: the expired slash no longer holds the withdrawal, and no longer blocks a new proposal.
     function test_issue4_expiredSlashNoLongerHoldsTheWithdrawal() public {
         address slasher = makeAddr("slasher");
-        ProviderBond bond = new ProviderBond(IERC20(address(AUT)), makeAddr("owner"), slasher, 100_000e18, 14 days, 3 days, 2_000, 5_000);
+        ProviderBondV2 bond = new ProviderBondV2(IERC20(address(AUT)), makeAddr("owner"), slasher, 100_000e18, 14 days, 3 days, 2_000, 5_000);
         address creator = makeAddr("creator");
         _bond(bond, creator, 200_000e18);
         vm.prank(creator); bond.requestWithdraw(200_000e18);
@@ -91,7 +91,7 @@ contract KannPocsFixedTest is Test {
         (,,,,, uint64 executableAt,) = bond.slashes(id);   // same 7-field getter as v1
         vm.warp(readyAt);
         assertGt(block.timestamp, uint256(executableAt) + 7 days);
-        vm.expectRevert(ProviderBond.NotReady.selector);
+        vm.expectRevert(ProviderBondV2.NotReady.selector);
         bond.executeSlash(id);
         assertEq(bond.activeSlashOf(creator), 0);
         vm.prank(creator); bond.withdraw();                   // no cancel needed
@@ -103,7 +103,7 @@ contract KannPocsFixedTest is Test {
         OwnerSafeBatch safe = new OwnerSafeBatch();
         address thief = makeAddr("stolenSlasherKey");
         address newSlasher = makeAddr("newSlasher");
-        ProviderBond bond = new ProviderBond(IERC20(address(AUT)), address(safe), thief, 100_000e18, 14 days, 3 days, 2_000, 5_000);
+        ProviderBondV2 bond = new ProviderBondV2(IERC20(address(AUT)), address(safe), thief, 100_000e18, 14 days, 3 days, 2_000, 5_000);
         address[5] memory creators;
         uint256[] memory ids = new uint256[](5);
         for (uint256 i; i < 5; i++) {
@@ -119,7 +119,7 @@ contract KannPocsFixedTest is Test {
         safe.run(bond, newSlasher, new uint256[](0));
         vm.warp(block.timestamp + 3 days);
         for (uint256 i; i < 5; i++) {
-            vm.expectRevert(ProviderBond.StaleSlash.selector);
+            vm.expectRevert(ProviderBondV2.StaleSlash.selector);
             vm.prank(thief);
             bond.executeSlash(ids[i]);
             (uint128 amount,,) = bond.bonds(creators[i]);

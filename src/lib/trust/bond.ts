@@ -8,7 +8,7 @@ import { bondAbi, bondStanding, bondTokensFor, lockStanding, type BondState } fr
 import { client } from "@/lib/payments/pool-price";
 import { weeklyPriceUsd } from "@/lib/trust/verified";
 
-// The provider bond, read from the chain (contracts/robinhood/src/ProviderBond.sol). A creator locks $AUTONOMO from the
+// The provider bond, read from the chain (contracts/robinhood/src/ProviderBondV2.sol). A creator locks $AUTONOMO from the
 // wallet that gets paid. If a bonded API takes payments and doesn't deliver, part of the bond is slashed: a share
 // refunds the payer and the rest is burned. The rules that don't need the chain are in bond-rules.ts.
 //

@@ -3,7 +3,7 @@ import { encodeFunctionData, parseAbi } from "viem";
 // The provider bond's rules that don't need the chain: who shows as Bonded, what state a slash is in, and the calls a
 // creator sends. Shared by server and client code, and tested offline (bond-rules.test.ts).
 //
-// Contract: contracts/robinhood/src/ProviderBond.sol. One bond per wallet, the wallet that gets paid.
+// Contract: contracts/robinhood/src/ProviderBondV2.sol. One bond per wallet, the wallet that gets paid.
 
 /** How long the site hides the Bonded badge after a slash runs. The contract's SLASH_INTERVAL, in seconds. */
 export const SLASH_INTERVAL_S = 30 * 24 * 3600;

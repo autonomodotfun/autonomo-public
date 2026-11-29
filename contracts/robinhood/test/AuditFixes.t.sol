@@ -4,7 +4,7 @@ pragma solidity 0.8.26;
 import {Test} from "forge-std/Test.sol";
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import {ProviderBond} from "../src/ProviderBond.sol";
+import {ProviderBondV2} from "../src/ProviderBondV2.sol";
 
 contract Tok2 is ERC20 {
     constructor() ERC20("AUTONOMO", "AUTONOMO") { _mint(msg.sender, 1_000_000_000e18); }
@@ -13,7 +13,7 @@ contract Tok2 is ERC20 {
 /// Regression tests for the Kann audit findings 2, 4 and 5.
 contract AuditFixesTest is Test {
     Tok2 tok;
-    ProviderBond bond;
+    ProviderBondV2 bond;
     address owner = address(0xA11CE);
     address slasher = address(0x51A5);
     address newSlasher = address(0x51A6);
@@ -26,7 +26,7 @@ contract AuditFixesTest is Test {
 
     function setUp() public {
         tok = new Tok2();
-        bond = new ProviderBond(IERC20(address(tok)), owner, slasher, 100_000e18, COOLDOWN, WINDOW, 2_000, 5_000);
+        bond = new ProviderBondV2(IERC20(address(tok)), owner, slasher, 100_000e18, COOLDOWN, WINDOW, 2_000, 5_000);
         tok.transfer(prov, 1_000_000e18);
         vm.prank(prov); tok.approve(address(bond), type(uint256).max);
         vm.prank(prov); bond.deposit(100_000e18);
@@ -50,7 +50,7 @@ contract AuditFixesTest is Test {
         (,, uint64 readyAt) = bond.bonds(prov);
         assertEq(readyAt, t + 30 days);                      // capped at nextSlashAt
         vm.warp(t + 30 days);
-        vm.prank(slasher); vm.expectRevert(ProviderBond.AmountTooHigh.selector);
+        vm.prank(slasher); vm.expectRevert(ProviderBondV2.AmountTooHigh.selector);
         bond.proposeSlash(prov, 1, payer, "second");         // nothing left in reach
         uint256 before = tok.balanceOf(prov);
         vm.prank(prov); bond.withdraw();
@@ -66,7 +66,7 @@ contract AuditFixesTest is Test {
         (,, uint64 readyAt) = bond.bonds(prov);
         assertEq(readyAt, t + 30 days);
         vm.warp(t + 30 days);
-        vm.prank(slasher); vm.expectRevert(ProviderBond.AmountTooHigh.selector);
+        vm.prank(slasher); vm.expectRevert(ProviderBondV2.AmountTooHigh.selector);
         bond.proposeSlash(prov, 1, payer, "second");
         vm.prank(prov); bond.withdraw();
         assertEq(tok.balanceOf(address(bond)), 0);
@@ -120,7 +120,7 @@ contract AuditFixesTest is Test {
         vm.prank(owner); bond.setSlasher(newSlasher);
         assertEq(bond.activeSlashOf(prov), 0);
         vm.warp(ready - 1 + WINDOW);
-        vm.expectRevert(ProviderBond.StaleSlash.selector); bond.executeSlash(id);
+        vm.expectRevert(ProviderBondV2.StaleSlash.selector); bond.executeSlash(id);
         vm.warp(ready);
         vm.prank(prov); bond.withdraw();                     // not held
         vm.prank(rando); bond.cancelSlash(id);               // anyone can clear the leftover
@@ -131,7 +131,7 @@ contract AuditFixesTest is Test {
     function test_F5_new_slasher_works_old_one_does_not() public {
         vm.prank(slasher); bond.proposeSlash(prov, 20_000e18, payer, "x");
         vm.prank(owner); bond.setSlasher(newSlasher);
-        vm.prank(slasher); vm.expectRevert(ProviderBond.NotSlasher.selector); bond.proposeSlash(prov, 1, payer, "y");
+        vm.prank(slasher); vm.expectRevert(ProviderBondV2.NotSlasher.selector); bond.proposeSlash(prov, 1, payer, "y");
         vm.prank(newSlasher); uint256 id = bond.proposeSlash(prov, 20_000e18, payer, "z");
         vm.warp(block.timestamp + WINDOW);
         bond.executeSlash(id);
@@ -146,7 +146,7 @@ contract AuditFixesTest is Test {
         assertEq(bond.slasherEpoch(), 1);
         assertEq(bond.slasher(), slasher);
         vm.warp(block.timestamp + WINDOW);
-        vm.expectRevert(ProviderBond.StaleSlash.selector); bond.executeSlash(id);
+        vm.expectRevert(ProviderBondV2.StaleSlash.selector); bond.executeSlash(id);
         vm.prank(slasher); bond.proposeSlash(prov, 20_000e18, payer, "again"); // stale one cleared on propose
     }
 
@@ -160,9 +160,9 @@ contract AuditFixesTest is Test {
         vm.prank(slasher); uint256 swapped = bond.proposeSlash(prov, 20_000e18, payer, "x2");
         vm.prank(owner); bond.setSlasher(newSlasher);
         vm.warp(block.timestamp + WINDOW);
-        vm.expectRevert(ProviderBond.StaleSlash.selector); bond.executeSlash(swapped);
+        vm.expectRevert(ProviderBondV2.StaleSlash.selector); bond.executeSlash(swapped);
         // a batch that still lists the old id reverts, which is why the procedure is setSlasher alone
-        vm.prank(owner); vm.expectRevert(ProviderBond.NoSlash.selector); bond.cancelSlash(id);
+        vm.prank(owner); vm.expectRevert(ProviderBondV2.NoSlash.selector); bond.cancelSlash(id);
     }
 
     /// Asking again after a matured request restarts the cooldown and puts the amount back in reach.
@@ -173,7 +173,7 @@ contract AuditFixesTest is Test {
         assertEq(bond.slashable(prov), 50_000e18);           // matured part out of reach
         vm.prank(prov); bond.requestWithdraw(100_000e18);    // asks for everything instead of withdrawing
         assertEq(bond.slashable(prov), 100_000e18);          // all back in reach
-        vm.prank(prov); vm.expectRevert(ProviderBond.NotReady.selector); bond.withdraw();
+        vm.prank(prov); vm.expectRevert(ProviderBondV2.NotReady.selector); bond.withdraw();
     }
 
     /// Retiring v1: a huge minBond makes isBonded false for everyone, so v1 gives no benefit; deposits

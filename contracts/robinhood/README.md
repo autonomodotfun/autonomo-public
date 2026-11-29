@@ -133,14 +133,14 @@ Deployed on Robinhood Chain at [`0xF8795F9F5F92Fec042d94A8D879770C0bdE9D277`](ht
 
 ## Provider bond
 
-**`ProviderBond`** lets an API creator lock $AUTONOMO as a bond. If a bonded API takes payments and doesn't deliver, part of
+**`ProviderBondV2`** lets an API creator lock $AUTONOMO as a bond. If a bonded API takes payments and doesn't deliver, part of
 the bond is slashed: a share refunds the payer and the rest goes to `0x000000000000000000000000000000000000dEaD`. The
 creator gets the rest back after a waiting period. One bond per wallet, for all of that wallet's APIs.
 
 **Status.** Version 1 was deployed on Nov 21, 2026 at
 [`0x27f0271e3Dd8F15Eb2AA34032C05343e3eDF72fA`](https://robinhoodchain.blockscout.com/address/0x27f0271e3Dd8F15Eb2AA34032C05343e3eDF72fA).
 Kann Audits reviewed it in November 2026 and reported three findings on it, none above low. No bond was ever locked in
-version 1, so the fixes went into the contract itself: this folder now holds **version 2**. Kann re-checked the three
+version 1, so the fixes went into **version 2**, `ProviderBondV2`. Version 1's source stays beside it, unchanged, as `ProviderBond`. Kann re-checked the three
 fixes on Nov 28, 2026 and found no new issue in them. Version 2 is **not deployed yet**.
 
 Version 1 is retired once version 2 is live, by its owner, in two separate transactions:
@@ -222,8 +222,8 @@ Its constructor takes, in order:
 | `maxSlashBps_` | Most one slash can take | `2000` (20% of the bond) |
 | `refundBps_` | Share of a slash that refunds the payer | `5000` (50%, the other half is burned) |
 
-Tests: `forge test --match-path test/ProviderBond.t.sol` runs the 24 tests of version 1 on a stand-in token, one of them
+Tests: `forge test --match-path test/ProviderBond.t.sol` runs the 24 tests written for version 1, against version 2, on a stand-in token, one of them
 with random deposits, withdrawals and slashes. `test/AuditFixes.t.sol` adds 11 tests for the three fixes, and
 `test/poc/KannPocsFixed.t.sol` runs the auditor's three scenarios with the same steps and amounts, each checking the
 fixed outcome. `ROBINHOOD_RPC_URL=https://rpc.mainnet.chain.robinhood.com forge test --match-contract ProviderBondForkTest -vv`
-runs a bond, a slash and an exit with the real $AUTONOMO. The one-file copy is [`flat/ProviderBond.flat.sol`](flat/ProviderBond.flat.sol).
+runs a bond, a slash and an exit with the real $AUTONOMO. The one-file copies are [`flat/ProviderBondV2.flat.sol`](flat/ProviderBondV2.flat.sol) and, for version 1, [`flat/ProviderBond.flat.sol`](flat/ProviderBond.flat.sol).

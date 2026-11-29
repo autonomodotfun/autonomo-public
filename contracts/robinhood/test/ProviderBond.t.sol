@@ -5,7 +5,7 @@ import {Test} from "forge-std/Test.sol";
 import {ERC20} from "@openzeppelin/contracts/token/ERC20/ERC20.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
-import {ProviderBond} from "../src/ProviderBond.sol";
+import {ProviderBondV2} from "../src/ProviderBondV2.sol";
 
 contract Tok is ERC20 {
     constructor() ERC20("AUTONOMO", "AUTONOMO") { _mint(msg.sender, 1_000_000_000e18); }
@@ -13,7 +13,7 @@ contract Tok is ERC20 {
 
 contract ProviderBondTest is Test {
     Tok tok;
-    ProviderBond bond;
+    ProviderBondV2 bond;
     address owner = address(0xA11CE);
     address slasher = address(0x51A5);
     address prov = address(0xBEEF);
@@ -28,7 +28,7 @@ contract ProviderBondTest is Test {
 
     function setUp() public {
         tok = new Tok();
-        bond = new ProviderBond(IERC20(address(tok)), owner, slasher, MIN, COOLDOWN, WINDOW, 2_000, 5_000);
+        bond = new ProviderBondV2(IERC20(address(tok)), owner, slasher, MIN, COOLDOWN, WINDOW, 2_000, 5_000);
         tok.transfer(prov, 1_000_000e18);
         tok.transfer(prov2, 1_000_000e18);
         vm.prank(prov); tok.approve(address(bond), type(uint256).max);
@@ -49,7 +49,7 @@ contract ProviderBondTest is Test {
     }
 
     function test_deposit_zero_reverts() public {
-        vm.prank(prov); vm.expectRevert(ProviderBond.ZeroAmount.selector); bond.deposit(0);
+        vm.prank(prov); vm.expectRevert(ProviderBondV2.ZeroAmount.selector); bond.deposit(0);
     }
 
     function test_withdraw_flow() public {
@@ -57,20 +57,20 @@ contract ProviderBondTest is Test {
         vm.prank(prov); bond.requestWithdraw(150_000e18);
         assertEq(bond.activeBond(prov), 50_000e18);       // stops counting right away
         assertFalse(bond.isBonded(prov));
-        vm.prank(prov); vm.expectRevert(ProviderBond.NotReady.selector); bond.withdraw();
+        vm.prank(prov); vm.expectRevert(ProviderBondV2.NotReady.selector); bond.withdraw();
         vm.warp(block.timestamp + COOLDOWN - 1);
-        vm.prank(prov); vm.expectRevert(ProviderBond.NotReady.selector); bond.withdraw();
+        vm.prank(prov); vm.expectRevert(ProviderBondV2.NotReady.selector); bond.withdraw();
         vm.warp(block.timestamp + 1);
         uint256 before = tok.balanceOf(prov);
         vm.prank(prov); bond.withdraw();
         assertEq(tok.balanceOf(prov) - before, 150_000e18);
         assertEq(bond.totalBonded(), 50_000e18);
-        vm.prank(prov); vm.expectRevert(ProviderBond.NothingPending.selector); bond.withdraw();
+        vm.prank(prov); vm.expectRevert(ProviderBondV2.NothingPending.selector); bond.withdraw();
     }
 
     function test_request_more_than_bond_reverts() public {
         _dep(prov, 100_000e18);
-        vm.prank(prov); vm.expectRevert(ProviderBond.AmountTooHigh.selector); bond.requestWithdraw(100_000e18 + 1);
+        vm.prank(prov); vm.expectRevert(ProviderBondV2.AmountTooHigh.selector); bond.requestWithdraw(100_000e18 + 1);
     }
 
     function test_cancel_withdraw() public {
@@ -79,18 +79,18 @@ contract ProviderBondTest is Test {
         vm.prank(prov); bond.cancelWithdraw();
         assertTrue(bond.isBonded(prov));
         vm.warp(block.timestamp + COOLDOWN);
-        vm.prank(prov); vm.expectRevert(ProviderBond.NothingPending.selector); bond.withdraw();
+        vm.prank(prov); vm.expectRevert(ProviderBondV2.NothingPending.selector); bond.withdraw();
     }
 
     function test_cannot_withdraw_someone_elses_bond() public {
         _dep(prov, 100_000e18);
-        vm.prank(rando); vm.expectRevert(ProviderBond.AmountTooHigh.selector); bond.requestWithdraw(1);
+        vm.prank(rando); vm.expectRevert(ProviderBondV2.AmountTooHigh.selector); bond.requestWithdraw(1);
     }
 
     function test_slash_split_refund_and_burn() public {
         _dep(prov, 100_000e18);
         vm.prank(slasher); uint256 id = bond.proposeSlash(prov, 20_000e18, payer, "evidence");
-        vm.expectRevert(ProviderBond.NotReady.selector); bond.executeSlash(id);
+        vm.expectRevert(ProviderBondV2.NotReady.selector); bond.executeSlash(id);
         vm.warp(block.timestamp + WINDOW);
         vm.prank(rando); bond.executeSlash(id);
         assertEq(tok.balanceOf(payer), 10_000e18);
@@ -99,7 +99,7 @@ contract ProviderBondTest is Test {
         assertEq(bond.totalBonded(), 80_000e18);
         assertEq(tok.balanceOf(address(bond)), 80_000e18);
         assertEq(bond.openSlashOf(prov), 0);
-        vm.expectRevert(ProviderBond.NoSlash.selector); bond.executeSlash(id);   // cannot run twice
+        vm.expectRevert(ProviderBondV2.NoSlash.selector); bond.executeSlash(id);   // cannot run twice
     }
 
     function test_slash_no_payer_burns_all() public {
@@ -113,26 +113,26 @@ contract ProviderBondTest is Test {
     function test_slash_cap_and_one_at_a_time() public {
         _dep(prov, 100_000e18);
         vm.startPrank(slasher);
-        vm.expectRevert(ProviderBond.AmountTooHigh.selector); bond.proposeSlash(prov, 20_000e18 + 1, payer, "x");
+        vm.expectRevert(ProviderBondV2.AmountTooHigh.selector); bond.proposeSlash(prov, 20_000e18 + 1, payer, "x");
         bond.proposeSlash(prov, 20_000e18, payer, "x");
-        vm.expectRevert(ProviderBond.SlashOpen.selector); bond.proposeSlash(prov, 1e18, payer, "x");
+        vm.expectRevert(ProviderBondV2.SlashOpen.selector); bond.proposeSlash(prov, 1e18, payer, "x");
         vm.stopPrank();
     }
 
     function test_only_slasher_proposes() public {
         _dep(prov, 100_000e18);
-        vm.prank(rando); vm.expectRevert(ProviderBond.NotSlasher.selector); bond.proposeSlash(prov, 1e18, rando, "x");
-        vm.prank(owner); vm.expectRevert(ProviderBond.NotSlasher.selector); bond.proposeSlash(prov, 1e18, owner, "x");
+        vm.prank(rando); vm.expectRevert(ProviderBondV2.NotSlasher.selector); bond.proposeSlash(prov, 1e18, rando, "x");
+        vm.prank(owner); vm.expectRevert(ProviderBondV2.NotSlasher.selector); bond.proposeSlash(prov, 1e18, owner, "x");
     }
 
     function test_owner_can_cancel_slash_rando_cannot() public {
         _dep(prov, 100_000e18);
         vm.prank(slasher); uint256 id = bond.proposeSlash(prov, 20_000e18, payer, "x");
-        vm.prank(rando); vm.expectRevert(ProviderBond.NotAllowed.selector); bond.cancelSlash(id);
-        vm.prank(prov); vm.expectRevert(ProviderBond.NotAllowed.selector); bond.cancelSlash(id);
+        vm.prank(rando); vm.expectRevert(ProviderBondV2.NotAllowed.selector); bond.cancelSlash(id);
+        vm.prank(prov); vm.expectRevert(ProviderBondV2.NotAllowed.selector); bond.cancelSlash(id);
         vm.prank(owner); bond.cancelSlash(id);
         vm.warp(block.timestamp + WINDOW);
-        vm.expectRevert(ProviderBond.NoSlash.selector); bond.executeSlash(id);
+        vm.expectRevert(ProviderBondV2.NoSlash.selector); bond.executeSlash(id);
         assertEq(bond.activeBond(prov), 100_000e18);
     }
 
@@ -142,7 +142,7 @@ contract ProviderBondTest is Test {
         vm.warp(block.timestamp + COOLDOWN - 1 days);
         vm.prank(slasher); uint256 id = bond.proposeSlash(prov, 20_000e18, payer, "x"); // still slashable during cooldown
         vm.warp(block.timestamp + 1 days);
-        vm.prank(prov); vm.expectRevert(ProviderBond.SlashOpen.selector); bond.withdraw();
+        vm.prank(prov); vm.expectRevert(ProviderBondV2.SlashOpen.selector); bond.withdraw();
         vm.warp(block.timestamp + 2 days);
         bond.executeSlash(id);
         uint256 before = tok.balanceOf(prov);
@@ -157,7 +157,7 @@ contract ProviderBondTest is Test {
         vm.prank(prov); bond.requestWithdraw(100_000e18);
         vm.warp(block.timestamp + COOLDOWN);
         assertEq(bond.slashable(prov), 0);
-        vm.prank(slasher); vm.expectRevert(ProviderBond.AmountTooHigh.selector); bond.proposeSlash(prov, 1, payer, "x");
+        vm.prank(slasher); vm.expectRevert(ProviderBondV2.AmountTooHigh.selector); bond.proposeSlash(prov, 1, payer, "x");
         vm.prank(prov); bond.withdraw();
         assertEq(tok.balanceOf(prov), 1_000_000e18);
     }
@@ -166,7 +166,7 @@ contract ProviderBondTest is Test {
         _dep(prov, 100_000e18);
         vm.prank(slasher); uint256 id = bond.proposeSlash(prov, 20_000e18, payer, "x");
         vm.warp(block.timestamp + WINDOW + 7 days + 1);
-        vm.expectRevert(ProviderBond.NotReady.selector); bond.executeSlash(id);
+        vm.expectRevert(ProviderBondV2.NotReady.selector); bond.executeSlash(id);
         vm.prank(rando); bond.cancelSlash(id);
         assertEq(bond.openSlashOf(prov), 0);
         assertEq(bond.activeBond(prov), 100_000e18);
@@ -185,15 +185,15 @@ contract ProviderBondTest is Test {
         vm.prank(rando); vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, rando));
         bond.setParams(MIN, COOLDOWN, WINDOW, 2_000, 5_000);
         vm.startPrank(owner);
-        vm.expectRevert(ProviderBond.BadParams.selector); bond.setParams(MIN, 6 days, WINDOW, 2_000, 5_000);
-        vm.expectRevert(ProviderBond.BadParams.selector); bond.setParams(MIN, 22 days, WINDOW, 2_000, 5_000);
-        vm.expectRevert(ProviderBond.BadParams.selector); bond.setParams(MIN, COOLDOWN, 7 days, 2_000, 5_000);
-        vm.expectRevert(ProviderBond.BadParams.selector); bond.setParams(MIN, COOLDOWN, WINDOW, 5_001, 5_000);
-        vm.expectRevert(ProviderBond.BadParams.selector); bond.setParams(MIN, COOLDOWN, WINDOW, 2_000, 5_001);
-        vm.expectRevert(ProviderBond.BadParams.selector); bond.setParams(0, COOLDOWN, WINDOW, 2_000, 5_000);
+        vm.expectRevert(ProviderBondV2.BadParams.selector); bond.setParams(MIN, 6 days, WINDOW, 2_000, 5_000);
+        vm.expectRevert(ProviderBondV2.BadParams.selector); bond.setParams(MIN, 22 days, WINDOW, 2_000, 5_000);
+        vm.expectRevert(ProviderBondV2.BadParams.selector); bond.setParams(MIN, COOLDOWN, 7 days, 2_000, 5_000);
+        vm.expectRevert(ProviderBondV2.BadParams.selector); bond.setParams(MIN, COOLDOWN, WINDOW, 5_001, 5_000);
+        vm.expectRevert(ProviderBondV2.BadParams.selector); bond.setParams(MIN, COOLDOWN, WINDOW, 2_000, 5_001);
+        vm.expectRevert(ProviderBondV2.BadParams.selector); bond.setParams(0, COOLDOWN, WINDOW, 2_000, 5_000);
         bond.setParams(200_000e18, 21 days, 2 days, 1_000, 0);
-        vm.expectRevert(ProviderBond.RenounceDisabled.selector); bond.renounceOwnership();
-        vm.expectRevert(ProviderBond.ZeroAddress.selector); bond.setSlasher(address(0));
+        vm.expectRevert(ProviderBondV2.RenounceDisabled.selector); bond.renounceOwnership();
+        vm.expectRevert(ProviderBondV2.ZeroAddress.selector); bond.setSlasher(address(0));
         vm.stopPrank();
         vm.prank(rando); vm.expectRevert(abi.encodeWithSelector(Ownable.OwnableUnauthorizedAccount.selector, rando));
         bond.setSlasher(rando);
@@ -213,7 +213,7 @@ contract ProviderBondTest is Test {
         vm.warp(block.timestamp + COOLDOWN);
         assertEq(bond.slashable(prov), 100_000e18);
         vm.startPrank(slasher);
-        vm.expectRevert(ProviderBond.AmountTooHigh.selector); bond.proposeSlash(prov, 20_000e18 + 1, payer, "x");
+        vm.expectRevert(ProviderBondV2.AmountTooHigh.selector); bond.proposeSlash(prov, 20_000e18 + 1, payer, "x");
         uint256 id = bond.proposeSlash(prov, 20_000e18, payer, "x");
         vm.stopPrank();
         uint256 before = tok.balanceOf(prov);
@@ -232,9 +232,9 @@ contract ProviderBondTest is Test {
         vm.prank(prov); bond.requestWithdraw(100_000e18);         // provider reacts
         vm.warp(block.timestamp + WINDOW);
         bond.executeSlash(id);
-        vm.prank(slasher); vm.expectRevert(ProviderBond.TooSoon.selector); bond.proposeSlash(prov, 1e18, payer, "y");
+        vm.prank(slasher); vm.expectRevert(ProviderBondV2.TooSoon.selector); bond.proposeSlash(prov, 1e18, payer, "y");
         vm.warp(block.timestamp + COOLDOWN);                      // cooldown over, still inside the 30 days
-        vm.prank(slasher); vm.expectRevert(ProviderBond.TooSoon.selector); bond.proposeSlash(prov, 1e18, payer, "y");
+        vm.prank(slasher); vm.expectRevert(ProviderBondV2.TooSoon.selector); bond.proposeSlash(prov, 1e18, payer, "y");
         uint256 before = tok.balanceOf(prov);
         vm.prank(prov); bond.withdraw();
         assertEq(tok.balanceOf(prov) - before, 80_000e18);        // lost one slash, nothing more
@@ -250,8 +250,8 @@ contract ProviderBondTest is Test {
         vm.warp(ready - 1);
         vm.prank(slasher); uint256 id = bond.proposeSlash(prov, 40_000e18, payer, "x");
         vm.warp(ready + WINDOW + 7 days - 1);
-        vm.prank(prov); vm.expectRevert(ProviderBond.SlashOpen.selector); bond.withdraw();
-        vm.prank(prov); vm.expectRevert(ProviderBond.NotAllowed.selector); bond.cancelSlash(id);
+        vm.prank(prov); vm.expectRevert(ProviderBondV2.SlashOpen.selector); bond.withdraw();
+        vm.prank(prov); vm.expectRevert(ProviderBondV2.NotAllowed.selector); bond.cancelSlash(id);
         vm.warp(ready + WINDOW + 7 days);                       // expired
         vm.prank(prov); bond.cancelSlash(id);                   // the provider clears it himself
         vm.prank(slasher); bond.proposeSlash(prov, 20_000e18, payer, "again");   // only on the active half
@@ -276,7 +276,7 @@ contract ProviderBondTest is Test {
             vm.warp(block.timestamp + WINDOW);
             bond.executeSlash(id);
             left -= cap;
-            vm.prank(slasher); vm.expectRevert(ProviderBond.TooSoon.selector); bond.proposeSlash(prov, 1, address(0), "x");
+            vm.prank(slasher); vm.expectRevert(ProviderBondV2.TooSoon.selector); bond.proposeSlash(prov, 1, address(0), "x");
             vm.warp(block.timestamp + 30 days);
         }
         assertEq(bond.activeBond(prov), 51_200e18);
