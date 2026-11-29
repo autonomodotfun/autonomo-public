@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-// ProviderBond with OpenZeppelin Contracts v5.1.0, in one file. Not audited.
+// ProviderBond v2 with OpenZeppelin Contracts v5.1.0, in one file. v2 fixes findings 2, 4 and 5 of the Kann
+// audit (November 2026); the fixes are waiting for Kann's review.
 // Compile with Solidity 0.8.26, optimizer on with 10000 runs, EVM version cancun.
 pragma solidity 0.8.26;
 
@@ -2014,13 +2015,14 @@ library SafeERC20 {
 ///         payments and does not deliver, part of the bond is slashed: a share refunds the payer, the rest
 ///         is burned.
 /// @dev    One bond per provider wallet (the seller wallet of the API).
-///         Trust model, v1: the slasher decides slashes and the owner can replace the slasher, so the
+///         Trust model (v2, after the Kann audit): the slasher decides slashes and the owner can replace the slasher, so the
 ///         owner is the party providers trust. Limits enforced here, that even the owner cannot lift:
 ///           - each slash is capped at maxSlashBps of the bond (never above 50%)
 ///           - after a slash runs, the same provider cannot be slashed again for 30 days, which is longer
 ///             than the longest cooldown: a provider who asks to withdraw after a slash can always get
 ///             the rest out before a second one
 ///           - every slash waits disputeWindow before it can run, and the owner can cancel it meanwhile
+///           - a slash that expired unexecuted, or that was opened by a replaced slasher, holds nothing back
 ///           - at least half of every slash is burned, so slashing can never mostly pay the slasher
 ///           - there is no function to take bonded tokens out other than withdraw (provider) and slash
 contract ProviderBond is Ownable2Step, ReentrancyGuard {
@@ -2059,12 +2061,14 @@ contract ProviderBond is Ownable2Step, ReentrancyGuard {
 
     mapping(address => Bond) public bonds;
     mapping(uint256 => Slash) public slashes;
-    mapping(address => uint256) public openSlashOf; // provider => open slash id (0 = none)
+    mapping(address => uint256) public openSlashOf; // provider => last slash id stored (may be stale, see activeSlashOf)
     mapping(address => uint64) public nextSlashAt; // provider => earliest time a new slash can be proposed
+    mapping(uint256 => uint64) public epochOf; // slash id => slasherEpoch when proposed (kept apart: slashes() ABI unchanged)
     uint256 public nextSlashId = 1;
     uint256 public totalBonded;
 
     address public slasher;
+    uint64 public slasherEpoch; // bumped when the slasher is replaced or slashes are voided
     uint128 public minBond;
     uint64 public cooldown;
     uint64 public disputeWindow;
@@ -2079,6 +2083,7 @@ contract ProviderBond is Ownable2Step, ReentrancyGuard {
     event SlashCancelled(uint256 indexed id, address indexed provider);
     event SlashExecuted(uint256 indexed id, address indexed provider, uint256 refunded, uint256 burned);
     event SlasherSet(address indexed slasher);
+    event SlashesVoided(uint64 newEpoch);
     event ParamsSet(uint128 minBond, uint64 cooldown, uint64 disputeWindow, uint16 maxSlashBps, uint16 refundBps);
 
     error ZeroAmount();
@@ -2093,6 +2098,7 @@ contract ProviderBond is Ownable2Step, ReentrancyGuard {
     error TooSoon();
     error BadParams();
     error RenounceDisabled();
+    error StaleSlash();
 
     constructor(
         IERC20 token_,
@@ -2127,12 +2133,18 @@ contract ProviderBond is Ownable2Step, ReentrancyGuard {
 
     /// @notice Ask to take `amount` out. It stops counting as active bond right away, and can be withdrawn
     ///         after the cooldown. Calling again replaces the previous request and restarts the cooldown.
+    ///         After a slash, the wait never goes past the end of the 30-day interval: a provider who asks
+    ///         to leave at any point in that interval (late, or a second time for the full amount) gets the
+    ///         rest out before a second slash can be proposed.
     function requestWithdraw(uint256 amount) external {
         Bond storage b = bonds[msg.sender];
         if (amount == 0) revert ZeroAmount();
         if (amount > b.amount) revert AmountTooHigh();
+        uint64 readyAt = uint64(block.timestamp) + cooldown;
+        uint64 next = nextSlashAt[msg.sender];
+        if (next > block.timestamp && readyAt > next) readyAt = next;
         b.pendingWithdraw = uint128(amount);
-        b.withdrawReadyAt = uint64(block.timestamp) + cooldown;
+        b.withdrawReadyAt = readyAt;
         emit WithdrawRequested(msg.sender, amount, b.withdrawReadyAt);
     }
 
@@ -2144,13 +2156,14 @@ contract ProviderBond is Ownable2Step, ReentrancyGuard {
         emit WithdrawCancelled(msg.sender);
     }
 
-    /// @notice Take out the requested amount once the cooldown is over. Blocked only by a slash that was
-    ///         opened BEFORE the cooldown ended. A slash opened later cannot hold this withdrawal back.
+    /// @notice Take out the requested amount once the cooldown is over. Blocked only by a live slash (not
+    ///         expired, not voided) that was opened BEFORE the cooldown ended. A slash opened later, an
+    ///         expired one or one from a replaced slasher cannot hold this withdrawal back.
     function withdraw() external nonReentrant {
         Bond storage b = bonds[msg.sender];
         if (b.pendingWithdraw == 0) revert NothingPending();
         if (block.timestamp < b.withdrawReadyAt) revert NotReady();
-        uint256 id = openSlashOf[msg.sender];
+        uint256 id = activeSlashOf(msg.sender);
         if (id != 0 && slashes[id].proposedAt < b.withdrawReadyAt) revert SlashOpen();
         uint256 amount = b.pendingWithdraw; // always <= b.amount
         b.amount -= uint128(amount);
@@ -2169,8 +2182,10 @@ contract ProviderBond is Ownable2Step, ReentrancyGuard {
     function proposeSlash(address provider, uint256 amount, address payer, bytes32 reason) external returns (uint256 id) {
         if (msg.sender != slasher) revert NotSlasher();
         if (amount == 0) revert ZeroAmount();
-        if (openSlashOf[provider] != 0) revert SlashOpen();
+        if (activeSlashOf(provider) != 0) revert SlashOpen();
         if (block.timestamp < nextSlashAt[provider]) revert TooSoon();
+        uint256 stale = openSlashOf[provider];
+        if (stale != 0) _clear(stale, provider); // expired or voided: clear it so it cannot linger
         if (amount > (slashable(provider) * maxSlashBps) / BPS) revert AmountTooHigh();
         id = nextSlashId++;
         uint64 executableAt = uint64(block.timestamp) + disputeWindow;
@@ -2184,24 +2199,24 @@ contract ProviderBond is Ownable2Step, ReentrancyGuard {
             reason: reason
         });
         openSlashOf[provider] = id;
+        epochOf[id] = slasherEpoch;
         emit SlashProposed(id, provider, payer, amount, reason, executableAt);
     }
 
-    /// @notice Cancel an open slash. Owner or slasher any time; anyone once it has expired unexecuted.
+    /// @notice Cancel an open slash. Owner or slasher any time; anyone once it has expired unexecuted or
+    ///         was voided by a slasher change.
     function cancelSlash(uint256 id) external {
         Slash memory s = slashes[id];
         if (s.provider == address(0) || openSlashOf[s.provider] != id) revert NoSlash();
-        bool expired = block.timestamp > uint256(s.executableAt) + EXECUTION_GRACE;
-        if (msg.sender != owner() && msg.sender != slasher && !expired) revert NotAllowed();
-        openSlashOf[s.provider] = 0;
-        delete slashes[id];
-        emit SlashCancelled(id, s.provider);
+        if (msg.sender != owner() && msg.sender != slasher && _isLive(id, s)) revert NotAllowed();
+        _clear(id, s.provider);
     }
 
     /// @notice Run a slash after its dispute window (and before it expires). Anyone can call.
     function executeSlash(uint256 id) external nonReentrant {
         Slash memory s = slashes[id];
         if (s.provider == address(0) || openSlashOf[s.provider] != id) revert NoSlash();
+        if (epochOf[id] != slasherEpoch) revert StaleSlash(); // voided by a slasher change
         if (block.timestamp < s.executableAt || block.timestamp > uint256(s.executableAt) + EXECUTION_GRACE) revert NotReady();
 
         Bond storage b = bonds[s.provider];
@@ -2212,6 +2227,7 @@ contract ProviderBond is Ownable2Step, ReentrancyGuard {
         openSlashOf[s.provider] = 0;
         nextSlashAt[s.provider] = uint64(block.timestamp) + SLASH_INTERVAL;
         delete slashes[id];
+        delete epochOf[id];
 
         uint256 refund = s.payer == address(0) ? 0 : (amount * s.refundBps) / BPS;
         uint256 burned = amount - refund;
@@ -2226,6 +2242,15 @@ contract ProviderBond is Ownable2Step, ReentrancyGuard {
     function activeBond(address provider) public view returns (uint256) {
         Bond memory b = bonds[provider];
         return b.amount - b.pendingWithdraw;
+    }
+
+    /// @notice The slash that can still run against `provider` and hold a withdrawal (0 = none). Ignores a
+    ///         slash that expired unexecuted or that was opened under a previous slasher. Apps should read
+    ///         this, not openSlashOf.
+    function activeSlashOf(address provider) public view returns (uint256) {
+        uint256 id = openSlashOf[provider];
+        if (id != 0 && _isLive(id, slashes[id])) return id;
+        return 0;
     }
 
     function isBonded(address provider) external view returns (bool) {
@@ -2243,10 +2268,33 @@ contract ProviderBond is Ownable2Step, ReentrancyGuard {
 
     // ------------------------------------------------------------------ admin
 
+    /// @notice Replace the slasher. Every slash it opened and did not execute is voided in the same call.
     function setSlasher(address slasher_) external onlyOwner {
         if (slasher_ == address(0)) revert ZeroAddress();
         slasher = slasher_;
         emit SlasherSet(slasher_);
+        _bumpEpoch();
+    }
+
+    /// @notice Void every open slash at once, without replacing the slasher.
+    function voidOpenSlashes() external onlyOwner {
+        _bumpEpoch();
+    }
+
+    function _bumpEpoch() private {
+        uint64 e = ++slasherEpoch;
+        emit SlashesVoided(e);
+    }
+
+    function _isLive(uint256 id, Slash memory s) private view returns (bool) {
+        return epochOf[id] == slasherEpoch && block.timestamp <= uint256(s.executableAt) + EXECUTION_GRACE;
+    }
+
+    function _clear(uint256 id, address provider) private {
+        openSlashOf[provider] = 0;
+        delete slashes[id];
+        delete epochOf[id];
+        emit SlashCancelled(id, provider);
     }
 
     /// @notice Change the settings, inside the hard limits. Does not touch withdrawals or slashes already started.

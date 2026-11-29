@@ -1,6 +1,6 @@
 # Robinhood Chain contracts
 
-The burn, the mirror burn for Base payments, the rewards vesting, and the provider bond (not deployed yet). Build and test from this folder; see
+The burn, the mirror burn for Base payments, the rewards vesting, and the provider bond. Build and test from this folder; see
 [`../README.md`](../README.md) for installing the libraries and the full list of addresses.
 
 ## Burn contracts
@@ -137,28 +137,60 @@ Deployed on Robinhood Chain at [`0xF8795F9F5F92Fec042d94A8D879770C0bdE9D277`](ht
 the bond is slashed: a share refunds the payer and the rest goes to `0x000000000000000000000000000000000000dEaD`. The
 creator gets the rest back after a waiting period. One bond per wallet, for all of that wallet's APIs.
 
-It is **not deployed yet and not audited**. Anyone bonding before an audit takes that risk.
+**Status.** Version 1 was deployed on Nov 21, 2026 at
+[`0x27f0271e3Dd8F15Eb2AA34032C05343e3eDF72fA`](https://robinhoodchain.blockscout.com/address/0x27f0271e3Dd8F15Eb2AA34032C05343e3eDF72fA).
+Kann Audits reviewed it in November 2026 and reported three findings on it, none above low. No bond was ever locked in
+version 1, so the fixes went into the contract itself: this folder now holds **version 2**. Kann re-checked the three
+fixes on Nov 28, 2026 and found no new issue in them. Version 2 is **not deployed yet**.
+
+Version 1 is retired once version 2 is live, by its owner, in two separate transactions:
+
+- The minimum is set to the largest possible number, so version 1 can never show a wallet as bonded.
+- Its slasher is set to `0x000000000000000000000000000000000000dEaD`, an address nobody controls, so nothing sent to
+  version 1 by mistake can be slashed.
+
+Anything sent to version 1 stays withdrawable.
+
+What version 2 changes:
+
+- **Leaving after a slash.** `requestWithdraw` never sets a wait that runs past the day a second slash becomes possible.
+  In version 1 that only held for a request made in the first 16 days after a slash.
+- **Expired slashes.** A slash that expired without running no longer holds a withdrawal back. In version 1 it did,
+  until someone called `cancelSlash`.
+- **A replaced slasher.** `setSlasher` voids every slash the old slasher opened and did not run, in the same call. In
+  version 1 those slashes could still run.
+
+For apps: `slashes(id)` and `isBonded` are unchanged. New are `activeSlashOf(provider)`, `epochOf(id)`,
+`slasherEpoch()`, `voidOpenSlashes()`, the `SlashesVoided(newEpoch)` event and the `StaleSlash()` error. Read
+`activeSlashOf`, not `openSlashOf`, which can point at a slash that is expired or voided.
 
 | Function | Who | What it does |
 | --- | --- | --- |
 | `deposit(amount)` | The creator | Locks tokens, after an approval. Can be called again to add more. |
-| `requestWithdraw(amount)` | The creator | That amount stops counting at once, and can be taken out after the cooldown. Calling again replaces the request and restarts the cooldown. |
+| `requestWithdraw(amount)` | The creator | That amount stops counting at once, and can be taken out after the cooldown. Calling again replaces the request and restarts the cooldown. After a slash, the wait ends no later than the day a second slash becomes possible. |
 | `withdraw()` / `cancelWithdraw()` | The creator | Takes the requested amount out once the cooldown is over, or drops the request to stay bonded. |
 | `proposeSlash(provider, amount, payer, reason)` | The slasher | Opens a slash. `reason` is a hash of the evidence, published off-chain. A `payer` of `address(0)` burns all of it. |
-| `cancelSlash(id)` | Owner or slasher; anyone once it has expired | Drops an open slash. |
+| `cancelSlash(id)` | Owner or slasher; anyone once it has expired or was voided | Drops an open slash. |
 | `executeSlash(id)` | Anyone | Runs a slash after its dispute window: the refund share to the payer, the rest burned. |
+| `activeSlashOf(provider)` | Anyone | The slash that can still run against the wallet and hold its withdrawal, or 0. It leaves out a slash that expired or was voided. |
 | `isBonded(provider)` / `activeBond(provider)` | Anyone | Whether the wallet holds at least the minimum, and how much counts (locked tokens minus any requested withdrawal). |
-| `setSlasher` / `setParams` | The owner | Replaces the slasher, or changes the settings inside the limits below. |
+| `setSlasher` / `setParams` | The owner | Replaces the slasher, which voids every slash it opened and did not run, or changes the settings inside the limits below. Settings never touch a withdrawal or a slash already started. |
+| `voidOpenSlashes()` | The owner | Voids every open slash at once, without replacing the slasher. |
 
 Limits written into the contract, which the owner can't lift:
 
 - One slash takes at most `maxSlashBps` of a bond, and that setting can never go above 50%.
 - At least 50% of every slash is burned.
-- One open slash per creator, and 30 days between two slashes of the same creator. The cooldown is 7 to 21 days, so a
-  creator who asks to withdraw after a slash gets the rest out before a second slash is possible.
+- One open slash per creator, and 30 days between two slashes of the same creator. A creator who asks to withdraw at any
+  point in those 30 days gets the rest out before a second slash is possible: the wait is cut short at that day, whatever
+  the cooldown. That covers a late request, and a second request for the full amount after a partial one. Asking again
+  once a request has matured starts a new wait, so withdraw first.
 - Every slash waits out the dispute window (1 to 6 days) before it can run, and expires 7 days after that if nobody runs it.
+  An expired slash holds nothing back, even before anyone clears it.
+- Replacing the slasher voids every slash the old one opened and did not run. To revoke a slasher, the owner calls
+  `setSlasher` alone, never in one batch with `cancelSlash` calls.
 - A withdrawal that has finished its cooldown can't be reduced or blocked by a new slash. A slash opened during the
-  cooldown can hold it back until that slash runs, is cancelled or expires.
+  cooldown can hold it back until that slash runs, is cancelled, expires or is voided.
 - Bonded tokens leave only through the creator's `withdraw` or a slash. Handing over ownership takes two steps, and it
   can't be given up.
 
@@ -182,14 +214,16 @@ Its constructor takes, in order:
 | Constructor value | What it is | Proposed |
 | --- | --- | --- |
 | `token_` | $AUTONOMO | `0xE83C85E1eaD16FCFe85401E2b337Fb4FB5B5cC96` |
-| `owner_` | A Safe used for nothing else. Cancels slashes, replaces the slasher, changes the settings | To come |
-| `slasher_` | A separate wallet that proposes slashes, its key kept off the server | To come |
+| `owner_` | A Safe used for nothing else. Cancels slashes, replaces the slasher, changes the settings | `0x17FcE7bf409AAF980bc5f1eCfb927BD53628Ed6D`, the Safe that owns version 1 |
+| `slasher_` | A separate Safe or hardware wallet that proposes slashes, never a key on a server | `0x91516057fc1768326604F969935A98A67ED10c19`, the hardware wallet that is version 1's slasher |
 | `minBond_` | The floor `isBonded` applies on-chain, in the token's 18 decimals. The site's Bonded badge asks for about $100 of $AUTONOMO instead, set weekly from the previous week's average price and locked per wallet like Verified (`src/lib/trust/bond.ts`), and never less than this floor | `100000000000000000000000` (100,000 tokens) |
 | `cooldown_` | Seconds between asking to withdraw and withdrawing | `1209600` (14 days) |
 | `disputeWindow_` | Seconds a slash waits before it can run | `259200` (3 days) |
 | `maxSlashBps_` | Most one slash can take | `2000` (20% of the bond) |
 | `refundBps_` | Share of a slash that refunds the payer | `5000` (50%, the other half is burned) |
 
-Tests: `forge test --match-path test/ProviderBond.t.sol` runs 24 tests on a stand-in token, one of them with random
-deposits, withdrawals and slashes. `ROBINHOOD_RPC_URL=https://rpc.mainnet.chain.robinhood.com forge test --match-contract ProviderBondForkTest -vv`
+Tests: `forge test --match-path test/ProviderBond.t.sol` runs the 24 tests of version 1 on a stand-in token, one of them
+with random deposits, withdrawals and slashes. `test/AuditFixes.t.sol` adds 11 tests for the three fixes, and
+`test/poc/KannPocsFixed.t.sol` runs the auditor's three scenarios with the same steps and amounts, each checking the
+fixed outcome. `ROBINHOOD_RPC_URL=https://rpc.mainnet.chain.robinhood.com forge test --match-contract ProviderBondForkTest -vv`
 runs a bond, a slash and an exit with the real $AUTONOMO. The one-file copy is [`flat/ProviderBond.flat.sol`](flat/ProviderBond.flat.sol).
