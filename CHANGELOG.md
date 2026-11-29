@@ -5,6 +5,12 @@ repo gets a copy of each release.
 
 ## November 29, 2026
 
+- **The daily burn run spends the keeper's gas more carefully.** It now flushes only the splitters of creators
+  whose APIs had paid calls in the last week, where before it looked at every wallet any API named. It sends
+  the mirror burn for Base and the buyback first, deploys at most 5 new splitters per run, the ones holding the
+  most first, and stops flushing in time for the rest of the run. A new creator's first payout now arrives with
+  the next daily run, and every one after that as it's earned, as before. We are also told when the keeper
+  holds less than a week of gas, or when new splitters are left waiting.
 - **If you get paid at a Safe, the Safe now signs for it.** A Safe stays optional: your APIs pay your sign-in
   wallet unless you choose one. If you do, its signers each sign a free message on the dashboard, as many as
   the Safe's threshold asks for, and the Safe itself confirms them. Before, any Safe with two signers could be

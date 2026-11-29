@@ -13,7 +13,7 @@ The burn, the mirror burn for Base payments, the rewards vesting, and the provid
 
 Every burn is an on-chain event: `Flushed(token, toRecipient, toBurn)` on splitters and `BoughtAndBurned(usdgIn, ethIn, autonomoBurned)` on the buyback.
 
-The app (`src/lib/payments/burn.ts`) flushes a payee's splitter once a payment takes it to 1,000 $AUTONOMO or 0.10 USDG, and a daily run (`/api/cron/burn`) flushes anything from 100 $AUTONOMO or 0.10 USDG. It buys back once the buyback holds at least 0.1 USDG, swapping at most 100 USDG per run because the token's pool is thin (100 USDG moves the price by about 1%, 1,000 by about 8%). Anything above that waits for later runs.
+The app (`src/lib/payments/burn.ts`) flushes a payee's splitter once a payment takes it to 1,000 $AUTONOMO or 0.10 USDG, and a daily run (`/api/cron/burn`) flushes anything from 100 $AUTONOMO or 0.10 USDG, for payees whose APIs had settled paid calls in the last 7 days. A splitter's first flush deploys it, at the keeper's cost, so only the daily run does that, for at most 5 new splitters per run, the ones holding the most first; a payment only flushes a splitter that already exists. Anyone can still flush any splitter themselves. The run sends the mirror burn and a buyback before it flushes, and buys back again after. It buys back once the buyback holds at least 0.1 USDG, swapping at most 100 USDG per run because the token's pool is thin (100 USDG moves the price by about 1%, 1,000 by about 8%). Anything above that waits for later runs.
 
 Deployed on Nov 4, 2026 with the Foundry script, in block 105635227:
 

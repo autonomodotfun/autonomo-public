@@ -50,3 +50,59 @@ export function blacklistedProblem(blacklisted: boolean, reserve: string): strin
     "Raise it with the issuer."
   );
 }
+
+// ---------- who the daily run flushes, and how much it may spend doing it ----------
+// A splitter's address exists before the splitter does: the first flush deploys it, and the keeper pays for that,
+// about a million gas. Anyone can launch an API and send its splitter a few cents, so "it holds money" can't be the
+// reason to flush. The run only looks at payees whose APIs had paid calls lately (burn-targets.ts), deploys a few new
+// splitters per run, biggest first, and tells a person when more are waiting.
+
+/** New splitters the keeper will deploy in one daily run. The rest wait for the next run. */
+export const MAX_DEPLOYS_PER_RUN = 5;
+
+export type FlushCandidate = { deployed: boolean; usdg: bigint; autonomo: bigint };
+
+/**
+ * Which splitters to flush now. One that is already deployed costs a plain flush and always goes. One that isn't is
+ * a deployment, and only `maxDeploys` of those go per run: the ones holding the most, so a row of new API creators
+ * with a few cents each can't hold up one with real earnings.
+ */
+export function planFlushes<T extends FlushCandidate>(candidates: T[], maxDeploys: number = MAX_DEPLOYS_PER_RUN): { now: T[]; waiting: T[] } {
+  const bySize = (a: T, b: T) => (a.usdg !== b.usdg ? (a.usdg > b.usdg ? -1 : 1) : a.autonomo === b.autonomo ? 0 : a.autonomo > b.autonomo ? -1 : 1);
+  const fresh = candidates.filter((c) => !c.deployed).sort(bySize);
+  return { now: [...candidates.filter((c) => c.deployed), ...fresh.slice(0, maxDeploys)], waiting: fresh.slice(maxDeploys) };
+}
+
+/** More new splitters than one run deploys: someone should look at whether they are real creators. */
+export function waitingProblem(waiting: number, chain: string, maxDeploys: number = MAX_DEPLOYS_PER_RUN): string | null {
+  if (waiting <= 0) return null;
+  return (
+    `${waiting} new splitter${waiting === 1 ? " is" : "s are"} waiting to be deployed on ${chain}: the daily run deploys ${maxDeploys} at a time, ` +
+    "the ones holding the most first. Many at once can be someone making the keeper pay for deployments. Check the newest APIs in /admin."
+  );
+}
+
+/** The run stopped flushing to leave time for its other steps. What it didn't reach goes in the next run. */
+export function unreachedProblem(unreached: number): string | null {
+  if (unreached <= 0) return null;
+  return `The daily burn run ran out of time with ${unreached} payee${unreached === 1 ? "" : "s"} not checked. They are checked in the next run. If this repeats, the run needs splitting.`;
+}
+
+// Gas for a week of daily runs, on the generous side: every run deploying its full allowance of splitters, plus
+// its flushes, the mirror and the buybacks.
+const DEPLOY_GAS = 1_100_000n;
+const REST_OF_RUN_GAS = 1_500_000n;
+export const WEEK_OF_RUNS_GAS = 7n * (BigInt(MAX_DEPLOYS_PER_RUN) * DEPLOY_GAS + REST_OF_RUN_GAS);
+
+/**
+ * The keeper pays the gas for every flush, buyback and mirror. With none left, all three stop, and nothing says so:
+ * the transactions just fail. This speaks up while there is still a week's worth, at today's gas price.
+ */
+export function keeperGasProblem(balance: bigint, gasPrice: bigint, keeper: string, chain: string): string | null {
+  const week = WEEK_OF_RUNS_GAS * gasPrice;
+  if (balance >= week) return null;
+  return (
+    `The burn keeper (${keeper}) holds ${formatUnits(balance, 18)} ETH on ${chain}, less than a week of daily runs costs at today's gas price ` +
+    `(${formatUnits(week, 18)} ETH). Send it ETH: when it runs out, flushes, buybacks and the mirror burn stop.`
+  );
+}

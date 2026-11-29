@@ -18,7 +18,10 @@ import { privateKeyToAccount } from "viem/accounts";
 import { base } from "viem/chains";
 import { getDb, schema } from "@/db";
 import { TOKEN } from "@/lib/constants";
-import { blacklistedProblem, floatProblem, frozenProblem, mirrorTotalProblem } from "@/lib/payments/burn-guard";
+import {
+  blacklistedProblem, floatProblem, frozenProblem, keeperGasProblem, mirrorTotalProblem, planFlushes, unreachedProblem, waitingProblem,
+} from "@/lib/payments/burn-guard";
+import { everPaid, flushTargets } from "@/lib/payments/burn-targets";
 import { USDC_BASE, USDG } from "@/lib/payments/payments";
 
 // Burn on paid calls. Each payee gets its own BurnSplitter contract (contracts/robinhood/src/BurnSplitter.sol), and gateways are
@@ -28,6 +31,11 @@ import { USDC_BASE, USDG } from "@/lib/payments/payments";
 //
 // A payment flushes its payee's splitter once that holds 1,000 $AUTONOMO or 0.10 USDG, and a daily run catches anyone below
 // that. The keeper is its own wallet: flushing from the facilitator could clash with a payment it's settling at the same moment.
+//
+// The keeper pays the gas, and a splitter's first flush deploys it, which costs far more than a flush. So the keeper
+// never spends because an address holds money, which anyone can arrange for a few cents: the daily run only looks at
+// payees whose APIs had settled paid calls lately (burn-targets.ts), and only it deploys splitters, a few per run
+// (burn-guard.ts). A payment flushes a splitter that already exists and leaves a new one for the daily run.
 //
 // Env:
 //   BURN_SPLITTER_FACTORY   The deployed BurnSplitterFactory. Without it, payments go straight to payees as before.
@@ -102,20 +110,6 @@ export async function payToFor(payee: string): Promise<string> {
   return factory ? splitterFrom(factory, payee) : payee;
 }
 
-/**
- * Every wallet that gateways pay or have paid, so the keeper knows which splitters to flush. A wallet that was switched
- * away from keeps its splitter, which can still hold payments from before the switch.
- */
-async function payees() {
-  const db = await getDb();
-  const result = await db.execute<{ payee: string }>(sql`
-    select lower(coalesce(pay_to, owner)) as payee from gateways
-    union select lower(from_owner) from wallet_switches
-    union select lower(to_owner) from wallet_switches`);
-  const rows = "rows" in result ? result.rows : (result as unknown as { payee: string }[]);
-  return rows.map((r) => r.payee).filter((p) => isAddress(p)).map((p) => getAddress(p));
-}
-
 // A payment flushes a splitter at these.
 const FLUSH_AT_AUTONOMO = 1_000n * 10n ** 18n;
 const FLUSH_AT_USDG = 100_000n; // 0.10 USDG
@@ -133,7 +127,13 @@ export type BurnRun = {
   baseFlushed: { payee: string; splitter: string; tx: string }[];
   mirror: { usdgSent: string; paidOnBase: string; stillOwed: string; tx: string } | null;
   buyback: { usdgIn: string; quotedBurn: string; tx: string } | null;
+  /** A second buyback, with what this run's flushes sent to the BuybackBurner. */
+  buybackAfterFlush: { usdgIn: string; quotedBurn: string; tx: string } | null;
   receipts: number;
+  /** New splitters over this run's deployment allowance, on both chains. They wait for the next run. */
+  waiting: number;
+  /** Payees the run didn't get to before it stopped flushing to leave time for the rest. */
+  unreached: number;
   errors: string[];
   /** What a person has to act on: a stopped mirror, a float above its cap, a frozen or blacklisted shared address. */
   alerts: string[];
@@ -149,11 +149,14 @@ function keeper() {
 
 type Keeper = ReturnType<typeof keeper>;
 
+type Candidate = { payee: Address; factory: Address; splitter: Address; tokens: Address[]; deployed: boolean; usdg: bigint; autonomo: bigint };
+
 /**
- * Flushes a payee's splitter if it holds enough to be worth it, or with `atThreshold`, only once it reaches a threshold.
- * The splitter is the current factory's unless `factory` names the previous one.
+ * A payee's splitter, if it holds enough to be worth flushing, or with `atThreshold`, only once it reaches a threshold:
+ * what it holds, and whether it exists yet (flushing one that doesn't deploys it first, at the keeper's cost). Null
+ * when there is nothing to flush. Reads only.
  */
-async function flushPayee(k: Keeper, payee: Address, atThreshold = false, factory: Address = k.factory) {
+async function flushCandidate(payee: Address, factory: Address, atThreshold = false): Promise<Candidate | null> {
   const splitter = await splitterFrom(factory, payee);
   const [autonomo, usdg] = await Promise.all(
     [TOKEN.address, USDG.address].map((token) =>
@@ -165,9 +168,14 @@ async function flushPayee(k: Keeper, payee: Address, atThreshold = false, factor
   if (autonomo >= MIN_FLUSH_AUTONOMO) tokens.push(TOKEN.address as Address);
   if (usdg >= MIN_FLUSH_USDG) tokens.push(USDG.address);
   if (!tokens.length) return null;
-  const hash = await k.wallet.writeContract({ address: factory, abi: factoryAbi, functionName: "flush", args: [payee, tokens] });
+  const code = await publicClient.getCode({ address: splitter });
+  return { payee, factory, splitter, tokens, deployed: Boolean(code && code !== "0x"), usdg, autonomo };
+}
+
+async function flush(k: Keeper, c: Candidate) {
+  const hash = await k.wallet.writeContract({ address: c.factory, abi: factoryAbi, functionName: "flush", args: [c.payee, c.tokens] });
   await publicClient.waitForTransactionReceipt({ hash });
-  return { payee, splitter, tx: hash };
+  return { payee: c.payee, splitter: c.splitter, tx: hash };
 }
 
 /** Buys back and burns with the USDG collected, once there's enough to be worth it. */
@@ -191,60 +199,129 @@ async function runBuyback(k: Keeper) {
   return { usdgIn: usdgIn.toString(), quotedBurn: quoted.toString(), tx: hash };
 }
 
-/** The daily backup: flushes every splitter holding enough, then buys back. Catches creators with few calls. */
+// The cron has 300 seconds (maxDuration in the route). Flushing stops here, so the steps after it always have time.
+const FLUSH_UNTIL_MS = 170_000;
+
+/**
+ * The daily backup. In this order, so the steps the burn depends on never wait behind a long list of payees:
+ * the mirror burn for Base, a buyback, then the flushes (payees with settled paid calls lately, a few new splitters
+ * per run, and only until FLUSH_UNTIL_MS), a second buyback with what the flushes sent, the receipts and the checks.
+ */
 export async function runBurnKeeper(): Promise<BurnRun> {
+  const started = Date.now();
+  const inTime = () => Date.now() - started < FLUSH_UNTIL_MS;
+  const said = (e: unknown) => (e instanceof Error ? e.message : String(e));
   const k = keeper();
-  const run: BurnRun = { flushed: [], baseFlushed: [], mirror: null, buyback: null, receipts: 0, errors: [], alerts: [] };
-
-  const previous = previousBurnFactory();
-  for (const payee of await payees()) {
-    try {
-      const flushed = await flushPayee(k, payee);
-      if (flushed) run.flushed.push(flushed);
-    } catch (e) {
-      run.errors.push(`flush ${payee}: ${e instanceof Error ? e.message : String(e)}`);
-    }
-    // The splitter from before the switch, for payments that reached it before (or a quote issued just before).
-    if (previous) {
-      try {
-        const flushed = await flushPayee(k, payee, false, previous);
-        if (flushed) run.flushed.push(flushed);
-      } catch (e) {
-        run.errors.push(`flush ${payee} (previous factory): ${e instanceof Error ? e.message : String(e)}`);
-      }
-    }
-  }
-
-  if (baseSplitterFactory()) {
-    for (const payee of await payees()) {
-      try {
-        const flushed = await flushBasePayee(payee);
-        if (flushed) run.baseFlushed.push(flushed);
-      } catch (e) {
-        run.errors.push(`base flush ${payee}: ${e instanceof Error ? e.message : String(e)}`);
-      }
-    }
-  }
+  const run: BurnRun = {
+    flushed: [], baseFlushed: [], mirror: null, buyback: null, buybackAfterFlush: null, receipts: 0, waiting: 0, unreached: 0, errors: [], alerts: [],
+  };
 
   // Before the buyback, so the mirrored USDG is bought and burned in the same run.
   try {
     run.mirror = await runMirror(k);
   } catch (e) {
     if (e instanceof MirrorStopped) run.alerts.push(e.message);
-    run.errors.push(`mirror: ${e instanceof Error ? e.message : String(e)}`);
+    run.errors.push(`mirror: ${said(e)}`);
   }
 
   try {
     run.buyback = await runBuyback(k);
   } catch (e) {
-    run.errors.push(`buyback: ${e instanceof Error ? e.message : String(e)}`);
+    run.errors.push(`buyback: ${said(e)}`);
+  }
+
+  let targets: Address[] = [];
+  try {
+    targets = await flushTargets(await getDb());
+  } catch (e) {
+    run.errors.push(`payees: ${said(e)}`);
+  }
+  const unreached = new Set<string>();
+
+  // Robinhood Chain. Look first, then flush: which new splitters get deployed is decided over all of them.
+  // The previous factory's splitters are looked at too, for payments that reached them before the switch.
+  const previous = previousBurnFactory();
+  const candidates: Candidate[] = [];
+  for (const [i, payee] of targets.entries()) {
+    if (!inTime()) {
+      for (const left of targets.slice(i)) unreached.add(left);
+      break;
+    }
+    for (const factory of previous ? [k.factory, previous] : [k.factory]) {
+      try {
+        const c = await flushCandidate(payee, factory);
+        if (c) candidates.push(c);
+      } catch (e) {
+        run.errors.push(`flush ${payee}${factory === previous ? " (previous factory)" : ""}: ${said(e)}`);
+      }
+    }
+  }
+  const plan = planFlushes(candidates);
+  for (const [i, c] of plan.now.entries()) {
+    if (!inTime()) {
+      for (const left of plan.now.slice(i)) unreached.add(left.payee);
+      break;
+    }
+    try {
+      run.flushed.push(await flush(k, c));
+    } catch (e) {
+      run.errors.push(`flush ${c.payee}${c.factory === previous ? " (previous factory)" : ""}: ${said(e)}`);
+    }
+  }
+  const waitingHere = waitingProblem(plan.waiting.length, TOKEN.chainName);
+  if (waitingHere) run.alerts.push(waitingHere);
+
+  let waitingOnBase = 0;
+  if (baseSplitterFactory()) {
+    const onBase: BaseCandidate[] = [];
+    for (const [i, payee] of targets.entries()) {
+      if (!inTime()) {
+        for (const left of targets.slice(i)) unreached.add(left);
+        break;
+      }
+      try {
+        const c = await baseFlushCandidate(payee);
+        if (c) onBase.push(c);
+      } catch (e) {
+        run.errors.push(`base flush ${payee}: ${said(e)}`);
+      }
+    }
+    const basePlan = planFlushes(onBase);
+    waitingOnBase = basePlan.waiting.length;
+    for (const [i, c] of basePlan.now.entries()) {
+      if (!inTime()) {
+        for (const left of basePlan.now.slice(i)) unreached.add(left.payee);
+        break;
+      }
+      try {
+        const flushed = await flushBase(c);
+        if (flushed) run.baseFlushed.push(flushed);
+      } catch (e) {
+        run.errors.push(`base flush ${c.payee}: ${said(e)}`);
+      }
+    }
+    const waitingThere = waitingProblem(waitingOnBase, "Base");
+    if (waitingThere) run.alerts.push(waitingThere);
+  }
+  run.waiting = plan.waiting.length + waitingOnBase;
+  run.unreached = unreached.size;
+  const late = unreachedProblem(run.unreached);
+  if (late) run.alerts.push(late);
+
+  // What the flushes just sent to the BuybackBurner is bought and burned in this run too, when there is enough.
+  if (run.flushed.length) {
+    try {
+      run.buybackAfterFlush = await runBuyback(k);
+    } catch (e) {
+      run.errors.push(`buyback after the flushes: ${said(e)}`);
+    }
   }
 
   try {
     run.receipts = await syncBurnReceipts();
     revalidateTag(BURNS_TAG, { expire: 0 });
   } catch (e) {
-    run.errors.push(`receipts: ${e instanceof Error ? e.message : String(e)}`);
+    run.errors.push(`receipts: ${said(e)}`);
   }
 
   const watch = await watchBurn();
@@ -257,12 +334,15 @@ export async function runBurnKeeper(): Promise<BurnRun> {
  * Called after each settled payment: flushes the payee's splitter once it reaches a threshold, then tries a buyback.
  * Simultaneous calls can both see the threshold, which only wastes a little gas: a flush can't send money anywhere else.
  * A failed flush isn't retried here, since the next payment or the daily run picks the money up.
+ * A splitter that doesn't exist yet is left alone: deploying it is the daily run's job, which only deploys a few per
+ * run. So a new creator's first payout arrives with the next daily run, and every one after that as it's earned.
  */
 export async function noteBurnCall(payee: string) {
   if (!burnEnabled() || !process.env.BURN_KEEPER_PRIVATE_KEY?.trim()) return;
   const k = keeper();
-  const flushed = await flushPayee(k, getAddress(payee), true);
-  if (!flushed) return;
+  const c = await flushCandidate(getAddress(payee), k.factory, true);
+  if (!c || !c.deployed) return;
+  await flush(k, c);
   await runBuyback(k);
   await syncBurnReceipts();
   revalidateTag(BURNS_TAG, { expire: 0 });
@@ -295,25 +375,38 @@ export async function baseSplitterFor(payee: string): Promise<Address | null> {
   return splitter;
 }
 
-async function flushBasePayee(payee: Address) {
-  const factory = baseSplitterFactory();
-  const key = process.env.BURN_KEEPER_PRIVATE_KEY?.trim();
-  if (!factory || !key) return null;
+type BaseCandidate = { payee: Address; splitter: Address; deployed: boolean; usdg: bigint; autonomo: bigint };
+
+/** A creator's splitter on Base, once it holds enough to flush, and whether it exists yet. Reads only. */
+async function baseFlushCandidate(payee: Address): Promise<BaseCandidate | null> {
   const splitter = await baseSplitterFor(payee);
   if (!splitter) return null;
   const held = await baseClient.readContract({ address: USDC_BASE.address as Address, abi: balanceAbi, functionName: "balanceOf", args: [splitter] });
   if (held < FLUSH_AT_USDC) return null;
-  const wallet = createWalletClient({ account: privateKeyToAccount(key as Hex), chain: base, transport: baseTransport() });
-  const hash = await wallet.writeContract({ address: factory, abi: factoryAbi, functionName: "flush", args: [payee, [USDC_BASE.address as Address]] });
-  const receipt = await baseClient.waitForTransactionReceipt({ hash });
-  if (receipt.status !== "success") throw new Error(`base flush reverted in ${hash}`);
-  return { payee, splitter, tx: hash };
+  const code = await baseClient.getCode({ address: splitter });
+  // USDC stands in for USDG when the daily run orders candidates by what they hold: both have 6 decimals.
+  return { payee, splitter, deployed: Boolean(code && code !== "0x"), usdg: held, autonomo: 0n };
 }
 
-/** Called after each settled Base payment to a creator's splitter: flushes it once it holds 0.10 USDC. */
+async function flushBase(c: BaseCandidate) {
+  const factory = baseSplitterFactory();
+  const key = process.env.BURN_KEEPER_PRIVATE_KEY?.trim();
+  if (!factory || !key) return null;
+  const wallet = createWalletClient({ account: privateKeyToAccount(key as Hex), chain: base, transport: baseTransport() });
+  const hash = await wallet.writeContract({ address: factory, abi: factoryAbi, functionName: "flush", args: [c.payee, [USDC_BASE.address as Address]] });
+  const receipt = await baseClient.waitForTransactionReceipt({ hash });
+  if (receipt.status !== "success") throw new Error(`base flush reverted in ${hash}`);
+  return { payee: c.payee, splitter: c.splitter, tx: hash };
+}
+
+/**
+ * Called after each settled Base payment to a creator's splitter: flushes it once it holds 0.10 USDC. Like
+ * noteBurnCall, it leaves a splitter that doesn't exist yet for the daily run to deploy.
+ */
 export async function noteBaseBurnCall(payee: string) {
   if (!baseSplitterFactory() || !process.env.BURN_KEEPER_PRIVATE_KEY?.trim()) return;
-  await flushBasePayee(getAddress(payee));
+  const c = await baseFlushCandidate(getAddress(payee));
+  if (c?.deployed) await flushBase(c);
 }
 
 // ---------- mirror burn for Base ----------
@@ -392,13 +485,21 @@ export async function watchBurn() {
   };
 
   const buyback = buybackBurner();
+  const baseFactory = baseSplitterFactory();
   if (buyback) {
     await check("USDG freeze", async () =>
       frozenProblem(await publicClient.readContract({ address: USDG.address, abi: frozenAbi, functionName: "isFrozen", args: [buyback] }), buyback),
     );
+    // The keeper's address is read from the BuybackBurner, so this needs no key. The same key flushes on Base.
+    const gasLeft = async (client: typeof publicClient | typeof baseClient, chain: string) => {
+      const who = await publicClient.readContract({ address: buyback, abi: buybackAbi, functionName: "keeper" });
+      const [balance, gasPrice] = await Promise.all([client.getBalance({ address: who }), client.getGasPrice()]);
+      return keeperGasProblem(balance, gasPrice, who, chain);
+    };
+    await check("keeper gas", () => gasLeft(publicClient, TOKEN.chainName));
+    if (baseFactory) await check("keeper gas on Base", () => gasLeft(baseClient, "Base"));
   }
 
-  const baseFactory = baseSplitterFactory();
   if (baseFactory) {
     await check("USDC blacklist", async () => {
       const reserve = await baseClient.readContract({ address: baseFactory, abi: reserveAbi, functionName: "reserve" });
@@ -486,7 +587,8 @@ async function syncBurnReceipts() {
   let from = BigInt(last ?? startBlock!);
 
   const factories = [burnFactory(), previousBurnFactory()].filter((f): f is Address => f !== null);
-  const everyPayee = await payees();
+  // Every wallet ever paid through a gateway, not every wallet an API names: see burn-targets.ts.
+  const everyPayee = await everPaid(db);
   const splitterAddresses = await Promise.all(factories.flatMap((f) => everyPayee.map((p) => splitterFrom(f, p))));
 
   // Not cached: viem otherwise reuses the block number for a few seconds and would miss a flush that just landed.

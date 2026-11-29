@@ -3,10 +3,12 @@ import { alertTeam } from "@/lib/alerts";
 import { burnEnabled, runBurnKeeper } from "@/lib/payments/burn";
 
 // Daily backup for the burn (scheduled in vercel.json): a payment flushes its payee's splitter at a threshold, and this
-// catches anyone below it. It flushes each payee's burn splitter, which burns 5% of $AUTONOMO and sends
-// 5% of USDG to the buyback contract, sends 5% of Base payments from the mirror burn pot to it (once MIRROR_BURN_POT is
-// set), then buys back and burns with that USDG. Last, it checks what a person would have to act on (the mirror
-// stopped, the pot's float above its cap, a shared burn address frozen or blacklisted) and sends those to the team chat.
+// catches anyone below it. First it sends 5% of Base payments from the mirror burn pot to the buyback contract (once
+// MIRROR_BURN_POT is set) and buys back and burns with the USDG there. Then it flushes the burn splitters of payees
+// whose APIs had settled paid calls lately, which burns 5% of $AUTONOMO and sends 5% of USDG to the buyback contract,
+// deploying a few new splitters per run, and buys back again with what that sent. Last, it checks what a person
+// would have to act on (the mirror stopped, the pot's float above its cap, a shared burn address frozen or
+// blacklisted, new splitters waiting, the keeper low on gas) and sends those to the team chat.
 // Vercel calls it with
 // `Authorization: Bearer $CRON_SECRET`; anyone else gets 401.
 
