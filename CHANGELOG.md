@@ -5,6 +5,10 @@ repo gets a copy of each release.
 
 ## November 30, 2026
 
+- **The dashboard's front page is a stored page for visitors who aren't signed in.** `/dashboard` used to run on
+  every visit to find out whether the visitor was signed in. A visit that carries no sign-in is now answered from
+  the cache, and the pages inside the dashboard send such a visitor to `/dashboard` before any page runs. Signing
+  in and out work as before, and nothing changes for a signed-in creator.
 - **The daily burn run can't be slowed down by throwaway APIs, or stopped by deleting one.** Two fixes. The run
   copies burn receipts from the chain for the [/burn](https://autonomo.fun/burn) page, and it searched once for
   every wallet that was ever paid, so hundreds of APIs paid a single time could push the run past its time limit

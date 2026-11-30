@@ -1,5 +1,9 @@
 import type { NextConfig } from "next";
 
+// The owner's session cookie: SESSION_COOKIE in src/lib/auth/session.ts, which can't be loaded here.
+// dashboard-config.test.ts checks the two are the same.
+const signedIn = { type: "cookie" as const, key: "autonomo_session" };
+
 const nextConfig: NextConfig = {
   // PGlite ships WASM + data files that must be loaded from node_modules at runtime.
   serverExternalPackages: ["@electric-sql/pglite"],
@@ -23,6 +27,8 @@ const nextConfig: NextConfig = {
   // Any address that carries one of the directory's own options still goes to /projects and renders per visit.
   // Options the directory doesn't know are ignored, so adding one can't get past the cache. Keep this list in step
   // with readState in src/app/projects/directory.tsx.
+  // A visit to /dashboard with no session cookie is answered by /dashboard-start, the signed-out view, which is cached
+  // whole. A cookie that is there but expired or made up still reaches /dashboard, which shows the same view.
   async rewrites() {
     const options = ["view", "q", "category", "network", "topic", "price", "all", "sort", "page"];
     // Keep in step with PROJECT_OPTIONS in src/app/api/v1/projects/list.ts.
@@ -32,13 +38,19 @@ const nextConfig: NextConfig = {
         { source: "/projects", missing: options.map((key) => ({ type: "query" as const, key })), destination: "/explore" },
         // The same for the directory's API: without one of its options it is the first page, cached whole.
         { source: "/api/v1/projects", missing: apiOptions.map((key) => ({ type: "query" as const, key })), destination: "/api/v1/projects-first" },
+        { source: "/dashboard", missing: [signedIn], destination: "/dashboard-start" },
       ],
       afterFiles: [],
       fallback: [],
     };
   },
+  // The pages inside the dashboard send a visitor who isn't signed in to /dashboard. Without a session cookie that is
+  // known before any page runs, so it is done here.
   async redirects() {
-    return [{ source: "/projects/token-price", destination: "/projects/token-lookup", permanent: true }];
+    return [
+      { source: "/projects/token-price", destination: "/projects/token-lookup", permanent: true },
+      { source: "/dashboard/:path+", missing: [signedIn], destination: "/dashboard", permanent: false },
+    ];
   },
 };
 
