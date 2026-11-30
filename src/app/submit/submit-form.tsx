@@ -1,11 +1,55 @@
 "use client";
 
-import { useActionState } from "react";
+import Link from "next/link";
+import { useActionState, useSyncExternalStore } from "react";
 import { CATEGORIES } from "@/lib/constants";
 import { CATEGORY_INFO } from "@/lib/directory/categories";
 import { submitProject, type SubmitState } from "./actions";
 
-export function SubmitForm({ claim }: { claim?: string }) {
+const never = () => () => {};
+const claimInAddress = () => new URLSearchParams(window.location.search).get("claim")?.slice(0, 80) || undefined;
+const noClaim = () => undefined;
+
+/**
+ * The page under its heading. With ?claim=<slug> it asks for an edit to that listing. The option is read here, in
+ * the browser, and not on the server, so the page can be stored whole (see page.tsx): the stored page is the plain
+ * form, and a visitor who came to suggest an edit sees it switch as it loads.
+ */
+export function SubmitBody() {
+  const claim = useSyncExternalStore(never, claimInAddress, noClaim);
+  return (
+    <div className="mx-auto max-w-xl px-4 pt-12 sm:px-6">
+      <h1 className="heading text-4xl">{claim ? "Suggest an edit" : "List your project"}</h1>
+      {claim ? (
+        <p className="mt-3 text-muted">
+          Send the corrected details for <span className="font-mono text-ink">{claim}</span> and we&apos;ll update the listing.
+        </p>
+      ) : (
+        <>
+          <p className="mt-3 text-muted">
+            For an API that already takes x402 payments, and for tools, SDKs, wallets and agents. We review each one by
+            hand and add it to the directory, where agents look for APIs to pay for.
+          </p>
+          <ul className="mt-4 space-y-2 text-sm text-muted">
+            <li>
+              <span className="font-medium text-ink">Your API doesn&apos;t take x402 payments yet?</span>{" "}
+              <Link href="/dashboard" className="underline hover:text-ink">Launch it through us</Link> instead. No code needed.
+            </li>
+            <li>
+              <span className="font-medium text-ink">Already in the Coinbase or PayAI x402 catalog?</span> We import
+              both every 3 days, so you&apos;re added automatically and don&apos;t need this form.
+            </li>
+          </ul>
+        </>
+      )}
+      <div className="mt-8">
+        <SubmitForm claim={claim} />
+      </div>
+    </div>
+  );
+}
+
+function SubmitForm({ claim }: { claim?: string }) {
   const [state, action, pending] = useActionState<SubmitState, FormData>(submitProject, { ok: false });
 
   if (state.ok) {

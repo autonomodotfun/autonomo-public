@@ -1,9 +1,11 @@
 "use server";
 
+import { headers } from "next/headers";
 import { z } from "zod";
 import { getDb, schema } from "@/db";
 import { CATEGORIES } from "@/db/schema";
-import { submissionsOpen } from "@/lib/directory/submission-limit";
+import { webVisitorId } from "@/lib/agent/agent-limits";
+import { submissionsOpen, submissionsVisitorDaily, takeVisitorSubmission } from "@/lib/directory/submission-limit";
 
 const optionalUrl = z
   .string()
@@ -47,9 +49,13 @@ export async function submitProject(_prev: SubmitState, form: FormData): Promise
     for (const issue of parsed.error.issues) errors[String(issue.path[0])] ??= issue.message;
     return { ok: false, errors, values };
   }
-  // The form needs no sign-in, so the number it takes in a day is capped (src/lib/directory/submission-limit.ts).
+  // The form needs no sign-in, so the number it takes in a day is capped, for everyone together and for one visitor
+  // (src/lib/directory/submission-limit.ts). The shared ceiling is asked first, so a full day uses up nobody's share.
   if (!(await submissionsOpen())) {
     return { ok: false, errors: { form: "We've had more requests than usual today, so the form is paused. Please send yours again tomorrow." }, values };
+  }
+  if (!(await takeVisitorSubmission(webVisitorId(await headers())))) {
+    return { ok: false, errors: { form: `You've sent ${submissionsVisitorDaily()} requests today, which is the most we take from one visitor in a day. Please send the rest tomorrow.` }, values };
   }
   const { claim, ...data } = parsed.data;
   const db = await getDb();

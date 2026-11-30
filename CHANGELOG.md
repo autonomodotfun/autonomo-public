@@ -5,6 +5,14 @@ repo gets a copy of each release.
 
 ## November 30, 2026
 
+- **The Router's uptime check asks the API itself.** The free check of each routable API, every 15 minutes, now
+  carries the API's saved key, the way a paid call does. A server that refuses requests without its key used to
+  answer the check with that refusal, which counted as up whether or not the API behind it worked. Redirects are
+  not followed, so the key goes only to the address the owner gave. APIs with no saved key are checked as before.
+- **The listing form is a stored page, with a limit per visitor.** `/submit` is served from the cache whatever is
+  added to its address; the "Suggest an edit" link of a project page still opens the form for that project. One
+  visitor can send 5 requests a day, inside the 100 the form takes from everyone, so one sender can't use up the
+  day. `robots.txt` asks crawlers to skip the per-project edit addresses (`/submit?`).
 - **Requests that pay nothing cost the site less.** Three limits on what anyone can ask for without paying or
   signing in. The public API's fixed answers (`/api/v1/stats`, `/api/v1/gateways`, `/openapi.json`, `/llms.txt`,
   and `/api/v1/projects` without search options) are stored whole and served from the cache, whatever is added

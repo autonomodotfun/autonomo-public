@@ -238,6 +238,24 @@ export function testGateway(g: Pick<Gateway, "upstreamUrl" | "upstreamAuthHeader
   return testUpstream(g.upstreamUrl, path, auth);
 }
 
+/**
+ * The headers of the free uptime check (src/lib/router/router-gateway.ts). It carries the API's saved key the way a
+ * paid call does, so the answer comes from the API itself: a server that refuses requests without its key, at its
+ * own firewall for one, would otherwise answer the check from there and look up even with the API behind it broken.
+ * A key that can't be read is left out, and the check is sent without it.
+ */
+export function uptimeHeaders(g: Pick<Gateway, "upstreamAuthHeader" | "upstreamAuthSecret">): Record<string, string> {
+  const headers: Record<string, string> = { "user-agent": "autonomo-uptime/1" };
+  if (g.upstreamAuthHeader && g.upstreamAuthSecret && secretsEnabled()) {
+    try {
+      headers[g.upstreamAuthHeader] = decryptSecret(g.upstreamAuthSecret);
+    } catch {
+      // Sent without the key.
+    }
+  }
+  return headers;
+}
+
 // ---------- queries ----------
 
 /** The wallet a gateway pays, which is also the one that holds for Verified. */

@@ -168,7 +168,7 @@ export default async function ProjectPage({ params }: Props) {
 
       <p className="mt-10 text-sm text-faint">
         Is this your project?{" "}
-        <Link href={`/submit?claim=${p.slug}`} className="underline hover:text-ink">
+        <Link href={`/submit?claim=${p.slug}`} rel="nofollow" className="underline hover:text-ink">
           Suggest an edit
         </Link>
         .

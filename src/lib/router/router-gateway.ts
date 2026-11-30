@@ -10,7 +10,7 @@ import { isVerifiedCustomer } from "@/lib/directory/customers";
 import { carriedSlashesOf } from "@/lib/trust/bond-carry";
 import { SLASH_INTERVAL_S } from "@/lib/trust/bond-rules";
 import { BURN_BPS, noteBaseBurnCall, noteBurnCall, payToFor } from "@/lib/payments/burn";
-import { checkUpstream, forward, gatewayOffers, payeeOf, recordCall } from "@/lib/gateway/gateway";
+import { checkUpstream, forward, gatewayOffers, payeeOf, recordCall, uptimeHeaders } from "@/lib/gateway/gateway";
 import { acceptsFor, railForAsset, USDC_BASE, x402Server } from "@/lib/payments/payments";
 import { noteRewardsCall, refHeaderOf } from "@/lib/rewards/rewards";
 import {
@@ -291,7 +291,8 @@ const UPTIME_TIMEOUT_MS = 5000;
 
 /**
  * The uptime probe: a light request straight to the API's own server, not through the gateway, which always
- * answers 402. Any answer under 500 within 5 seconds counts as up.
+ * answers 402. Any answer under 500 within 5 seconds counts as up. It carries the API's saved key, as a paid call
+ * does (see uptimeHeaders); redirects aren't followed, so the key goes nowhere but the address the owner gave.
  */
 async function checkUp(g: Gateway): Promise<boolean> {
   const check = await checkUpstream(g.upstreamUrl);
@@ -299,7 +300,7 @@ async function checkUp(g: Gateway): Promise<boolean> {
   try {
     const res = await fetch(check.url, {
       method: "HEAD",
-      headers: { "user-agent": "autonomo-uptime/1" },
+      headers: uptimeHeaders(g),
       redirect: "manual",
       signal: AbortSignal.timeout(UPTIME_TIMEOUT_MS),
       cache: "no-store",
