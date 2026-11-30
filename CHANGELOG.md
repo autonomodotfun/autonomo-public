@@ -12,6 +12,23 @@ repo gets a copy of each release.
   with the Gloam option, but open Gloam quotes are now capped for everyone together (1,000) as well as per
   visitor (20); above the cap a 402 goes out without the Gloam option, and paying with USDG, $AUTONOMO or USDC
   on Base is not affected. The listing form takes at most 100 requests a day.
+- **Security updates for the site's packages.** Next.js moves to 16.4.6, the x402 packages to 2.32.0 and the Privy
+  sign-in package to 3.52.1. That clears the known advisories for Next.js and the x402 packages, and most of those
+  in the wallet sign-in code. Two things change for callers of a paid API. A `402` now says why in its JSON body as
+  well as in the `PAYMENT-REQUIRED` header: `{"error":"Payment required"}` for a call with no payment, or the
+  reason a payment was refused. The body used to be `{}`. And a USDG payment whose signature is written in its
+  second, mirrored form is refused before the API is called. The x402 clients, the SDKs and the examples in the
+  docs never sign that form.
+- **The agents guide matches the current x402 client.** From version 2.31.0 of `@x402/evm` the official client pays
+  USDG on Robinhood Chain without being told to, up to $1 a call. The guide's `setSpendControls` lines now lower
+  that limit to $0.50 a call; an older client still needs them to pay USDG at all. A wallet that only holds USDC on
+  Base should set the client up for Base alone, with `client.register("eip155:8453", ...)`: leaving out the
+  `setSpendControls` lines no longer makes the client skip USDG. [Use Autonomo from your
+  agent](https://autonomo.fun/docs/agents) has both.
+- **The MCP server moves to the same x402 packages.** `autonomo-mcp` 0.1.5 uses `@x402/core`, `@x402/evm` and
+  `@x402/fetch` 2.32.0, past the same advisory. It pays as before: only the token, amount and payee it checked.
+  The demo agent in `examples/agent-demo` moves too, and now pays nothing if the token you picked is gone from the
+  price list, where it used to pay with the other one.
 
 ## November 29, 2026
 

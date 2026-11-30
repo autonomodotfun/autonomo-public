@@ -4,12 +4,12 @@
   "title": "Autonomo",
   "description": "AI agents find x402 APIs and pay per call in USDG or $AUTONOMO on Robinhood Chain or USDC on Base.",
   "websiteUrl": "https://autonomo.fun",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "autonomo-mcp",
-      "version": "0.1.4",
+      "version": "0.1.5",
       "transport": {
         "type": "stdio"
       },

@@ -71,6 +71,27 @@ function payable(url: URL) {
   return url.protocol === "https:" && url.host === site.host && url.pathname.startsWith("/x/");
 }
 
+/**
+ * The x402 client the agent pays with: $AUTONOMO only, and never more than `amount` (in its smallest unit).
+ * The client's own list of tokens it pays without being told to includes USDG on Robinhood Chain (since @x402/evm
+ * 2.31.0), so the choice below is strict: a price list with no $AUTONOMO price within the limit is refused, never
+ * paid in another token.
+ */
+export function payingClient(scheme: ExactEvmScheme, amount: bigint) {
+  return x402Client.fromConfig({
+    schemes: [{ network: TOKEN.network, client: scheme }],
+    spendControls: {
+      allowedAssets: [{ network: TOKEN.network, asset: TOKEN.address, maxAmountPerPayment: amount.toString() }],
+      maxAmountPerPayment: false,
+    },
+    paymentRequirementsSelector: (_v, reqs) => {
+      const own = reqs.find((r) => r.asset.toLowerCase() === TOKEN.address.toLowerCase());
+      if (!own) throw new Error(`No ${TOKEN.symbol} price within the agent's limit, so nothing was paid.`);
+      return own;
+    },
+  });
+}
+
 export type PayResult =
   | { ok: true; amount: string; data: unknown; tx: string | null; explorer: string | null }
   | { ok: false; error: string; resting?: boolean };
@@ -100,14 +121,7 @@ export async function payAndCall(rawUrl: string, amountWhole: string): Promise<P
     await pub.waitForTransactionReceipt({ hash });
   }
 
-  const client = x402Client.fromConfig({
-    schemes: [{ network: TOKEN.network, client: new ExactEvmScheme(toClientEvmSigner(account, pub), { rpcUrl: rpcUrl() }) }],
-    spendControls: {
-      allowedAssets: [{ network: TOKEN.network, asset: TOKEN.address, maxAmountPerPayment: amount.toString() }],
-      maxAmountPerPayment: false,
-    },
-    paymentRequirementsSelector: (_v, reqs) => reqs.find((r) => r.asset.toLowerCase() === TOKEN.address.toLowerCase()) ?? reqs[0],
-  });
+  const client = payingClient(new ExactEvmScheme(toClientEvmSigner(account, pub), { rpcUrl: rpcUrl() }), amount);
 
   const res = await wrapFetchWithPayment(fetch, client)(url, { signal: AbortSignal.timeout(45_000) });
   const settlement = decode(res.headers.get("payment-response"));

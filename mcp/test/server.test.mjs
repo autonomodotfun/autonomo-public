@@ -193,6 +193,24 @@ test("nothing is signed when the price or the payee changes after the check", as
   }
 });
 
+// The x402 client pays USDG on Robinhood Chain without being told to (it is on the client's own list since
+// @x402/evm 2.31.0). The server still signs only the token it checked: a second price list without it pays nothing.
+test("nothing is signed in another token when the one that was checked is gone from the second price list", async () => {
+  const balances = { [USDG.toLowerCase()]: 10n ** 9n, [AUTONOMO.toLowerCase()]: 10n ** 24n, [USDC.toLowerCase()]: 10n ** 9n };
+  for (const [payWith, first, second] of [
+    ["autonomo", [usdgOffer(), autonomoOffer(), usdcOffer()], [usdgOffer(), usdcOffer()]],
+    ["autonomo", [autonomoOffer()], [usdgOffer("1")]],
+    ["usdc", [usdgOffer(), usdcOffer()], [usdgOffer()]],
+    ["usdg", [usdgOffer(), usdcOffer()], [usdcOffer(), autonomoOffer()]],
+  ]) {
+    await withServer({ offers: (n) => (n === 0 ? first : second), balances }, async ({ tool, paid }) => {
+      const r = await tool("call_api", call(payWith));
+      assert.ok(r.isError, `${payWith}: an error, not a payment`);
+      assert.equal(paid.length, 0, `${payWith}: nothing signed`);
+    });
+  }
+});
+
 test("wallet_status reads both chains, shows the limits and signs nothing", async () => {
   const balances = { [USDG.toLowerCase()]: 1_250_000n, [AUTONOMO]: 4_500n * 10n ** 18n, [USDC.toLowerCase()]: 500_000n };
   await withServer({ offers: [usdgOffer()], balances }, async ({ tool, paid, rpcMethods }) => {

@@ -62,8 +62,9 @@ const signer = privateKeyToAccount(process.env.AGENT_PRIVATE_KEY as \`0x\${strin
 const client = new x402Client();
 client.register("eip155:*", new ExactEvmScheme(signer));
 
-// The client pays only tokens on its own list, and USDG on Robinhood Chain is not on it.
-// This allows USDG, up to $0.50 a call (500000 in its smallest unit).
+// The client pays only tokens on its own list. USDG on Robinhood Chain is on it from
+// @x402/evm 2.31.0, up to $1 a call. This sets the limit to $0.50 a call (500000 in its
+// smallest unit), and lets an older client pay USDG too.
 client.setSpendControls({
   allowedAssets: [{ network: "eip155:4663", asset: "${USDG}", maxAmountPerPayment: "500000" }],
 });
@@ -216,17 +217,20 @@ export default function AgentsGuidePage() {
         <h3 className="pt-2 font-medium">Paying with USDG</h3>
         <p>
           USDG (Global Dollar) on {TOKEN.chainName} supports EIP-3009, so each payment is a single signature: no approval
-          step and no gas for the agent. The x402 client pays only tokens on its own list unless you allow more, so
-          the code above allows USDG with <code>setSpendControls</code>, with a limit for each call. Without those
-          lines the client refuses a USDG price.
+          step and no gas for the agent. The x402 client pays only tokens on its own list unless you allow more. USDG
+          on {TOKEN.chainName} is on that list from version 2.31.0 of <code>@x402/evm</code>, so a current client pays
+          a USDG price up to $1 a call without being told to. The <code>setSpendControls</code> lines in the code above
+          lower that limit to $0.50 a call. An older client refuses a USDG price without them.
         </p>
         <h3 className="pt-2 font-medium">Paying with USDC on Base</h3>
         <p>
           Most Autonomo APIs also list USDC on Base in their <code>402</code>, at the same dollar price. It works like
           USDG: one EIP-3009 signature, no approval and no gas, settled by Coinbase&apos;s x402 facilitator. An x402
           client pays the first option it is allowed to, and USDG is listed first. For a wallet that only holds USDC on
-          Base, leave out the <code>setSpendControls</code> lines: USDC on Base is on the client&apos;s own list, so it
-          pays that option, up to $1 a call unless you set a lower limit. The{" "}
+          Base, set the client up for Base alone: write{" "}
+          <code>client.register(&quot;eip155:8453&quot;, new ExactEvmScheme(signer));</code> in place of the{" "}
+          <code>eip155:*</code> line, and leave out the <code>setSpendControls</code> lines. USDC on Base is on the
+          client&apos;s own list, so it pays that option, up to $1 a call unless you set a lower limit. The{" "}
           <Link href="/docs/sdk#pay-on-base">SDK</Link> picks the chain for you.
         </p>
         <h3 className="pt-2 font-medium">Paying with {TOKEN.symbol}</h3>

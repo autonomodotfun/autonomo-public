@@ -174,7 +174,11 @@ async function run() {
       allowedAssets: [USDG, AUT].map((t) => ({ network: NETWORK, asset: t.address, maxAmountPerPayment: t.cap.toString() })),
       maxAmountPerPayment: false,
     },
-    paymentRequirementsSelector: (_v, reqs) => reqs.find((r) => r.asset.toLowerCase() === token.address.toLowerCase()) ?? reqs[0],
+    // Only the token chosen above is ever signed. If the API's second price list has no price in it within the cap,
+    // nothing is paid: the agent never falls back to the other token.
+    paymentRequirementsSelector: (_v, reqs) =>
+      reqs.find((r) => r.asset.toLowerCase() === token.address.toLowerCase()) ??
+      fail(`The API no longer offers a price in ${token.symbol} within the cap, so nothing was paid.`),
   });
   const res = await wrapFetchWithPayment(fetch, client)(TARGET);
   const settlement = decode(res.headers.get("payment-response"));

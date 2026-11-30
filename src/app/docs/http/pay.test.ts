@@ -232,28 +232,39 @@ test("the pieces of the examples shown beside the guide's steps are still in the
 });
 
 // The sample in the agents guide ("Pay from your own code") uses the official client. That client pays only tokens on
-// its own list, and USDG on Robinhood Chain is not on it, so the sample has to allow USDG. If the client's list or
-// its rules change, this says so.
-test("the official client pays USDG only once it is allowed, the way the agents guide's sample allows it", async () => {
+// its own list. USDG on Robinhood Chain joined that list in @x402/evm 2.31.0, so the client pays it without being
+// told to, up to its own $1 a call. The sample still names USDG: that sets a lower limit, and it is what an older
+// client needs to pay USDG at all. A wallet that only holds USDC on Base sets the client up for Base alone, as the
+// guide says. If the client's list or its rules change, this says so.
+test("the official client pays USDG on its own, the agents guide's sample limits it to $0.50, and Base alone is a choice of network", async () => {
   const guide = readFileSync(join(process.cwd(), "src", "app", "docs", "agents", "page.tsx"), "utf8").replace(/\r\n/g, "\n");
   assert.ok(
     guide.includes('client.setSpendControls({\n  allowedAssets: [{ network: "eip155:4663", asset: "${USDG}", maxAmountPerPayment: "500000" }],\n});'),
-    "the sample allows USDG, up to $0.50 a call",
+    "the sample limits USDG to $0.50 a call",
   );
   assert.ok(guide.includes(`const USDG = "${USDG.asset}";`));
+  assert.ok(guide.includes('client.register("eip155:*", new ExactEvmScheme(signer));'), "the sample is set up for every EVM chain");
+  // Written with &quot; in the page, since it sits in a paragraph and not in the sample.
+  assert.ok(guide.includes("client.register(&quot;eip155:8453&quot;, new ExactEvmScheme(signer));"), "and the guide shows the line for Base alone");
 
-  const client = (allowUsdg: boolean) => {
+  const client = (network: Network, limitUsdg: boolean) => {
     const made = new x402Client();
-    made.register("eip155:*", new ExactEvmScheme(toClientEvmSigner(account)));
-    if (allowUsdg) made.setSpendControls({ allowedAssets: [{ network: "eip155:4663", asset: USDG.asset, maxAmountPerPayment: "500000" }] });
+    made.register(network, new ExactEvmScheme(toClientEvmSigner(account)));
+    if (limitUsdg) made.setSpendControls({ allowedAssets: [{ network: "eip155:4663", asset: USDG.asset, maxAmountPerPayment: "500000" }] });
     return made;
   };
   const list = (accepts: Offer[]) => ({ x402Version: 2, resource: { url: "http://127.0.0.1/x", description: "", mimeType: "application/json" }, accepts }) as PaymentRequired;
-  const chosen = async (allowUsdg: boolean, accepts: Offer[]) => (await client(allowUsdg).createPaymentPayload(list(accepts))).accepted.asset;
+  const chosen = async (limitUsdg: boolean, accepts: Offer[], network: Network = "eip155:*") =>
+    (await client(network, limitUsdg).createPaymentPayload(list(accepts))).accepted.asset;
 
-  assert.equal(await chosen(true, [USDG, TOKEN, USDC]), USDG.asset, "allowed: USDG, the first option");
-  assert.equal(await chosen(true, [USDC]), USDC.asset, "allowed: USDC on Base still works");
-  await assert.rejects(chosen(true, [{ ...USDG, amount: "600000" }]), /maxAmountPerPayment/, "allowed: not over the limit");
-  assert.equal(await chosen(false, [USDG, TOKEN, USDC]), USDC.asset, "not allowed: it pays USDC on Base instead");
-  await assert.rejects(chosen(false, [USDG]), /spendControls/, "not allowed: a USDG price is refused");
+  assert.equal(await chosen(true, [USDG, TOKEN, USDC]), USDG.asset, "the sample: USDG, the first option");
+  assert.equal(await chosen(true, [USDC]), USDC.asset, "the sample: USDC on Base still works");
+  await assert.rejects(chosen(true, [{ ...USDG, amount: "600000" }]), /maxAmountPerPayment/, "the sample: not over $0.50");
+
+  assert.equal(await chosen(false, [USDG, TOKEN, USDC]), USDG.asset, "without the sample's lines: USDG all the same, it is on the client's list");
+  assert.equal(await chosen(false, [{ ...USDG, amount: "600000" }]), USDG.asset, "without them the limit is the client's own");
+  await assert.rejects(chosen(false, [{ ...USDG, amount: "1000001" }]), /maxAmountPerPayment/, "which is $1 a call");
+  await assert.rejects(chosen(false, [TOKEN]), /spendControls/, "a token that is not on the list is still refused");
+
+  assert.equal(await chosen(false, [USDG, TOKEN, USDC], "eip155:8453"), USDC.asset, "set up for Base alone: USDC on Base, though USDG is listed first");
 });

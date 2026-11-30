@@ -11,9 +11,9 @@
     "quote": "node pay.mjs --quote --json"
   },
   "dependencies": {
-    "@x402/core": "2.28.0",
-    "@x402/evm": "2.28.0",
-    "@x402/fetch": "2.28.0",
+    "@x402/core": "2.32.0",
+    "@x402/evm": "2.32.0",
+    "@x402/fetch": "2.32.0",
     "viem": "2.57.12"
   }
 }
