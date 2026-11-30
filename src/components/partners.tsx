@@ -18,6 +18,8 @@ export type Partner = {
   what: string;
   about: string;
   guides?: { href: string; label: string }[];
+  /** On /partners only. For a team an agent doesn't use, such as an auditor: it stays out of the "Use with" rows. */
+  pageOnly?: boolean;
 };
 
 export const PARTNERS: Partner[] = [
@@ -113,7 +115,19 @@ export const PARTNERS: Partner[] = [
       "Nomad moves an AI agent between apps such as Claude Code and Codex: its instructions, skills and tools. It runs on your own computer, shows a preview before it changes anything and takes a backup first. An agent's Autonomo setup moves with it, the MCP server, the skill and your spending limits, and the wallet key is never copied.",
     guides: [{ href: "/docs/nomad", label: "Move your agent with Nomad" }],
   },
+  {
+    name: "Kann Audits",
+    href: "https://kannaudits.com",
+    what: "Security audit",
+    about:
+      "Kann Audits is a Web3 security audit company. In November 2026 it audited Autonomo's contracts on Robinhood Chain and Base: the provider bond, the burn contracts and the rewards vesting. It reported 12 findings, in the contracts and in the site code around them, and reviewed our fixes. Every fix is public, commit by commit.",
+    guides: [{ href: "https://github.com/autonomodotfun/autonomo-public/pull/1", label: "See the fixes, commit by commit" }],
+    pageOnly: true,
+  },
 ];
+
+/** The partners an agent or a creator uses with Autonomo: the homepage's "Use with" row, and the Thanksgiving page. */
+export const USE_WITH: Partner[] = PARTNERS.filter((p) => !p.pageOnly);
 
 /** A partner's logo, or its name when there's no logo. */
 export function PartnerMark({ partner, className }: { partner: Partner; className?: string }) {
@@ -130,12 +144,12 @@ export function PartnerMark({ partner, className }: { partner: Partner; classNam
  * it, in one joined grid. A card links to our guide for the partner (the partner's own site when there's none). Empty
  * cells fill the last row, so the grid stays whole with any number of partners. */
 export function PartnersGrid() {
-  if (!PARTNERS.length) return null;
+  if (!USE_WITH.length) return null;
   const card = "block bg-bg p-5 no-underline hover:bg-surface";
-  const fillThree = (3 - (PARTNERS.length % 3)) % 3;
+  const fillThree = (3 - (USE_WITH.length % 3)) % 3;
   return (
     <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-line bg-line sm:grid-cols-3">
-      {PARTNERS.map((p) => {
+      {USE_WITH.map((p) => {
         const inner = (
           <>
             <span className="mb-3 block font-mono text-xs tracking-wide text-faint uppercase">{p.what}</span>
@@ -154,7 +168,7 @@ export function PartnersGrid() {
           </a>
         );
       })}
-      {PARTNERS.length % 2 === 1 && <div aria-hidden className="bg-bg sm:hidden" />}
+      {USE_WITH.length % 2 === 1 && <div aria-hidden className="bg-bg sm:hidden" />}
       {Array.from({ length: fillThree }, (_, i) => (
         <div key={i} aria-hidden className="hidden bg-bg sm:block" />
       ))}

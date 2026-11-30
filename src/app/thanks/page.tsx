@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { PARTNERS, PartnerMark } from "@/components/partners";
+import { USE_WITH, PartnerMark } from "@/components/partners";
 import { TOKEN } from "@/lib/constants";
 import { getThanks } from "@/lib/directory/queries";
 import type { Thanks } from "@/lib/directory/thanks";
@@ -162,19 +162,19 @@ export default async function ThanksPage() {
 
         <Letter n={3} to="The teams building with us">
           <p>
-            <b className="font-medium text-ink">{plural(PARTNERS.length, "team")}</b> added something Autonomo couldn&apos;t
+            <b className="font-medium text-ink">{plural(USE_WITH.length, "team")}</b> added something Autonomo couldn&apos;t
             have built alone: private payments, credit, jobs, proofs, records and wallets.
           </p>
           <div className="mt-6 grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-line bg-line sm:grid-cols-4">
-            {PARTNERS.map((p) => (
+            {USE_WITH.map((p) => (
               <a key={p.name} href={p.href} target="_blank" rel="noopener noreferrer" className="flex flex-col gap-3 bg-bg p-4 no-underline hover:bg-surface">
                 <span className="font-mono text-[0.65rem] tracking-wide text-faint uppercase">{p.what}</span>
                 <PartnerMark partner={p} className="h-6 w-auto" />
               </a>
             ))}
             {/* Empty cells that finish the last row, two across on phones and four across from there up. */}
-            {Array.from({ length: (4 - (PARTNERS.length % 4)) % 4 }, (_, i) => (
-              <div key={`fill-${i}`} aria-hidden className={`bg-bg ${i < PARTNERS.length % 2 ? "" : "hidden sm:block"}`} />
+            {Array.from({ length: (4 - (USE_WITH.length % 4)) % 4 }, (_, i) => (
+              <div key={`fill-${i}`} aria-hidden className={`bg-bg ${i < USE_WITH.length % 2 ? "" : "hidden sm:block"}`} />
             ))}
           </div>
           <p className="mt-4 text-sm">

@@ -5,6 +5,11 @@ repo gets a copy of each release.
 
 ## November 30, 2026
 
+- **Kann Audits joins the partners**, on [/partners](https://autonomo.fun/partners).
+  [Kann Audits](https://kannaudits.com) audited Autonomo's contracts on Robinhood Chain and Base in November 2026:
+  the provider bond, the burn contracts and the rewards vesting. It reported 12 findings, in the contracts and in
+  the site code around them, and reviewed the fixes. The card links to the
+  [public record of every fix](https://github.com/autonomodotfun/autonomo-public/pull/1), commit by commit.
 - **The dashboard's front page is a stored page for visitors who aren't signed in.** `/dashboard` used to run on
   every visit to find out whether the visitor was signed in. A visit that carries no sign-in is now answered from
   the cache, and the pages inside the dashboard send such a visitor to `/dashboard` before any page runs. Signing
