@@ -6,6 +6,8 @@ import { baseCoverage } from "@/lib/gateway/gateway";
 import { TOKEN } from "@/lib/constants";
 import { GATEWAY_USAGE } from "@/lib/agent/playground";
 import { listAutonomoGateways } from "@/lib/directory/queries";
+import { cachedRoute } from "@/lib/api";
+import { retrySoon } from "@/lib/prerender";
 import { metadata as agents } from "../docs/agents/page";
 import { metadata as borro } from "../docs/borro/page";
 import { metadata as cli } from "../docs/cli/page";
@@ -115,11 +117,17 @@ async function officialApiLines() {
     ]);
   } catch (e) {
     console.error("llms.txt gateway list failed", e);
+    // The file is stored with the fallback line: rebuild it after a minute, not five.
+    await retrySoon();
     return [LIST_FALLBACK];
   }
 }
 
-export async function GET() {
+// Cached whole (see cachedRoute): one stored answer for every caller, whatever query is added to the address.
+export const dynamic = "force-static";
+export const revalidate = 300;
+
+export const GET = cachedRoute(async () => {
   const apis = await officialApiLines();
   const burnLine = burnFactory()
     ? `- ${BURN_BPS / 100}% of every payment through a hosted gateway buys back and burns ${TOKEN.symbol}. Every burn is listed at ${SITE}/burn.\n`
@@ -191,4 +199,4 @@ ${OPTIONAL.map(link).join("\n")}
       "cache-control": "public, max-age=300, s-maxage=300",
     },
   });
-}
+});

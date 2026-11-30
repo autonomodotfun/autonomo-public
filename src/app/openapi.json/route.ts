@@ -1,4 +1,4 @@
-import { withUpdating } from "@/lib/api";
+import { cachedRoute } from "@/lib/api";
 import { listAutonomoGateways } from "@/lib/directory/queries";
 import { buildOpenApi } from "@/lib/gateway/openapi";
 
@@ -8,7 +8,12 @@ import { buildOpenApi } from "@/lib/gateway/openapi";
 
 const SITE = (process.env.NEXT_PUBLIC_SITE_URL ?? "https://autonomo.fun").replace(/\/+$/, "");
 
-export const GET = withUpdating(async () => {
+// Cached whole (see cachedRoute): one stored answer for every caller, whatever query is added to the address. It has
+// no OPTIONS handler of its own, because a route with one is never stored; next.config.ts answers its preflight.
+export const dynamic = "force-static";
+export const revalidate = 300;
+
+export const GET = cachedRoute(async () => {
   const doc = buildOpenApi(await listAutonomoGateways(), { origin: SITE });
   return Response.json(doc, {
     headers: {
@@ -18,7 +23,3 @@ export const GET = withUpdating(async () => {
     },
   });
 });
-
-export function OPTIONS() {
-  return new Response(null, { status: 204, headers: { "Access-Control-Allow-Origin": "*", "Access-Control-Allow-Methods": "GET, OPTIONS" } });
-}

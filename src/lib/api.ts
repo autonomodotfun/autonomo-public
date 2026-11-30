@@ -40,3 +40,23 @@ export function withUpdating<A extends unknown[]>(handler: (...args: A) => Promi
     }
   };
 }
+
+/**
+ * A GET route that takes no options and is cached whole. Its file also sets `dynamic = "force-static"` and a
+ * `revalidate` time, so every caller gets the stored answer, rebuilt in the background, and an address with a made-up
+ * query can't get past the cache to run the route again (the stored answer does not depend on the query).
+ *
+ * Such a route must not export an OPTIONS handler (or any method but GET): Next.js never stores a route that has
+ * one. Its preflight is answered by Next.js, with the CORS headers that next.config.ts sets for its address.
+ *
+ * A read that fails throws: the cache then keeps serving the last good answer, where a 503 would be stored in its
+ * place. The one exception is a build on the embedded local database, which a build's parallel workers can't share
+ * (see src/lib/prerender.ts): there the build gets a 503, which Next.js does not store, so the route is left to run
+ * per request as it did before.
+ */
+export function cachedRoute(handler: () => Promise<Response>) {
+  return async () => {
+    if (!process.env.DATABASE_URL && process.env.NEXT_PHASE === "phase-production-build") return updating();
+    return handler();
+  };
+}

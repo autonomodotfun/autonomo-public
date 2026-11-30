@@ -149,8 +149,8 @@ test("a payment first sent after its quote expired is still refused: the longer 
   const late = await gloam.redeemGloamPayment({ ...c, payment });
   assert.equal(!late.ok && late.error, "quote_expired");
 
-  // A new 402 on the same splitter closes the expired quote. The late payment still can't be used.
-  await gloam.issueGloamQuote({ ...call(), payTo: SPLITTER, price: 10_000n });
+  // The next clean-up closes the expired quote. The late payment still can't be used.
+  await gloam.closeExpiredQuotes();
   const closed = await gloam.redeemGloamPayment({ ...c, payment });
   assert.equal(!closed.ok && closed.error, "quote_closed");
 });
@@ -162,8 +162,9 @@ test("a held payment only retries the request it paid for, and survives its quot
   assert.equal((await gloam.redeemGloamPayment({ ...c, payment })).ok, true);
   await gloam.finishGloamPayment(payment, false);
 
-  // An hour later a new 402 closes every quote past its 15 minutes, this one included.
+  // An hour later the clean-up closes every quote past its 15 minutes, this one included.
   await later(payment, 60 * MINUTE);
+  await gloam.closeExpiredQuotes();
   const other = call();
   await gloam.issueGloamQuote({ ...other, payTo: SPLITTER, price: 10_000n });
   const elsewhere = await gloam.redeemGloamPayment({ ...other, payment });
@@ -181,6 +182,49 @@ test("two retries at once can't both run the call", async () => {
   const second = await gloam.redeemGloamPayment({ ...c, payment });
   assert.equal(!second.ok && second.error, "payment_in_use");
   await gloam.finishGloamPayment(payment, true);
+});
+
+/** How many quotes are on file, open or not. */
+async function quotesOnFile() {
+  const db = await getDb();
+  const [{ n }] = await db.select({ n: sql<number>`count(*)::int` }).from(schema.gloamQuotes);
+  return n;
+}
+
+test("a flood of unpaid 402s from many addresses stops at the ceiling, and writes nothing after it", async () => {
+  const db = await getDb();
+  await gloam.closeExpiredQuotes();
+  const [{ open }] = await db.select({ open: sql<number>`count(*)::int` }).from(schema.gloamQuotes).where(eq(schema.gloamQuotes.open, true));
+
+  // Every quote comes from its own address, so the limit per visitor never applies.
+  const flood = Array.from({ length: gloam.MAX_OPEN_QUOTES - open }, (_, i) => ({
+    id: `flood-${i}`,
+    gatewayId: api.id,
+    method: "GET",
+    path: `/flood/${i}`,
+    payTo: SPLITTER,
+    gross: String(50_000_000 + i),
+    price: "10000",
+    requester: `flood-${i}`,
+  }));
+  for (let i = 0; i < flood.length; i += 200) await db.insert(schema.gloamQuotes).values(flood.slice(i, i + 200));
+
+  const before = await quotesOnFile();
+  assert.equal(await gloam.issueGloamQuote({ ...call(), payTo: SPLITTER, price: 10_000n }), null, "the 402 goes out without the Gloam option");
+  assert.equal(await gloam.issueGloamQuote({ ...call(), payTo: SPLITTER, price: 10_000n }), null);
+  assert.equal(await quotesOnFile(), before, "no quote was written");
+
+  // The flood's quotes run out after 15 minutes like any other, and the option is back.
+  await db.update(schema.gloamQuotes).set({ issuedAt: sql`now() - interval '16 minutes'` }).where(sql`${schema.gloamQuotes.id} like 'flood-%'`);
+  await gloam.closeExpiredQuotes();
+  assert.ok(await gloam.issueGloamQuote({ ...call(), payTo: SPLITTER, price: 10_000n }));
+});
+
+test("one visitor still holds 20 open quotes at most", async () => {
+  const request = new Request("https://autonomo.fun/x/api/same", { headers: { "x-forwarded-for": "203.0.113.7" } });
+  const ask = () => gloam.issueGloamQuote({ gateway: api, request, path: "/same", payTo: SPLITTER, price: 10_000n });
+  for (let i = 0; i < 20; i++) assert.ok(await ask(), `quote ${i + 1}`);
+  assert.equal(await ask(), null);
 });
 
 test("the 402 offers Gloam on official APIs only, but any API that took a payment still lets it retry", () => {

@@ -3,6 +3,16 @@
 What shipped on [autonomo.fun](https://autonomo.fun), newest first. Development happens in a private repo; this
 repo gets a copy of each release.
 
+## November 30, 2026
+
+- **Requests that pay nothing cost the site less.** Three limits on what anyone can ask for without paying or
+  signing in. The public API's fixed answers (`/api/v1/stats`, `/api/v1/gateways`, `/openapi.json`, `/llms.txt`,
+  and `/api/v1/projects` without search options) are stored whole and served from the cache, whatever is added
+  to the address; they refresh every 5 minutes, as before. An unpaid call to an official API still gets its 402
+  with the Gloam option, but open Gloam quotes are now capped for everyone together (1,000) as well as per
+  visitor (20); above the cap a 402 goes out without the Gloam option, and paying with USDG, $AUTONOMO or USDC
+  on Base is not affected. The listing form takes at most 100 requests a day.
+
 ## November 29, 2026
 
 - **A Gloam payment for a call that failed stays good for 7 days.** Paying privately through Gloam is the one way

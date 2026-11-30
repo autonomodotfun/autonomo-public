@@ -3,6 +3,7 @@
 import { z } from "zod";
 import { getDb, schema } from "@/db";
 import { CATEGORIES } from "@/db/schema";
+import { submissionsOpen } from "@/lib/directory/submission-limit";
 
 const optionalUrl = z
   .string()
@@ -45,6 +46,10 @@ export async function submitProject(_prev: SubmitState, form: FormData): Promise
     const errors: Record<string, string> = {};
     for (const issue of parsed.error.issues) errors[String(issue.path[0])] ??= issue.message;
     return { ok: false, errors, values };
+  }
+  // The form needs no sign-in, so the number it takes in a day is capped (src/lib/directory/submission-limit.ts).
+  if (!(await submissionsOpen())) {
+    return { ok: false, errors: { form: "We've had more requests than usual today, so the form is paused. Please send yours again tomorrow." }, values };
   }
   const { claim, ...data } = parsed.data;
   const db = await getDb();

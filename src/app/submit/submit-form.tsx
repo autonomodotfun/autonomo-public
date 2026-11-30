@@ -71,6 +71,9 @@ export function SubmitForm({ claim }: { claim?: string }) {
       <Field label="How can we reach you?" name="contact" error={err.contact} optional hint="Email or handle. Not published.">
         <input id="contact" name="contact" defaultValue={v.contact} className="field" />
       </Field>
+      {err.form && (
+        <p className="text-sm text-warn" role="alert">{err.form}</p>
+      )}
       <button
         disabled={pending}
         className="btn-brand px-5 py-2.5 text-sm"

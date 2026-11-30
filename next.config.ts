@@ -6,7 +6,16 @@ const nextConfig: NextConfig = {
   images: { remotePatterns: [{ protocol: "https", hostname: "**" }] },
   // The ERC-8004 agent registration file, readable from agent explorers in the browser.
   async headers() {
-    return [{ source: "/.well-known/:path*", headers: [{ key: "Access-Control-Allow-Origin", value: "*" }] }];
+    // The public API routes that are cached whole can't have an OPTIONS handler of their own (see cachedRoute in
+    // src/lib/api.ts), so the headers a browser's preflight needs are set here.
+    const cors = [
+      { key: "Access-Control-Allow-Origin", value: "*" },
+      { key: "Access-Control-Allow-Methods", value: "GET, OPTIONS" },
+    ];
+    return [
+      { source: "/.well-known/:path*", headers: [{ key: "Access-Control-Allow-Origin", value: "*" }] },
+      ...["/api/v1/stats", "/api/v1/gateways", "/api/v1/projects", "/api/v1/projects-first", "/openapi.json"].map((source) => ({ source, headers: cors })),
+    ];
   },
   // A retired official API's project page goes to the API that replaced it (src/lib/gateway/retired.ts), so old links land
   // somewhere useful. retired.test.ts checks this list against that file.
@@ -16,9 +25,13 @@ const nextConfig: NextConfig = {
   // with readState in src/app/projects/directory.tsx.
   async rewrites() {
     const options = ["view", "q", "category", "network", "topic", "price", "all", "sort", "page"];
+    // Keep in step with PROJECT_OPTIONS in src/app/api/v1/projects/list.ts.
+    const apiOptions = ["q", "category", "network", "active", "topic", "price", "sort", "page", "limit"];
     return {
       beforeFiles: [
         { source: "/projects", missing: options.map((key) => ({ type: "query" as const, key })), destination: "/explore" },
+        // The same for the directory's API: without one of its options it is the first page, cached whole.
+        { source: "/api/v1/projects", missing: apiOptions.map((key) => ({ type: "query" as const, key })), destination: "/api/v1/projects-first" },
       ],
       afterFiles: [],
       fallback: [],

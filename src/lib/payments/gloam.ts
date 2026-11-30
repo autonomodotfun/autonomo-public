@@ -1,6 +1,6 @@
 import "server-only";
 import { createHash, randomBytes } from "node:crypto";
-import { and, count, eq, lt, sql } from "drizzle-orm";
+import { and, eq, lt, sql } from "drizzle-orm";
 import { createPublicClient, http, isHex, type Hex, type PublicClient } from "viem";
 import { getDb, schema } from "@/db";
 import type { Gateway } from "@/db/schema";
@@ -38,6 +38,16 @@ const QUOTE_TTL_S = QUOTE_WINDOW_S + 300;
 export const RETRY_AFTER_FAILURE_S = 7 * 24 * 3600;
 /** Open quotes one visitor may hold at once, so nobody can use up a splitter's tags with unpaid 402s. */
 const MAX_OPEN_PER_REQUESTER = 20;
+/**
+ * Open quotes for everyone together. A flood of unpaid 402s from many addresses stays under the limit above, so this
+ * one stops it: once it is reached, a 402 goes out without the Gloam option and nothing is written. Real use is a few
+ * dozen open quotes at a time; the small tags alone hold 999 for each price.
+ */
+export const MAX_OPEN_QUOTES = 1000;
+/** How long one server instance takes the ceiling as still reached before it counts again. */
+const FULL_FOR_MS = 10_000;
+/** How often one server instance closes expired quotes while it issues new ones. */
+const SWEEP_EVERY_MS = 60_000;
 /** How long a transaction stays locked while its call runs. Longer than the 25 s upstream timeout. */
 const LOCK_S = 90;
 /** Small tags first (under $0.001), the wider range only when those are taken. */
@@ -86,6 +96,24 @@ function randomTag(max: bigint) {
   return (n % max) + 1n;
 }
 
+// Per server instance: when expired quotes were last closed here, and until when the ceiling counts as reached.
+let sweptAt = 0;
+let fullUntil = 0;
+
+/**
+ * Frees the amounts of quotes that can no longer be redeemed. A quote past its time is refused whether or not it has
+ * been closed (redeemGloamPayment checks its age), so this only gives its amount back; it runs once a minute per
+ * server instance while quotes are issued, not on every 402.
+ */
+export async function closeExpiredQuotes(now = new Date()) {
+  const db = await getDb();
+  await db
+    .update(gloamQuotes)
+    .set({ open: false })
+    .where(and(eq(gloamQuotes.open, true), lt(gloamQuotes.issuedAt, new Date(now.getTime() - QUOTE_TTL_S * 1000))));
+  fullUntil = 0;
+}
+
 export type GloamAccept = {
   scheme: typeof GLOAM_SCHEME;
   network: string;
@@ -98,7 +126,8 @@ export type GloamAccept = {
 
 /**
  * Issues a quote for one request and returns the `accepts` entry for the 402, or null when none can be issued right
- * now (rate limit, no free tag, or the vault's fee couldn't be read). A null just leaves the Gloam option out.
+ * now (this visitor's limit or the ceiling for everyone is reached, no free tag, or the vault's fee couldn't be
+ * read). A null just leaves the Gloam option out.
  */
 export async function issueGloamQuote(opts: { gateway: Gateway; request: Request; path: string; payTo: string; price: bigint }): Promise<GloamAccept | null> {
   const db = await getDb();
@@ -106,17 +135,23 @@ export async function issueGloamQuote(opts: { gateway: Gateway; request: Request
   const payTo = opts.payTo.toLowerCase();
   const requester = requesterOf(opts.request);
 
-  // Free the amounts of quotes that can no longer be redeemed.
-  await db
-    .update(gloamQuotes)
-    .set({ open: false })
-    .where(and(eq(gloamQuotes.open, true), lt(gloamQuotes.issuedAt, new Date(now.getTime() - QUOTE_TTL_S * 1000))));
+  // An unpaid 402 is the one thing anyone can ask for without paying, so it must stay cheap: while the ceiling is
+  // reached it reads nothing, and otherwise it makes one count and one insert.
+  if (fullUntil > now.getTime()) return null;
+  if (now.getTime() - sweptAt >= SWEEP_EVERY_MS) {
+    sweptAt = now.getTime();
+    await closeExpiredQuotes(now);
+  }
 
-  const [{ n }] = await db
-    .select({ n: count() })
+  const [{ mine, all }] = await db
+    .select({ mine: sql<number>`count(*) filter (where ${gloamQuotes.requester} = ${requester})::int`, all: sql<number>`count(*)::int` })
     .from(gloamQuotes)
-    .where(and(eq(gloamQuotes.requester, requester), eq(gloamQuotes.open, true)));
-  if (n >= MAX_OPEN_PER_REQUESTER) return null;
+    .where(eq(gloamQuotes.open, true));
+  if (all >= MAX_OPEN_QUOTES) {
+    fullUntil = now.getTime() + FULL_FOR_MS;
+    return null;
+  }
+  if (mine >= MAX_OPEN_PER_REQUESTER) return null;
 
   let bps: bigint;
   try {

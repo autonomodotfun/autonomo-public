@@ -1,18 +1,12 @@
 import type { NextRequest } from "next/server";
-import { json, options, withUpdating } from "@/lib/api";
-import { parseProjectQuery, searchProjects } from "@/lib/directory/queries";
+import { options, withUpdating } from "@/lib/api";
+import { projectList } from "./list";
 
 export { options as OPTIONS };
 
+// A directory search with options in the address (a search, a filter, a page). It reads the address, so it runs per
+// request. An address with none of the directory's options never gets here: next.config.ts sends it to
+// /api/v1/projects-first, which is cached whole.
 export const GET = withUpdating(async (request: NextRequest) => {
-  const query = parseProjectQuery(Object.fromEntries(request.nextUrl.searchParams));
-  const { rows, total, page, limit, sort } = await searchProjects(query);
-  return json({
-    data: rows.map(({ id: _id, ...p }) => ({
-      ...p,
-      minPriceUsd: p.minPriceUsd === null ? null : Number(p.minPriceUsd),
-      url: `/projects/${p.slug}`,
-    })),
-    meta: { total, page, limit, sort, pages: Math.ceil(total / limit) },
-  });
+  return projectList(Object.fromEntries(request.nextUrl.searchParams));
 });

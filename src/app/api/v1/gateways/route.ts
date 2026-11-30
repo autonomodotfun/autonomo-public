@@ -1,19 +1,25 @@
-import { json, options, withUpdating } from "@/lib/api";
+import { cachedRoute, json } from "@/lib/api";
 import { GATEWAY_USAGE } from "@/lib/agent/playground";
 import { getGatewayBonds, getTrackRecords, getVerifiedGateways, listAutonomoGateways } from "@/lib/directory/queries";
+import { retrySoon } from "@/lib/prerender";
 import { AUTONOMO_DISCOUNT } from "@/lib/gateway/gateway-rules";
 import { offersBase } from "@/lib/gateway/gateway";
 
-export { options as OPTIONS };
+// Cached whole (see cachedRoute): one stored answer for every caller, whatever query is added to the address. It has
+// no OPTIONS handler of its own, because a route with one is never stored; next.config.ts answers its preflight.
+export const dynamic = "force-static";
+export const revalidate = 300;
 
 // Every listed, active Autonomo gateway, with prices and the path to call. Used by the Autonomo MCP server.
-export const GET = withUpdating(async () => {
+export const GET = cachedRoute(async () => {
   const [rows, { slugs }, bonds, records] = await Promise.all([
     listAutonomoGateways(),
     getVerifiedGateways(),
     getGatewayBonds(),
     getTrackRecords().catch((e) => (console.error("track records failed", e), null)),
   ]);
+  // Without track records the answer is stored with nulls in their place: rebuild it after a minute, not five.
+  if (!records) await retrySoon();
   return json({
     data: rows.map((g) => ({
       slug: g.slug,
