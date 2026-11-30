@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { CopyButton } from "@/components/copy-button";
-import { BURN_BPS, BURN_DEAD, burnFactory, buybackBurner } from "@/lib/burn";
+import { BURN_BPS, BURN_DEAD, burnFactory, buybackBurner } from "@/lib/payments/burn";
 import { TOKEN } from "@/lib/constants";
-import { bondEnabled } from "@/lib/bond";
-import { verifiedAmount, verifiedEnabled } from "@/lib/verified";
+import { bondEnabled } from "@/lib/trust/bond";
+import { verifiedAmount, verifiedEnabled } from "@/lib/trust/verified";
 import { Page, Section } from "../ui";
 
 export const metadata: Metadata = {
@@ -97,7 +97,7 @@ export default function TokenPage() {
               The tokens stay yours. If your balance drops below your amount, you lose the badge and the lock, and qualify
               again at the current weekly amount.
             </li>
-            <li>Verified shows the provider holds the token. It isn&apos;t a review of the API.</li>
+            <li>Verified shows the wallet an API pays holds the token. It isn&apos;t a review of the API.</li>
           </ul>
           <p>
             If your APIs pay a Safe, the Safe&apos;s balance is what counts: see{" "}
@@ -109,13 +109,13 @@ export default function TokenPage() {
       {bondEnabled() && (
         <Section id="bonded" title="Bonded for API providers">
           <p>
-            Verified shows a provider holds {TOKEN.symbol}. Bonded shows they have something to lose: the provider locks{" "}
+            Verified shows the wallet an API pays holds {TOKEN.symbol}. Bonded shows it has something to lose: the provider locks{" "}
             {TOKEN.symbol} in the bond contract from the wallet their APIs pay. If one of their APIs takes payments and
             doesn&apos;t deliver, part of the bond refunds the payer and the rest is burned.
           </p>
           <p>
             The rules, the limits written into the contract, and every slash with its evidence are on{" "}
-            <Link href="/bond">the bond page</Link>. The contract has not been audited yet.
+            <Link href="/bond">the bond page</Link>.
           </p>
         </Section>
       )}

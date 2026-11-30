@@ -1,8 +1,9 @@
 import Link from "next/link";
-import type { SlashRecord, WalletBond } from "@/lib/bond";
-import { openSlashStatus } from "@/lib/bond-rules";
+import type { SlashRecord, WalletBond } from "@/lib/trust/bond";
+import type { CarriedSlashes } from "@/lib/trust/bond-carry";
+import { carriesSlash, openSlashStatus, slashIsLive } from "@/lib/trust/bond-rules";
 import { TOKEN } from "@/lib/constants";
-import { fmtAutonomo, shortAddr } from "@/lib/gateway-format";
+import { fmtAutonomo, shortAddr } from "@/lib/gateway/gateway-format";
 
 // What the public sees of the provider bond: the badge, an API's bond, and the list of slashes.
 
@@ -28,6 +29,7 @@ const STATUS_LABEL: Record<string, string> = {
   waiting: "In its dispute window",
   ready: "Can run now",
   expired: "Expired, not run",
+  voided: "Voided, can't run",
   executed: "Ran",
   cancelled: "Cancelled",
 };
@@ -37,7 +39,7 @@ export function SlashList({ slashes, now, refundWallet }: { slashes: SlashRecord
   return (
     <ul className="divide-y divide-line rounded-lg border border-line text-sm">
       {slashes.map((s) => {
-        const status = s.state === "open" ? openSlashStatus(s.executableAt, now) : s.state;
+        const status = s.state === "open" ? openSlashStatus(s.executableAt, now, s.voided) : s.state;
         const viaRefundWallet = !!s.payer && !!refundWallet && s.payer === refundWallet.toLowerCase();
         return (
           <li key={s.id} className="p-4">
@@ -62,7 +64,11 @@ export function SlashList({ slashes, now, refundWallet }: { slashes: SlashRecord
                 </a>
               )}
             </p>
-            {s.state === "open" && (
+            {status === "voided" && (
+              <p className="mt-1 text-muted">The slasher that opened it was replaced, or the owner voided the open slashes. It holds no withdrawal back.</p>
+            )}
+            {status === "expired" && <p className="mt-1 text-muted">Nobody ran it within 7 days of its dispute window. It holds no withdrawal back.</p>}
+            {slashIsLive(status) && (
               <p className="mt-1 text-muted">
                 {s.payer ? (
                   <>
@@ -125,9 +131,27 @@ export function SlashList({ slashes, now, refundWallet }: { slashes: SlashRecord
   );
 }
 
-/** On an API's page: its bond, whether a slash hid the badge, and its slash history. */
-export function BondBlock({ bond, slashes, now, refundWallet }: { bond: WalletBond; slashes: SlashRecord[] | null; now: number; refundWallet?: string | null }) {
-  const mine = slashes?.filter((s) => s.provider === bond.wallet) ?? [];
+/**
+ * On an API's page: its bond, whether a slash hid the badge, and its slash history. `carried` is what the API answers
+ * for from wallets it was paid at before: their slashes stay in its history, and one that ran in the last 30 days hides
+ * its badge, whatever wallet it pays today.
+ */
+export function BondBlock({
+  bond,
+  slashes,
+  now,
+  refundWallet,
+  carried,
+}: {
+  bond: WalletBond;
+  slashes: SlashRecord[] | null;
+  now: number;
+  refundWallet?: string | null;
+  carried?: CarriedSlashes;
+}) {
+  const earlier = carried?.earlier ?? [];
+  const mine = slashes?.filter((s) => s.provider === bond.wallet || carriesSlash(earlier, s)) ?? [];
+  const carriedHidden = bond.hiddenUntil === null ? (carried?.hiddenUntil ?? null) : null;
   return (
     <section className="mt-10 rounded-lg border border-line p-5">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -154,7 +178,27 @@ export function BondBlock({ bond, slashes, now, refundWallet }: { bond: WalletBo
         {bond.hiddenUntil !== null && (
           <span className="text-warn">This bond was slashed, so the Bonded badge is hidden until {fmtDay(bond.hiddenUntil)}.</span>
         )}
+        {carriedHidden !== null && (
+          <span className="text-warn">
+            A wallet this API was paid at before was slashed, so the Bonded badge is hidden until {fmtDay(carriedHidden)}.
+          </span>
+        )}
       </p>
+      {earlier.length > 0 && (
+        <p className="mt-2 max-w-3xl text-sm text-muted">
+          Before, this API was paid at{" "}
+          {earlier.map((e, i) => (
+            <span key={e.wallet}>
+              {i > 0 && ", "}
+              <a href={`${TOKEN.explorer}/address/${e.wallet}`} target="_blank" rel="noreferrer" className="font-mono text-xs underline hover:text-ink">
+                {shortAddr(e.wallet)}
+              </a>{" "}
+              until {fmtDay(e.until)}
+            </span>
+          ))}
+          . A slash opened on that wallet up to 30 days after the move stays in this API&apos;s history.
+        </p>
+      )}
       {slashes === null ? (
         <p className="mt-3 text-sm text-muted">The slash history couldn&apos;t be read just now.</p>
       ) : (

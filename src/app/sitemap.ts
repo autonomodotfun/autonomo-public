@@ -1,7 +1,8 @@
 import type { MetadataRoute } from "next";
-import { bondEnabled } from "@/lib/bond";
-import { burnEnabled } from "@/lib/burn";
-import { getAllSlugs } from "@/lib/queries";
+import { bondEnabled } from "@/lib/trust/bond";
+import { burnEnabled } from "@/lib/payments/burn";
+import { rewardsEnabled } from "@/lib/rewards/rewards";
+import { getAllSlugs } from "@/lib/directory/queries";
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const base = process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000";
@@ -18,6 +19,8 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${base}/docs/agents`, changeFrequency: "monthly", priority: 0.6 },
     { url: `${base}/docs/sdk`, changeFrequency: "monthly", priority: 0.6 },
     { url: `${base}/docs/cli`, changeFrequency: "monthly", priority: 0.6 },
+    { url: `${base}/docs/http`, changeFrequency: "monthly", priority: 0.6 },
+    { url: `${base}/docs/router`, changeFrequency: "monthly", priority: 0.6 },
     { url: `${base}/docs/langchain`, changeFrequency: "monthly", priority: 0.6 },
     { url: `${base}/docs/eliza`, changeFrequency: "monthly", priority: 0.6 },
     { url: `${base}/docs/official-apis`, changeFrequency: "monthly", priority: 0.6 },
@@ -28,12 +31,16 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${base}/docs/borro`, changeFrequency: "monthly", priority: 0.5 },
     { url: `${base}/docs/tokyo-futuro`, changeFrequency: "monthly", priority: 0.5 },
     { url: `${base}/docs/qwallet`, changeFrequency: "monthly", priority: 0.5 },
+    { url: `${base}/docs/nomad`, changeFrequency: "monthly", priority: 0.5 },
+    { url: `${base}/docs/qhooks`, changeFrequency: "monthly", priority: 0.5 },
     { url: `${base}/roadmap`, changeFrequency: "weekly", priority: 0.6 },
     { url: `${base}/partners`, changeFrequency: "monthly", priority: 0.4 },
     { url: `${base}/numbers`, changeFrequency: "daily", priority: 0.5 },
+    { url: `${base}/thanks`, changeFrequency: "daily", priority: 0.4 },
     { url: `${base}/api-docs`, changeFrequency: "monthly", priority: 0.6 },
     ...(burnEnabled() ? [{ url: `${base}/burn`, changeFrequency: "daily" as const, priority: 0.7 }] : []),
     ...(bondEnabled() ? [{ url: `${base}/bond`, changeFrequency: "daily" as const, priority: 0.6 }] : []),
+    ...(rewardsEnabled() ? [{ url: `${base}/rewards`, changeFrequency: "weekly" as const, priority: 0.6 }] : []),
     ...slugs.map((s) => ({ url: `${base}/projects/${s.slug}`, lastModified: s.updatedAt, priority: 0.6 })),
   ];
 }

@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { TOKEN } from "@/lib/constants";
-import { baseCoverage } from "@/lib/gateway";
-import { verifiedAmount, verifiedEnabled } from "@/lib/verified";
+import { baseCoverage } from "@/lib/gateway/gateway";
+import { verifiedAmount, verifiedEnabled } from "@/lib/trust/verified";
 import { GroupLabel } from "../docs-nav";
 import { NAV } from "../nav";
 import { Section, Step } from "../ui";
@@ -27,6 +27,10 @@ export default function SafeGuidePage() {
           A Safe is a multisig wallet: it needs several signatures, from wallets you choose, before any money leaves it.
           Your APIs can pay a Safe while the wallet you signed in with keeps launching and managing them. If someone gets
           into that one wallet, they still can&apos;t move your earnings.
+        </p>
+        <p>
+          A Safe is optional, and the choice is yours. Without one, your APIs pay the wallet you signed in with and
+          everything else works the same. You can set one up later: payments already made stay where they went.
         </p>
         <div className="grid gap-px overflow-hidden rounded-lg border border-line bg-line sm:grid-cols-2">
           <Role
@@ -107,15 +111,23 @@ export default function SafeGuidePage() {
               {TOKEN.chainName}, or that needs only one signature, is turned down.
             </p>
           </Step>
-          <Step n={7} title="Sign with your sign-in wallet">
+          <Step n={7} title="Sign as the Safe">
             <p>
-              Choose <b>Sign and set Safe</b> and sign the message in the wallet you signed in with. It&apos;s free and
-              doesn&apos;t send a transaction. It proves the change comes from your wallet, not only from someone using
-              your login, and it applies straight away. If you signed in with email, Google or X, the wallet Autonomo
-              created for you signs it.
+              The Safe has to agree to being paid, so its signers sign a message, as many as its threshold asks for. Open
+              your browser wallet on one of the signers and choose <b>Sign as a Safe signer</b>. Then switch your wallet
+              to the next signer and choose it again. It&apos;s free and doesn&apos;t send a transaction, and each signer
+              is marked as signed. This is what stops someone else from naming your Safe as theirs.
             </p>
           </Step>
-          <Step n={8} title="See it working">
+          <Step n={8} title="Sign with your sign-in wallet">
+            <p>
+              Choose <b>Sign and set Safe</b> and sign the same message in the wallet you signed in with. It&apos;s free
+              and doesn&apos;t send a transaction. It proves the change comes from your wallet, not only from someone
+              using your login, and it applies straight away. If you signed in with email, Google or X, the wallet
+              Autonomo created for you signs it.
+            </p>
+          </Step>
+          <Step n={9} title="See it working">
             <p>
               Your dashboard now shows the Safe under <b>Payments go to</b>, every API&apos;s page says it pays
               the Safe, and the <code>402</code> answer from your gateway names it as <code>payTo</code>. It covers all your
@@ -159,6 +171,10 @@ export default function SafeGuidePage() {
 
 const FAQ: [string, React.ReactNode][] = [
   [
+    "Do I need a Safe?",
+    <>No. It&apos;s optional. Without one, your APIs pay the wallet you signed in with. A Safe is worth it once your earnings matter to you: if your sign-in wallet is lost or stolen, the money in the Safe stays put, and nobody can point your APIs at another wallet without our approval.</>,
+  ],
+  [
     "Can I sign in with the Safe?",
     <>No. A Safe can&apos;t sign a message the way a normal wallet does, so keep signing in with the wallet you launched with.</>,
   ],
@@ -179,7 +195,7 @@ const FAQ: [string, React.ReactNode][] = [
   ],
   [
     "Can I change the Safe later?",
-    <>Yes. Once your APIs pay a Safe, that Safe holds your earnings, so moving them somewhere else is checked by hand: request the new Safe from the dashboard, and we may ask you to confirm it on <a href="https://t.me/autonomodotfun">Telegram</a> or <a href="https://x.com/useautonomo">X</a>. Until it&apos;s approved, your APIs keep paying the Safe you have. To go back to your sign-in wallet, ask us on Telegram.</>,
+    <>Yes. Once your APIs pay a Safe, that Safe holds your earnings, so moving them somewhere else is checked by hand: request the new Safe from the dashboard, where its signers sign for it as they did for the first, and we may ask you to confirm it on <a href="https://t.me/autonomodotfun">Telegram</a> or <a href="https://x.com/useautonomo">X</a>. Until it&apos;s approved, your APIs keep paying the Safe you have. To go back to your sign-in wallet, ask us on Telegram.</>,
   ],
 ];
 

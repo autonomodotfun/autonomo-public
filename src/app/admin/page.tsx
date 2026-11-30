@@ -4,13 +4,14 @@ import Link from "next/link";
 import { connection } from "next/server";
 import { isAddress } from "viem";
 import { getDb, schema } from "@/db";
-import { payeeOf } from "@/lib/gateway";
-import { isContractWallet, safeInfo, verifiedStatus } from "@/lib/verified";
+import { payeeOf } from "@/lib/gateway/gateway";
+import { isContractWallet, safeInfo, verifiedStatus } from "@/lib/trust/verified";
 import { approvePayToRequest, rejectPayToRequest, setCreatorPayTo, switchCreatorWallet } from "./actions";
 import { ApisTab, type ApiFilter } from "./apis";
 import { DirectoryTab } from "./directory";
 import { HistoryTab } from "./history";
 import { ReviewTab } from "./review";
+import { RouterTab } from "./router";
 
 export const metadata: Metadata = { title: "Admin", robots: { index: false } };
 
@@ -30,9 +31,10 @@ type SearchParams = Promise<{
   listingNote?: string;
   moveUrl?: string;
   moveMethod?: string;
+  routerNote?: string;
 }>;
 
-const TABS = { review: "Review", apis: "All APIs", directory: "Directory", payouts: "Payouts", history: "History" } as const;
+const TABS = { review: "Review", apis: "All APIs", router: "Router", directory: "Directory", payouts: "Payouts", history: "History" } as const;
 type Tab = keyof typeof TABS;
 const API_FILTERS: ApiFilter[] = ["all", "listed", "pending", "unlisted", "rejected", "paused"];
 
@@ -94,6 +96,7 @@ export default async function AdminPage({ searchParams }: { searchParams: Search
           </>
         )}
         {tab === "directory" && <DirectoryTab listing={params.listing} message={params.listingNote} move={params.moveUrl ? { url: params.moveUrl, method: params.moveMethod ?? "GET" } : undefined} />}
+        {tab === "router" && <RouterTab message={params.routerNote?.slice(0, 600)} />}
         {tab === "history" && <HistoryTab group={params.group ?? "all"} />}
       </div>
     </div>
@@ -370,7 +373,7 @@ async function SwitchWallet({
           <ul className="mt-2 grid gap-2 font-mono text-xs text-muted">
             {switches.map((s) => (
               <li key={s.id} className="break-all">
-                {s.createdAt.toISOString().slice(0, 16).replace("T", " ")} · {s.kind === "pay_to" ? "pay-to · " : s.kind === "pay_to_signed" ? "pay-to, signed by creator · " : ""}
+                {s.createdAt.toISOString().slice(0, 16).replace("T", " ")} · {s.kind === "pay_to" ? "pay-to · " : s.kind === "pay_to_signed" ? "pay-to, signed by creator · " : s.kind === "pay_to_safe_signed" ? "pay-to, signed by creator and the Safe · " : ""}
                 {s.fromOwner} → {s.toOwner} · {s.slugs.length} APIs
               </li>
             ))}

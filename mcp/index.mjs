@@ -20,7 +20,7 @@ import { ExactEvmScheme } from "@x402/evm/exact/client";
 import { wrapFetchWithPayment } from "@x402/fetch";
 import { z } from "zod";
 
-const VERSION = "0.1.3";
+const VERSION = "0.1.5";
 const BASE = (process.env.AUTONOMO_BASE_URL || "https://autonomo.fun").replace(/\/+$/, "");
 const NETWORK = "eip155:4663";
 const RPC = process.env.AUTONOMO_RPC_URL || "https://rpc.mainnet.chain.robinhood.com";
@@ -39,8 +39,8 @@ function amountEnv(name, fallback, decimals) {
   console.error(`${name} should be a number such as ${fallback}; using ${fallback}.`);
   return parseUnits(fallback, decimals);
 }
-const USD_DAILY = amountEnv("AUTONOMO_DAILY_USDG", "1", 6);
-const USD_CAP = amountEnv("AUTONOMO_MAX_USDG_PER_CALL", "0.05", 6);
+const USD_DAILY = amountEnv("AUTONOMO_DAILY_USDG", "5", 6);
+const USD_CAP = amountEnv("AUTONOMO_MAX_USDG_PER_CALL", "0.5", 6);
 const TOKENS = {
   usdg: {
     symbol: "USDG",
@@ -349,7 +349,7 @@ server.registerTool(
     title: "Find Autonomo APIs",
     description:
       "Search the paid APIs on Autonomo (token prices, new launches, rug-risk checks, wallet portfolios, transaction explainers, " +
-      "page reader and more on Robinhood Chain). Returns each API's slug, price and the path to call. verified means the provider holds the Verified minimum of " +
+      "page reader and more on Robinhood Chain). Returns each API's slug, price and the path to call. verified means the wallet the API pays holds the Verified minimum of " +
       "$AUTONOMO; it isn't a review of the API. Free. " +
       "Set include_directory to also search Autonomo's directory of 4K+ x402 projects on other networks (listed for reference; " +
       "call_api only pays Autonomo gateways).",

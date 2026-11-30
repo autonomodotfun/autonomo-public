@@ -52,8 +52,9 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-/* The page behind the open phone menu stays still. */
-html:has(dialog.site-menu[open]) {
+/* The page behind the open phone menu, or the Explore page's filter sheet, stays still. */
+html:has(dialog.site-menu[open]),
+html:has(dialog.filter-sheet[open]) {
   overflow: hidden;
 }
 
@@ -96,6 +97,92 @@ textarea:focus-visible {
   }
   .docs-body :not(pre) > code {
     @apply rounded-sm bg-surface px-1 py-0.5 font-mono text-[0.85em];
+  }
+}
+
+/*
+ * The docs menu's tree: each guide hangs off a line that runs down from its group's name, and the line stops at the
+ * last guide. Drawn with borders, so the lines stay whole at any line height.
+ */
+.docs-tree > li {
+  position: relative;
+  padding-left: 1.125rem;
+}
+.docs-tree > li::before,
+.docs-tree > li::after {
+  content: "";
+  position: absolute;
+  left: 0.25rem;
+  border-color: color-mix(in srgb, var(--color-faint) 70%, transparent);
+}
+.docs-tree > li::before {
+  top: 0;
+  bottom: 0;
+  border-left-width: 1px;
+  border-left-style: solid;
+}
+.docs-tree > li:last-child::before {
+  bottom: 50%;
+}
+.docs-tree > li::after {
+  top: 50%;
+  width: 0.5rem;
+  border-top-width: 1px;
+  border-top-style: solid;
+}
+
+/*
+ * Docs pages that need more room than a guide, from xl (80rem) up. These sit outside the layers on purpose, so they
+ * win over the layout's own utility classes.
+ *
+ * [data-wide] is the docs home: no "On this page", so its column goes to the page.
+ * [data-full] is a guide with code beside its steps (<Page wide>): it takes the whole width. The side menu folds into
+ * the "Docs menu" button it already is on a phone, in one row with "On this page", and opens as columns.
+ */
+@media (width >= 80rem) {
+  .docs-shell:has([data-wide]) {
+    grid-template-columns: 14rem minmax(0, 1fr);
+  }
+
+  .docs-shell:has([data-full]) {
+    grid-template-columns: auto minmax(0, 1fr);
+    row-gap: 1.5rem;
+  }
+  /* The guide's own parts become rows of the page, so "On this page" can sit beside the menu button. */
+  .docs-shell:has([data-full]) > #docs-content {
+    display: contents;
+  }
+  .docs-shell:has([data-full]) > #docs-content > :not(.docs-toc-top) {
+    grid-column: 1 / -1;
+  }
+  .docs-shell:has([data-full]) .docs-menu {
+    position: static;
+    max-height: none;
+    overflow: visible;
+  }
+  .docs-shell:has([data-full]) .docs-menu > nav {
+    display: none;
+  }
+  .docs-shell:has([data-full]) .docs-menu > details {
+    display: block;
+  }
+  .docs-shell:has([data-full]) .docs-menu > details[open] .docs-menu-list {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 13rem));
+    gap: 1.25rem 1.5rem;
+  }
+  .docs-shell:has([data-full]) .docs-menu > details[open] .docs-menu-list > * {
+    margin-top: 0;
+  }
+  .docs-shell:has([data-full]) .docs-toc-side {
+    display: none;
+  }
+  .docs-shell:has([data-full]) .docs-toc-top {
+    display: block;
+    width: fit-content;
+    max-width: 100%;
+    margin-bottom: 0;
+    align-self: start;
   }
 }
 

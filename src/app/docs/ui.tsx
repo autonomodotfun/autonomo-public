@@ -1,27 +1,37 @@
 import Link from "next/link";
+import { Children } from "react";
 import { CopyButton } from "@/components/copy-button";
 import { GroupLabel } from "./docs-nav";
 import { NAV } from "./nav";
 
 // Building blocks shared by the docs pages.
 
-/** A docs page. Above the title sits `eyebrow`, or the menu group the page belongs to ("Build an agent"). */
-export function Page({ eyebrow, title, children }: { eyebrow?: string; title: string; children: React.ReactNode }) {
+/**
+ * A docs page. Above the title sits `eyebrow`, or the menu group the page belongs to ("Build an agent").
+ *
+ * `wide` is for a guide with code beside its steps (see split.tsx). From xl up the page then takes the whole width:
+ * the side menu and "On this page" become two fold-outs above the guide (`.docs-shell` in globals.css). Its text
+ * keeps the usual reading width, and only a `<Section wide>` uses the extra room.
+ */
+export function Page({ eyebrow, title, wide = false, children }: { eyebrow?: string; title: string; wide?: boolean; children: React.ReactNode }) {
   return (
-    <article className="min-w-0 max-w-3xl">
+    <article data-full={wide || undefined} className={`min-w-0 ${wide ? "" : "max-w-3xl"}`}>
       <p className="font-mono text-xs tracking-wide text-accent uppercase">{eyebrow ?? <GroupLabel groups={NAV} fallback="Guide" />}</p>
       <h1 className="heading mt-2 text-4xl sm:text-5xl">{title}</h1>
-      <div className="docs-body mt-6 space-y-4">{children}</div>
+      <div className={`docs-body mt-6 space-y-4 ${wide ? "[&>*]:max-w-3xl" : ""}`}>{children}</div>
     </article>
   );
 }
 
 const slug = (title: string) => title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
-/** A section of a guide. Each has an id (its own, or one made from the title), so "On this page" can link to it. */
-export function Section({ id, title, children }: { id?: string; title: string; children: React.ReactNode }) {
+/**
+ * A section of a guide. Each has an id (its own, or one made from the title), so "On this page" can link to it.
+ * On a wide page, `wide` lets a `<Split>` inside it use the full width; the section's text stays at reading width.
+ */
+export function Section({ id, title, wide = false, children }: { id?: string; title: string; wide?: boolean; children: React.ReactNode }) {
   return (
-    <section id={id ?? slug(title)} className="scroll-mt-6 space-y-4 pt-10">
+    <section id={id ?? slug(title)} className={`scroll-mt-6 space-y-4 pt-10 ${wide ? "max-w-none! [&>*:not([data-split])]:max-w-3xl" : ""}`}>
       <h2 className="heading text-2xl">{title}</h2>
       {children}
     </section>
@@ -40,10 +50,15 @@ export function Step({ n, title, children }: { n: number; title: string; childre
   );
 }
 
+/** A joined grid of cards. Empty cells fill the last row, so the grid stays whole with any number of cards. */
 export function Cards({ children, cols = 3 }: { children: React.ReactNode; cols?: 2 | 3 }) {
+  const fill = (cols - (Children.count(children) % cols)) % cols;
   return (
     <div className={`grid gap-px overflow-hidden rounded-lg border border-line bg-line ${cols === 3 ? "sm:grid-cols-3" : "sm:grid-cols-2"}`}>
       {children}
+      {Array.from({ length: fill }, (_, i) => (
+        <div key={`fill-${i}`} aria-hidden className="hidden bg-bg sm:block" />
+      ))}
     </div>
   );
 }

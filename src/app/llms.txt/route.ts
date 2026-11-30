@@ -1,11 +1,13 @@
 import type { Metadata } from "next";
-import { shelve } from "@/lib/api-shelves";
-import { bondEnabled } from "@/lib/bond";
-import { BURN_BPS, burnFactory } from "@/lib/burn";
-import { baseCoverage } from "@/lib/gateway";
+import { shelve } from "@/lib/directory/api-shelves";
+import { bondEnabled } from "@/lib/trust/bond";
+import { BURN_BPS, burnFactory } from "@/lib/payments/burn";
+import { baseCoverage } from "@/lib/gateway/gateway";
 import { TOKEN } from "@/lib/constants";
-import { GATEWAY_USAGE } from "@/lib/playground";
-import { listAutonomoGateways } from "@/lib/queries";
+import { GATEWAY_USAGE } from "@/lib/agent/playground";
+import { listAutonomoGateways } from "@/lib/directory/queries";
+import { cachedRoute } from "@/lib/api";
+import { retrySoon } from "@/lib/prerender";
 import { metadata as agents } from "../docs/agents/page";
 import { metadata as borro } from "../docs/borro/page";
 import { metadata as cli } from "../docs/cli/page";
@@ -13,10 +15,14 @@ import { metadata as directory } from "../docs/directory/page";
 import { metadata as eliza } from "../docs/eliza/page";
 import { metadata as faq } from "../docs/faq/page";
 import { metadata as gloam } from "../docs/gloam/page";
+import { metadata as http } from "../docs/http/page";
 import { metadata as langchain } from "../docs/langchain/page";
 import { metadata as launch } from "../docs/launch/page";
+import { metadata as router } from "../docs/router/page";
 import { metadata as officialApis } from "../docs/official-apis/page";
 import { metadata as quickstart } from "../docs/quickstart/page";
+import { metadata as nomad } from "../docs/nomad/page";
+import { metadata as qhooks } from "../docs/qhooks/page";
 import { metadata as qwallet } from "../docs/qwallet/page";
 import { metadata as docs } from "../docs/page";
 import { metadata as safe } from "../docs/safe/page";
@@ -29,10 +35,12 @@ import { metadata as apiDocs } from "../api-docs/page";
 import { metadata as bond } from "../bond/page";
 import { metadata as burn } from "../burn/page";
 import { metadata as numbers } from "../numbers/page";
+import { metadata as rewards } from "../rewards/page";
+import { rewardsEnabled } from "@/lib/rewards/rewards";
 import { metadata as partners } from "../partners/page";
 import { metadata as playground } from "../playground/page";
 import { metadata as roadmap } from "../roadmap/page";
-import { AUTONOMO_DISCOUNT_LABEL } from "@/lib/gateway-rules";
+import { AUTONOMO_DISCOUNT_LABEL } from "@/lib/gateway/gateway-rules";
 
 // /llms.txt (https://llmstxt.org): a plain-text map of Autonomo for AI agents and LLMs. Nothing here is written twice:
 // page titles and descriptions come from each page's own metadata, the official APIs and their prices from the same
@@ -50,6 +58,8 @@ const DOCS: Page[] = [
   { path: "/docs/agents", meta: agents },
   { path: "/docs/sdk", meta: sdk },
   { path: "/docs/cli", meta: cli },
+  { path: "/docs/http", meta: http },
+  { path: "/docs/router", meta: router },
   { path: "/docs/langchain", meta: langchain },
   { path: "/docs/eliza", meta: eliza },
   { path: "/docs/official-apis", meta: officialApis },
@@ -58,6 +68,8 @@ const DOCS: Page[] = [
   { path: "/docs/borro", meta: borro },
   { path: "/docs/tokyo-futuro", meta: tokyoFuturo },
   { path: "/docs/qwallet", meta: qwallet },
+  { path: "/docs/nomad", meta: nomad },
+  { path: "/docs/qhooks", meta: qhooks },
   { path: "/docs/launch", meta: launch },
   { path: "/docs/self-hosted", meta: selfHosted },
   { path: "/docs/safe", meta: safe },
@@ -71,6 +83,7 @@ const OPTIONAL: Page[] = [
   { path: "/numbers", meta: numbers },
   ...(burnFactory() ? [{ path: "/burn", meta: burn }] : []),
   ...(bondEnabled() ? [{ path: "/bond", meta: bond }] : []),
+  ...(rewardsEnabled() ? [{ path: "/rewards", meta: rewards }] : []),
   { path: "/roadmap", meta: roadmap },
   { path: "/partners", meta: partners },
 ];
@@ -104,11 +117,17 @@ async function officialApiLines() {
     ]);
   } catch (e) {
     console.error("llms.txt gateway list failed", e);
+    // The file is stored with the fallback line: rebuild it after a minute, not five.
+    await retrySoon();
     return [LIST_FALLBACK];
   }
 }
 
-export async function GET() {
+// Cached whole (see cachedRoute): one stored answer for every caller, whatever query is added to the address.
+export const dynamic = "force-static";
+export const revalidate = 300;
+
+export const GET = cachedRoute(async () => {
   const apis = await officialApiLines();
   const burnLine = burnFactory()
     ? `- ${BURN_BPS / 100}% of every payment through a hosted gateway buys back and burns ${TOKEN.symbol}. Every burn is listed at ${SITE}/burn.\n`
@@ -139,11 +158,12 @@ ${burnLine}- The discovery API is free JSON, with no key and open CORS.
 2. Call it: \`GET ${SITE}/x/<slug><path>\`. Without a payment the gateway answers HTTP 402, with what it accepts in the \`PAYMENT-REQUIRED\` header (x402 version 2, scheme \`exact\`).
 3. Pay: sign the payment with an x402 client (for example \`@x402/fetch\` with \`@x402/evm\`) and send the same request again with it in the \`PAYMENT-SIGNATURE\` header (\`X-PAYMENT\` also works). A call whose API fails is not charged.
 
-Or use one of Autonomo's tools, which do all three steps within a per-call cap and a daily budget:
+Or use one of Autonomo's tools, which do all three steps within a per-call cap and a daily budget. Each pays from one wallet with the first token it can afford: USDG, then ${TOKEN.symbol}, then USDC on Base. To use only one, set \`usdg\`, \`autonomo\` or \`usdc\` in \`payWith\` (SDK), \`--pay-with\` (CLI) or \`AUTONOMO_PAY_WITH\` (MCP server, elizaOS). USDG and USDC share the dollar cap and budget.
 
-- MCP server (Claude, Cursor, Codex and other MCP clients): \`npx -y autonomo-mcp\` with \`AUTONOMO_WALLET_KEY\` set to a dedicated agent wallet. Tools: \`find_apis\` and \`get_price\` (free), \`call_api\` (pays). Guide: ${SITE}/docs/agents#mcp
+- MCP server (Claude, Cursor, Codex and other MCP clients): \`npx -y autonomo-mcp\` with \`AUTONOMO_WALLET_KEY\` set to a dedicated agent wallet. Tools: \`find_apis\`, \`get_price\` and \`wallet_status\` (free), \`call_api\` (pays). Guide: ${SITE}/docs/agents#mcp
 - SDK: \`npm install autonomo-sdk\` or \`pip install autonomo-sdk\`. One \`call\` finds the API, pays and returns the answer with a receipt. Guide: ${SITE}/docs/sdk
-- CLI: \`npx autonomo-sdk find "<what you need>"\`, then \`npx autonomo-sdk call "<what you need>"\`. Add \`--dry-run\` to see the price without paying. Guide: ${SITE}/docs/cli
+- CLI: \`npx autonomo-sdk find "<what you need>"\`, then \`npx autonomo-sdk call "<what you need>"\`. Add \`--dry-run\` to see the price without paying. \`npx autonomo-sdk wallet\` shows what the wallet holds on both chains. Guide: ${SITE}/docs/cli
+- Agent skill (Claude Code, Cursor, Codex and other agents that read Agent Skills): ${SITE}/skill.md is one file that teaches an agent to find an API, check the price with \`--dry-run\` and pay with the CLI, inside the spending limits. Guide: ${SITE}/docs/agents#skill
 - LangChain and LangGraph: \`pip install langchain-autonomo\` or \`npm install langchain-autonomo\`. Guide: ${SITE}/docs/langchain
 - elizaOS (1.x and 2.x): \`npm install elizaos-plugin-autonomo\`, with \`AUTONOMO_WALLET_KEY\` in the agent's secrets. Actions: \`AUTONOMO_FIND_APIS\` and \`AUTONOMO_GET_PRICE\` (free), \`AUTONOMO_CALL_API\` (pays). Guide: ${SITE}/docs/eliza
 
@@ -162,6 +182,7 @@ ${DOCS.map(link).join("\n")}
 ## Discovery API
 
 - \`GET ${SITE}/api/v1/gateways\`: every live Autonomo gateway, with prices, the path to call, Verified status and track record.
+- \`GET ${SITE}/openapi.json\`: the official APIs as an OpenAPI document, each route with its inputs, a sample answer and its price in \`x-payment-info\`. This is the file x402 catalogues read.
 - \`GET ${SITE}/api/v1/projects\`: search the x402 directory. Parameters: \`q\`, \`category\`, \`network\`, \`sort\` (popular, relevance, new, price, name), \`page\`, \`limit\` (max 100).
 - \`GET ${SITE}/api/v1/projects/{slug}\`: one project with up to 500 of its paid endpoints.
 - \`GET ${SITE}/api/v1/stats\`: totals, counts per category and the most common networks.
@@ -178,4 +199,4 @@ ${OPTIONAL.map(link).join("\n")}
       "cache-control": "public, max-age=300, s-maxage=300",
     },
   });
-}
+});

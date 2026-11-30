@@ -39,7 +39,7 @@ const arg = (name, fallback) => {
 };
 const flag = (name) => argv.includes(`--${name}`);
 const PAY = arg("pay", "usdg").toLowerCase();
-const TARGET = arg("url", ENV.GATEWAY_URL || "https://autonomo.fun/x/token-price/price/autonomo");
+const TARGET = arg("url", ENV.GATEWAY_URL || "https://autonomo.fun/x/token-lookup/price/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96");
 const JSON_MODE = flag("json");
 const QUOTE_ONLY = flag("quote");
 
@@ -174,7 +174,11 @@ async function run() {
       allowedAssets: [USDG, AUT].map((t) => ({ network: NETWORK, asset: t.address, maxAmountPerPayment: t.cap.toString() })),
       maxAmountPerPayment: false,
     },
-    paymentRequirementsSelector: (_v, reqs) => reqs.find((r) => r.asset.toLowerCase() === token.address.toLowerCase()) ?? reqs[0],
+    // Only the token chosen above is ever signed. If the API's second price list has no price in it within the cap,
+    // nothing is paid: the agent never falls back to the other token.
+    paymentRequirementsSelector: (_v, reqs) =>
+      reqs.find((r) => r.asset.toLowerCase() === token.address.toLowerCase()) ??
+      fail(`The API no longer offers a price in ${token.symbol} within the cap, so nothing was paid.`),
   });
   const res = await wrapFetchWithPayment(fetch, client)(TARGET);
   const settlement = decode(res.headers.get("payment-response"));

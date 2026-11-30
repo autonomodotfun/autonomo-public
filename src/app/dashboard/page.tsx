@@ -2,23 +2,30 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { BondedBadge } from "@/components/bonded";
 import { VerifiedBadge } from "@/components/verified";
-import { readWalletBonds } from "@/lib/bond";
-import { verifiedStatus } from "@/lib/verified";
-import { baseCoverage, listOwnerGateways, payeeOf } from "@/lib/gateway";
-import { fmtAutonomo, fmtUsdg, shortAddr } from "@/lib/gateway-format";
-import { burnPercent } from "@/lib/burn";
-import { platform } from "@/lib/payments";
-import { privyEnabled } from "@/lib/privy";
-import { authEnabled, currentOwner } from "@/lib/session";
+import { bondEnabled, readWalletBonds } from "@/lib/trust/bond";
+import { carriedSlashesOf, earlierPayeesOf } from "@/lib/trust/bond-carry";
+import { verifiedStatus } from "@/lib/trust/verified";
+import { baseCoverage, listOwnerGateways, payeeOf } from "@/lib/gateway/gateway";
+import { fmtAutonomo, fmtUsdg, shortAddr } from "@/lib/gateway/gateway-format";
+import { burnPercent } from "@/lib/payments/burn";
+import { platform } from "@/lib/payments/payments";
+import { privyEnabled } from "@/lib/auth/privy";
+import { authEnabled, currentOwner } from "@/lib/auth/session";
+import { rewardsEnabled } from "@/lib/rewards/rewards";
 import { Badge } from "./badge";
 import { BondPanel } from "./bond-panel";
 import { ConnectWallet, SignOut } from "./connect-wallet";
 import { PayoutWallet } from "./payout-wallet";
 import { PrivySignIn, PrivySignOut } from "./privy";
+import { RefCodePanel } from "./ref-code";
 
 export const metadata: Metadata = { title: "Dashboard", robots: { index: false } };
 
-export default async function DashboardPage({ searchParams }: { searchParams: Promise<{ payTo?: string; payToNote?: string }> }) {
+export default async function DashboardPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ refCode?: string; refNote?: string }>;
+}) {
   const owner = await currentOwner();
   const params = await searchParams;
 
@@ -134,6 +141,14 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   const verified = new Map(await Promise.all(holders.map(async (h) => [h, (await verifiedStatus(h)).verified] as const)));
   // A failed read only hides the badges here; the bond panel below says so itself.
   const bonds = await readWalletBonds(holders).catch((e) => (console.error("bond read failed", e), {} as Awaited<ReturnType<typeof readWalletBonds>>));
+  // A slash follows the API (src/lib/trust/bond-carry.ts): one carried from an earlier wallet hides the badge here as
+  // it does in public, and a bond left on an earlier wallet stays in view below until it is taken out.
+  const paidAt = rows.map((r) => ({ slug: r.gateway.slug, holder: payeeOf(r.gateway) }));
+  type BondHistory = [Awaited<ReturnType<typeof carriedSlashesOf>>, Awaited<ReturnType<typeof earlierPayeesOf>>];
+  const [carriedHidden, earlier]: BondHistory = bondEnabled()
+    ? await Promise.all([carriedSlashesOf(paidAt, Math.floor(Date.now() / 1000)), earlierPayeesOf(paidAt)]).catch((e): BondHistory => (console.error("bond history read failed", e), [{}, {}]))
+    : [{}, {}];
+  const earlierWallets = [...new Set(Object.values(earlier).flat().map((e) => e.wallet))];
 
   return (
     <div className="mx-auto max-w-5xl px-4 pt-10 sm:px-6">
@@ -176,7 +191,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
                   <div className="flex items-center gap-2">
                     <span className="font-medium">{g.name}</span>
                     {verified.get(payeeOf(g)) && <VerifiedBadge />}
-                    {bonds[payeeOf(g).toLowerCase()]?.bonded && <BondedBadge />}
+                    {bonds[payeeOf(g).toLowerCase()]?.bonded && !carriedHidden[g.slug]?.hiddenUntil && <BondedBadge />}
                     <Badge tone={g.status === "active" ? "ok" : "muted"}>{g.status}</Badge>
                     {g.listing !== "unlisted" && <Badge tone={g.listing === "listed" ? "ok" : "muted"}>{g.listing}</Badge>}
                   </div>
@@ -193,9 +208,16 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
 
       {rows.length > 0 && burnPercent() && <p className="mt-2 text-xs text-faint">Earnings are your share after the {burnPercent()}% burn.</p>}
 
-      {rows.length > 0 && <PayoutWallet owner={owner} payee={payeeOf(rows[0].gateway)} draft={params.payTo} note={params.payToNote} />}
+      {rows.length > 0 && <PayoutWallet owner={owner} payee={payeeOf(rows[0].gateway)} />}
 
       {rows.length > 0 && <BondPanel owner={owner} payee={payeeOf(rows[0].gateway)} />}
+
+      {earlierWallets.map((wallet) => (
+        <BondPanel key={wallet} owner={owner} payee={wallet} earlier />
+      ))}
+
+      {/* For every signed-in wallet: an integrator brings calls without having an API of its own. */}
+      {rewardsEnabled() && <RefCodePanel owner={owner} draft={params.refCode} note={params.refNote} />}
     </div>
   );
 }

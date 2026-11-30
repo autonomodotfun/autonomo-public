@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { compact } from "@/components/project-row";
-import { CATEGORY_INFO } from "@/lib/categories";
+import { CATEGORY_INFO } from "@/lib/directory/categories";
 import { CATEGORIES } from "@/lib/constants";
-import { getStats } from "@/lib/queries";
-import { verifiedEnabled } from "@/lib/verified";
+import { getStats } from "@/lib/directory/queries";
+import { verifiedEnabled } from "@/lib/trust/verified";
 import { Code, Page, Section, Table } from "../ui";
 
 export const metadata: Metadata = {
@@ -55,8 +55,17 @@ export default async function DirectoryGuidePage() {
             names, descriptions, websites and tags.
           </li>
           <li>
-            <b>Filter</b> by category and by network. Each filter shows how many projects it has, and filters combine
-            with a search.
+            <b>Three tabs.</b> <b>All APIs</b> lists the paid services. <b>Autonomo</b> shows Autonomo&apos;s own APIs.{" "}
+            <b>Ecosystem</b> holds the <Link href="/projects?category=facilitator">facilitators</Link>,{" "}
+            <Link href="/projects?category=sdk">SDKs</Link>, extensions, tools and explorers.
+          </li>
+          <li>
+            <b>Live APIs first.</b> The list opens on services with a paid call in the last 30 days. Untick that filter
+            to see every service.
+          </li>
+          <li>
+            <b>Filter</b> by topic, chain and price per call. Each filter shows how many APIs it has, and filters
+            combine with a search. An API can be in several topics and on several chains.
           </li>
           <li>
             <b>Sort</b> by <b>Most used</b> (paid calls in the last 30 days, the default), <b>Newest</b>,{" "}
@@ -67,10 +76,6 @@ export default async function DirectoryGuidePage() {
             <b>Tags</b> on a project page, like <code>#weather</code>, open a search for similar projects.
           </li>
         </ul>
-        <p>
-          The header links go straight to <Link href="/projects?category=facilitator">Facilitators</Link> and{" "}
-          <Link href="/projects?category=sdk">SDKs</Link>.
-        </p>
       </Section>
 
       <Section id="project-pages" title="What a project page shows">
@@ -83,8 +88,8 @@ export default async function DirectoryGuidePage() {
           </li>
           {verifiedEnabled() && (
             <li>
-              A <b>Verified</b> badge on Autonomo gateways whose provider holds the required{" "}
-              <Link href="/docs/token#verified">amount of $AUTONOMO</Link>. It shows they hold the token; it isn&apos;t a
+              A <b>Verified</b> badge on Autonomo gateways that pay a wallet holding the required{" "}
+              <Link href="/docs/token#verified">amount of $AUTONOMO</Link>. It shows that wallet holds the token; it isn&apos;t a
               review of the API.
             </li>
           )}

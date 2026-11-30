@@ -5,7 +5,7 @@ import { useRouter } from "next/navigation";
 import { useWallets } from "@privy-io/react-auth";
 import { formatUnits, parseUnits } from "viem";
 import { CopyButton } from "@/components/copy-button";
-import { cancelWithdrawCall, depositCalls, requestWithdrawCall, withdrawCall, type BondCall } from "@/lib/bond-rules";
+import { cancelWithdrawCall, depositCalls, requestWithdrawCall, withdrawCall, withdrawReadyIfAsked, type BondCall } from "@/lib/trust/bond-rules";
 import { TOKEN } from "@/lib/constants";
 
 // The dashboard's bond actions. A Safe (or any wallet that isn't the sign-in wallet) gets the exact transactions to
@@ -27,8 +27,13 @@ export type BondStepsProps = {
   /** What is missing to reach the minimum, 0 when bonded. */
   short: string;
   cooldownDays: number;
+  cooldownS: number;
+  /** When a second slash becomes possible after one ran, in unix seconds. 0 when no such wait is running. */
+  nextSlashAt: number;
   /** Whether a slash opened before the withdrawal was ready is holding it back. */
   heldBySlash: boolean;
+  /** For a wallet the APIs no longer pay: its bond can only be taken out, not added to. */
+  noDeposit?: boolean;
 };
 
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
@@ -66,7 +71,7 @@ export function BondStepsPrivy(props: BondStepsProps) {
   return <BondSteps {...props} connect={connect} />;
 }
 
-async function onRobinhood(provider: Eip1193) {
+export async function onRobinhood(provider: Eip1193) {
   if (((await provider.request({ method: "eth_chainId" })) as string).toLowerCase() === CHAIN_HEX) return;
   try {
     await provider.request({ method: "wallet_switchEthereumChain", params: [{ chainId: CHAIN_HEX }] });
@@ -115,7 +120,21 @@ const whole = (atomic: bigint) => formatUnits(atomic, TOKEN.decimals).replace(/\
 const shown = (atomic: bigint) => Number(formatUnits(atomic, TOKEN.decimals)).toLocaleString("en-US", { maximumFractionDigits: 4 });
 const day = (unix: number) => new Date(unix * 1000).toLocaleDateString("en-US", { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" });
 
-function BondSteps({ bond, payee, amount, pendingWithdraw, withdrawReadyAt, short: shortBy, cooldownDays, heldBySlash, connect, safe }: BondStepsProps & { connect?: Connect; safe?: boolean }) {
+function BondSteps({
+  bond,
+  payee,
+  amount,
+  pendingWithdraw,
+  withdrawReadyAt,
+  short: shortBy,
+  cooldownDays,
+  cooldownS,
+  nextSlashAt,
+  heldBySlash,
+  noDeposit,
+  connect,
+  safe,
+}: BondStepsProps & { connect?: Connect; safe?: boolean }) {
   const router = useRouter();
   const locked = BigInt(amount);
   const pending = BigInt(pendingWithdraw);
@@ -131,6 +150,10 @@ function BondSteps({ bond, payee, amount, pendingWithdraw, withdrawReadyAt, shor
   const takeOutAmount = parseTokens(takeOut);
   const takeOutTooHigh = takeOutAmount !== null && takeOutAmount > locked;
   const ready = pending > 0n && now >= withdrawReadyAt;
+  // What a request made now would wait: the cooldown, cut short at the day a second slash becomes possible.
+  const readyIfAsked = withdrawReadyIfAsked(now, cooldownS, nextSlashAt);
+  const waitCutShort = readyIfAsked < now + cooldownS;
+  const canWithdrawNow = ready && !heldBySlash;
 
   async function send(what: string, calls: BondCall[]) {
     if (!connect) return;
@@ -166,6 +189,7 @@ function BondSteps({ bond, payee, amount, pendingWithdraw, withdrawReadyAt, shor
 
   return (
     <div className="mt-5 grid gap-5">
+      {!noDeposit && (
       <div>
         <label htmlFor="bondDeposit" className="font-medium">
           {locked > 0n ? "Add to your bond" : "Lock your bond"}
@@ -187,13 +211,17 @@ function BondSteps({ bond, payee, amount, pendingWithdraw, withdrawReadyAt, shor
         {action(LOCK, depositAmount === null ? null : depositCalls(TOKEN.address, bond, depositAmount))}
         {connect && <p className="mt-1 text-xs text-faint">Two transactions: an approval for exactly this amount, then the deposit.</p>}
       </div>
+      )}
 
       {locked > 0n && pending === 0n && (
         <details>
           <summary className="cursor-pointer font-medium hover:text-ink">Take your bond out</summary>
           <p className="mt-2 text-muted">
-            The amount you ask for stops counting at once, so your APIs can lose the Bonded badge today. You can withdraw it{" "}
-            {cooldownDays} days later. Asking again restarts the wait.
+            The amount you ask for stops counting at once, so your APIs can lose the Bonded badge today.{" "}
+            {waitCutShort
+              ? `You can withdraw it from ${day(readyIfAsked)}: after a slash, the wait ends no later than the day a second slash becomes possible.`
+              : `You can withdraw it ${cooldownDays} days later.`}{" "}
+            Asking again restarts the wait.
           </p>
           <div className="mt-2 flex flex-wrap items-center gap-2 sm:max-w-xl">
             <input
@@ -220,9 +248,27 @@ function BondSteps({ bond, payee, amount, pendingWithdraw, withdrawReadyAt, shor
               : `${shown(pending)} ${TOKEN.symbol} can be withdrawn from ${day(withdrawReadyAt)}. Until then it doesn't count`}
           </p>
           {heldBySlash && <p className="mt-1 text-warn">A slash opened before the wait ended is holding this withdrawal until it runs, is cancelled or expires.</p>}
-          {ready && !heldBySlash && action("Withdraw", [withdrawCall(bond)])}
+          {canWithdrawNow && action("Withdraw", [withdrawCall(bond)])}
           <div>{action("Stay bonded", [cancelWithdrawCall(bond)])}</div>
           {!connect && <p className="mt-2 text-xs text-faint">Stay bonded drops the request, and the full amount counts again.</p>}
+          {pending < locked && (
+            <details className="mt-4">
+              <summary className="cursor-pointer font-medium hover:text-ink">Ask for everything instead</summary>
+              {canWithdrawNow ? (
+                <p className="mt-2 text-warn">
+                  Withdraw first. The {shown(pending)} {TOKEN.symbol} above can be taken out now. Asking again replaces that request:
+                  the whole amount waits until {day(readyIfAsked)}, and until then all of it is back in reach of a new slash.
+                </p>
+              ) : (
+                <p className="mt-2 text-muted">
+                  You asked for {shown(pending)} of the {shown(locked)} {TOKEN.symbol} you have locked. Asking for all of it replaces
+                  that request and restarts the wait: you could withdraw everything from {day(readyIfAsked)}.
+                  {waitCutShort && " After a slash, the wait ends no later than the day a second slash becomes possible."}
+                </p>
+              )}
+              {action("Ask for everything", [{ ...requestWithdrawCall(bond, locked), label: "Ask for everything" }])}
+            </details>
+          )}
         </div>
       )}
 

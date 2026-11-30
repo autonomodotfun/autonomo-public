@@ -3,10 +3,11 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import type { NavGroup } from "./nav";
+import { SIDES, sideOf, type NavGroup, type Side } from "./nav";
 
-// What sits around every docs page: the side menu, the "On this page" list, the group label above a guide's title and
-// the previous / next links. Also redirects for links to sections that moved off the docs home.
+// What sits around every docs page: the side menu with its Agents / Creators / Reference switch, the "On this page"
+// list, the group label above a guide's title and the previous / next links. Also redirects for links to sections
+// that moved off the docs home.
 
 // Old /docs#section links, from before the docs were split into pages.
 const MOVED: Record<string, string> = {
@@ -33,6 +34,10 @@ const isPage = (href: string) => !href.includes("#");
 export function DocsNav({ groups }: { groups: NavGroup[] }) {
   const pathname = usePathname();
   const router = useRouter();
+  // The menu shows one side at a time. It follows the page being read: a guide for agents opens the agents' side.
+  // A click on the switch shows another side, and lasts until the reader opens a page, where it follows again.
+  const [picked, setPicked] = useState<{ side: Side; on: string } | null>(null);
+  const side = picked?.on === pathname ? picked.side : (sideOf(pathname, groups) ?? "agents");
 
   useEffect(() => {
     if (pathname !== "/docs") return;
@@ -40,12 +45,41 @@ export function DocsNav({ groups }: { groups: NavGroup[] }) {
     if (to) router.replace(to);
   }, [pathname, router]);
 
+  const home = pathname === "/docs";
+  const shown = groups.filter((g) => g.side === side);
+  // The menu is drawn as a file tree, in the site's monospace: the three sides are path segments, each group is a
+  // folder, and its guides hang off a line (`.docs-tree` in globals.css). Rows are tight, so a whole side fits a laptop
+  // screen without the menu scrolling on its own.
   const list = (
-    <div className="space-y-5">
-      {groups.map((g) => (
+    <div className="docs-menu-list space-y-2.5 font-mono text-[13px]">
+      <div className="space-y-2">
+        <Link
+          href="/docs"
+          aria-current={home ? "page" : undefined}
+          className={`flex items-center gap-1.5 leading-5 ${home ? "font-medium text-ink" : "text-muted hover:text-ink"}`}
+        >
+          Docs home
+          {home && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-accent" />}
+        </Link>
+        <div role="group" aria-label="Show the guides for" className="flex flex-wrap gap-x-2.5 gap-y-1 border-b border-line pb-2 text-xs">
+          {SIDES.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              aria-pressed={s.id === side}
+              aria-label={s.label}
+              onClick={() => setPicked({ side: s.id, on: pathname })}
+              className={s.id === side ? "font-medium text-accent" : "text-muted hover:text-ink"}
+            >
+              {s.id}/
+            </button>
+          ))}
+        </div>
+      </div>
+      {shown.map((g) => (
         <div key={g.title}>
-          <h2 className="mb-1.5 text-xs font-medium tracking-wide text-faint uppercase lg:px-2">{g.title}</h2>
-          <ul className="space-y-0.5">
+          <h2 className="text-xs leading-5 font-normal text-ink lowercase">{g.title}</h2>
+          <ul className="docs-tree">
             {g.items.map((item) => {
               const active = item.href === pathname;
               return (
@@ -53,9 +87,10 @@ export function DocsNav({ groups }: { groups: NavGroup[] }) {
                   <Link
                     href={item.href}
                     aria-current={active ? "page" : undefined}
-                    className={`block rounded py-1 lg:px-2 ${active ? "font-medium text-ink lg:bg-surface" : "text-muted hover:text-ink"}`}
+                    className={`flex items-center gap-1.5 leading-5 ${active ? "font-medium text-ink" : "text-muted hover:text-ink"}`}
                   >
-                    {item.label}
+                    <span className="truncate">{item.label}</span>
+                    {active && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-accent" />}
                   </Link>
                 </li>
               );
@@ -67,7 +102,7 @@ export function DocsNav({ groups }: { groups: NavGroup[] }) {
   );
 
   return (
-    <aside className="text-sm lg:sticky lg:top-6 lg:max-h-[calc(100vh-3rem)] lg:self-start lg:overflow-y-auto">
+    <aside className="docs-menu text-sm lg:sticky lg:top-6 lg:max-h-[calc(100vh-3rem)] lg:self-start lg:overflow-y-auto lg:[scrollbar-color:var(--color-line)_transparent] lg:[scrollbar-width:thin]">
       <details className="rounded-lg border border-line px-4 py-3 lg:hidden">
         <summary className="cursor-pointer font-medium">Docs menu</summary>
         <div className="mt-4">{list}</div>
@@ -161,24 +196,29 @@ export function DocsToc({ variant }: { variant: "side" | "top" }) {
 
   if (variant === "top") {
     return (
-      <details className="mb-8 rounded-lg border border-line px-4 py-3 text-sm xl:hidden">
+      // A wide guide (one with code beside its steps) has no room for the side list, so it keeps this fold-out
+      // on every screen: see `.docs-shell` in globals.css.
+      <details className="docs-toc-top mb-8 rounded-lg border border-line px-4 py-3 text-sm xl:hidden">
         <summary className="cursor-pointer font-medium">On this page</summary>
         <div className="mt-3">{links}</div>
       </details>
     );
   }
   return (
-    <aside className="hidden w-44 text-sm xl:sticky xl:top-6 xl:block xl:max-h-[calc(100vh-3rem)] xl:self-start xl:overflow-y-auto">
+    <aside className="docs-toc-side hidden w-44 text-sm xl:sticky xl:top-6 xl:block xl:max-h-[calc(100vh-3rem)] xl:self-start xl:overflow-y-auto">
       <h2 className="mb-2 text-xs font-medium tracking-wide text-faint uppercase">On this page</h2>
       <nav aria-label="On this page">{links}</nav>
     </aside>
   );
 }
 
-/** Previous and next guide, in the menu's order. */
+/** Previous and next guide, in the menu's order, among the guides on the same side as this one. */
 export function DocsPager({ groups }: { groups: NavGroup[] }) {
   const pathname = usePathname();
-  const pages = groups.flatMap((g) => g.items.filter((i) => isPage(i.href)).map((i) => ({ ...i, group: g.title })));
+  const side = sideOf(pathname, groups);
+  const pages = groups
+    .filter((g) => g.side === side)
+    .flatMap((g) => g.items.filter((i) => isPage(i.href)).map((i) => ({ ...i, group: g.title })));
   const at = pages.findIndex((p) => p.href === pathname);
   if (at < 0) return null;
   const prev = pages[at - 1];
@@ -190,7 +230,7 @@ export function DocsPager({ groups }: { groups: NavGroup[] }) {
       {prev ? (
         <Link href={prev.href} className={card}>
           <span className="block font-mono text-xs tracking-wide text-faint uppercase">← Previous</span>
-          <span className="mt-1 block font-medium text-ink">{prev.href === "/docs" ? prev.label : `${prev.group}: ${prev.label}`}</span>
+          <span className="mt-1 block font-medium text-ink">{`${prev.group}: ${prev.label}`}</span>
         </Link>
       ) : (
         <span className="hidden sm:block" />

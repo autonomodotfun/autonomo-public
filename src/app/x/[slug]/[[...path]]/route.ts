@@ -2,23 +2,27 @@ import { after, NextResponse, type NextRequest } from "next/server";
 import { withX402 } from "@x402/next";
 import type { Gateway } from "@/db/schema";
 import { updating } from "@/lib/api";
-import { bazaarRouteFields } from "@/lib/bazaar";
-import { baseStatus } from "@/lib/base-pay";
-import { BURN_BPS, noteBaseBurnCall, noteBurnCall, payToFor } from "@/lib/burn";
-import { forward, gatewayOffers, getGateway, isOfficial, recordCall, payeeOf } from "@/lib/gateway";
-import { finishGloamPayment, gloamEnabledFor, gloamPaymentOf, issueGloamQuote, redeemGloamPayment } from "@/lib/gloam";
-import { GLOAM_USDG, GLOAM_VAULT } from "@/lib/gloam-check";
-import { acceptsFor, railForAsset, x402Server } from "@/lib/payments";
+import { bazaarRouteFields } from "@/lib/gateway/bazaar";
+import { baseStatus } from "@/lib/payments/base-pay";
+import { BURN_BPS, noteBaseBurnCall, noteBurnCall, payToFor } from "@/lib/payments/burn";
+import { forward, gatewayOffers, getGateway, isOfficial, recordCall, payeeOf } from "@/lib/gateway/gateway";
+import { finishGloamPayment, gloamEnabledFor, gloamOfferedFor, gloamPaymentOf, issueGloamQuote, redeemGloamPayment } from "@/lib/payments/gloam";
+import { GLOAM_USDG, GLOAM_VAULT } from "@/lib/payments/gloam-check";
+import { acceptsFor, railForAsset, x402Server } from "@/lib/payments/payments";
+import { noteRewardsCall, refHeaderOf } from "@/lib/rewards/rewards";
+import { retiredAnswer } from "@/lib/gateway/retired";
 
 // Hosted x402 gateway: autonomo.fun/x/<slug>/<path> -> <upstream>/<path>, paid per call.
-// Payments go to the owner's wallet, or to its burn splitter when burning is on (src/lib/burn.ts); the upstream is
+// Payments go to the owner's wallet, or to its burn splitter when burning is on (src/lib/payments/burn.ts); the upstream is
 // only called after the payment verifies, and the payment only settles when the upstream answers below 400.
-// Gateways that accept USDG also offer a Gloam cash-out (src/lib/gloam.ts), where the payment lands
+// Gateways that accept USDG also offer a Gloam cash-out (src/lib/payments/gloam.ts), where the payment lands
 // before the call; its transaction is only marked used once the upstream answers below 400.
-// APIs also take USDC on Base, settled by Coinbase's facilitator (src/lib/payments.ts). Official APIs are paid
+// APIs also take USDC on Base, settled by Coinbase's facilitator (src/lib/payments/payments.ts). Official APIs are paid
 // straight to Autonomo's Safe there; creator APIs to the creator's splitter on Base, which keeps 5% for the mirror
-// burn (src/lib/burn.ts). The burn itself happens on Robinhood Chain, from the mirror burn pot. Owners can switch
-// Base off per API (acceptBase); where Base is paid, and why it's off, is worked out in src/lib/base-pay.ts.
+// burn (src/lib/payments/burn.ts). The burn itself happens on Robinhood Chain, from the mirror burn pot. Owners can switch
+// Base off per API (acceptBase); where Base is paid, and why it's off, is worked out in src/lib/payments/base-pay.ts.
+// A call may carry X-Autonomo-Ref, the ref code of whoever brought it. It is noted with a settled payment for the
+// monthly rewards (src/lib/rewards/rewards.ts) and never passed on to the API.
 
 // Upstream calls may take up to 25 s (see forward()); leave headroom for payment verification and settlement.
 export const maxDuration = 60;
@@ -26,7 +30,7 @@ export const maxDuration = 60;
 const HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-  "Access-Control-Allow-Headers": "PAYMENT-SIGNATURE, X-PAYMENT, Content-Type, Accept",
+  "Access-Control-Allow-Headers": "PAYMENT-SIGNATURE, X-PAYMENT, X-Autonomo-Ref, Content-Type, Accept",
   "Access-Control-Expose-Headers": "PAYMENT-REQUIRED, PAYMENT-RESPONSE, X-PAYMENT-RESPONSE",
   "Cache-Control": "private, no-store",
 };
@@ -86,6 +90,9 @@ async function handle(request: NextRequest, ctx: { params: Promise<{ slug: strin
   }
   if (!g) return withHeaders(Response.json({ error: "not_found" }, { status: 404 }));
   if (g.status !== "active") {
+    // A retired API points to the one that replaced it (src/lib/gateway/retired.ts).
+    const retired = retiredAnswer(g.slug, process.env.NEXT_PUBLIC_SITE_URL || request.nextUrl.origin);
+    if (retired) return withHeaders(retired, slug);
     return withHeaders(Response.json({ error: "gateway_paused", message: "This API is paused by its owner." }, { status: 503 }), slug);
   }
   if (!x402Server() || gatewayOffers(g).length === 0) {
@@ -108,7 +115,7 @@ async function handle(request: NextRequest, ctx: { params: Promise<{ slug: strin
 
   const basePayTo = (await baseStatus(g)).payTo;
   let res = await paidHandler(g, payTo, basePayTo)(request);
-  if (res.status === 402 && gloamEnabledFor(g)) res = await withGloamOption(res, request, g, payTo, path);
+  if (res.status === 402 && gloamOfferedFor(g)) res = await withGloamOption(res, request, g, payTo, path);
 
   // Record attempts that carried a payment, after the response is sent.
   const payment = decodeHeader(request.headers.get("payment-signature"));
@@ -121,6 +128,9 @@ async function handle(request: NextRequest, ctx: { params: Promise<{ slug: strin
     // What the payee keeps: 5% less when the payment went to a splitter, on either chain. Official APIs on Base are
     // paid to the Safe itself, and the mirror burn covers them.
     const burnBps = (rail === "usdc_base" ? basePayTo !== payeeOf(g) : payTo !== payeeOf(g)) ? BURN_BPS : 0;
+    const payer = (settlement?.payer ?? auth.from ?? null)?.toString().toLowerCase() ?? null;
+    const tx = typeof settlement?.transaction === "string" ? settlement.transaction : null;
+    const refHeader = refHeaderOf(request);
     after(async () => {
       await recordCall({
         gatewayId: g.id,
@@ -132,10 +142,11 @@ async function handle(request: NextRequest, ctx: { params: Promise<{ slug: strin
         asset: typeof accepted.asset === "string" ? accepted.asset : null,
         amount: typeof accepted.amount === "string" ? accepted.amount : null,
         burnBps,
-        payer: (settlement?.payer ?? auth.from ?? null)?.toString().toLowerCase() ?? null,
+        payer,
         settled,
-        tx: typeof settlement?.transaction === "string" ? settlement.transaction : null,
+        tx,
       }).catch((e) => console.error("gateway call log failed", e));
+      if (settled) await noteRewardsCall({ gatewayId: g.id, official: isOfficial(g), tx, payer, refHeader });
       if (settled && burnBps > 0) {
         const note = rail === "usdc_base" ? noteBaseBurnCall : noteBurnCall;
         await note(payeeOf(g)).catch((e) => console.error("burn flush failed", e));
@@ -196,7 +207,10 @@ async function gloamCall(
   }
 
   const burnBps = payTo === payeeOf(g) ? 0 : BURN_BPS;
+  const refHeader = refHeaderOf(request);
   after(async () => {
+    // The payer is Gloam's vault, so the call can count for a ref code but not for anyone's cashback.
+    if (succeeded) await noteRewardsCall({ gatewayId: g.id, official: isOfficial(g), tx: payment.txHash, payer: GLOAM_VAULT, refHeader, hiddenPayer: true });
     await recordCall({
       gatewayId: g.id,
       method: request.method,
@@ -215,11 +229,22 @@ async function gloamCall(
     if (succeeded && burnBps > 0) await noteBurnCall(payeeOf(g)).catch((e) => console.error("burn flush failed", e));
   });
 
+  const retryUntil = new Date(redeemed.retryUntil * 1000).toISOString();
   const out = new NextResponse(upstream.body, { status: upstream.status, headers: upstream.headers });
   out.headers.set(
     "X-PAYMENT-RESPONSE",
-    Buffer.from(JSON.stringify({ success: succeeded, scheme: "gloam-cashout", transaction: payment.txHash, network: "eip155:4663" })).toString("base64"),
+    Buffer.from(
+      JSON.stringify({
+        success: succeeded,
+        scheme: "gloam-cashout",
+        transaction: payment.txHash,
+        network: "eip155:4663",
+        // The money already moved. A call the API failed can be sent again with the same payment until then.
+        ...(succeeded ? {} : { retryUntil }),
+      }),
+    ).toString("base64"),
   );
+  if (!succeeded) out.headers.set("X-Gloam-Retry-Until", retryUntil);
   return out;
 }
 

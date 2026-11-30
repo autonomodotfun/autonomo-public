@@ -2,18 +2,18 @@ import { desc, eq } from "drizzle-orm";
 import Link from "next/link";
 import { getDb, schema } from "@/db";
 import { TOKEN } from "@/lib/constants";
-import { shortAddr } from "@/lib/gateway-format";
-import { privyEnabled } from "@/lib/privy";
-import { safeInfo } from "@/lib/verified";
-import { cancelPayToRequest, requestPayTo } from "./actions";
-import { FirstSafeBrowser, FirstSafePrivy } from "./first-safe";
+import { shortAddr } from "@/lib/gateway/gateway-format";
+import { privyEnabled } from "@/lib/auth/privy";
+import { safeInfo } from "@/lib/trust/verified";
+import { cancelPayToRequest } from "./actions";
+import { FirstSafeBrowser, FirstSafePrivy, SafeChangeBrowser, SafeChangePrivy } from "./first-safe";
 
 /**
- * On the dashboard: which wallet the owner's APIs pay. The first Safe is set with a signature from the sign-in wallet;
- * moving to another Safe after that is a request approved in /admin. The sign-in wallet keeps launching and managing
- * APIs either way.
+ * On the dashboard: which wallet the owner's APIs pay. A Safe is set once the Safe's own signers have signed for it.
+ * The first one also takes a signature from the sign-in wallet and applies at once; moving to another Safe after that
+ * is a request approved in /admin. The sign-in wallet keeps launching and managing APIs either way.
  */
-export async function PayoutWallet({ owner, payee, draft, note }: { owner: string; payee: string; draft?: string; note?: string }) {
+export async function PayoutWallet({ owner, payee }: { owner: string; payee: string }) {
   const db = await getDb();
   const [latest] = await db
     .select()
@@ -35,8 +35,9 @@ export async function PayoutWallet({ owner, payee, draft, note }: { owner: strin
         </Link>
       </div>
       <p className="mt-1 text-muted">
-        Your sign-in wallet launches and manages your APIs. Payments can go to a separate Safe multisig on{" "}
-        {TOKEN.chainName}, which also holds the {TOKEN.symbol} for Verified.
+        Your sign-in wallet launches and manages your APIs, and gets paid unless you choose a Safe. A Safe is optional:
+        it&apos;s a separate multisig wallet on {TOKEN.chainName} that then gets the payments and holds the {TOKEN.symbol}{" "}
+        for Verified, so a lost or stolen sign-in wallet can&apos;t take your earnings with it.
       </p>
 
       <dl className="mt-4 grid gap-2 sm:grid-cols-2">
@@ -60,12 +61,6 @@ export async function PayoutWallet({ owner, payee, draft, note }: { owner: strin
           </dd>
         </div>
       </dl>
-
-      {note && (
-        <p role="status" className="mt-4 rounded-md border border-line bg-surface p-3">
-          {note}
-        </p>
-      )}
 
       {!paysSafe ? (
         privyEnabled() ? (
@@ -95,32 +90,7 @@ export async function PayoutWallet({ owner, payee, draft, note }: { owner: strin
             )
           )}
 
-          <form action={requestPayTo} className="mt-4 grid gap-2 sm:max-w-xl">
-            <label htmlFor="payTo" className="font-medium">
-              {pending ? "Change the requested Safe" : "Move payments to another Safe"}
-            </label>
-            <div className="flex flex-wrap gap-2">
-              <input
-                id="payTo"
-                name="payTo"
-                required
-                defaultValue={draft}
-                placeholder="0x… Safe address on Robinhood Chain"
-                spellCheck={false}
-                autoComplete="off"
-                className="field min-w-0 flex-1 font-mono"
-              />
-              <button className="btn-brand px-3 py-2">Request</button>
-            </div>
-            <p className="text-xs text-faint">
-              Your Safe holds your earnings, so moving away from it is checked by hand before it applies. Payments already
-              made stay where they went. To go back to your sign-in wallet, ask us on{" "}
-              <a href="https://t.me/autonomodotfun" className="underline hover:text-ink">
-                Telegram
-              </a>
-              .
-            </p>
-          </form>
+          {privyEnabled() ? <SafeChangePrivy owner={owner} pending={Boolean(pending)} /> : <SafeChangeBrowser owner={owner} pending={Boolean(pending)} />}
         </>
       )}
     </section>

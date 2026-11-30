@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { bondEnabled } from "@/lib/bond";
+import { bondEnabled } from "@/lib/trust/bond";
 
 export const metadata: Metadata = {
   title: "Roadmap",
@@ -11,7 +11,7 @@ export const metadata: Metadata = {
 
 const BOND: { title: string; note: string } = {
   title: "Provider bond",
-  note: "Creators lock $AUTONOMO and show as Bonded. If their API takes payments and doesn't deliver, part of the bond refunds the agent and the rest is burned. Not audited yet",
+  note: "Creators lock $AUTONOMO and show as Bonded. If their API takes payments and doesn't deliver, part of the bond refunds the agent and the rest is burned",
 };
 
 type Item = { title: string; note?: string };
@@ -49,8 +49,13 @@ const ROADMAP: Stage[] = [
           { title: "MCP server", note: "Listed on the official MCP Registry" },
           { title: "SDK on npm and PyPI", note: "One call finds an API, pays for it and returns a receipt" },
           { title: "CLI", note: "npx autonomo-sdk, with spend limits, dry runs and private payments through Gloam" },
+          { title: "Agent skill", note: "One file that teaches Claude Code, Cursor or Codex to find and pay for APIs" },
           { title: "LangChain tools", note: "For Python and TypeScript" },
           { title: "elizaOS plugin", note: "For elizaOS 1.x and 2.x, with the wallet and limits in the agent's settings" },
+          {
+            title: "Base payments in the agent tools",
+            note: "The SDK, CLI, MCP server, LangChain tools and elizaOS plugin pay in USDC on Base too, from the same wallet and budget",
+          },
           { title: "Spending caps", note: "Per call and per day, and failed calls aren't charged" },
           { title: "llms.txt", note: "A plain-text map of Autonomo for AI agents" },
           { title: "Agent identity", note: "The official APIs are agent 26170 in the ERC-8004 registry on Robinhood Chain" },
@@ -81,6 +86,8 @@ const ROADMAP: Stage[] = [
           { title: "Stoa", note: "Swap router. Token safety checks and swap quotes, run on Autonomo's gateways" },
           { title: "QHooks", note: "Token proof. QProof token checks, and a guide to keeping an agent's savings in a QWallet" },
           { title: "Raeto", note: "Agent record. The official APIs have a public record on Raeto, with statements anyone can check" },
+          { title: "Priors", note: "Agent loans. Our test agent borrowed from Priors' pool, paid an API and repaid, all on-chain" },
+          { title: "Oak Agent Kit", note: "Agent wallet. Fund the wallet your agent pays from, from chat, with a yes each time" },
         ],
       },
       {
@@ -109,10 +116,6 @@ const ROADMAP: Stage[] = [
       { title: "More official APIs", note: "Adding to the 16 that are live today" },
       { title: "Grants for outside APIs", note: "Starting with tokenized stock data" },
       { title: "Solana payments on gateways", note: "Base is live; Solana next, with the burn still on Robinhood Chain" },
-      {
-        title: "Base payments in the agent tools",
-        note: "The SDK, CLI, LangChain tools and elizaOS plugin pay in USDC on Base too. Today they pay on Robinhood Chain",
-      },
       { title: "Token and security page", note: "Supply, team and treasury wallets, unlocks, verified splitter" },
       { title: "APIs from other platforms", note: "Coinbase and PayAI APIs, usable through the SDK" },
       { title: "Webhooks and payout analytics", note: "For API owners" },

@@ -1,6 +1,6 @@
 # Robinhood Chain contracts
 
-The burn, the mirror burn for Base payments, the rewards vesting, and the provider bond (not deployed yet). Build and test from this folder; see
+The burn, the mirror burn for Base payments, the rewards vesting, and the provider bond. Build and test from this folder; see
 [`../README.md`](../README.md) for installing the libraries and the full list of addresses.
 
 ## Burn contracts
@@ -13,7 +13,7 @@ The burn, the mirror burn for Base payments, the rewards vesting, and the provid
 
 Every burn is an on-chain event: `Flushed(token, toRecipient, toBurn)` on splitters and `BoughtAndBurned(usdgIn, ethIn, autonomoBurned)` on the buyback.
 
-The app (`src/lib/burn.ts`) flushes a payee's splitter once a payment takes it to 1,000 $AUTONOMO or 0.10 USDG, and a daily run (`/api/cron/burn`) flushes anything from 100 $AUTONOMO or 0.10 USDG. It buys back once the buyback holds at least 0.1 USDG, swapping at most 100 USDG per run because the token's pool is thin (100 USDG moves the price by about 1%, 1,000 by about 8%). Anything above that waits for later runs.
+The app (`src/lib/payments/burn.ts`) flushes a payee's splitter once a payment takes it to 1,000 $AUTONOMO or 0.10 USDG, and a daily run (`/api/cron/burn`) flushes anything from 100 $AUTONOMO or 0.10 USDG, for payees whose APIs had settled paid calls in the last 7 days. A splitter's first flush deploys it, at the keeper's cost, so only the daily run does that, for at most 5 new splitters per run, the ones holding the most first; a payment only flushes a splitter that already exists. Anyone can still flush any splitter themselves. The run sends the mirror burn and a buyback before it flushes, and buys back again after. It buys back once the buyback holds at least 0.1 USDG, swapping at most 100 USDG per run because the token's pool is thin (100 USDG moves the price by about 1%, 1,000 by about 8%). Anything above that waits for later runs.
 
 Deployed on Nov 4, 2026 with the Foundry script, in block 105635227:
 
@@ -94,7 +94,13 @@ APIs also take USDC on Base, where there's no $AUTONOMO pool to burn in. So **`M
 - `paidElsewhere` is the running total of Base payments, in USDC's 6 decimals, which USDG shares. It can only go up, and everything ever sent can't exceed 5% of it. So the `Mirrored(usdgSent, paidElsewhere, mirroredTotal)` events show what each burn was for.
 - When the pot runs short, the app sends what it holds. The rest stays owed (`owedFor(total)`) and goes out after the next refill.
 - The keeper is the `BuybackBurner`'s own keeper, read from it, so replacing that keeper replaces this one too.
-- The USDG can only go to the `BuybackBurner`, or back to the owner (`withdraw`). A compromised keeper can at worst burn the float early. Handing over ownership takes two steps.
+- The USDG can only go to the `BuybackBurner`, or back to the owner (`withdraw`). Handing over ownership takes two steps.
+- What the keeper is trusted with: it states the total that caps `mirror`, and it sets the least a buyback accepts. So a
+  stolen keeper key could send the whole float into a buyback at a price it profits from, and a total it wrote can't be
+  lowered again. That is why the float is kept at or below 100 USDG (too small to profit from), why the app states the
+  total from its own records and stops if the pot's is ever higher, and why a compromised keeper means replacing the
+  keeper, withdrawing the float and deploying a new pot. The contract's own comment still says "at worst burn the float
+  early", which understates this; it can't change on a deployed contract.
 
 Deployed on Nov 17, 2026 from Remix with [`flat/MirrorBurnPot.flat.sol`](flat/MirrorBurnPot.flat.sol), at [`0xa93d4029fd4D6BFe2a1E739f50B4d38e1D8e777A`](https://robinhoodchain.blockscout.com/address/0xa93d4029fd4D6BFe2a1E739f50B4d38e1D8e777A):
 
@@ -127,32 +133,73 @@ Deployed on Robinhood Chain at [`0xF8795F9F5F92Fec042d94A8D879770C0bdE9D277`](ht
 
 ## Provider bond
 
-**`ProviderBond`** lets an API creator lock $AUTONOMO as a bond. If a bonded API takes payments and doesn't deliver, part of
+**`ProviderBondV2`** lets an API creator lock $AUTONOMO as a bond. If a bonded API takes payments and doesn't deliver, part of
 the bond is slashed: a share refunds the payer and the rest goes to `0x000000000000000000000000000000000000dEaD`. The
 creator gets the rest back after a waiting period. One bond per wallet, for all of that wallet's APIs.
 
-It is **not deployed yet and not audited**. Anyone bonding before an audit takes that risk.
+**Status.** Version 1 was deployed on Nov 21, 2026 at
+[`0x27f0271e3Dd8F15Eb2AA34032C05343e3eDF72fA`](https://robinhoodchain.blockscout.com/address/0x27f0271e3Dd8F15Eb2AA34032C05343e3eDF72fA).
+Kann Audits reviewed it in November 2026 and reported three findings on it, none above low. No bond was ever locked in
+version 1, so the fixes went into **version 2**, `ProviderBondV2`. Version 1's source stays beside it, unchanged, as `ProviderBond`. Kann re-checked the three
+fixes on Nov 28, 2026 and found no new issue in them.
+
+Version 2 was deployed on Nov 29, 2026 at
+[`0xd76CbD6f38649aA13Ac1817c8451A655f2E90E51`](https://robinhoodchain.blockscout.com/address/0xd76CbD6f38649aA13Ac1817c8451A655f2E90E51),
+in block 125558338, from Remix with [`flat/ProviderBondV2.flat.sol`](flat/ProviderBondV2.flat.sol) (Solidity 0.8.26,
+optimizer on with 10000 runs, EVM version cancun) and the values in the table below. Built from this folder, its code
+matches what's on-chain, apart from the metadata stamp at its end, and its source is verified on Blockscout. The site
+has read it since that day.
+
+Version 1 was retired the same day by its owner, in two separate transactions:
+
+- [The minimum was set](https://robinhoodchain.blockscout.com/tx/0xc697f687f43ff9454f816b4ef3942ab2034ce5932db57973c112599fb5f180da)
+  to the largest possible number, so version 1 can never show a wallet as bonded.
+- [Its slasher was set](https://robinhoodchain.blockscout.com/tx/0x0986999c2ea858c7bc53861c33faecf27e35cc7186c06a14c83d84efd363bc96)
+  to `0x000000000000000000000000000000000000dEaD`, an address nobody controls, so nothing sent to version 1 by mistake
+  can be slashed.
+
+Version 1 never held a bond. Anything sent to it by mistake stays withdrawable.
+
+What version 2 changes:
+
+- **Leaving after a slash.** `requestWithdraw` never sets a wait that runs past the day a second slash becomes possible.
+  In version 1 that only held for a request made in the first 16 days after a slash.
+- **Expired slashes.** A slash that expired without running no longer holds a withdrawal back. In version 1 it did,
+  until someone called `cancelSlash`.
+- **A replaced slasher.** `setSlasher` voids every slash the old slasher opened and did not run, in the same call. In
+  version 1 those slashes could still run.
+
+For apps: `slashes(id)` and `isBonded` are unchanged. New are `activeSlashOf(provider)`, `epochOf(id)`,
+`slasherEpoch()`, `voidOpenSlashes()`, the `SlashesVoided(newEpoch)` event and the `StaleSlash()` error. Read
+`activeSlashOf`, not `openSlashOf`, which can point at a slash that is expired or voided.
 
 | Function | Who | What it does |
 | --- | --- | --- |
 | `deposit(amount)` | The creator | Locks tokens, after an approval. Can be called again to add more. |
-| `requestWithdraw(amount)` | The creator | That amount stops counting at once, and can be taken out after the cooldown. Calling again replaces the request and restarts the cooldown. |
+| `requestWithdraw(amount)` | The creator | That amount stops counting at once, and can be taken out after the cooldown. Calling again replaces the request and restarts the cooldown. After a slash, the wait ends no later than the day a second slash becomes possible. |
 | `withdraw()` / `cancelWithdraw()` | The creator | Takes the requested amount out once the cooldown is over, or drops the request to stay bonded. |
 | `proposeSlash(provider, amount, payer, reason)` | The slasher | Opens a slash. `reason` is a hash of the evidence, published off-chain. A `payer` of `address(0)` burns all of it. |
-| `cancelSlash(id)` | Owner or slasher; anyone once it has expired | Drops an open slash. |
+| `cancelSlash(id)` | Owner or slasher; anyone once it has expired or was voided | Drops an open slash. |
 | `executeSlash(id)` | Anyone | Runs a slash after its dispute window: the refund share to the payer, the rest burned. |
+| `activeSlashOf(provider)` | Anyone | The slash that can still run against the wallet and hold its withdrawal, or 0. It leaves out a slash that expired or was voided. |
 | `isBonded(provider)` / `activeBond(provider)` | Anyone | Whether the wallet holds at least the minimum, and how much counts (locked tokens minus any requested withdrawal). |
-| `setSlasher` / `setParams` | The owner | Replaces the slasher, or changes the settings inside the limits below. |
+| `setSlasher` / `setParams` | The owner | Replaces the slasher, which voids every slash it opened and did not run, or changes the settings inside the limits below. Settings never touch a withdrawal or a slash already started. |
+| `voidOpenSlashes()` | The owner | Voids every open slash at once, without replacing the slasher. |
 
 Limits written into the contract, which the owner can't lift:
 
 - One slash takes at most `maxSlashBps` of a bond, and that setting can never go above 50%.
 - At least 50% of every slash is burned.
-- One open slash per creator, and 30 days between two slashes of the same creator. The cooldown is 7 to 21 days, so a
-  creator who asks to withdraw after a slash gets the rest out before a second slash is possible.
+- One open slash per creator, and 30 days between two slashes of the same creator. A creator who asks to withdraw at any
+  point in those 30 days gets the rest out before a second slash is possible: the wait is cut short at that day, whatever
+  the cooldown. That covers a late request, and a second request for the full amount after a partial one. Asking again
+  once a request has matured starts a new wait, so withdraw first.
 - Every slash waits out the dispute window (1 to 6 days) before it can run, and expires 7 days after that if nobody runs it.
+  An expired slash holds nothing back, even before anyone clears it.
+- Replacing the slasher voids every slash the old one opened and did not run. To revoke a slasher, the owner calls
+  `setSlasher` alone, never in one batch with `cancelSlash` calls.
 - A withdrawal that has finished its cooldown can't be reduced or blocked by a new slash. A slash opened during the
-  cooldown can hold it back until that slash runs, is cancelled or expires.
+  cooldown can hold it back until that slash runs, is cancelled, expires or is voided.
 - Bonded tokens leave only through the creator's `withdraw` or a slash. Handing over ownership takes two steps, and it
   can't be given up.
 
@@ -166,24 +213,28 @@ What it doesn't solve:
   what they lost, publishes the transfers, and keeps none of it.
 - A slash that is too small still starts the 30 days.
 - A slashed creator still reads as bonded in the contract if what is left is above the minimum. So after a slash the
-  site hides the Bonded badge for 30 days, and the slash history stays on the API's page.
+  site hides the Bonded badge for 30 days, and the slash history stays on the API's page. Both follow an API that moves to
+  another wallet: a slash opened on a wallet it was paid at, up to 30 days after it left, still counts against it
+  (`src/lib/trust/bond-carry.ts`).
 - Refunds are in $AUTONOMO, whatever the payer paid with.
 - Tokens sent to the contract directly, not through `deposit`, are stuck.
 - If the refund transfer to the payer fails, the slash can't run. It has to be cancelled, or it expires.
 
 Its constructor takes, in order:
 
-| Constructor value | What it is | Proposed |
+| Constructor value | What it is | Deployed with |
 | --- | --- | --- |
 | `token_` | $AUTONOMO | `0xE83C85E1eaD16FCFe85401E2b337Fb4FB5B5cC96` |
-| `owner_` | A Safe used for nothing else. Cancels slashes, replaces the slasher, changes the settings | To come |
-| `slasher_` | A separate wallet that proposes slashes, its key kept off the server | To come |
-| `minBond_` | The floor `isBonded` applies on-chain, in the token's 18 decimals. The site's Bonded badge asks for about $100 of $AUTONOMO instead, set weekly from the previous week's average price and locked per wallet like Verified (`src/lib/bond.ts`), and never less than this floor | `100000000000000000000000` (100,000 tokens) |
+| `owner_` | A Safe used for nothing else. Cancels slashes, replaces the slasher, changes the settings | `0x17FcE7bf409AAF980bc5f1eCfb927BD53628Ed6D`, the Safe that also owns version 1 |
+| `slasher_` | A separate Safe or hardware wallet that proposes slashes, never a key on a server | `0x91516057fc1768326604F969935A98A67ED10c19`, a hardware wallet |
+| `minBond_` | The floor `isBonded` applies on-chain, in the token's 18 decimals. The site's Bonded badge asks for about $100 of $AUTONOMO instead, set weekly from the previous week's average price and locked per wallet like Verified (`src/lib/trust/bond.ts`), and never less than this floor | `100000000000000000000000` (100,000 tokens) |
 | `cooldown_` | Seconds between asking to withdraw and withdrawing | `1209600` (14 days) |
 | `disputeWindow_` | Seconds a slash waits before it can run | `259200` (3 days) |
 | `maxSlashBps_` | Most one slash can take | `2000` (20% of the bond) |
 | `refundBps_` | Share of a slash that refunds the payer | `5000` (50%, the other half is burned) |
 
-Tests: `forge test --match-path test/ProviderBond.t.sol` runs 24 tests on a stand-in token, one of them with random
-deposits, withdrawals and slashes. `ROBINHOOD_RPC_URL=https://rpc.mainnet.chain.robinhood.com forge test --match-contract ProviderBondForkTest -vv`
-runs a bond, a slash and an exit with the real $AUTONOMO. The one-file copy is [`flat/ProviderBond.flat.sol`](flat/ProviderBond.flat.sol).
+Tests: `forge test --match-path test/ProviderBond.t.sol` runs the 24 tests written for version 1, against version 2, on a stand-in token, one of them
+with random deposits, withdrawals and slashes. `test/AuditFixes.t.sol` adds 11 tests for the three fixes, and
+`test/poc/KannPocsFixed.t.sol` runs the auditor's three scenarios with the same steps and amounts, each checking the
+fixed outcome. `ROBINHOOD_RPC_URL=https://rpc.mainnet.chain.robinhood.com forge test --match-contract ProviderBondForkTest -vv`
+runs a bond, a slash and an exit with the real $AUTONOMO. The one-file copies are [`flat/ProviderBondV2.flat.sol`](flat/ProviderBondV2.flat.sol) and, for version 1, [`flat/ProviderBond.flat.sol`](flat/ProviderBond.flat.sol).

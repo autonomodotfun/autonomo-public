@@ -3,7 +3,7 @@ pragma solidity 0.8.26;
 
 import {Test} from "forge-std/Test.sol";
 import {IERC20} from "@openzeppelin/contracts/token/ERC20/IERC20.sol";
-import {ProviderBond} from "../src/ProviderBond.sol";
+import {ProviderBondV2} from "../src/ProviderBondV2.sol";
 import {Robinhood} from "../script/Robinhood.sol";
 
 // Runs the bond against the real $AUTONOMO on Robinhood Chain, with the proposed settings.
@@ -22,7 +22,7 @@ contract ProviderBondForkTest is Test {
         if (bytes(rpc).length == 0) return;
         vm.createSelectFork(rpc);
         IERC20 autonomo = IERC20(Robinhood.AUTONOMO);
-        ProviderBond bond = new ProviderBond(autonomo, OWNER, SLASHER, MIN_BOND, 14 days, 3 days, 2_000, 5_000);
+        ProviderBondV2 bond = new ProviderBondV2(autonomo, OWNER, SLASHER, MIN_BOND, 14 days, 3 days, 2_000, 5_000);
 
         // A plain wallet gets tokens from the pool, on this local copy only.
         vm.prank(Robinhood.POOL_MANAGER);
@@ -54,7 +54,7 @@ contract ProviderBondForkTest is Test {
         bond.requestWithdraw(left);
         vm.warp(block.timestamp + 14 days);
         vm.prank(SLASHER);
-        vm.expectRevert(ProviderBond.TooSoon.selector);
+        vm.expectRevert(ProviderBondV2.TooSoon.selector);
         bond.proposeSlash(PROVIDER, 1, PAYER, bytes32(0));
         vm.prank(PROVIDER);
         bond.withdraw();

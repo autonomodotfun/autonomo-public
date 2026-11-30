@@ -1,12 +1,12 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { CATEGORY_INFO } from "@/lib/categories";
+import { CATEGORY_INFO } from "@/lib/directory/categories";
 import { TOKEN } from "@/lib/constants";
-import { formatUsd, isTestnet, networkLabel } from "@/lib/networks";
+import { formatUsd, isTestnet, networkLabel } from "@/lib/payments/networks";
 import { retrySoon } from "@/lib/prerender";
-import { bondRefundWallet, slashesOrNull } from "@/lib/bond";
-import { getGatewayBonds, getProject, getTrackRecords, getVerifiedGateways } from "@/lib/queries";
+import { bondRefundWallet, slashesOrNull } from "@/lib/trust/bond";
+import { getGatewayBonds, getProject, getTrackRecords, getVerifiedGateways } from "@/lib/directory/queries";
 import { BondBlock, BondedBadge } from "@/components/bonded";
 import { VerifiedBadge } from "@/components/verified";
 import { Avatar, compact, NetworkChips } from "@/components/project-row";
@@ -115,7 +115,7 @@ export default async function ProjectPage({ params }: Props) {
 
       {record && <TrackRecordBlock record={record} />}
 
-      {bond && <BondBlock bond={bond} slashes={slashes} now={Math.floor(Date.now() / 1000)} refundWallet={bondRefundWallet()} />}
+      {bond && <BondBlock bond={bond} slashes={slashes} now={Math.floor(Date.now() / 1000)} refundWallet={bondRefundWallet()} carried={bonds.carried[p.slug]} />}
 
       {endpoints.length > 0 && <HowToPay onAutonomo={!!record} networks={p.networks} />}
 
@@ -168,7 +168,7 @@ export default async function ProjectPage({ params }: Props) {
 
       <p className="mt-10 text-sm text-faint">
         Is this your project?{" "}
-        <Link href={`/submit?claim=${p.slug}`} className="underline hover:text-ink">
+        <Link href={`/submit?claim=${p.slug}`} rel="nofollow" className="underline hover:text-ink">
           Suggest an edit
         </Link>
         .

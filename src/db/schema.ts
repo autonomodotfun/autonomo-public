@@ -4,6 +4,7 @@ import {
   boolean,
   customType,
   date,
+  doublePrecision,
   index,
   integer,
   jsonb,
@@ -131,7 +132,7 @@ export const submissions = pgTable(
 
 // Hosted x402 gateways: an owner puts an existing API behind autonomo.fun/x/<slug>, priced per call.
 // Payments go straight to the owner's wallet, or to payTo when one is set, unless burning is on: then they go through
-// that wallet's burn splitter (src/lib/burn.ts). Autonomo never holds funds.
+// that wallet's burn splitter (src/lib/payments/burn.ts). Autonomo never holds funds.
 export const GATEWAY_STATUSES = ["active", "paused"] as const;
 export type GatewayStatus = (typeof GATEWAY_STATUSES)[number];
 export const GATEWAY_LISTINGS = ["unlisted", "pending", "listed", "rejected"] as const;
@@ -160,6 +161,18 @@ export const gateways = pgTable(
     // USDC on Base at priceUsd, paid to the creator's splitter on Base. Only offered while Base is set up and the
     // payee can be paid there (see basePayToFor in the gateway route).
     acceptBase: boolean("accept_base").notNull().default(true),
+    // The router (src/lib/router/router.ts). The service this API serves, such as "token-price"; null means it is only
+    // callable by name.
+    routeCapability: text("route_capability"),
+    // How a routed request becomes a call to this API: its path with the capability's inputs in braces, such as
+    // "/v1/price/{token}?chain={chain}".
+    routePath: text("route_path"),
+    // Standard field name -> where it is in this API's own answer, such as { "price_usd": "priceUsd" }. Null when the
+    // API already answers with the standard field names.
+    routeMapping: jsonb("route_mapping").$type<Record<string, string>>(),
+    // Passed the format test for its capability, and when: that starts its days of ten probes a day.
+    routeFormatOk: boolean("route_format_ok").notNull().default(false),
+    routeListedAt: timestamp("route_listed_at", { withTimezone: true }),
     status: text("status").$type<GatewayStatus>().notNull().default("active"),
     listing: text("listing").$type<GatewayListing>().notNull().default("unlisted"),
     projectId: integer("project_id").references(() => projects.id, { onDelete: "set null" }),
@@ -206,7 +219,8 @@ export const walletSwitches = pgTable("wallet_switches", {
   toOwner: text("to_owner").notNull(),
   slugs: text("slugs").array().notNull(),
   // "owner" moved the gateways to a new owner; "pay_to" changed where the owner's gateways get paid, from /admin;
-  // "pay_to_signed" is an owner setting their first Safe with a signature from their sign-in wallet.
+  // "pay_to_signed" is an owner setting their first Safe with a signature from their sign-in wallet only (before the
+  // Safe had to sign); "pay_to_safe_signed" is the same with the Safe's own signature as well.
   kind: text("kind").notNull().default("owner"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
@@ -229,7 +243,7 @@ export const adminEvents = pgTable(
   (t) => [index("admin_events_created_idx").on(t.createdAt), index("admin_events_gateway_idx").on(t.gatewayId)],
 );
 
-// Every burn, copied from the chain's events by the burn keeper for the public /burn page. See src/lib/burn.ts.
+// Every burn, copied from the chain's events by the burn keeper for the public /burn page. See src/lib/payments/burn.ts.
 export const burnReceipts = pgTable(
   "burn_receipts",
   {
@@ -245,6 +259,18 @@ export const burnReceipts = pgTable(
   },
   (t) => [primaryKey({ columns: [t.tx, t.logIndex] }), index("burn_receipts_block_idx").on(t.blockNumber)],
 );
+
+// What the daily burn run carries from one day to the next, one row per name (src/lib/payments/burn-state.ts):
+//   receipts_scanned_to  The last block whose burn events were copied into burn_receipts, so each run reads on from
+//                        there and never reads a stretch of the chain twice.
+//   base_paid_removed    Settled Base payments of APIs that were deleted, in USDC's smallest unit. Deleting an API
+//                        deletes its call rows, and the mirror burn's total has to keep counting them: the pot's
+//                        on-chain total can never go down.
+export const burnState = pgTable("burn_state", {
+  name: text("name").primaryKey(),
+  value: text("value").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
 
 // A creator asking from the dashboard to move their APIs from their Safe to another. Only /admin approves it, so a
 // signed-in session alone can't redirect the money. At most one is pending per owner.
@@ -296,7 +322,7 @@ export const playgroundPayments = pgTable(
   (t) => [index("playground_payments_visitor_created_idx").on(t.visitor, t.createdAt)],
 );
 
-// The $AUTONOMO amount a wallet is held to for Verified, saved when it first qualifies. See src/lib/verified.ts.
+// The $AUTONOMO amount a wallet is held to for Verified, saved when it first qualifies. See src/lib/trust/verified.ts.
 export const verifiedWallets = pgTable("verified_wallets", {
   // Lowercased wallet address.
   owner: text("owner").primaryKey(),
@@ -307,7 +333,7 @@ export const verifiedWallets = pgTable("verified_wallets", {
 });
 
 // The $AUTONOMO amount a wallet's provider bond is held to for Bonded, saved when it first qualifies. Like
-// verified_wallets: it never goes up for that wallet, and it is dropped when the bond falls below it. See src/lib/bond.ts.
+// verified_wallets: it never goes up for that wallet, and it is dropped when the bond falls below it. See src/lib/trust/bond.ts.
 export const bondedWallets = pgTable("bonded_wallets", {
   // Lowercased wallet address: the wallet the APIs pay, which is the wallet that bonds.
   wallet: text("wallet").primaryKey(),
@@ -324,7 +350,7 @@ export const agentQuestions = pgTable(
     id: serial("id").primaryKey(),
     // "web" or "telegram".
     surface: text("surface").notNull(),
-    // Keyed hash of the visitor's IP or Telegram id, never the id itself. See src/lib/agent-limits.ts.
+    // Keyed hash of the visitor's IP or Telegram id, never the id itself. See src/lib/agent/agent-limits.ts.
     subject: text("subject").notNull(),
     // "answer" or "fail".
     outcome: text("outcome").notNull(),
@@ -349,7 +375,7 @@ export const agentLimits = pgTable("agent_limits", {
   count: integer("count").notNull().default(0),
 });
 
-// The agent's recent conversations, so follow-up questions have context. See src/lib/agent-conversations.ts.
+// The agent's recent conversations, so follow-up questions have context. See src/lib/agent/agent-conversations.ts.
 export const agentConversations = pgTable(
   "agent_conversations",
   {
@@ -364,7 +390,7 @@ export const agentConversations = pgTable(
   (t) => [index("agent_conversations_updated_idx").on(t.updatedAt)],
 );
 
-// Gloam cash-out payments (see src/lib/gloam.ts). An agent pays from its private Gloam balance by cashing out an exact
+// Gloam cash-out payments (see src/lib/payments/gloam.ts). An agent pays from its private Gloam balance by cashing out an exact
 // amount to the gateway's splitter. Each 402 issues a quote; the retry names the quote and the cash-out transaction.
 export const gloamQuotes = pgTable(
   "gloam_quotes",
@@ -405,3 +431,182 @@ export const gloamPayments = pgTable("gloam_payments", {
   lockedUntil: timestamp("locked_until", { withTimezone: true }).notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+// ---------- the router (src/lib/router/router.ts, read and written by src/lib/router/router-store.ts) ----------
+
+// One row per measured call: a call the router sent to an API, or a paid probe. Direct calls by name are not here.
+// The answer rate that decides whether an API is routed is taken from these rows.
+export const routerCalls = pgTable(
+  "router_calls",
+  {
+    id: serial("id").primaryKey(),
+    // The gateway's slug.
+    slug: text("slug").notNull(),
+    at: timestamp("at", { withTimezone: true }).notNull(),
+    valid: boolean("valid").notNull(),
+    // How long the API took; null when it never answered.
+    ms: integer("ms"),
+    kind: text("kind").$type<"routed" | "probe">().notNull(),
+    // Lowercased payer wallet, "" for a probe.
+    payer: text("payer").notNull().default(""),
+    settled: boolean("settled").notNull().default(false),
+    reason: text("reason").notNull().default(""),
+    // False for a "no answer for this input" (a 4xx), which is kept but is not part of the answer rate.
+    counted: boolean("counted").notNull().default(true),
+  },
+  (t) => [index("router_calls_slug_at_idx").on(t.slug, t.at)],
+);
+
+// One row per free uptime probe, sent straight to an API's own server every 15 minutes.
+export const routerUptime = pgTable(
+  "router_uptime",
+  {
+    id: serial("id").primaryKey(),
+    slug: text("slug").notNull(),
+    at: timestamp("at", { withTimezone: true }).notNull(),
+    up: boolean("up").notNull(),
+  },
+  (t) => [index("router_uptime_slug_at_idx").on(t.slug, t.at)],
+);
+
+// Executed slashes of the provider bond. A slash hits the pay-to wallet, so none of its APIs is routed for 30 days.
+export const routerSlashes = pgTable(
+  "router_slashes",
+  {
+    id: serial("id").primaryKey(),
+    slug: text("slug").notNull(),
+    // Lowercased pay-to wallet.
+    payTo: text("pay_to").notNull(),
+    at: timestamp("at", { withTimezone: true }).notNull(),
+  },
+  (t) => [index("router_slashes_slug_idx").on(t.slug), index("router_slashes_pay_to_idx").on(t.payTo)],
+);
+
+// Payers whose settlement failed after an API answered. The router refuses them until `until`.
+export const routerBlockedPayers = pgTable("router_blocked_payers", {
+  // Lowercased wallet address.
+  payer: text("payer").primaryKey(),
+  until: timestamp("until", { withTimezone: true }).notNull(),
+});
+
+// One row per 402 the router answered: which API was chosen for the request, so the paid request goes to the API the
+// agent saw the price of. Valid for 60 seconds and used once.
+export const routerRoutes = pgTable("router_routes", {
+  id: text("id").primaryKey(),
+  capability: text("capability").notNull(),
+  inputs: jsonb("inputs").$type<Record<string, string>>().notNull(),
+  slug: text("slug").notNull(),
+  // The APIs already tried for this request, and whether each said it had no answer for the input. `readyAt` is the
+  // time an API that said "not ready yet" asked to be called again.
+  tried: jsonb("tried").$type<{ slug: string; noData: boolean; readyAt?: number }[]>().notNull(),
+  expires: timestamp("expires", { withTimezone: true }).notNull(),
+  used: boolean("used").notNull().default(false),
+});
+
+// Requests to /route counted per caller and minute, for the rate limit. `key` is "ip:<address>" or "payer:<wallet>".
+export const routerHits = pgTable(
+  "router_hits",
+  {
+    key: text("key").notNull(),
+    // The start of the minute.
+    minute: timestamp("minute", { withTimezone: true }).notNull(),
+    n: integer("n").notNull().default(1),
+  },
+  (t) => [primaryKey({ columns: [t.key, t.minute] })],
+);
+
+// Each routable API's stats as last worked out from the tables above, so a request reads one row per API instead of
+// counting its calls again. A copy only: the row is removed whenever the API's record changes, and one older than
+// 15 minutes is not used (src/lib/router/router.ts).
+export const routerStats = pgTable(
+  "router_stats",
+  {
+    slug: text("slug").primaryKey(),
+    // Lowercased pay-to wallet, so a slash can clear the rows of every API it covers.
+    payTo: text("pay_to").notNull(),
+    measured: integer("measured").notNull(),
+    valid: integer("valid").notNull(),
+    medianMs: doublePrecision("median_ms"),
+    uptime: doublePrecision("uptime").notNull(),
+    lastSlash: timestamp("last_slash", { withTimezone: true }),
+    // When these stats were worked out.
+    at: timestamp("at", { withTimezone: true }).notNull(),
+  },
+  (t) => [index("router_stats_pay_to_idx").on(t.payTo)],
+);
+
+// Inputs APIs answered validly on routed calls, which later probes use instead of one fixed input per service
+// (src/lib/router/router.ts, REPLAY_INPUTS). One row per service, inputs and API. Only public chain data is kept: a
+// token or a transaction, and the chain.
+export const routerProbeInputs = pgTable(
+  "router_probe_inputs",
+  {
+    id: serial("id").primaryKey(),
+    capability: text("capability").notNull(),
+    // The inputs as one text, the same whatever order they were given in.
+    key: text("key").notNull(),
+    inputs: jsonb("inputs").$type<Record<string, string>>().notNull(),
+    // The API that answered.
+    slug: text("slug").notNull(),
+    // Lowercased wallet of the agent that paid for the call; "" when the answer was to a probe.
+    payer: text("payer").notNull().default(""),
+    at: timestamp("at", { withTimezone: true }).notNull(),
+  },
+  (t) => [uniqueIndex("router_probe_inputs_one_idx").on(t.capability, t.key, t.slug), index("router_probe_inputs_capability_at_idx").on(t.capability, t.at)],
+);
+
+// Ref codes: who brought a paid call. A wallet registers one code from its dashboard, clients send it with a call in
+// the X-Autonomo-Ref header, and the calls made with it earn that wallet integrator rewards (src/lib/rewards).
+export const refCodes = pgTable("ref_codes", {
+  // Upper case, 3 to 20 letters or digits.
+  code: text("code").primaryKey(),
+  // Lowercased wallet that registered the code and is paid its rewards. One code per wallet.
+  wallet: text("wallet").notNull().unique(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+// What the monthly rewards need to know about each settled payment, beside its row in gateway_calls: the ref code it
+// came with and whether the payer held the Agent Pass at that moment. Kept in its own table, joined on the payment's
+// transaction, so the call log itself is untouched. Rows are only ever added.
+export const rewardsCalls = pgTable(
+  "rewards_calls",
+  {
+    id: serial("id").primaryKey(),
+    // A plain number, not a reference, so the record outlives an API that is later deleted.
+    gatewayId: integer("gateway_id").notNull(),
+    // The payment's transaction, lowercased. One row per payment.
+    tx: text("tx").notNull().unique(),
+    // Lowercased wallet that paid. For a private Gloam payment, Gloam's vault.
+    payer: text("payer").notNull(),
+    // An official Autonomo API, which earns cashback and the higher integrator rate; otherwise a creator's API.
+    official: boolean("official").notNull(),
+    // The registered code the call carried, or null: none sent, or one nobody had registered.
+    refCode: text("ref_code"),
+    // Whether the payer held the Agent Pass minimum when it paid. Null when the balance couldn't be read.
+    payerHasPass: boolean("payer_has_pass"),
+    // The minimum that was checked against, in whole tokens.
+    passMinTokens: integer("pass_min_tokens"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("rewards_calls_ref_created_idx").on(t.refCode, t.createdAt), index("rewards_calls_payer_created_idx").on(t.payer, t.createdAt), index("rewards_calls_gateway_created_idx").on(t.gatewayId, t.createdAt)],
+);
+
+// Who first funded each wallet that pays through the gateways, per chain: the senders of its first incoming transfer
+// of a payment token there, and of its first gas when that can be read. Looked up once, soon after the wallet's first
+// payment (src/lib/directory/payer-funding.ts), and compared every time a track record is read, so a creator can't
+// count wallets it funded as outside customers, and a later payout change can't hide the link. Rows are only added.
+export const payerFunding = pgTable(
+  "payer_funding",
+  {
+    // Lowercased wallet that paid.
+    payer: text("payer").notNull(),
+    // "robinhood" or "base": the chain the wallet paid on.
+    chain: text("chain").notNull(),
+    // Lowercased senders, without repeats. Empty when the wallet has no incoming transfer of a payment token there.
+    funders: text("funders").array().notNull(),
+    // Whether the first gas was looked up too. It needs an explorer key (BLOCKSCOUT_KEY); without one, only tokens are.
+    gasChecked: boolean("gas_checked").notNull().default(false),
+    checkedAt: timestamp("checked_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.payer, t.chain] })],
+);

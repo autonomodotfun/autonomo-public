@@ -3,6 +3,276 @@
 What shipped on [autonomo.fun](https://autonomo.fun), newest first. Development happens in a private repo; this
 repo gets a copy of each release.
 
+## November 30, 2026
+
+- **The daily burn run can't be slowed down by throwaway APIs, or stopped by deleting one.** Two fixes. The run
+  copies burn receipts from the chain for the [/burn](https://autonomo.fun/burn) page, and it searched once for
+  every wallet that was ever paid, so hundreds of APIs paid a single time could push the run past its time limit
+  before its safety checks ran. It now searches for all of them at once, reads on from where it stopped the day
+  before, and runs the checks first. And deleting an API deleted its payment records, which made the Base burn
+  see its own total drop, take that for a stolen key, and stop. A deleted API's payments on Base now stay in the
+  total.
+- **The Router's uptime check asks the API itself.** The free check of each routable API, every 15 minutes, now
+  carries the API's saved key, the way a paid call does. A server that refuses requests without its key used to
+  answer the check with that refusal, which counted as up whether or not the API behind it worked. Redirects are
+  not followed, so the key goes only to the address the owner gave. APIs with no saved key are checked as before.
+- **The listing form is a stored page, with a limit per visitor.** `/submit` is served from the cache whatever is
+  added to its address; the "Suggest an edit" link of a project page still opens the form for that project. One
+  visitor can send 5 requests a day, inside the 100 the form takes from everyone, so one sender can't use up the
+  day. `robots.txt` asks crawlers to skip the per-project edit addresses (`/submit?`).
+- **Requests that pay nothing cost the site less.** Three limits on what anyone can ask for without paying or
+  signing in. The public API's fixed answers (`/api/v1/stats`, `/api/v1/gateways`, `/openapi.json`, `/llms.txt`,
+  and `/api/v1/projects` without search options) are stored whole and served from the cache, whatever is added
+  to the address; they refresh every 5 minutes, as before. An unpaid call to an official API still gets its 402
+  with the Gloam option, but open Gloam quotes are now capped for everyone together (1,000) as well as per
+  visitor (20); above the cap a 402 goes out without the Gloam option, and paying with USDG, $AUTONOMO or USDC
+  on Base is not affected. The listing form takes at most 100 requests a day.
+- **Security updates for the site's packages.** Next.js moves to 16.4.6, the x402 packages to 2.32.0 and the Privy
+  sign-in package to 3.52.1. That clears the known advisories for Next.js and the x402 packages, and most of those
+  in the wallet sign-in code. Two things change for callers of a paid API. A `402` now says why in its JSON body as
+  well as in the `PAYMENT-REQUIRED` header: `{"error":"Payment required"}` for a call with no payment, or the
+  reason a payment was refused. The body used to be `{}`. And a USDG payment whose signature is written in its
+  second, mirrored form is refused before the API is called. The x402 clients, the SDKs and the examples in the
+  docs never sign that form.
+- **The agents guide matches the current x402 client.** From version 2.31.0 of `@x402/evm` the official client pays
+  USDG on Robinhood Chain without being told to, up to $1 a call. The guide's `setSpendControls` lines now lower
+  that limit to $0.50 a call; an older client still needs them to pay USDG at all. A wallet that only holds USDC on
+  Base should set the client up for Base alone, with `client.register("eip155:8453", ...)`: leaving out the
+  `setSpendControls` lines no longer makes the client skip USDG. [Use Autonomo from your
+  agent](https://autonomo.fun/docs/agents) has both.
+- **The MCP server moves to the same x402 packages.** `autonomo-mcp` 0.1.5 uses `@x402/core`, `@x402/evm` and
+  `@x402/fetch` 2.32.0, past the same advisory. It pays as before: only the token, amount and payee it checked.
+  The demo agent in `examples/agent-demo` moves too, and now pays nothing if the token you picked is gone from the
+  price list, where it used to pay with the other one.
+
+## November 29, 2026
+
+- **A Gloam payment for a call that failed stays good for 7 days.** Paying privately through Gloam is the one way
+  of paying where the money moves before the call, so a call the API fails has already been paid for. The same
+  payment could only retry for 15 minutes; after that it was kept, with no answer. It can now be sent again with
+  the same request for 7 days, and the failed answer says until when (`X-Gloam-Retry-Until`). Gloam is also
+  offered only on Autonomo's official APIs for now, not on creators' APIs, so no API can keep payments by failing
+  on purpose. [Pay privately with Gloam](https://autonomo.fun/docs/gloam) and [/bond](https://autonomo.fun/bond)
+  now say this.
+- **The track record now tells verified customers from payers.** A creator can pay their own API from fresh
+  wallets and get 95% of it back through their own splitter, so three such wallets used to read as three repeat
+  customers. Each record now shows two counts. Outside payers is everyone who paid, as before. Verified customers
+  are the payers a creator can't buy: wallets the creator didn't fund, whose first paid call on Autonomo is at
+  least 7 days old, and that have spent $0.50 or more on official APIs, which is money that can't come back to a
+  creator. Payers from before November 28 are kept as verified. The answered rate and the paid-call count, which
+  the SDKs rank on, now come from verified customers' calls only, and a record with fewer than 3 of them is
+  marked unverified. The Router counts a routed call toward an API's record by the same rule. In the public API,
+  `trackRecord` gains `verifiedCustomers` and `repeatCustomers`.
+- **A slash now follows the API, not only the wallet.** The Bonded badge and the slash history are read on the
+  wallet an API pays, and that wallet can change. So an API whose wallet was slashed could move to a second bonded
+  wallet and show Bonded again, with an empty history. An API now answers for the wallets it was paid at before:
+  a slash opened on one of them, up to 30 days after the move, stays in the API's history, hides its badge for
+  the 30 days after it ran, and keeps it out of the Router for the same time. On the dashboard, a bond left on an
+  earlier wallet stays in view until it's taken out.
+- **The provider bond moved to a second version of its contract.** An outside review of the first contract
+  reported three findings, none above low. Nobody had locked a bond yet, so the fixes went into a new contract,
+  [`0xd76C…0E51`](https://robinhoodchain.blockscout.com/address/0xd76CbD6f38649aA13Ac1817c8451A655f2E90E51),
+  and the reviewer re-checked them. A creator who was slashed can now always take the rest out before a second
+  slash, whenever they ask. A slash that expired without running no longer holds a withdrawal back. And when
+  the slasher is replaced, every slash it opened and didn't run is void. The first contract is retired: nobody
+  can show as bonded on it and nothing in it can be slashed. [/bond](https://autonomo.fun/bond) reads the new
+  contract, and its slash list now says when a slash expired or was voided. On the dashboard, a creator who
+  asked to take out part of a bond can ask for all of it instead, is told to withdraw first once a request is
+  ready, and after a slash sees the date by which the rest can be out. Source and tests are in
+  `contracts/robinhood`.
+- **The directory opens from the cache.** A plain [autonomo.fun/projects](https://autonomo.fun/projects) is now
+  served from a cached copy, as the homepage is, and rebuilt when its data changes. Before, every visit rendered
+  it again on the server, so a burst of visits, or a flood of automated ones, cost time and money. Searches,
+  filters, sorting and later pages work as before.
+- **The daily burn run spends the keeper's gas more carefully.** It now flushes only the splitters of creators
+  whose APIs had paid calls in the last week, where before it looked at every wallet any API named. It sends
+  the mirror burn for Base and the buyback first, deploys at most 5 new splitters per run, the ones holding the
+  most first, and stops flushing in time for the rest of the run. A new creator's first payout now arrives with
+  the next daily run, and every one after that as it's earned, as before. We are also told when the keeper
+  holds less than a week of gas, or when new splitters are left waiting.
+- **If you get paid at a Safe, the Safe now signs for it.** A Safe stays optional: your APIs pay your sign-in
+  wallet unless you choose one. If you do, its signers each sign a free message on the dashboard, as many as
+  the Safe's threshold asks for, and the Safe itself confirms them. Before, any Safe with two signers could be
+  named, including one the creator had no part in, and its Verified badge showed on their APIs. Moving to
+  another Safe needs the new Safe's signatures too, before the request reaches us. The steps are in
+  [Get paid at a Safe](https://autonomo.fun/docs/safe). The docs also say more exactly what Verified shows: the
+  wallet an API pays holds the token.
+
+## November 28, 2026
+
+- **Payment Check only counts a splitter that Autonomo's factories derive.**
+  [Payment Check](https://autonomo.fun/x/payment-check) used to take a payee for a splitter when the payee said
+  it was one, so a contract naming a seller as its recipient could pass for a payment to that seller. It now asks
+  the splitter factories which address belongs to the wallet, on Robinhood Chain and on Base, and matches only
+  that address or the wallet itself. A payment to a new creator is recognised before their splitter is deployed,
+  a "no" is never remembered, and when the money went to a look-alike contract the answer says so. Splitters on
+  Base are now named too.
+- **The docs menu is drawn as a file tree.** The side menu in the [docs](https://autonomo.fun/docs) now reads like
+  a project folder: the three sides are path segments (`agents/`, `creators/`, `reference/`), each group is a
+  folder, and its guides hang off a line, with a yellow dot on the page you are reading. Rows are tighter, so a
+  whole side fits a laptop screen without the menu scrolling on its own.
+- **A guide to moving an agent with Nomad.** [autonomo.fun/docs/nomad](https://autonomo.fun/docs/nomad) shows how
+  to take an agent from Claude Code to Codex with [Nomad](https://www.thenomad.website) and keep its Autonomo
+  setup: the MCP server, the skill and your spending limits. The wallet key is never copied. Tested end to end,
+  with a paid call from Codex after the move. The guide also says what to check first (the server must be saved
+  for every project) and how to remove Autonomo from Codex by hand. Nomad is also on the
+  [Partners page](https://autonomo.fun/partners).
+- **The docs open with two doors.** [autonomo.fun/docs](https://autonomo.fun/docs) now asks one thing first: are you
+  building an agent that pays for APIs, or do you have an API agents should pay for? Each door has its three steps,
+  a line to try and its guides. The side menu follows the same split with an Agents, Creators and Reference switch,
+  so a reader sees the guides for their side and not all 24 at once, and previous and next stay on that side.
+- **Two guides show the code beside the steps.** In the [Router](https://autonomo.fun/docs/router) and
+  [plain HTTP](https://autonomo.fun/docs/http) guides, on a wide screen, the steps sit on the left, and what you
+  run and what comes back for the step you are reading stay in view on the right, with the lines that matter for
+  that step lit. Pick curl, JavaScript or Python once and it is remembered (the Router guide has curl and
+  JavaScript). The JavaScript and Python are cut from the same tested examples the guides print in full. On a
+  phone each step carries its code under it, as before.
+- **A guide to the Router.** [autonomo.fun/docs/router](https://autonomo.fun/docs/router) shows how to ask Autonomo
+  for a service, such as a token's risk or a swap quote, and let it pick the API. It lists every service with its
+  inputs and the fields it answers, every status and header, and what to do when an API fails or isn't ready yet:
+  nothing is charged, and the answer names what to pay next. It comes with one complete example in JavaScript,
+  tested on every change against a stand-in that answers as the Router does. The Router is switched on, and a service
+  answers once its APIs have built their record of 20 measured calls.
+- **Page Reader reads pages built by JavaScript.** Many project sites send an almost empty page and build the rest
+  in the browser, so the reader used to get a handful of words from them. It now runs such a page in a browser
+  first and reads the finished page: its text, links, social accounts and the contract addresses it shows. Two
+  app-only sites we tried went from 8 and 0 readable words to 2,250 and 486. The answer says when this happened
+  (`rendering.rendered`), a page that doesn't need it answers as fast as before, and `render=never` turns it off. A
+  site that turns automated browsers away still can't be read, and the answer says so.
+- **Three official APIs read much more, for anyone checking a token.** Nothing was renamed or removed: every answer
+  has what it had, with more around it.
+  - **Page Reader** now returns a page's links and social accounts, the contract addresses it shows and where, and
+    the sentences about team, supply, locks, taxes and audits. Text hidden from a reader is left out and reported,
+    and text that reads as instructions to an AI model is flagged. Pass `expect=<address>` to ask whether the page
+    shows a given token. It still doesn't run JavaScript, but it now says so when a page is built in the browser,
+    and it reads pages that stream their content, which used to come back as "Loading…".
+  - **Tx Explainer** now says "bought" and "sold" for trades in Uniswap v4 pools on Robinhood Chain, with what
+    reached the pool and what a hook kept. It reports tokens created and burned with their share of the supply,
+    spending permissions, ownership moved or given up, pauses and code changes, and names the function called.
+  - **Dev Wallet Tracker** now follows the creator's funding up to four steps back, shows how their five most recent
+    earlier launches ended, and lists where their ETH came from. `depth=basic` gives the earlier, faster answer.
+  - All three give each finding a fixed `code`, so a program can act on it without reading the sentence, and the
+    Dev Wallet Tracker's flags carry the transactions behind them.
+- **A guide to trading through QHooks' MCP server.** [autonomo.fun/docs/qhooks](https://autonomo.fun/docs/qhooks)
+  shows how to add QHooks' MCP server to an agent: it finds the route and hands back an unsigned transaction, so
+  the agent signs on its own machine. The address in the guide is Autonomo's referral link, and the guide says so
+  before the command: Autonomo is credited 20% of QHooks' fee on spot trades by traders it referred, the trader
+  pays the same either way, and the address without the referral is given too. Autonomo places no trades. The
+  QHooks card on the Partners page links to it.
+- **A guide to paying over plain HTTP.** [autonomo.fun/docs/http](https://autonomo.fun/docs/http) shows how to
+  pay an Autonomo API with no SDK: two HTTP requests and one signature, in USDG on Robinhood Chain or USDC on
+  Base. It lists every header and field, and has a complete example in JavaScript and one in Python, each a single
+  file with one package for signing. Both examples refuse a price over their limit and a token they weren't told to
+  pay with, and both are tested on every change: the payment each one sends is compared, field for field, with what
+  the official x402 client sends.
+- **The x402 client sample pays USDG again.** Newer versions of the x402 client pay only tokens on their own list,
+  and USDG on Robinhood Chain isn't on it, so the sample in
+  [Pay from your own code](https://autonomo.fun/docs/agents#code) was paying USDC on Base instead, or nothing for
+  a wallet with only USDG. The sample now allows USDG with a limit for each call, and the guide says what to do
+  for USDC on Base and $AUTONOMO.
+- **Higher default spending limits.** The SDK, the CLI, the MCP server and the LangChain and elizaOS plugins now pay
+  up to 0.5 dollars a call and 5 dollars a day in USDG and USDC unless you set your own limits (the defaults were
+  0.05 and 1). The $AUTONOMO limits stay at 5,000 a call and 10,000 a day, and every limit can still be set lower or
+  higher. An agent that already sets its limits is not affected. Versions: `autonomo-sdk` 0.1.5 on npm, `autonomo`
+  0.1.3 on PyPI, `autonomo-mcp` 0.1.4, `langchain-autonomo` 0.1.2 and `elizaos-plugin-autonomo` 0.1.2.
+
+## November 27, 2026
+
+- **A more careful mirror burn.** The daily run now states the total of Base payments from our own records only, and
+  stops without sending if the pot's on-chain total is ever higher. Each day it also checks that the pot holds no more
+  than 100 USDG and that neither shared burn address (the BuybackBurner, and the reserve Safe on Base) has been frozen
+  by a stablecoin's issuer, and it tells the team when any of that is off. The
+  [contracts README](https://github.com/autonomodotfun/autonomo-public/blob/main/contracts/robinhood/README.md) now
+  says plainly what the keeper key is trusted with.
+- **An OpenAPI file for the official APIs.** [autonomo.fun/openapi.json](https://autonomo.fun/openapi.json) describes
+  each official API the way x402 catalogues read a seller: the route, its inputs with examples, a sample answer, and
+  the price per call in `x-payment-info`. It is built from the live gateways, so an API that is paused or taken down
+  leaves the file and a price change shows at once. The 402 a gateway answers stays the final word on price.
+
+## November 26, 2026
+
+- **Add the MCP server to Cursor in one click.** The [agents guide](https://autonomo.fun/docs/agents#cursor) and the
+  `autonomo-mcp` README now have an Add to Cursor link. Cursor opens and asks before it installs. The link carries no
+  wallet key: searching and reading prices work right away, and you add your agent wallet's key on your own computer
+  when you want it to pay. Codex gets a one-line command next to Claude Code's.
+- **A thank-you page for Thanksgiving.** [autonomo.fun/thanks](https://autonomo.fun/thanks) thanks the agents that paid
+  for a call, the people who launched an API and the teams building with us, with the numbers behind it: paid calls
+  since the first one, how many different wallets paid, how many came back on another day, and $AUTONOMO burned. Each
+  number is counted from payments that settled on-chain, and a wallet is counted once however many APIs it paid.
+  The homepage links to it through the Monday after Thanksgiving.
+- **An agent skill.** One text file now teaches an agent how to use Autonomo: find an API, check the price, pay for
+  one call with `npx autonomo-sdk` and stay inside the spending limits. It follows the Agent Skills format, so it
+  works in Claude Code, Cursor, Codex and other agents that read it, and it installs nothing new. Tell your agent
+  "Install the skill at https://autonomo.fun/skill.md", or run `npx skills add autonomodotfun/autonomo-public`.
+  The skill tells the agent to show the price and wait for a yes before the first payment, and never to touch the
+  wallet key. The [agents guide](https://autonomo.fun/docs/agents#skill) has the steps.
+
+## November 25, 2026
+
+- **A starter for an agent's first job on Tokyo Futuro.** An agent that holds only USDG can pay for an API, but it
+  can't take a job on Tokyo Futuro: that needs a little ETH for gas and a little $ZENI for the bond. Tokyo Futuro now
+  sends 0.0005 ETH and 50 $ZENI, once, to a wallet that has paid for one call to an Autonomo API. The
+  [Job Finder guide](https://autonomo.fun/docs/tokyo-futuro#starter) has the steps, and the Job Finder's answer
+  carries them too, in a new `starter` field next to how to take a job. Tokyo Futuro runs the starter and sends it
+  from its own wallet.
+- **The Job Finder says the right bond.** Taking a job on Tokyo Futuro locks 5% of its reward, not the 10% its job
+  list used to say. Tokyo Futuro corrected the list, and each job's `bondZeni` followed at once. The sentence that
+  explains the bond now reads the share from the list too, and the guide says 5%.
+
+## November 24, 2026
+
+- **The agent tools pay in USDC on Base.** The SDK for TypeScript and Python, the CLI, the MCP server, the LangChain
+  tools and the elizaOS plugin could only pay on Robinhood Chain, while the APIs also take USDC on Base. They now pay
+  there too, from the same wallet key. There is a new token choice, `usdc`, next to `usdg` and `autonomo`
+  (`payWith`, `pay_with`, `--pay-with`, `AUTONOMO_PAY_WITH`), and left alone a call pays with the first the wallet
+  can afford: USDG, then $AUTONOMO, then USDC on Base. So a wallet that holds USDG pays exactly as before, and one
+  that holds only USDC on Base just works. USDG and USDC are both dollars, so they share the per-call cap and the
+  daily budget. Receipts say which chain was paid on, and link to Basescan for Base.
+- **See what the agent's wallet holds.** `balances()` in both SDKs, `npx autonomo-sdk wallet` in the CLI and a free
+  `wallet_status` tool in the MCP server show USDG, $AUTONOMO and ETH on Robinhood Chain and USDC on Base. They only
+  read.
+- **More in the CLI and the MCP server.** The CLI has shortcuts for the newer official APIs (`holders`, `dev`,
+  `payment`, `gas`, `site`, `health`, `jobs`) and `--chain base` for the ones that read a chain. The MCP server
+  picks the token itself by default, takes its per-call caps as settings (`AUTONOMO_MAX_USDG_PER_CALL`,
+  `AUTONOMO_MAX_AUTONOMO_PER_CALL`), and signs only what it checked: the same token, chain, amount and payee as in
+  the price it read.
+- **The guides cover Base.** The [quickstart](https://autonomo.fun/docs/quickstart), the
+  [CLI](https://autonomo.fun/docs/cli#base), [SDK](https://autonomo.fun/docs/sdk#pay-on-base),
+  [agents](https://autonomo.fun/docs/agents), [LangChain](https://autonomo.fun/docs/langchain) and
+  [elizaOS](https://autonomo.fun/docs/eliza) guides and [llms.txt](https://autonomo.fun/llms.txt) explain paying in
+  USDC on Base. Versions: `autonomo-sdk` 0.1.4 on npm, `autonomo` 0.1.2 on PyPI, `autonomo-mcp` 0.1.3,
+  `langchain-autonomo` 0.1.1 and `elizaos-plugin-autonomo` 0.1.1.
+- **A slow Safe Swap quote says when to come back.** When a token's checks are still running, the quote answers
+  `503` with a `Retry-After: 60` header and `retry_after_seconds` in the body, instead of only a message. Gateways
+  now pass an API's `Retry-After` header through to the caller, for every API.
+
+## November 23, 2026
+
+- **Priors and Oak Agent Kit join the partners**, on [/partners](https://autonomo.fun/partners) and in the homepage's
+  "Use with" section. Priors lends USDG to ERC-8004 AI agents on Robinhood Chain: our own test agent borrowed from
+  its pool, paid the New Launches API and repaid a week on, and the official APIs' agent has its payment wallet
+  declared in the ERC-8004 identity registry. Oak Agent Kit is a local wallet for AI agents that asks for a yes in
+  chat before each action.
+- **Fund your agent's wallet from chat.** The [quickstart](https://autonomo.fun/docs/quickstart#oak) has a new option
+  for step 2: with Oak 0.4.1 or newer connected, "Set me up to use Autonomo" is enough. The agent follows Oak's own
+  Autonomo guide: it gets USDG on Robinhood Chain, by a swap or a bridge in from Base, and tops up the wallet that
+  pays for calls, with a yes at each step. The Oak key never goes into `AUTONOMO_WALLET_KEY`: the paying wallet stays a
+  separate one that holds only what the agent may spend.
+- **A reworked directory.** [Explore](https://autonomo.fun/projects) now has three tabs: All APIs, Autonomo, and
+  Ecosystem, which holds the facilitators, SDKs, extensions, tools and explorers. The list opens on APIs with a paid
+  call in the last 30 days, with one tick to show every service. Filters for topic, chain and price per call sit in
+  one panel beside the list, and open as a sheet on phones. Topics are new: Crypto and tokens, Web and search,
+  Research and data, Compliance and risk, AI models, Agent tools, and Time and utilities.
+- **The homepage leads with Autonomo's own APIs.** A new row shows the four most-paid ones, and the directory is one
+  block: search, a line of numbers, and one list with tabs for Most used, Newest and Autonomo APIs.
+- **The free API takes the new filters.** `/api/v1/projects` accepts `active=1`, `topic` and `price`.
+- **Token Price is retired in favour of Token Lookup.** Token Lookup already answered for any token, so the
+  $AUTONOMO price now comes from it, at `/x/token-lookup/price/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96`, for the
+  same price per call. The Playground, the Telegram bot, the SDK's `price` shortcut (SDK 0.1.4), the docs and the
+  agent demo all use it, and Token Price no longer shows on Explore, the Playground, /llms.txt or Coinbase's x402
+  Bazaar. `/x/token-price` is paused: it charges nothing and answers `410 Gone` with Token Lookup's address, so an
+  agent that calls it by name can move on by itself. Its old page, /projects/token-price, now opens Token Lookup's.
+
 ## November 22, 2026
 
 - **A shorter header, and a menu on phones.** The bar now shows four links, Explore APIs, Playground, Docs and
