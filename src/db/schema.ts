@@ -260,6 +260,18 @@ export const burnReceipts = pgTable(
   (t) => [primaryKey({ columns: [t.tx, t.logIndex] }), index("burn_receipts_block_idx").on(t.blockNumber)],
 );
 
+// What the daily burn run carries from one day to the next, one row per name (src/lib/payments/burn-state.ts):
+//   receipts_scanned_to  The last block whose burn events were copied into burn_receipts, so each run reads on from
+//                        there and never reads a stretch of the chain twice.
+//   base_paid_removed    Settled Base payments of APIs that were deleted, in USDC's smallest unit. Deleting an API
+//                        deletes its call rows, and the mirror burn's total has to keep counting them: the pot's
+//                        on-chain total can never go down.
+export const burnState = pgTable("burn_state", {
+  name: text("name").primaryKey(),
+  value: text("value").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 // A creator asking from the dashboard to move their APIs from their Safe to another. Only /admin approves it, so a
 // signed-in session alone can't redirect the money. At most one is pending per owner.
 export const PAY_TO_REQUEST_STATUSES = ["pending", "approved", "rejected", "cancelled"] as const;

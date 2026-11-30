@@ -19,8 +19,10 @@ import { base } from "viem/chains";
 import { getDb, schema } from "@/db";
 import { TOKEN } from "@/lib/constants";
 import {
-  blacklistedProblem, floatProblem, frozenProblem, keeperGasProblem, mirrorTotalProblem, planFlushes, unreachedProblem, waitingProblem,
+  blacklistedProblem, chunks, floatProblem, frozenProblem, keeperGasProblem, mirrorTotalProblem, planFlushes, readInWindows, receiptsBehindProblem,
+  unreachedProblem, waitingProblem,
 } from "@/lib/payments/burn-guard";
+import { burnStateOf, paidOnBase, setBurnState } from "@/lib/payments/burn-state";
 import { everPaid, flushTargets } from "@/lib/payments/burn-targets";
 import { USDC_BASE, USDG } from "@/lib/payments/payments";
 
@@ -201,11 +203,14 @@ async function runBuyback(k: Keeper) {
 
 // The cron has 300 seconds (maxDuration in the route). Flushing stops here, so the steps after it always have time.
 const FLUSH_UNTIL_MS = 170_000;
+// Reading receipts stops here and goes on in the next run, so the run always ends by itself and saves what it read.
+const RECEIPTS_UNTIL_MS = 260_000;
 
 /**
  * The daily backup. In this order, so the steps the burn depends on never wait behind a long list of payees:
  * the mirror burn for Base, a buyback, then the flushes (payees with settled paid calls lately, a few new splitters
- * per run, and only until FLUSH_UNTIL_MS), a second buyback with what the flushes sent, the receipts and the checks.
+ * per run, and only until FLUSH_UNTIL_MS), a second buyback with what the flushes sent, the checks, and last the
+ * receipts, which stop at RECEIPTS_UNTIL_MS and go on in the next run.
  */
 export async function runBurnKeeper(): Promise<BurnRun> {
   const started = Date.now();
@@ -317,16 +322,21 @@ export async function runBurnKeeper(): Promise<BurnRun> {
     }
   }
 
+  // The checks come before the receipts. Reading receipts is the one step whose length follows how much of the chain
+  // there is to read, and a freeze or a low keeper must be reported whatever that step does.
+  const watch = await watchBurn();
+  run.alerts.push(...watch.alerts);
+  run.errors.push(...watch.errors);
+
   try {
-    run.receipts = await syncBurnReceipts();
+    const read = await syncBurnReceipts(() => Date.now() - started > RECEIPTS_UNTIL_MS);
+    run.receipts = read.saved;
+    const behind = receiptsBehindProblem(read.blocksLeft);
+    if (behind) run.errors.push(`receipts: ${behind}`);
     revalidateTag(BURNS_TAG, { expire: 0 });
   } catch (e) {
     run.errors.push(`receipts: ${said(e)}`);
   }
-
-  const watch = await watchBurn();
-  run.alerts.push(...watch.alerts);
-  run.errors.push(...watch.errors);
   return run;
 }
 
@@ -424,17 +434,6 @@ const potAbi = parseAbi([
 ]);
 // Robinhood Chain gas is a fraction of a cent, so even small amounts are worth sending. The buyback waits for 0.10 USDG.
 const MIN_MIRROR_USDG = 10_000n; // 0.01 USDG
-
-/** Every settled USDC payment on Base, in USDC's 6 decimals (which USDG shares). Only official APIs take Base. */
-async function paidOnBase() {
-  const db = await getDb();
-  const { gatewayCalls: c } = schema;
-  const [{ total }] = await db
-    .select({ total: sql<string>`coalesce(sum(${c.amount}::numeric), 0)::text` })
-    .from(c)
-    .where(and(eq(c.settled, true), eq(c.rail, "usdc_base")));
-  return BigInt(total.split(".")[0]);
-}
 
 /** The mirror refused to send: the pot's on-chain total is above our records. */
 class MirrorStopped extends Error {}
@@ -554,7 +553,8 @@ export async function getMirror() {
 
 const BURNS_TAG = "burns";
 // The public RPC allows 10M blocks for one address and one event, but only 100,000 for a search with several of either.
-// So each contract and event gets its own search. A paid RPC can allow less (Alchemy: 10,000 blocks, or any range
+// The buyback is one address, so each of its events gets its own wide search; the splitters are read all at once, in
+// windows of 100,000 blocks (readInWindows in burn-guard.ts). A paid RPC can allow less (Alchemy: 10,000 blocks, or any range
 // returning 10,000 logs or fewer), so a search it refuses as too big is split in half until it fits.
 const LOG_RANGE = 5_000_000n;
 
@@ -571,51 +571,88 @@ async function logsIn<T>(from: bigint, to: bigint, get: (from: bigint, to: bigin
   }
 }
 
+// Multicall3, at the address it has on every chain. One request then answers many reads.
+const MULTICALL3: Address = "0xcA11bde05977b3631167028862bE2a173976CA11";
+const SPLITTERS_PER_MULTICALL = 300;
+
+/** The splitter of every payee at every factory, read in batches so the count of payees doesn't set the count of requests. */
+async function splittersOf(factories: Address[], payees: string[]): Promise<Address[]> {
+  const wanted = factories.flatMap((factory) => payees.map((payee) => ({ factory, payee, key: `${factory}:${payee.toLowerCase()}` })));
+  for (const group of chunks(wanted.filter((w) => !splitters.has(w.key)), SPLITTERS_PER_MULTICALL)) {
+    const found = await publicClient.multicall({
+      multicallAddress: MULTICALL3,
+      allowFailure: false,
+      contracts: group.map((w) => ({ address: w.factory, abi: factoryAbi, functionName: "splitterOf" as const, args: [getAddress(w.payee)] as const })),
+    });
+    group.forEach((w, i) => splitters.set(w.key, found[i]));
+  }
+  return [...new Set(wanted.map((w) => splitters.get(w.key)!))];
+}
+
+type ReceiptRow = { tx: Hex; logIndex: number; kind: string; burned: bigint; usdgIn: string | null; block: bigint };
+
 /**
- * Copies burns from the chain into burn_receipts and returns how many it saw. Only logs from this deployment's
- * splitters and buyback count, so another contract emitting the same events can't add a burn. It reads the chain instead
- * of the keeper's own transactions because anyone can flush a splitter.
+ * Copies burns from the chain into burn_receipts. Only logs from this deployment's splitters and buyback count, so
+ * another contract emitting the same events can't add a burn. It reads the chain instead of the keeper's own
+ * transactions because anyone can flush a splitter.
+ *
+ * It reads on from the last block it finished (burn_state), in searches that name every splitter at once, and stops
+ * when `outOfTime` says so: what it read is saved, and the next run goes on from there. `blocksLeft` is how far behind
+ * it stopped, 0 when it caught up.
  */
-async function syncBurnReceipts() {
+async function syncBurnReceipts(outOfTime: () => boolean = () => false): Promise<{ saved: number; blocksLeft: bigint }> {
   const buyback = buybackBurner();
   const db = await getDb();
   const { burnReceipts } = schema;
 
+  // Where to start: after the last block read. Before that was kept (or if it can't be read), at the newest saved
+  // receipt, as this always did; a block read twice only finds receipts that are already saved.
+  const scanned = await burnStateOf("receipts_scanned_to");
   const [{ last }] = await db.select({ last: sql<string | null>`max(${burnReceipts.blockNumber})` }).from(burnReceipts);
   const startBlock = process.env.BURN_START_BLOCK?.trim();
-  if (last === null && !startBlock) throw new Error("BURN_START_BLOCK is not set");
-  let from = BigInt(last ?? startBlock!);
+  if (scanned === null && last === null && !startBlock) throw new Error("BURN_START_BLOCK is not set");
+  const from = scanned !== null ? scanned + 1n : BigInt(last ?? startBlock!);
 
   const factories = [burnFactory(), previousBurnFactory()].filter((f): f is Address => f !== null);
   // Every wallet ever paid through a gateway, not every wallet an API names: see burn-targets.ts.
-  const everyPayee = await everPaid(db);
-  const splitterAddresses = await Promise.all(factories.flatMap((f) => everyPayee.map((p) => splitterFrom(f, p))));
+  const splitterAddresses = await splittersOf(factories, await everPaid(db));
 
   // Not cached: viem otherwise reuses the block number for a few seconds and would miss a flush that just landed.
   const latest = await publicClient.getBlockNumber({ cacheTime: 0 });
-  const rows: { tx: Hex; logIndex: number; kind: string; burned: bigint; usdgIn: string | null; block: bigint }[] = [];
-  for (; from <= latest; from += LOG_RANGE) {
-    const to = from + LOG_RANGE - 1n < latest ? from + LOG_RANGE - 1n : latest;
-    const at = (log: { transactionHash: Hex; logIndex: number; blockNumber: bigint }) => ({ tx: log.transactionHash, logIndex: log.logIndex, block: log.blockNumber });
-    for (const address of splitterAddresses) {
-      for (const log of await logsIn(from, to, (a, b) => publicClient.getLogs({ address, event: flushedEvent, fromBlock: a, toBlock: b }))) {
-        if (log.args.token?.toLowerCase() === TOKEN.address && log.args.toBurn) {
-          rows.push({ ...at(log), kind: "payment", burned: log.args.toBurn, usdgIn: null });
-        }
-      }
-    }
-    if (buyback) {
-      for (const log of await logsIn(from, to, (a, b) => publicClient.getLogs({ address: buyback, event: boughtEvent, fromBlock: a, toBlock: b }))) {
+  const at = (log: { transactionHash: Hex; logIndex: number; blockNumber: bigint }) => ({ tx: log.transactionHash, logIndex: log.logIndex, block: log.blockNumber });
+
+  // The splitters, all in one search per window.
+  const flushed = await readInWindows({
+    from,
+    latest,
+    addresses: splitterAddresses,
+    outOfTime,
+    read: (addresses, a, b) => logsIn(a, b, (x, y) => publicClient.getLogs({ address: addresses as Address[], event: flushedEvent, fromBlock: x, toBlock: y })),
+  });
+  // Nothing finished: leave the place where it was. (No splitters at all counts as finished, up to the latest block.)
+  if (flushed.scannedTo === null) return { saved: 0, blocksLeft: from <= latest ? latest - from + 1n : 0n };
+  const upTo = flushed.scannedTo;
+
+  const rows: ReceiptRow[] = [];
+  for (const log of flushed.rows) {
+    if (log.args.token?.toLowerCase() === TOKEN.address && log.args.toBurn) rows.push({ ...at(log), kind: "payment", burned: log.args.toBurn, usdgIn: null });
+  }
+  // The buyback is one address, so its two events each take a wide search. Only as far as the splitters were read,
+  // so the saved place means the same for both.
+  if (buyback) {
+    for (let start = from; start <= upTo; start += LOG_RANGE) {
+      const to = start + LOG_RANGE - 1n < upTo ? start + LOG_RANGE - 1n : upTo;
+      for (const log of await logsIn(start, to, (a, b) => publicClient.getLogs({ address: buyback, event: boughtEvent, fromBlock: a, toBlock: b }))) {
         rows.push({ ...at(log), kind: "buyback", burned: log.args.autonomoBurned!, usdgIn: log.args.usdgIn!.toString() });
       }
-      for (const log of await logsIn(from, to, (a, b) => publicClient.getLogs({ address: buyback, event: burnedEvent, fromBlock: a, toBlock: b }))) {
+      for (const log of await logsIn(start, to, (a, b) => publicClient.getLogs({ address: buyback, event: burnedEvent, fromBlock: a, toBlock: b }))) {
         rows.push({ ...at(log), kind: "other", burned: log.args.autonomoBurned!, usdgIn: null });
       }
     }
   }
 
-  // The next search starts at the newest saved block, so everything is read before anything is saved, oldest first.
-  // Otherwise a failure partway could leave an older burn behind that later searches never go back for.
+  // Everything is read before anything is saved, oldest first, and the place is moved last. A failure anywhere above
+  // saves nothing and leaves the place where it was, so the next run reads the same stretch again.
   rows.sort((x, y) => (x.block === y.block ? x.logIndex - y.logIndex : x.block < y.block ? -1 : 1));
   const times = new Map<bigint, Date>();
   for (const r of rows) {
@@ -629,7 +666,13 @@ async function syncBurnReceipts() {
       .values({ tx: r.tx, logIndex: r.logIndex, kind: r.kind, burned: r.burned.toString(), usdgIn: r.usdgIn, blockNumber: Number(r.block), burnedAt })
       .onConflictDoNothing();
   }
-  return rows.length;
+  try {
+    await setBurnState("receipts_scanned_to", upTo);
+  } catch (e) {
+    // Without the table the next run starts at the newest saved receipt, as before.
+    console.error("burn receipts: the place read up to couldn't be saved", e);
+  }
+  return { saved: rows.length, blocksLeft: latest - upTo };
 }
 
 export type BurnReceipt = { tx: string; logIndex: number; kind: string; burned: string; usdgIn: string | null; burnedAt: string };

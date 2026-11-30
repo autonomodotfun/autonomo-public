@@ -5,6 +5,13 @@ repo gets a copy of each release.
 
 ## November 30, 2026
 
+- **The daily burn run can't be slowed down by throwaway APIs, or stopped by deleting one.** Two fixes. The run
+  copies burn receipts from the chain for the [/burn](https://autonomo.fun/burn) page, and it searched once for
+  every wallet that was ever paid, so hundreds of APIs paid a single time could push the run past its time limit
+  before its safety checks ran. It now searches for all of them at once, reads on from where it stopped the day
+  before, and runs the checks first. And deleting an API deleted its payment records, which made the Base burn
+  see its own total drop, take that for a stolen key, and stop. A deleted API's payments on Base now stay in the
+  total.
 - **The Router's uptime check asks the API itself.** The free check of each routable API, every 15 minutes, now
   carries the API's saved key, the way a paid call does. A server that refuses requests without its key used to
   answer the check with that refusal, which counted as up whether or not the API behind it worked. Redirects are

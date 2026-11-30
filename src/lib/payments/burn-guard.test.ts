@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  blacklistedProblem, floatProblem, frozenProblem, keeperGasProblem, MAX_DEPLOYS_PER_RUN, MIRROR_FLOAT_CAP_USDG, mirrorTotalProblem, planFlushes,
-  unreachedProblem, waitingProblem, WEEK_OF_RUNS_GAS,
+  blacklistedProblem, chunks, floatProblem, frozenProblem, keeperGasProblem, MANY_ADDRESS_RANGE, MAX_ADDRESSES_PER_SEARCH, MAX_DEPLOYS_PER_RUN,
+  MIRROR_FLOAT_CAP_USDG, mirrorTotalProblem, planFlushes, readInWindows, receiptsBehindProblem, unreachedProblem, waitingProblem, WEEK_OF_RUNS_GAS,
 } from "./burn-guard";
 
 const USDG = 1_000_000n;
@@ -81,4 +81,78 @@ test("the keeper is flagged while it still holds less than a week of runs at tod
   assert.match(keeperGasProblem(0n, gasPrice, KEEPER, "Base")!, /holds 0 ETH/);
   // Dearer gas raises what a week costs, so the same balance can become too little.
   assert.notEqual(keeperGasProblem(week, gasPrice * 2n, KEEPER, "Base"), null);
+});
+
+// ---------- reading receipts ----------
+
+const splitter = (n: number) => `0x${n.toString(16).padStart(40, "0")}`;
+/** A chain that records every search it is asked for, and has one event per (address, block) it is told about. */
+function chainOf(events: { address: string; block: bigint }[] = []) {
+  const searches: { addresses: number; from: bigint; to: bigint }[] = [];
+  const read = async (addresses: string[], from: bigint, to: bigint) => {
+    searches.push({ addresses: addresses.length, from, to });
+    return events.filter((e) => addresses.includes(e.address) && e.block >= from && e.block <= to);
+  };
+  return { searches, read };
+}
+const never = () => false;
+
+test("800 throwaway splitters cost the same searches as one: the count follows the blocks, not the splitters", async () => {
+  // A day of Robinhood Chain is about 830,000 blocks.
+  const day = { from: 1_000_001n, latest: 1_830_000n };
+  const few = chainOf();
+  await readInWindows({ ...day, addresses: [splitter(1)], read: few.read, outOfTime: never });
+  const many = chainOf();
+  const out = await readInWindows({ ...day, addresses: Array.from({ length: 800 }, (_, i) => splitter(i + 1)), read: many.read, outOfTime: never });
+  assert.equal(few.searches.length, 9);
+  assert.equal(many.searches.length, 9);
+  assert.equal(out.scannedTo, day.latest);
+  assert.ok(many.searches.every((s) => s.addresses === 800 && s.to - s.from + 1n <= MANY_ADDRESS_RANGE));
+});
+
+test("the windows run oldest first, cover every block once, and end at the latest block", async () => {
+  const c = chainOf();
+  const out = await readInWindows({ from: 5n, latest: 27n, addresses: [splitter(1)], read: c.read, outOfTime: never, range: 10n });
+  assert.deepEqual(c.searches.map((s) => [s.from, s.to]), [[5n, 14n], [15n, 24n], [25n, 27n]]);
+  assert.equal(out.scannedTo, 27n);
+});
+
+test("more addresses than one search takes are split into groups, and every group is read in every window", async () => {
+  const addresses = Array.from({ length: MAX_ADDRESSES_PER_SEARCH * 2 + 1 }, (_, i) => splitter(i + 1));
+  const events = [{ address: addresses[0], block: 3n }, { address: addresses.at(-1)!, block: 14n }];
+  const c = chainOf(events);
+  const out = await readInWindows({ from: 1n, latest: 20n, addresses, read: c.read, outOfTime: never, range: 10n });
+  assert.deepEqual(c.searches.map((s) => s.addresses), [900, 900, 1, 900, 900, 1]);
+  assert.deepEqual(out.rows, events);
+  assert.deepEqual(chunks([1, 2, 3, 4, 5], 2), [[1, 2], [3, 4], [5]]);
+});
+
+test("out of time, it stops before the next window and says how far it got", async () => {
+  const c = chainOf([{ address: splitter(1), block: 7n }, { address: splitter(1), block: 25n }]);
+  let asked = 0;
+  const out = await readInWindows({ from: 1n, latest: 40n, addresses: [splitter(1)], read: c.read, outOfTime: () => ++asked > 2, range: 10n });
+  assert.equal(out.scannedTo, 20n, "two windows finished");
+  assert.deepEqual(out.rows, [{ address: splitter(1), block: 7n }], "only what it read is returned");
+  // With no time at all, nothing is finished and nothing may be saved.
+  assert.deepEqual(await readInWindows({ from: 1n, latest: 40n, addresses: [splitter(1)], read: c.read, outOfTime: () => true }), { rows: [], scannedTo: null });
+});
+
+test("nothing new to read, and nobody to read, are both handled without a search", async () => {
+  const c = chainOf();
+  assert.deepEqual(await readInWindows({ from: 11n, latest: 10n, addresses: [splitter(1)], read: c.read, outOfTime: never }), { rows: [], scannedTo: null });
+  // No splitters yet: the stretch counts as read, so the buyback's events up to there can be saved.
+  assert.deepEqual(await readInWindows({ from: 1n, latest: 10n, addresses: [], read: c.read, outOfTime: never }), { rows: [], scannedTo: 10n });
+  assert.equal(c.searches.length, 0);
+});
+
+test("a search that fails is passed on, so nothing is saved for a stretch that wasn't read", async () => {
+  const failing = async () => {
+    throw new Error("429");
+  };
+  await assert.rejects(readInWindows({ from: 1n, latest: 10n, addresses: [splitter(1)], read: failing, outOfTime: never }), /429/);
+});
+
+test("receipts that stopped early are said with how far behind they are, and silence when caught up", () => {
+  assert.equal(receiptsBehindProblem(0n), null);
+  assert.match(receiptsBehindProblem(1_250_000n)!, /1,250,000 blocks behind/);
 });

@@ -155,6 +155,13 @@
       "when": 1795963958414,
       "tag": "0021_payer_funding",
       "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1796018491934,
+      "tag": "0022_burn_state",
+      "breakpoints": true
     }
   ]
 }

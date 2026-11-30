@@ -106,3 +106,60 @@ export function keeperGasProblem(balance: bigint, gasPrice: bigint, keeper: stri
     `(${formatUnits(week, 18)} ETH). Send it ETH: when it runs out, flushes, buybacks and the mirror burn stop.`
   );
 }
+
+// ---------- reading burn receipts from the chain ----------
+//
+// Anyone can launch an API, and a wallet is "ever paid" after one paid call. Reading each splitter's events on its own
+// made the receipts step one search per splitter, so a few hundred throwaway APIs could push the run past its time
+// limit. One search now names every splitter, and the run's checks no longer wait behind this step at all.
+
+/** The most blocks one log search may span when it names several addresses. Robinhood Chain's public RPC allows 100,000. */
+export const MANY_ADDRESS_RANGE = 100_000n;
+/** The most addresses in one log search. The public RPC allows 1,000 addresses and topics together. */
+export const MAX_ADDRESSES_PER_SEARCH = 900;
+
+export function chunks<T>(list: T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
+  return out;
+}
+
+/**
+ * Reads events of many addresses from block `from` to `latest`, window by window, oldest first. Each window is one
+ * search per group of MAX_ADDRESSES_PER_SEARCH addresses, so the number of searches follows the blocks to read, not
+ * the number of addresses. It stops before a window it has no time left for.
+ *
+ * `scannedTo` is the last block it finished, or null when it finished none: the next run reads on from there, so
+ * nothing is read twice and nothing is skipped. A search that fails throws, and the caller then saves nothing.
+ */
+export async function readInWindows<T>(opts: {
+  from: bigint;
+  latest: bigint;
+  addresses: string[];
+  read: (addresses: string[], from: bigint, to: bigint) => Promise<T[]>;
+  outOfTime: () => boolean;
+  range?: bigint;
+  perSearch?: number;
+}): Promise<{ rows: T[]; scannedTo: bigint | null }> {
+  const { from, latest, addresses, read, outOfTime } = opts;
+  if (from > latest) return { rows: [], scannedTo: null };
+  // With nobody to read, the whole stretch counts as read.
+  if (addresses.length === 0) return { rows: [], scannedTo: latest };
+  const range = opts.range ?? MANY_ADDRESS_RANGE;
+  const groups = chunks(addresses, opts.perSearch ?? MAX_ADDRESSES_PER_SEARCH);
+  const rows: T[] = [];
+  let scannedTo: bigint | null = null;
+  for (let start = from; start <= latest; start += range) {
+    if (outOfTime()) break;
+    const end = start + range - 1n < latest ? start + range - 1n : latest;
+    for (const group of groups) rows.push(...(await read(group, start, end)));
+    scannedTo = end;
+  }
+  return { rows, scannedTo };
+}
+
+/** The receipts step stopped early: how much of the chain is left for the next run. Null when it caught up. */
+export function receiptsBehindProblem(blocksLeft: bigint): string | null {
+  if (blocksLeft <= 0n) return null;
+  return `The burn receipts are ${blocksLeft.toLocaleString("en-US")} blocks behind: the run stopped reading to stay inside its time. The next run reads on from there, and /burn catches up then.`;
+}

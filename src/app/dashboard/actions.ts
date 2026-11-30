@@ -8,6 +8,7 @@ import { getDb, schema } from "@/db";
 import { checkUpstream, encryptSecret, RESERVED_SLUGS, secretsEnabled, ownerPayTo, syncGatewayNetworks, testUpstream, type UpstreamTest } from "@/lib/gateway/gateway";
 import { autonomoAmountFor, headerNameValid, slugError, usdPriceValid } from "@/lib/gateway/gateway-rules";
 import { dayPriceUsd } from "@/lib/payments/pool-price";
+import { deleteGatewayKeepingBaseTotal, hasBasePayments } from "@/lib/payments/burn-state";
 import { applyPayTo, firstSafeMessage, safeChangeMessage } from "@/lib/payments/pay-to";
 import { client } from "@/lib/payments/pool-price";
 import { TOKEN } from "@/lib/constants";
@@ -212,8 +213,17 @@ export async function requestListing(form: FormData) {
 export async function deleteGateway(form: FormData) {
   const { db, g } = await ownedId(form);
   if (String(form.get("confirm") ?? "").trim() !== g.slug) return;
+  // Deleting an API deletes its call rows. Its payments on Base still count in the mirror burn's total, which can never
+  // go down on-chain, so they are carried over in the same statement (src/lib/payments/burn-state.ts). If that can't be
+  // done and the API has such payments, it is not deleted: losing them would stop the mirror burn.
+  try {
+    await deleteGatewayKeepingBaseTotal(g.id);
+  } catch (e) {
+    console.error("gateway delete failed", e);
+    if (await hasBasePayments(g.id)) throw new Error("This API has payments on Base that the burn still counts, and they couldn't be carried over. It was not deleted. Pause it instead, or try again later.");
+    await db.delete(gateways).where(eq(gateways.id, g.id));
+  }
   if (g.projectId) await db.update(schema.projects).set({ status: "hidden" }).where(eq(schema.projects.id, g.projectId));
-  await db.delete(gateways).where(eq(gateways.id, g.id));
   revalidatePath("/dashboard");
   revalidateCatalog();
   redirect("/dashboard");
