@@ -34,10 +34,23 @@ export default async function DocsPage() {
             own wallet, in USDG or {TOKEN.symbol} on {TOKEN.chainName} or USDC on Base, with no API keys, accounts or
             invoices. Creators put a price on an API and get paid per call.
           </p>
-          <p className="text-sm text-muted">
+          {/* data-live: numbers that change all the time stay out of the docs agent's copy (src/lib/docs/docs-text.ts). */}
+          <p data-live className="text-sm text-muted">
             The directory tracks {compact(stats.projects)} x402 projects and {compact(stats.endpoints)} paid endpoints,
             which handled {compact(stats.calls30d)} paid calls in the last 30 days.
           </p>
+          {/* A plain form, so it works before the page's scripts load. The search page searches the words; asking the
+              agent stays the visitor's choice there. */}
+          <form action="/docs/search" role="search" className="flex gap-2 rounded-lg border border-line bg-surface p-1.5">
+            <input
+              name="q"
+              maxLength={500}
+              placeholder="Search the docs, or ask a question"
+              className="min-h-11 min-w-0 flex-1 bg-transparent px-3 text-base outline-none placeholder:text-muted"
+              aria-label="Search the docs"
+            />
+            <button className="btn-brand min-h-11 px-5">Search</button>
+          </form>
         </div>
 
         <div className="grid gap-5 md:grid-cols-2">

@@ -3,6 +3,14 @@
 What shipped on [autonomo.fun](https://autonomo.fun), newest first. Development happens in a private repo; this
 repo gets a copy of each release.
 
+## December 1, 2026
+
+- **Search the docs, or ask them.** [/docs/search](https://autonomo.fun/docs/search) lists the guide sections that
+  match as you type. Press Enter and a docs agent reads every guide and the API reference, answers, and links the
+  sections it used; follow-up questions keep the conversation. It runs on Claude Opus 5.5, answers 20 questions per
+  visitor a day, and takes questions only from a browser on the page itself. The docs menu and the docs home link
+  to it.
+
 ## November 30, 2026
 
 - **Kann Audits joins the partners**, on [/partners](https://autonomo.fun/partners).

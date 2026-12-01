@@ -45,8 +45,9 @@ const ENDPOINTS = [
 ];
 
 export default function ApiDocs() {
+  // An <article>, like a docs guide, so the docs search reads this page too (src/lib/docs/docs-text.ts).
   return (
-    <div className="mx-auto max-w-3xl px-4 pt-12 sm:px-6">
+    <article className="mx-auto max-w-3xl px-4 pt-12 sm:px-6">
       <h1 className="heading text-4xl">API</h1>
       <p className="mt-3 text-muted">
         Point your agent here to find APIs it can pay for. Read-only JSON, free while in beta. No key needed, CORS is
@@ -89,6 +90,6 @@ export default function ApiDocs() {
           </section>
         ))}
       </div>
-    </div>
+    </article>
   );
 }

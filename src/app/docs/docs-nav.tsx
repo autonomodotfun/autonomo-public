@@ -61,6 +61,14 @@ export function DocsNav({ groups }: { groups: NavGroup[] }) {
           Docs home
           {home && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-accent" />}
         </Link>
+        <Link
+          href="/docs/search"
+          aria-current={pathname === "/docs/search" ? "page" : undefined}
+          className={`flex items-center gap-1.5 leading-5 ${pathname === "/docs/search" ? "font-medium text-ink" : "text-muted hover:text-ink"}`}
+        >
+          Search or ask
+          {pathname === "/docs/search" && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-accent" />}
+        </Link>
         <div role="group" aria-label="Show the guides for" className="flex flex-wrap gap-x-2.5 gap-y-1 border-b border-line pb-2 text-xs">
           {SIDES.map((s) => (
             <button

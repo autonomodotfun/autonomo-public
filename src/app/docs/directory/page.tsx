@@ -25,8 +25,12 @@ export default async function DirectoryGuidePage() {
     <Page title="The x402 directory">
       <p>
         The <Link href="/projects">directory</Link> is a map of the x402 ecosystem: the paid APIs agents can buy from, and
-        the facilitators, SDKs and tools around them. It tracks {compact(stats.projects)} projects with{" "}
-        {compact(stats.endpoints)} paid endpoints, which handled {compact(stats.calls30d)} paid calls in the last 30 days.
+        the facilitators, SDKs and tools around them.{" "}
+        {/* data-live: numbers that change all the time stay out of the docs agent's copy (src/lib/docs/docs-text.ts). */}
+        <span data-live>
+          It tracks {compact(stats.projects)} projects with {compact(stats.endpoints)} paid endpoints, which handled{" "}
+          {compact(stats.calls30d)} paid calls in the last 30 days.
+        </span>{" "}
         Anyone can browse it, and agents can search it for free.
       </p>
 
@@ -37,7 +41,10 @@ export default async function DirectoryGuidePage() {
               {CATEGORY_INFO[c].plural}
             </Link>,
             <>
-              {CATEGORY_INFO[c].blurb}. <span className="font-mono text-xs text-faint">{compact(stats.categories[c] ?? 0)}</span>
+              {CATEGORY_INFO[c].blurb}.{" "}
+              <span data-live className="font-mono text-xs text-faint">
+                {compact(stats.categories[c] ?? 0)}
+              </span>
             </>,
           ])}
         />

@@ -16,9 +16,11 @@ import { freeDaily } from "@/lib/agent/telegram";
 //   RESEARCH_FREE_DAILY  Optional: free token reports per website visitor per day in the Playground's Research mode
 //                        (default 3). Top holder checks have their own count of the same size.
 //   RESEARCH_SITE_DAILY  Optional: free reports and holder checks per day for everyone together (default 300).
+//   DOCS_FREE_DAILY      Optional: questions per visitor per day to the docs agent on /docs/search (default 20).
+//   DOCS_SITE_DAILY      Optional: docs agent questions per day for everyone together (default 300).
 
 export type AgentSurface = "web" | "telegram";
-type CountedSurface = AgentSurface | "research" | "research-holder";
+type CountedSurface = AgentSurface | "research" | "research-holder" | "docs";
 
 /** What a visitor spends in Research mode: a report, or a check of one of its top holders. */
 export type ResearchKind = "report" | "holder";
@@ -122,13 +124,31 @@ export async function returnReport(subject: string, kind: ResearchKind = "report
   await Promise.all([giveBack(`${researchSurface(kind)}:${subject}:${day}`), giveBack(`research-site:${day}`)]);
 }
 
+export const docsFreeDaily = () => envLimit("DOCS_FREE_DAILY", 20);
+
+/** Counts one docs question against the visitor's limit and the docs agent's own site-wide one. */
+export async function reserveDocsQuestion(visitorId: string): Promise<Allowance> {
+  const subject = subjectFor("docs", visitorId);
+  const day = utcDay();
+  const limit = docsFreeDaily();
+
+  const used = await take(`docs:${subject}:${day}`, day, limit);
+  if (used === null) return { ok: false, detail: `You've asked today's ${limit} questions. Search still works, and the agent is back tomorrow.` };
+  const siteCount = await take(`docs-site:${day}`, day, envLimit("DOCS_SITE_DAILY", 300));
+  if (siteCount === null) {
+    await giveBack(`docs:${subject}:${day}`);
+    return { ok: false, detail: "The docs agent has answered all it can for today. Search still works, and the agent is back tomorrow." };
+  }
+  return { ok: true, subject, left: limit - used };
+}
+
 async function giveBack(key: string) {
   const db = await getDb();
   const t = schema.agentLimits;
   await db.update(t).set({ count: sql`${t.count} - 1` }).where(and(eq(t.key, key), gt(t.count, 0)));
 }
 
-export async function recordQuestion(q: { surface: AgentSurface; subject: string; outcome: "answer" | "fail"; usage: AgentUsage | null; receipts: AgentReceipt[] }) {
+export async function recordQuestion(q: { surface: AgentSurface | "docs"; subject: string; outcome: "answer" | "fail"; usage: AgentUsage | null; receipts: AgentReceipt[] }) {
   const db = await getDb();
   await db.insert(schema.agentQuestions).values({
     surface: q.surface,

@@ -1,3 +1,4 @@
+import { withBotId } from "botid/next/config";
 import type { NextConfig } from "next";
 
 // The owner's session cookie: SESSION_COOKIE in src/lib/auth/session.ts, which can't be loaded here.
@@ -54,4 +55,6 @@ const nextConfig: NextConfig = {
   },
 };
 
-export default nextConfig;
+// Vercel BotID: adds the two proxy paths its browser check loads through (appended to beforeFiles above). The check
+// guards the docs agent's questions (/api/docs/ask); see src/app/docs/search/docs-search.tsx.
+export default withBotId(nextConfig);
