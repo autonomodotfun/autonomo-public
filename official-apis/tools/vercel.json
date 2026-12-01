@@ -4,6 +4,9 @@
     "api/swap.js": {
       "maxDuration": 60
     },
+    "api/report.js": {
+      "maxDuration": 60
+    },
     "api/*.js": {
       "maxDuration": 30
     }
@@ -40,6 +43,10 @@
     {
       "source": "/v1/holders/:token",
       "destination": "/api/holders?token=:token"
+    },
+    {
+      "source": "/v1/report/:token",
+      "destination": "/api/report?token=:token"
     },
     {
       "source": "/v1/gas",

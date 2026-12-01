@@ -116,6 +116,20 @@ export const BAZAAR_LISTINGS: Record<keyof typeof EXAMPLES, Listing> = {
     tags: ["holders", "bundles", "snipers", "base", "robinhood-chain"],
     ...bothChains,
   },
+  "token-report": {
+    routeTemplate: "/x/token-report/report/:token",
+    description:
+      "One report on a token, on Robinhood Chain or Base: a green, orange or red light with the three facts behind it, the rug-risk score, who holds it and which wallets share a funder, what the creator holds, sold and launched before, the website's age and certificate, and price, liquidity and 1 hour and 24 hour change. With since, the creator's token moves after that time.",
+    tags: ["token-report", "token-safety", "holders", "base", "robinhood-chain"],
+    ...token("The", "on Robinhood Chain or Base"),
+    query: {},
+    querySchema: {
+      properties: {
+        chain: chainInput("the token is only there"),
+        since: { type: "string", pattern: "^[0-9]{1,12}$", description: "Optional: a time in unix seconds; the report then lists the creator's token moves after it" },
+      },
+    },
+  },
   "payment-check": {
     routeTemplate: "/x/payment-check/payment/:hash",
     description:

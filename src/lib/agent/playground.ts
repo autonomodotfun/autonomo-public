@@ -111,6 +111,7 @@ function addressIn(q: string, allowAutonomo = true) {
 // record or the holder list, a hash to the explainer or the payment check, a link to the reader or one of the checks.
 const DEV_WORDS = /\b(devs?|developers?|creators?|deployers?)\b/i;
 const HOLDER_WORDS = /\b(holders?|bundles?|bundled|snipers?|sniped|clusters?)\b/i;
+const REPORT_WORDS = /\b(reports?|everything|deep dive|full check|due diligence)\b/i;
 const PAYMENT_WORDS = /\b(paid|pay|payments?|settled?|settlement|receipt|x402)\b/i;
 const ENDPOINT_WORDS = /\b(endpoints?|x402|402|payable|health|healthy|up|down)\b/i;
 const SITE_WORDS = /\b(websites?|site|domains?|phishing|scam|legit|trust|trusted|safe)\b/i;
@@ -126,6 +127,10 @@ const GATEWAY_PATHS: Record<string, (question: string) => string | null> = {
   "holders-bundles": (q) => {
     const address = addressIn(q);
     return address && HOLDER_WORDS.test(q) ? `/holders/${address}` : null;
+  },
+  "token-report": (q) => {
+    const address = addressIn(q);
+    return address && REPORT_WORDS.test(q) ? `/report/${address}` : null;
   },
   "payment-check": (q) => {
     const hash = q.match(TX_HASH)?.[0];
@@ -188,6 +193,7 @@ export const GATEWAY_USAGE: Record<string, string> = {
   "tokyo-futuro-job-finder": "/jobs?q=<the work you're after> (optional: &min_reward=<ZENI>&max_reward=<ZENI>&sort=new|reward&limit=<1-20>)",
   "dev-wallet": "/dev/<token contract address>",
   "holders-bundles": "/holders/<token contract address>",
+  "token-report": "/report/<token contract address> (optional: ?since=<unix seconds> for the creator's token moves after that time)",
   "payment-check": "/payment/<transaction hash> (optional: ?to=<address>&amount=<number>&asset=usdg|autonomo)",
   "gas-now": "/gas",
   "endpoint-health": "/endpoint?url=<url-encoded https:// link> (optional: &method=POST)",
@@ -202,6 +208,7 @@ export const GATEWAY_USAGE: Record<string, string> = {
 export const MISSING_INPUT: Record<string, string> = {
   "dev-wallet": "a token contract address, and the word creator or dev",
   "holders-bundles": "a token contract address, and the word holders or bundles",
+  "token-report": "a token contract address, and the word report",
   "payment-check": "a transaction hash, and the word payment",
   "gas-now": "the word gas",
   "endpoint-health": "an https:// link, and the word endpoint or x402",
@@ -225,6 +232,7 @@ const EXAMPLE_QUESTIONS: Record<string, string> = {
   "tokyo-futuro-job-finder": "Find a Tokyo Futuro job about counting payouts on the job board",
   "dev-wallet": "What did the creator of $AUTONOMO do with their tokens?",
   "holders-bundles": "Who holds $AUTONOMO? Check holders, bundles and snipers",
+  "token-report": "Give me a full report on $AUTONOMO",
   "payment-check": "Did this payment settle? 0x01295eba2c428270708417f658d9a4a2f0fb08bfecd1d1229e0b0752c7bfd612",
   "gas-now": "What does gas cost on Robinhood Chain right now?",
   "endpoint-health": "Is this x402 endpoint up and payable? https://autonomo.fun/x/token-lookup",
@@ -258,7 +266,9 @@ export function intentKeywords(question: string) {
   if (/\b(tokyo|futuro|zeni)\b/i.test(question)) extra.push("tokyo", "futuro", "job", "finder");
   // These three are settled by now; an address beside them is a detail of the question, not a token to look up.
   if (aboutPayment || aboutSite || (hasLink && ENDPOINT_WORDS.test(question))) return extra;
-  if (aboutToken && DEV_WORDS.test(question)) extra.push("dev", "wallet", "tracker", "creator");
+  // A report covers the creator and the holders too, so asking for one wins over either.
+  if (aboutToken && REPORT_WORDS.test(question)) extra.push("token", "report");
+  else if (aboutToken && DEV_WORDS.test(question)) extra.push("dev", "wallet", "tracker", "creator");
   else if (aboutToken && HOLDER_WORDS.test(question)) extra.push("holders", "bundles", "snipers");
   else if (/\b(safe|rug|risk|scam|legit)\b/i.test(question)) extra.push("risk", "rug");
   else if (hasAddress && /\b(wallet|portfolio|holdings?|holds?|balances?|owns?)\b/i.test(question)) extra.push("wallet", "portfolio");
@@ -276,6 +286,19 @@ const compactUsd = (n: number) =>
 export function answerFrom(data: unknown): string {
   if (data && typeof data === "object") {
     const d = data as Record<string, any>;
+    // Token Report: the light and the facts behind it, then the numbers. Checked before the Risk Checker's shape,
+    // which a report's risk block also has.
+    if (d.verdict && typeof d.verdict.light === "string" && d.token?.address) {
+      const name = d.token.symbol ? `$${d.token.symbol}` : "This token";
+      const facts = Array.isArray(d.verdict.facts) ? d.verdict.facts.map((f: string) => `• ${f}`) : [];
+      const numbers = [
+        typeof d.price?.marketCapUsd === "number" ? `${compactUsd(d.price.marketCapUsd)} mcap` : "",
+        typeof d.price?.change24hPercent === "number" ? `${d.price.change24hPercent >= 0 ? "+" : ""}${d.price.change24hPercent.toFixed(1)}% in 24 h` : "",
+        typeof d.holders?.count === "number" ? `${d.holders.count.toLocaleString("en-US")} holders` : "",
+        typeof d.risk?.level === "string" ? `risk ${d.risk.level}` : "",
+      ].filter(Boolean).join(" · ");
+      return [`${name}: ${d.verdict.light.toUpperCase()}`, ...facts, numbers, d.disclaimer ?? "Data, not financial advice."].filter(Boolean).join("\n");
+    }
     if (d.risk && typeof d.risk.level === "string") {
       const name = d.symbol ? `$${d.symbol}` : "This token";
       const flags = Array.isArray(d.risk.flags) ? d.risk.flags.slice(0, 4).map((f: Record<string, any>) => `• ${f.text}`) : [];

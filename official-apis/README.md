@@ -12,13 +12,14 @@ $AUTONOMO or USDG, and the Agent Playground and the Telegram bot use them to ans
 | Wallet Portfolio | `autonomo.fun/x/wallet-portfolio` | `tools/` → `/v1/portfolio/<wallet>` |
 | Dev Wallet Tracker | `autonomo.fun/x/dev-wallet` | `tools/` → `/v1/dev/<token>` |
 | Holders & Bundles | `autonomo.fun/x/holders-bundles` | `tools/` → `/v1/holders/<token>` |
+| Token Report | `autonomo.fun/x/token-report` | `tools/` → `/v1/report/<token>` |
 | Payment Check | `autonomo.fun/x/payment-check` | `tools/` → `/v1/payment/<hash>` |
 | Gas Now | `autonomo.fun/x/gas-now` | `tools/` → `/v1/gas` |
 | Endpoint Health | `autonomo.fun/x/endpoint-health` | `tools/` → `/v1/endpoint?url=…` |
 | Website Check | `autonomo.fun/x/website-check` | `tools/` → `/v1/site?url=…` |
 | Page Reader | `autonomo.fun/x/page-reader` | `tools/` → `/v1/page?url=…` |
 
-All twelve are served by one Vercel project, [`tools/`](tools/) (tools.autonomo.fun). Details and safety limits are
+All of them are served by one Vercel project, [`tools/`](tools/) (tools.autonomo.fun). Details and safety limits are
 in its README.
 
 Token Price (`autonomo.fun/x/token-price`) was retired on Nov 23, 2026: Token Lookup answers the same for $AUTONOMO at

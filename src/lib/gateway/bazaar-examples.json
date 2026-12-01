@@ -826,5 +826,160 @@
       }
     },
     "disclaimer": "Checks are statistics from public on-chain data, not a guarantee and not financial advice. They don't catch every scam, for example a token that blocks selling later."
+  },
+  "token-report": {
+    "token": {
+      "address": "0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96",
+      "name": "Autonomopad",
+      "symbol": "AUTONOMO",
+      "chain": "robinhood",
+      "launchedAt": "2026-10-28T08:10:16.000Z",
+      "ageHours": 818.9,
+      "creator": "0x46a84847300b93c147cb47e6bd9eac3eb3477616"
+    },
+    "verdict": {
+      "light": "green",
+      "line": "Unnamed contracts hold 34.7% (smart wallets count here too). A seller can get about $16.6k out of the pool. The largest wallet holds 3.3% and the top 10 hold 15.0%.",
+      "facts": [
+        "Unnamed contracts hold 34.7% (smart wallets count here too).",
+        "A seller can get about $16.6k out of the pool.",
+        "The largest wallet holds 3.3% and the top 10 hold 15.0%."
+      ],
+      "flags": [
+        {
+          "level": "caution",
+          "code": "unknown_contracts",
+          "message": "Unnamed contracts hold 34.7% (smart wallets count here too)."
+        }
+      ]
+    },
+    "price": {
+      "usd": 0.000188,
+      "marketCapUsd": 186134,
+      "liquidityUsd": 33202.32,
+      "exitLiquidityUsd": 16625.638945678438,
+      "change1hPercent": -1.95,
+      "change24hPercent": -29.97,
+      "volume24hUsd": 33800.31,
+      "trades24h": {
+        "buys": 135,
+        "sells": 129
+      },
+      "venue": "uniswap v4",
+      "pool": "0x0785dca2d20352f173f88dd63a0d052ce017a7ba729f5d2a78fdb77a535f7195",
+      "pools": 1,
+      "from": "DexScreener",
+      "url": "https://dexscreener.com/robinhood/0x0785dca2d20352f173f88dd63a0d052ce017a7ba729f5d2a78fdb77a535f7195"
+    },
+    "risk": {
+      "level": "low",
+      "score": 0,
+      "flags": [
+        {
+          "severity": "info",
+          "text": "No major red flags in holder or trading data"
+        }
+      ]
+    },
+    "holders": {
+      "count": 441,
+      "poolLaunchBurnPercent": 18.2048,
+      "unknownContractsPercent": 34.6644,
+      "largestWalletPercent": 3.3457,
+      "top10WalletsPercent": 15.009599999999999,
+      "snipersBoughtPercent": 6.777,
+      "snipersStillHoldPercent": 0,
+      "linkedGroupsPercent": 0,
+      "top": [
+        {
+          "address": "0x8366a39cc670b4001a1121b8f6a443a643e40951",
+          "name": "PoolManager",
+          "percent": 9,
+          "kind": "pool"
+        },
+        {
+          "address": "0x267444d099b10fb5ed7c3cc7b7c767adca574952",
+          "name": "PonsV2LaunchLocker",
+          "percent": 8.1632,
+          "kind": "launch"
+        }
+      ],
+      "bundles": [],
+      "snipers": {
+        "count": 2,
+        "boughtPercent": 6.777,
+        "stillHoldPercent": 0
+      },
+      "sameBlockBuys": 0,
+      "flags": [
+        {
+          "severity": "info",
+          "text": "1 early buyer of the top 2 also sniped other launches"
+        },
+        {
+          "severity": "info",
+          "text": "Unnamed contracts hold 34.7%: likely bots or smart wallets, not counted as people"
+        }
+      ]
+    },
+    "dev": {
+      "creator": "0x46a84847300b93c147cb47e6bd9eac3eb3477616",
+      "holdsPercent": 1.1023,
+      "holdsTokens": 11023364.290627282,
+      "boughtPercent": 2.1439,
+      "mintedPercent": 0,
+      "receivedPercent": 0,
+      "soldPercent": 0,
+      "pooledPercent": 0,
+      "burnedPercent": 1.0415,
+      "lockedPercent": 0,
+      "sentPercent": 0,
+      "otherLaunches": 0,
+      "earlierLaunches": null,
+      "flags": [
+        {
+          "code": "creator_burned",
+          "severity": "good",
+          "text": "The creator burned 1.04% of the supply",
+          "evidence": [
+            "0x6b1f37ae05668a82fea57878bf6b64dbfe1797a67c3f91cd0aee32b7ca8761c4",
+            "0xc39b1bb02724eac8ff8bc6afcccbb2c13bf748276ec5b0a8c4bdcd9ff9197309"
+          ]
+        },
+        {
+          "code": "creator_fees_claimed",
+          "severity": "info",
+          "text": "The creator has claimed 18.1425 ETH in creator fees",
+          "evidence": [
+            "0x18bc787b7b2133c6ab9fe064b31ad6bf20aa357b207fb30b2e0b032d43cc0343",
+            "0xf0a41e8f3dbce5aaa65206fc26c12f5d3736ea7e89d681b7c2b2d5415d54a205"
+          ]
+        }
+      ]
+    },
+    "site": {
+      "url": "https://autonomo.fun/",
+      "domain": "autonomo.fun",
+      "caution": "low",
+      "summary": "Nothing stands out about autonomo.fun, registered 34 days ago.",
+      "ageDays": 34,
+      "answers": true,
+      "flags": [
+        {
+          "severity": "info",
+          "text": "The domain is 34 days old"
+        },
+        {
+          "severity": "good",
+          "text": "Valid certificate from Let's Encrypt"
+        }
+      ]
+    },
+    "links": {
+      "explorer": "https://robinhoodchain.blockscout.com/token/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96",
+      "chart": "https://dexscreener.com/robinhood/0x0785dca2d20352f173f88dd63a0d052ce017a7ba729f5d2a78fdb77a535f7195"
+    },
+    "disclaimer": "Data, not financial advice. Do your own research.",
+    "updatedAt": "2026-12-01T11:06:09.015Z"
   }
 }

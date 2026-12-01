@@ -4,7 +4,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { AGENT_TOOLS, UNTRUSTED_TEXT_TOOLS } from "@/lib/agent/agent-tools";
-import { exampleQuestion, gatewayPath, intentKeywords } from "@/lib/agent/playground";
+import { answerFrom, exampleQuestion, gatewayPath, intentKeywords } from "@/lib/agent/playground";
+import EXAMPLES from "@/lib/gateway/bazaar-examples.json";
 
 const TOKEN = "0x41b57f6273b5a78cf9125ce6800f415738e0bba0";
 const wallet = (i: number) => `0x${i.toString(16).padStart(40, "0")}`;
@@ -93,6 +94,7 @@ test("each new API's example question routes to that API, with the path it needs
   const cases: [string, string, string][] = [
     ["dev-wallet", "dev", "/dev/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96"],
     ["holders-bundles", "holders", "/holders/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96"],
+    ["token-report", "report", "/report/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96"],
     ["payment-check", "payment", "/payment/0x01295eba2c428270708417f658d9a4a2f0fb08bfecd1d1229e0b0752c7bfd612"],
     ["gas-now", "gas", "/gas"],
     ["endpoint-health", "endpoint", `/endpoint?url=${encodeURIComponent("https://autonomo.fun/x/token-lookup")}`],
@@ -104,6 +106,16 @@ test("each new API's example question routes to that API, with the path it needs
     assert.ok(intentKeywords(question).includes(keyword), `${slug}: "${question}" → ${intentKeywords(question).join(", ")}`);
     assert.equal(gatewayPath(slug, question), path, slug);
   }
+});
+
+test("a Token Report is answered with its light and facts, not as a Risk Checker answer; asking for one wins over creator words", () => {
+  const answer = answerFrom(EXAMPLES["token-report"]);
+  assert.match(answer, /^\$AUTONOMO: GREEN\n• /);
+  assert.match(answer, /441 holders · risk low/);
+  assert.doesNotMatch(answer, /rug risk:/);
+  const q = "Full report on $AUTONOMO, creator included";
+  assert.ok(intentKeywords(q).includes("report"), intentKeywords(q).join(", "));
+  assert.ok(!intentKeywords(q).includes("dev"), intentKeywords(q).join(", "));
 });
 
 test("the $AUTONOMO price goes to Token Lookup with its address; the retired Token Price is not used", () => {

@@ -13,6 +13,7 @@ All gateways use the same upstream base, `https://tools.autonomo.fun/v1`, and th
 | `wallet-portfolio` | `/v1/portfolio/<wallet>?days=2&chain=robinhood\|base` | ETH, USDG, WETH and $AUTONOMO, plus tokens received in the last 1–7 days, valued in USD; copies of known symbols are flagged as likely impostors. On Base: ETH, USDC, WETH and every token Alchemy lists, priced from DexScreener pools of at least $1,000; used when the wallet holds nothing on Robinhood Chain |
 | `dev-wallet` | `/v1/dev/<token>?chain=robinhood\|base` | What a token's creator did: bought, burned, locked, sold and still holds, creator fees claimed and waiting, where their ETH went and came from (`received`, by sender), who first funded them and who funded that funder (`fundingTrail`, up to four steps back), other launches by the creator and that funder, and how the creator's five most recent earlier launches ended (`otherLaunches.outcomes`). Every flag has a fixed `code` and the transactions behind it (`evidence`). `depth=basic` leaves the three further reads out. Reads Base too: with `chain=base`, or on its own when the token is only there (the launchpad's fee escrow is tracked on Robinhood Chain only; on Base, `received.weth` shows the WETH launchpads pay creators). Needs `BLOCKSCOUT_KEY` |
 | `holders-bundles` | `/v1/holders/<token>?chain=robinhood\|base` | Who really holds a token: top 30 holders with the pool, launch contracts and burns set apart, wallets linked by a shared first funder, snipers in the first 15 seconds and what they still hold, same-block buyers, and early buyers who sniped other launches. Reads Base too: with `chain=base`, or on its own when the token is only there. Needs `BLOCKSCOUT_KEY` |
+| `token-report` | `/v1/report/<token>?chain=robinhood\|base&since=<unix seconds>` | Everything on one token in one call: the Risk Checker, Holders & Bundles, Dev Wallet Tracker and Website Check run side by side in this process, plus price, liquidity, 1 h and 24 h change and volume from DexScreener, and a `verdict`: green, orange or red with the three facts behind it in one line. With `since`, `dev.movesSince` lists the creator's token moves after that time. Reads Base too, like the checks it runs. Needs `BLOCKSCOUT_KEY` |
 | `payment-check` | `/v1/payment/<hash>?to=<address>&amount=<number>&asset=usdg\|autonomo\|usdc&chain=robinhood\|base` | Did a payment settle: who paid whom, how much, how it was settled and who paid the gas, with the wallet behind a burn splitter. With `to`, `amount` or `asset`, a yes or no on whether a payment in the transaction matches. On Base it checks USDC (`asset=usdc`), as x402 pays there; finds a Base transaction on its own |
 | `gas-now` | `/v1/gas?chain=robinhood\|base` | The gas price now, and what sending ETH, sending USDG, a curve buy and a launch cost in ETH and USD, from what recent real transactions used. With `chain=base`: sending ETH and USDC, a v4 swap and a Clanker launch, each with Base's L1 fee |
 | `endpoint-health` | `/v1/endpoint?url=https://…&method=GET\|POST` | Is an x402 API up and payable right now: one unpaid call, the answer time, and whether each payment option it offers is complete enough to pay. Never pays |
@@ -142,6 +143,30 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
   - **Tests.** `node --test "test/*.test.mjs"` from this folder. They are offline: KyberSwap and the chain are stubbed.
     The Page Reader, the Tx Explainer's log reading and the Dev Wallet Tracker's sums have their own files there;
     `test/fixtures/tx-logs.json` holds the logs of four real transactions.
+- Token Report (`api/report.js`) calls the Risk Checker, Holders & Bundles and Dev Wallet Tracker (full depth) in
+  this process, side by side, and DexScreener's `tokens/v1/<chain>/<token>` at the same time. When the token's pools
+  list a website, Website Check runs on it. Beyond the ETH price (Chainlink, cached a minute), nothing new is read
+  from the chain: the upstream cost is the three checks' own.
+  - **Verdict.** Safe Swap's flags (`assessToken` in `api/swap.js`, same thresholds), plus three of its own, each a
+    caution: under $1,000 a seller could get out (`thin_liquidity`), down 50% or more in 24 h (`price_crash`) and a
+    Website Check caution of high (`site_warning`). Any block is red, two cautions or more orange, otherwise green.
+    The `line` is the flags' sentences first, then plain facts (exit liquidity, concentration, the creator, holders,
+    age), three in all.
+  - **Price block.** The deepest DexScreener pool: price, market cap, `liquidityUsd` (both sides, as DexScreener
+    counts it) and `exitLiquidityUsd` (the ETH, USDG or USDC side: what a seller could get out), 1 h and 24 h change,
+    volume and trades. A Robinhood Chain token still on its curve has no pool, so the ETH in its curve is the
+    liquidity and there's no change yet. Without either, the Risk Checker's price, with no liquidity.
+  - **Website.** Only the one a token's DexScreener pools list, so a token still on its curve has none (`siteNote`
+    says why). Website Check's 10-minute cache applies.
+  - **`since`.** Unix seconds. `dev.movesSince` lists the creator's token moves after it, with what went out (sold,
+    sent, pooled, burned, locked) and what came in. It reads the Dev Wallet Tracker's list, which keeps the newest 50
+    moves; `complete: false` says the list doesn't reach back to `since`.
+  - **Fails closed.** A risk, holders or dev check that can't run answers 503 with `Retry-After`, so the caller isn't
+    charged; the checks it did finish stay in their caches, and asking again a minute later is quick. The report
+    stops waiting at 21 s, inside the gateway's 25. A token none of the checks finds is a 404. No creator found, no
+    Risk Checker score (not a launchpad token) and no website still make a report, with those blocks null.
+  - **Measured Dec 1, 2026** on this PC (public RPC): about 8 to 10 s for a token none of the checks had cached,
+    $AUTONOMO included. The public RPC can answer 429 on a long curve history, and the report is then a 503.
 
 ## Deploy
 

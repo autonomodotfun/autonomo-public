@@ -1,0 +1,359 @@
+// Official Autonomo API: Token Report, everything a buyer or a watcher needs on one token, in one call.
+//
+// GET /v1/report/<token address>?chain=robinhood|base&since=<unix seconds>   (header: x-api-key: <TOOLS_API_KEY>)
+//
+// Runs four official checks side by side, in this process (the same handlers their own routes answer with):
+//   risk     Risk Checker: the score and the reasons behind it
+//   holders  Holders & Bundles: concentration, wallets with a shared first funder (bundles) and what each group
+//            holds, snipers and what they still hold
+//   dev      Dev Wallet Tracker: what the creator holds, bought, sold and sent, and how their earlier launches ended.
+//            With `since`, the creator's token moves after that time, so a watcher can compare two reports without
+//            another call
+//   site     Website Check, on the website the token lists on DexScreener, when it lists one
+// plus price, liquidity, 1 h and 24 h change and volume from the token's deepest DexScreener pool (for a Robinhood
+// Chain token still on its bonding curve, the ETH in the curve), and a verdict: green, orange or red, with the three
+// facts that matter most in one line.
+//
+// The verdict starts from Safe Swap's thresholds (swap.js assessToken), so a token Safe Swap would block is red here.
+// Like Safe Swap, it fails closed: when the risk, holders or dev check can't run, it answers 503 (the caller isn't
+// charged) rather than a report with holes in it. The site and price blocks are best effort: null, with the reason.
+//
+// A report states facts and a light. It never says buy or sell.
+
+import { isAddress } from "viem";
+import { authorized, badChain, chainNotReady, chainReady, chainRequest, ethUsd, sendJson, USDG, WETH } from "./_lib.js";
+import devHandler from "./dev.js";
+import holdersHandler from "./holders.js";
+import riskHandler from "./risk.js";
+import siteHandler from "./site.js";
+import { assessToken, verdictOf } from "./swap.js";
+
+// The gateway waits 25 s; past this the report answers 503 instead of timing out. The checks keep their results in
+// their own caches, so the same token asked again a minute later comes back quickly.
+export const REPORT_DEADLINE_MS = 21_000;
+export const RETRY_SEC = 60;
+const DEX_TIMEOUT_MS = 6_000;
+
+// Report-only flags, on top of Safe Swap's. Each is a caution: one alone keeps the light green, as in Safe Swap.
+export const THIN_EXIT_USD = 1_000; // what a seller could get out of the pool, in dollars
+export const CRASH_24H_PERCENT = -50;
+const SHOWN_HOLDERS = 10;
+
+export const DISCLAIMER = "Data, not financial advice. Do your own research.";
+
+const LIGHTS = { ok: "green", caution: "orange", block: "red" };
+const OUTGOING = new Set(["sold", "sent", "pooled", "burned", "locked"]);
+const STABLE_QUOTES = new Set([USDG, "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"]); // USDG, USDC on Base
+const ETH_QUOTES = new Set(["0x0000000000000000000000000000000000000000", WETH, "0x4200000000000000000000000000000000000006"]);
+
+const low = (v) => String(v ?? "").toLowerCase();
+const num = (v) => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
+
+/** Calls one of the other handlers in this process and resolves with what it answered: { status, body }. */
+export function run(handler, query) {
+  return new Promise((resolve, reject) => {
+    let status = 200;
+    const res = {
+      setHeader() {},
+      status(code) {
+        status = code;
+        return res;
+      },
+      json(body) {
+        resolve({ status, body });
+        return res;
+      },
+    };
+    const req = { method: "GET", query, headers: { "x-api-key": process.env.TOOLS_API_KEY ?? "" } };
+    Promise.resolve(handler(req, res)).catch(reject);
+  });
+}
+
+// ---------------------------------------------------------------- DexScreener
+
+/** The token's pools on DexScreener, deepest first, with the website and socials its team listed. Null when
+ * DexScreener doesn't answer; an empty list when it has no pool for the token. */
+export async function dexPairs(chainKey, token, fetcher = fetch) {
+  try {
+    const res = await fetcher(`https://api.dexscreener.com/tokens/v1/${chainKey}/${token}`, {
+      signal: AbortSignal.timeout(DEX_TIMEOUT_MS),
+      headers: { accept: "application/json" },
+    });
+    if (!res.ok) return null;
+    const pairs = await res.json();
+    return Array.isArray(pairs) ? pairs.filter((p) => low(p.baseToken?.address) === token) : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The first website a token's DexScreener listing gives, when it's a web address. */
+export function websiteOf(pairs) {
+  for (const p of pairs ?? []) {
+    for (const w of p.info?.websites ?? []) {
+      try {
+        const url = new URL(String(w.url ?? ""));
+        if (url.protocol === "https:" || url.protocol === "http:") return url.href;
+      } catch {}
+    }
+  }
+  return null;
+}
+
+/** Price, liquidity and change from the deepest pool; for a token still on its curve, the ETH the curve holds. */
+export function priceBlock({ pairs, risk, ethPrice }) {
+  const market = risk?.status === 200 ? risk.body.market ?? {} : {};
+  const sorted = [...(pairs ?? [])].sort((a, b) => (num(b.liquidity?.usd) ?? 0) - (num(a.liquidity?.usd) ?? 0));
+  const main = sorted[0];
+  if (main) {
+    const quote = low(main.quoteToken?.address);
+    const quoteAmount = num(main.liquidity?.quote);
+    const exit =
+      quoteAmount === null ? null : STABLE_QUOTES.has(quote) ? quoteAmount : ETH_QUOTES.has(quote) && ethPrice ? quoteAmount * ethPrice : null;
+    return {
+      usd: num(main.priceUsd) ?? num(market.priceUsd),
+      marketCapUsd: num(main.marketCap) ?? num(main.fdv) ?? num(market.marketCapUsd),
+      liquidityUsd: num(main.liquidity?.usd),
+      exitLiquidityUsd: exit,
+      change1hPercent: num(main.priceChange?.h1),
+      change24hPercent: num(main.priceChange?.h24),
+      volume24hUsd: num(main.volume?.h24),
+      trades24h: main.txns?.h24 ? { buys: num(main.txns.h24.buys), sells: num(main.txns.h24.sells) } : null,
+      venue: `${main.dexId ?? "dex"}${main.labels?.length ? ` ${main.labels.join(" ")}` : ""}`,
+      pool: low(main.pairAddress) || null,
+      pools: sorted.length,
+      from: "DexScreener",
+      url: main.url ?? null,
+    };
+  }
+  // Still on the bonding curve (no pool yet): the curve's own ETH is what a seller can get out.
+  const curveEth = num(market.curveProgress?.netEth);
+  if (market.graduated === false && curveEth !== null && ethPrice) {
+    return {
+      usd: num(market.priceUsd),
+      marketCapUsd: num(market.marketCapUsd),
+      liquidityUsd: curveEth * ethPrice,
+      exitLiquidityUsd: curveEth * ethPrice,
+      change1hPercent: null,
+      change24hPercent: null,
+      volume24hUsd: null,
+      trades24h: null,
+      venue: "bonding curve",
+      pool: null,
+      pools: 0,
+      from: "the launchpad's bonding curve",
+      curvePercent: num(market.curveProgress?.percent),
+      url: null,
+    };
+  }
+  if (num(market.priceUsd) === null) return null;
+  return {
+    usd: num(market.priceUsd),
+    marketCapUsd: num(market.marketCapUsd),
+    liquidityUsd: null,
+    exitLiquidityUsd: null,
+    change1hPercent: null,
+    change24hPercent: null,
+    volume24hUsd: null,
+    trades24h: null,
+    venue: market.priceSource ?? null,
+    pool: null,
+    pools: 0,
+    from: "Risk Checker (no DexScreener pool)",
+    url: null,
+  };
+}
+
+// ---------------------------------------------------------------- the report
+
+const usd = (v) =>
+  v >= 1e6 ? `$${(v / 1e6).toFixed(1)}M` : v >= 1e3 ? `$${(v / 1e3).toFixed(1)}k` : `$${v >= 1 ? Math.round(v) : v.toFixed(2)}`;
+const pct = (v) => `${Number(v).toFixed(1)}%`;
+
+function ageText(hours) {
+  if (hours < 1) return "less than an hour";
+  if (hours < 48) return `${Math.floor(hours)} hour${Math.floor(hours) === 1 ? "" : "s"}`;
+  return `${Math.floor(hours / 24)} days`;
+}
+
+const exitFrom = (price) => (price.venue === "bonding curve" ? "its bonding curve" : "the pool");
+
+/** Plain facts that fill the verdict line when fewer than three flags were raised. */
+function plainFacts({ price, holders, dev, ageHours }) {
+  const facts = [];
+  if (price?.exitLiquidityUsd !== null && price?.exitLiquidityUsd !== undefined) facts.push(`A seller can get about ${usd(price.exitLiquidityUsd)} out of ${exitFrom(price)}.`);
+  if (holders) facts.push(`The largest wallet holds ${pct(holders.largestWalletPercent)} and the top 10 hold ${pct(holders.top10WalletsPercent)}.`);
+  if (dev) facts.push(`The creator holds ${pct(dev.holdsPercent)} and has sold ${pct(dev.soldPercent)}.`);
+  if (holders?.count !== null && holders?.count !== undefined) facts.push(`${holders.count.toLocaleString("en-US")} holders.`);
+  if (ageHours !== null) facts.push(`Launched ${ageText(ageHours)} ago.`);
+  return facts;
+}
+
+/** The creator's token moves after `since` (unix seconds), from the moves Dev Wallet Tracker lists (its newest 50). */
+export function movesSince(devBody, since) {
+  const list = devBody?.tokenMoves?.list ?? [];
+  const from = since * 1000;
+  const after = list.filter((m) => Date.parse(m.time) >= from);
+  const out = after.filter((m) => OUTGOING.has(m.type));
+  const sum = (type) => after.filter((m) => m.type === type).reduce((s, m) => s + (m.percent ?? 0), 0);
+  // The list keeps the newest moves only: when it's full and its oldest is still after `since`, some may be missing.
+  const oldest = Math.min(...list.map((m) => Date.parse(m.time)).filter(Number.isFinite));
+  const complete = list.length < (devBody?.tokenMoves?.count ?? 0) ? oldest < from : true;
+  return {
+    since: new Date(from).toISOString(),
+    outPercent: out.reduce((s, m) => s + (m.percent ?? 0), 0),
+    soldPercent: sum("sold"),
+    sentPercent: sum("sent"),
+    boughtPercent: sum("bought"),
+    moves: after,
+    complete,
+  };
+}
+
+/**
+ * The report from the four checks' answers ({ status, body } each, site may be null), the DexScreener pools and the
+ * ETH price. Returns { status, body }, or { status: 503, retry } when a check couldn't run.
+ */
+export function buildReport({ token, risk, holders, dev, site, siteUrl, pairs, ethPrice, since = null, now = Date.now() }) {
+  const assessed = assessToken({ holders, dev, risk }, now);
+  if (assessed.notFound) return { status: 404, body: { error: "not_found", message: holders.body?.message ?? "No token found at this address." } };
+  if (assessed.failed) {
+    return {
+      status: 503,
+      retry: true,
+      body: { error: "checks_failed", message: `The ${assessed.failed} check couldn't run right now, and a report isn't sent with holes in it. Try again in a minute.`, retry_after_seconds: RETRY_SEC },
+    };
+  }
+
+  const chainKey = holders.body.chain ?? "robinhood";
+  const r = risk.status === 200 ? risk.body : null;
+  const h = holders.body;
+  const d = dev.status === 200 ? dev.body : null;
+  const launchedAt = r?.launch?.launchedAt ?? d?.creator?.launchedAt ?? null;
+  const launched = Date.parse(launchedAt ?? "");
+  const ageHours = Number.isFinite(launched) ? Math.max(0, (now - launched) / 3_600_000) : null;
+
+  const price = priceBlock({ pairs, risk, ethPrice });
+  const holdersBlock = {
+    count: num(h.token?.holders),
+    ...h.summary,
+    top: (h.topHolders ?? []).slice(0, SHOWN_HOLDERS).map(({ address, name, percent, kind, isCreator }) => ({ address, name, percent, kind, ...(isCreator ? { isCreator } : {}) })),
+    bundles: (h.linkedGroups ?? []).map((g) => ({
+      funder: g.funder,
+      funderIsCreator: g.funderIsCreator,
+      percent: g.percent,
+      wallets: g.wallets.map((w) => ({ address: w.address, percent: w.percent })),
+    })),
+    snipers: h.snipers ? { count: h.snipers.count, boughtPercent: h.snipers.boughtPercent, stillHoldPercent: h.snipers.stillHoldPercent } : null,
+    sameBlockBuys: (h.sameBlockBuyers ?? []).length,
+    flags: h.flags ?? [],
+  };
+  const devBlock = d && {
+    creator: d.creator?.address ?? null,
+    ...d.supply,
+    otherLaunches: d.otherLaunches?.count ?? null,
+    earlierLaunches: d.otherLaunches?.outcomes ?? null,
+    flags: d.flags ?? [],
+    ...(since !== null ? { movesSince: movesSince(d, since) } : {}),
+  };
+  const siteOk = site?.status === 200 ? site.body : null;
+  const siteBlock = siteOk
+    ? { url: siteUrl, domain: siteOk.domain, caution: siteOk.caution, summary: siteOk.summary, ageDays: siteOk.registration?.ageDays ?? null, answers: siteOk.site?.answers ?? null, flags: siteOk.flags }
+    : null;
+  const siteNote = siteOk ? null : siteUrl ? "The website the token lists couldn't be checked." : "No website found: the token's DexScreener pools list none.";
+
+  // The verdict: Safe Swap's flags, then the report's own.
+  const flags = [...assessed.flags];
+  if (price?.exitLiquidityUsd !== null && price?.exitLiquidityUsd !== undefined && price.exitLiquidityUsd < THIN_EXIT_USD) {
+    flags.push({ level: "caution", code: "thin_liquidity", message: `A seller can get only about ${usd(price.exitLiquidityUsd)} out of ${exitFrom(price)}.` });
+  }
+  if (price?.change24hPercent !== null && price?.change24hPercent !== undefined && price.change24hPercent <= CRASH_24H_PERCENT) {
+    flags.push({ level: "caution", code: "price_crash", message: `The price is down ${pct(-price.change24hPercent)} in 24 hours.` });
+  }
+  if (siteBlock?.caution === "high") flags.push({ level: "caution", code: "site_warning", message: siteBlock.summary });
+  const light = LIGHTS[verdictOf(flags)];
+  const ranked = [...flags.filter((f) => f.level === "block"), ...flags.filter((f) => f.level === "caution")].map((f) => f.message);
+  const facts = [...ranked, ...plainFacts({ price, holders: holdersBlock, dev: devBlock, ageHours })].slice(0, 3);
+
+  return {
+    status: 200,
+    body: {
+      token: {
+        address: token,
+        name: h.token?.name ?? r?.name ?? null,
+        symbol: h.token?.symbol ?? r?.symbol ?? null,
+        chain: chainKey,
+        launchedAt,
+        ageHours: ageHours === null ? null : Number(ageHours.toFixed(1)),
+        creator: d?.creator?.address ?? r?.launch?.creator ?? null,
+      },
+      ...(h.chainNote ? { chainNote: h.chainNote } : {}),
+      verdict: { light, line: facts.join(" "), facts, flags },
+      price,
+      risk: r ? { level: r.risk?.level ?? null, score: r.risk?.score ?? null, flags: r.risk?.flags ?? [] } : null,
+      holders: holdersBlock,
+      dev: devBlock,
+      site: siteBlock,
+      ...(siteNote ? { siteNote } : {}),
+      links: { explorer: h.explorer ?? null, chart: price?.url ?? null },
+      disclaimer: DISCLAIMER,
+      updatedAt: new Date(now).toISOString(),
+    },
+  };
+}
+
+/** `since` as unix seconds: absent, or a whole number of seconds that isn't in the future. */
+export function readSince(raw, now = Date.now()) {
+  const v = String(raw ?? "").trim();
+  if (!v) return { ok: true, since: null };
+  if (!/^\d{1,12}$/.test(v)) return { ok: false };
+  const since = Number(v);
+  return since > now / 1000 + 300 ? { ok: false } : { ok: true, since };
+}
+
+const late = (ms) => new Promise((resolve) => setTimeout(() => resolve(null), ms).unref?.());
+
+export default async function handler(req, res) {
+  if (!authorized(req)) return sendJson(res, 401, { error: "unauthorized" });
+  const token = String(req.query.token ?? "").trim().toLowerCase();
+  if (!isAddress(token)) return sendJson(res, 400, { error: "bad_token", message: "Pass a token contract address: /v1/report/0x…" });
+  const asked = chainRequest(req.query);
+  if (!asked) return sendJson(res, 400, badChain);
+  if (!chainReady(asked.chain)) return sendJson(res, 503, chainNotReady);
+  const since = readSince(req.query.since);
+  if (!since.ok) return sendJson(res, 400, { error: "bad_since", message: "since is a time in unix seconds, like 1795000000, and can't be in the future." });
+
+  const chain = String(req.query.chain ?? "").trim().toLowerCase();
+  const query = chain ? { token, chain } : { token };
+  // The site check needs the website DexScreener lists, so pools and site run as one step, beside the three checks.
+  const market = async (chainKey) => {
+    const pairs = await dexPairs(chainKey, token);
+    const siteUrl = websiteOf(pairs);
+    const site = siteUrl ? await run(siteHandler, { url: siteUrl }).catch(() => null) : null;
+    return { pairs, siteUrl, site };
+  };
+  try {
+    const started = Date.now();
+    const checks = Promise.all([run(riskHandler, query), run(holdersHandler, query), run(devHandler, query), ethUsd().catch(() => null)]);
+    const first = market(asked.chain.key);
+    // Past the deadline nobody awaits these any more; a late failure mustn't become an unhandled rejection.
+    checks.catch(() => {});
+    first.catch(() => {});
+    const done = await Promise.race([checks, late(REPORT_DEADLINE_MS)]);
+    if (!done) {
+      res.setHeader("Retry-After", String(RETRY_SEC));
+      return sendJson(res, 503, { error: "checks_slow", message: "The checks are taking longer than usual. Try again in a minute: they'll be ready.", retry_after_seconds: RETRY_SEC });
+    }
+    const [risk, holders, dev, ethPrice] = done;
+    // Left out, the chain can turn out to be Base (the checks fall back there); the pools are then read on Base.
+    const chainKey = holders.status === 200 ? holders.body.chain ?? "robinhood" : asked.chain.key;
+    const left = Math.max(0, REPORT_DEADLINE_MS - (Date.now() - started));
+    const m = (await Promise.race([chainKey === asked.chain.key ? first : market(chainKey), late(left)])) ?? { pairs: null, siteUrl: null, site: null };
+    const result = buildReport({ token, risk, holders, dev, site: m.site, siteUrl: m.siteUrl, pairs: m.pairs, ethPrice, since: since.since });
+    if (result.retry) res.setHeader("Retry-After", String(RETRY_SEC));
+    return sendJson(res, result.status, result.body);
+  } catch (e) {
+    console.error(e.message);
+    return sendJson(res, 502, { error: "upstream_error", message: "Couldn't read the chain data right now. Try again." });
+  }
+}

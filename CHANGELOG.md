@@ -11,6 +11,12 @@ repo gets a copy of each release.
   visitor a day, and takes questions only from a browser on the page itself. The docs menu and the docs home link
   to it.
 
+- **Token Report, a new official API.** One call on a Robinhood Chain or Base token answers with a green, orange or
+  red light and the three facts behind it, the rug-risk score, who holds the token and which wallets share a
+  funder, what the creator holds, sold and launched before, a check of the website the token lists, and its price,
+  liquidity and 1 hour and 24 hour change. With `?since=`, it lists the creator's token moves after that time, so
+  two reports can be compared. At `autonomo.fun/x/token-report/report/<token>`.
+
 ## November 30, 2026
 
 - **Kann Audits joins the partners**, on [/partners](https://autonomo.fun/partners).
