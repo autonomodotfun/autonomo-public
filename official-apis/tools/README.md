@@ -12,8 +12,8 @@ All gateways use the same upstream base, `https://tools.autonomo.fun/v1`, and th
 | `tx-explainer` | `/v1/tx/<hash>?chain=robinhood\|base` | A transaction in plain English: launches, curve buys and sells (router and bundled buys grouped), buys and sells in Uniswap v4 pools (who traded, what reached the pool, what a hook kept), tokens created and burned with their share of the supply, spending permissions, ownership changes, pauses and code changes, the function called, transfers, fee. Each action has `details` with the amounts as numbers, and `flags` gives each finding a fixed `code`. On Base: Clanker and Zora launches with where the supply went, swaps as one line, and the fee including the L1 part. Finds a Base transaction on its own |
 | `wallet-portfolio` | `/v1/portfolio/<wallet>?days=2&chain=robinhood\|base` | ETH, USDG, WETH and $AUTONOMO, plus tokens received in the last 1–7 days, valued in USD; copies of known symbols are flagged as likely impostors. On Base: ETH, USDC, WETH and every token Alchemy lists, priced from DexScreener pools of at least $1,000; used when the wallet holds nothing on Robinhood Chain |
 | `dev-wallet` | `/v1/dev/<token>?chain=robinhood\|base` | What a token's creator did: bought, burned, locked, sold and still holds, creator fees claimed and waiting, where their ETH went and came from (`received`, by sender), who first funded them and who funded that funder (`fundingTrail`, up to four steps back), other launches by the creator and that funder, and how the creator's five most recent earlier launches ended (`otherLaunches.outcomes`). Every flag has a fixed `code` and the transactions behind it (`evidence`). `depth=basic` leaves the three further reads out. Reads Base too: with `chain=base`, or on its own when the token is only there (the launchpad's fee escrow is tracked on Robinhood Chain only; on Base, `received.weth` shows the WETH launchpads pay creators). Needs `BLOCKSCOUT_KEY` |
-| `holders-bundles` | `/v1/holders/<token>?chain=robinhood\|base` | Who really holds a token: top 30 holders with the pool, launch contracts and burns set apart, wallets linked by a shared first funder, snipers in the first 15 seconds and what they still hold, same-block buyers, and early buyers who sniped other launches. Reads Base too: with `chain=base`, or on its own when the token is only there. Needs `BLOCKSCOUT_KEY` |
-| `token-report` | `/v1/report/<token>?chain=robinhood\|base&since=<unix seconds>` | Everything on one token in one call: the Risk Checker, Holders & Bundles, Dev Wallet Tracker and Website Check run side by side in this process, plus price, liquidity, 1 h and 24 h change and volume from DexScreener, and a `verdict`: green, orange or red with the three facts behind it in one line. With `since`, `dev.movesSince` lists the creator's token moves after that time. Reads Base too, like the checks it runs. Needs `BLOCKSCOUT_KEY` |
+| `holders-bundles` | `/v1/holders/<token>?chain=robinhood\|base` | Who really holds a token: top 30 holders with the pool, launch contracts and burns set apart, each with its `kind` (`wallet`, `smart_wallet`, `contract`, `pool`, `launch`, `burn`), wallets linked by a shared first funder, snipers in the first 15 seconds and what they still hold, same-block buyers, and early buyers who sniped other launches. Reads Base too: with `chain=base`, or on its own when the token is only there. Needs `BLOCKSCOUT_KEY` |
+| `token-report` | `/v1/report/<token>?chain=robinhood\|base&since=<unix seconds>` | Everything on one token in one call: the Risk Checker, Holders & Bundles, Dev Wallet Tracker and Website Check run side by side in this process, plus whether the website the token lists shows its address (Page Reader), price, liquidity, 1 h and 24 h change and volume from DexScreener, and a `verdict`: green, orange or red with the three facts behind it in one line. With `since`, `dev.movesSince` lists the creator's token moves after that time. Reads Base too, like the checks it runs. Needs `BLOCKSCOUT_KEY` |
 | `payment-check` | `/v1/payment/<hash>?to=<address>&amount=<number>&asset=usdg\|autonomo\|usdc&chain=robinhood\|base` | Did a payment settle: who paid whom, how much, how it was settled and who paid the gas, with the wallet behind a burn splitter. With `to`, `amount` or `asset`, a yes or no on whether a payment in the transaction matches. On Base it checks USDC (`asset=usdc`), as x402 pays there; finds a Base transaction on its own |
 | `gas-now` | `/v1/gas?chain=robinhood\|base` | The gas price now, and what sending ETH, sending USDG, a curve buy and a launch cost in ETH and USD, from what recent real transactions used. With `chain=base`: sending ETH and USDC, a v4 swap and a Clanker launch, each with Base's L1 fee |
 | `endpoint-health` | `/v1/endpoint?url=https://…&method=GET\|POST` | Is an x402 API up and payable right now: one unpaid call, the answer time, and whether each payment option it offers is complete enough to pay. Never pays |
@@ -104,6 +104,21 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
   is null. Pool trades are read from the Uniswap v4 PoolManager's Swap events (`api/_txfacts.js`): the token on each
   side is the one whose transfers in and out of the PoolManager add up to exactly the event's amount, and a side
   with no such token is ETH. A swap whose tokens can't be matched that way is left as plain transfers.
+- Smart wallets (EIP-7702). What an address is comes from its code on the chain (`addressKinds` in `api/_lib.js`, one
+  batched `eth_getCode` for the top 30, kept a day): no code is a `wallet`, code `0xef0100` + an address is a
+  `smart_wallet` (it delegates to a contract such as Kernel or Calibur, and is still someone's wallet), anything
+  else a `contract`. Blockscout's `is_contract` is true for smart wallets, so it's only a fallback when the chain
+  can't be read. Since Dec 2026 smart wallets count as wallets everywhere: the largest wallet, the top 10, linked
+  groups and snipers in Holders & Bundles (and so in Safe Swap and Token Report), and a smart-wallet funder no
+  longer ends Dev Wallet Tracker's funding trail as if it were a contract. `unknownContractsPercent` counts unnamed
+  real contracts only; `smartWalletsPercent` and `namedContractsPercent` are given beside it. Measured on $AUTONOMO
+  on Dec 1, 2026: 17 of the top 30 holders were smart wallets, and the top 10 wallets went from 15.0% to 27.3%.
+  Linking now reads the smart wallets' first funders too, about 2 more Blockscout requests per smart wallet.
+- Quiet answers say what they rest on. Dev Wallet Tracker and Holders & Bundles answer `nothing_stands_out` only
+  when every step ran; otherwise `partly_checked`, naming what wasn't checked. Dev Wallet Tracker and the Risk
+  Checker add `checks: { ran, notRun }`. Flags about a link between wallets carry `strength` (`proven` for a direct
+  transfer, `probable` for a shared funder). `creator_burned` is `info`, not `good`: a burned dev buy is shown, never
+  counted in the token's favour.
 - Dev Wallet Tracker's further reads share 9 seconds and cost up to about 27 more Blockscout requests: 2 per step
   of the funding trail, 3 per earlier launch (five at most), 4 name lookups and, on Base, 1 for WETH. A read that
   doesn't finish is null and named in `incomplete`. Safe Swap asks for `depth=basic`, so its quotes are as fast as before.
@@ -112,7 +127,7 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
     `SWAP_TRUSTED_TOKENS`, comma-separated) are never checked. Thresholds, caution then block: largest wallet 8% / 15%,
     top 10 wallets 25% / 40%, wallets with a shared funder 5% / 15%, snipers still holding 3% / 10%, price impact 10% /
     25%, round-trip loss 15% / 35%. A high Risk Checker score blocks and a medium one cautions. No route back blocks.
-    Cautions only: unnamed contracts from 20% (smart wallets count there), under 50 holders, under an hour old, a creator
+    Cautions only: unnamed contracts from 20% (real contracts only: smart wallets are wallets), under 50 holders, under an hour old, a creator
     who sold or sent at least half of what they bought, and a token that isn't a launchpad token. Any block blocks; two
     cautions make a caution.
   - **Quote id.** The quote, signed with `SWAP_QUOTE_SECRET`, which must be set: a random value of its own, never the
@@ -157,7 +172,12 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
     volume and trades. A Robinhood Chain token still on its curve has no pool, so the ETH in its curve is the
     liquidity and there's no change yet. Without either, the Risk Checker's price, with no liquidity.
   - **Website.** Only the one a token's DexScreener pools list, so a token still on its curve has none (`siteNote`
-    says why). Website Check's 10-minute cache applies.
+    says why). Website Check's 10-minute cache applies. Anyone can fill in a DexScreener listing, so a copy of a
+    token can list a real project's site: Page Reader also reads the page with `expect=<token>`, side by side with
+    Website Check, and gets 6 s. `site.showsToken` is true when the page shows the address (in its text, links or
+    code), false when it doesn't, and null when the page couldn't be read in time or needed JavaScript that couldn't
+    run (it may show the address once rendered). False adds the caution `site_does_not_show_token`: some honest
+    projects don't print their address, so it never blocks.
   - **`since`.** Unix seconds. `dev.movesSince` lists the creator's token moves after it, with what went out (sold,
     sent, pooled, burned, locked) and what came in. It reads the Dev Wallet Tracker's list, which keeps the newest 50
     moves; `complete: false` says the list doesn't reach back to `since`.

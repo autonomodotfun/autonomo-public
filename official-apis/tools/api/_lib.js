@@ -69,6 +69,68 @@ export const badChain = { error: "bad_chain", message: "chain can be robinhood (
 export const chainReady = (chain) => chain !== CHAINS.base || Boolean(process.env.BASE_RPC_URL?.trim());
 export const chainNotReady = { error: "not_configured", message: "Base isn't set up for this API yet." };
 
+// ---- What an address is, from its code on the chain: a wallet, a smart wallet or a contract.
+// EIP-7702 lets a wallet delegate to a contract (Kernel, Calibur, the Robinhood wallet): its code is then 0xef0100
+// followed by that contract's address. It is still someone's wallet, so it counts as a wallet everywhere, never as a
+// contract. Explorers mark these is_contract (Blockscout adds proxy_type "eip7702"), so is_contract is never used
+// alone: the chain's code decides. Smart wallets are the usual wallet on Robinhood Chain: on Dec 1, 2026 they were 17 of
+// $AUTONOMO's top 30 holders, which Holders & Bundles counted as unnamed contracts until then.
+const DELEGATION_PREFIX = "0xef0100";
+const KIND_MS = 24 * 3_600_000; // a wallet can add or remove its delegation, so a class is kept a day, not for good
+const kinds = new Map(); // `${chain}:${address}` -> { at, value }
+const codeClients = new Map();
+
+/** A client whose reads sent in the same moment go out as one JSON-RPC batch: classifying 30 holders is 1 request. */
+function codeClient(chain) {
+  if (!codeClients.has(chain.key)) {
+    const url = chain === CHAINS.base ? process.env.BASE_RPC_URL || undefined : undefined;
+    const def = chain === CHAINS.base ? base : robinhood;
+    codeClients.set(chain.key, createPublicClient({ chain: def, transport: http(url, { batch: { batchSize: 30 } }) }));
+  }
+  return codeClients.get(chain.key);
+}
+
+/** wallet (no code), smart_wallet (an EIP-7702 delegation, with the contract it delegates to) or contract. */
+export function kindOfCode(code) {
+  const c = String(code ?? "0x").toLowerCase();
+  if (c === "0x" || c === "") return { kind: "wallet", delegate: null };
+  if (c.startsWith(DELEGATION_PREFIX) && c.length === 48) return { kind: "smart_wallet", delegate: `0x${c.slice(8)}` };
+  return { kind: "contract", delegate: null };
+}
+
+/** Wallets and smart wallets are both wallets: they count in concentration, linked groups and snipers alike. */
+export const isWalletKind = (kind) => kind === "wallet" || kind === "smart_wallet";
+
+/**
+ * What each address is: Map(address -> { kind, delegate }). Read from the chain in one batch and kept a day. When the
+ * chain can't be read for an address, the explorer's hint is used (`hints`: Map(address -> { isContract, proxyType })),
+ * and with no hint the address maps to null. Never throws.
+ */
+export async function addressKinds(addresses, chain = CHAINS.robinhood, hints = new Map()) {
+  const now = Date.now();
+  const out = new Map();
+  const todo = [];
+  for (const a of new Set(addresses.map((x) => String(x).toLowerCase()))) {
+    const hit = kinds.get(`${chain.key}:${a}`);
+    if (hit && now - hit.at < KIND_MS) out.set(a, hit.value);
+    else todo.push(a);
+  }
+  const client = codeClient(chain);
+  const codes = await Promise.all(todo.map((a) => client.getCode({ address: a }).then((c) => c ?? "0x", () => null)));
+  if (kinds.size > 50_000) kinds.clear();
+  todo.forEach((a, i) => {
+    if (codes[i] !== null) {
+      const value = kindOfCode(codes[i]);
+      kinds.set(`${chain.key}:${a}`, { at: now, value });
+      out.set(a, value);
+      return;
+    }
+    const h = hints.get(a);
+    out.set(a, h ? { kind: h.proxyType === "eip7702" ? "smart_wallet" : h.isContract ? "contract" : "wallet", delegate: null } : null);
+  });
+  return out;
+}
+
 /** For a token Robinhood Chain doesn't know: whether it's a token on Base. One read of its supply. Never throws, and
  * says no when Base isn't set up, since nothing could be read there. */
 export async function isBaseToken(token) {

@@ -16,7 +16,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { createPublicClient, defineChain, http, isAddress, parseAbi, toHex } from "viem";
 import { base } from "viem/chains";
-import { badChain, chainNotReady, chainReady, chainRequest, checkOnChain, findPool, findsOldLaunches, launchLog } from "./_lib.js";
+import { addressKinds, badChain, chainNotReady, chainReady, chainRequest, checkOnChain, findPool, findsOldLaunches, launchLog } from "./_lib.js";
 import { checkBaseRisk } from "./_riskbase.js";
 
 const TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
@@ -249,6 +249,13 @@ async function check(token) {
   if (sells24h > buys24h * 1.5 && sells24h >= 10) flag(1, "More sells than buys in the last 24 hours");
   if (!flags.length) flags.push({ severity: "info", text: "No major red flags in holder or trading data" });
   const level = score >= 6 ? "high" : score >= 3 ? "medium" : "low";
+  // What the score rests on, so a quiet answer can be told from a thin one. Liquidity is judged on Base only so far.
+  const checks = {
+    ran: ["holderConcentration", "creatorHoldings", "creatorSales", "launchBlockBuyers", "holderCount", "botVolume", "sells24h"],
+    notRun: ["liquidity"],
+  };
+  // Holders are every address with a balance, smart wallets (EIP-7702) and plain wallets alike; `kind` says which.
+  const topKinds = await addressKinds(holders.slice(0, 5).map(([a]) => a));
 
   return {
     status: 200,
@@ -257,7 +264,7 @@ async function check(token) {
       name,
       symbol,
       chain: "Robinhood Chain",
-      risk: { level, score, flags },
+      risk: { level, score, flags, checks },
       launch: {
         launchedAt: new Date(Number(launchedBlock.timestamp) * 1000).toISOString(),
         creator,
@@ -268,7 +275,7 @@ async function check(token) {
         count: holders.length,
         largestPercent: largest,
         top10Percent: top10Share,
-        top: holders.slice(0, 5).map(([address, b]) => ({ address, percent: pct(b, circulating), tokens: Number(b) / unit })),
+        top: holders.slice(0, 5).map(([address, b]) => ({ address, percent: pct(b, circulating), tokens: Number(b) / unit, kind: topKinds.get(address)?.kind ?? null })),
       },
       supply: {
         total: Number(supply) / unit,

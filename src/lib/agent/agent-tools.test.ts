@@ -111,7 +111,7 @@ test("each new API's example question routes to that API, with the path it needs
 test("a Token Report is answered with its light and facts, not as a Risk Checker answer; asking for one wins over creator words", () => {
   const answer = answerFrom(EXAMPLES["token-report"]);
   assert.match(answer, /^\$AUTONOMO: GREEN\n• /);
-  assert.match(answer, /441 holders · risk low/);
+  assert.match(answer, new RegExp(`${EXAMPLES["token-report"].holders.count} holders · risk low`));
   assert.doesNotMatch(answer, /rug risk:/);
   const q = "Full report on $AUTONOMO, creator included";
   assert.ok(intentKeywords(q).includes("report"), intentKeywords(q).join(", "));

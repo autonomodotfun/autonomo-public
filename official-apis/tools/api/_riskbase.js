@@ -13,7 +13,7 @@
 //   by the ETH or USDC side of that pool, since that's what a seller can get out; the token's own side isn't.
 // The flags and score use the same thresholds as Robinhood Chain, plus one for thin liquidity.
 
-import { blockscout, CHAINS, contractName, erc20, ethUsd, isPoolOf, logsCapped, baseOrigin, tokenMeta, TRANSFER, transferRow } from "./_lib.js";
+import { addressKinds, blockscout, CHAINS, contractName, erc20, ethUsd, isPoolOf, logsCapped, baseOrigin, tokenMeta, TRANSFER, transferRow } from "./_lib.js";
 
 const ZERO = "0x0000000000000000000000000000000000000000";
 const DEAD = "0x000000000000000000000000000000000000dead";
@@ -70,8 +70,9 @@ async function kindOf(address, token, known, client) {
   if (known.launch.has(address)) return "launch";
   if (known.people.has(address)) return null;
   if (known.unnamed.has(address)) return (await isPoolOf(address, token, client)) ? "pool" : null;
-  const code = await client.getCode({ address }).catch(() => undefined);
-  if (!code || code === "0x") return null;
+  // A wallet or an EIP-7702 smart wallet is a holder; only a real contract can be a pool or a launch contract.
+  const kind = (await addressKinds([address], CHAINS.base)).get(address)?.kind ?? "wallet";
+  if (kind !== "contract") return null;
   // Launch contracts got their supply in the launch transaction itself (vaults, lockers, airdrops).
   if (known.launchRecipients.has(address)) return (await isPoolOf(address, token, client)) ? "pool" : "launch";
   // Blockscout can take seconds to name a contract; past 3 s it counts as unnamed.
@@ -226,8 +227,16 @@ export async function checkBaseRisk(token) {
   } else if (!pools.length && inPool === 0n) flag(2, "No trading pool found for this token");
   if (!flags.length) flags.push({ severity: "info", text: "No major red flags in holder or trading data" });
   const level = score >= 6 ? "high" : score >= 3 ? "medium" : "low";
+  // What the score rests on: without the whole transfer history, the trading checks can't run on Base.
+  const withHistory = ["creatorSales", "launchBlockBuyers", "holderCount", "botVolume", "sells24h"];
+  const liquidityRan = main?.exitUsd != null || (!pools.length && inPool === 0n);
+  const checks = {
+    ran: ["holderConcentration", "creatorHoldings", ...(trading ? withHistory : []), ...(liquidityRan ? ["liquidity"] : [])],
+    notRun: [...(trading ? [] : withHistory), ...(liquidityRan ? [] : ["liquidity"])],
+  };
 
   const unit = 10 ** meta.decimals;
+  const topKinds = await addressKinds(holders.slice(0, 5).map(([a]) => a), CHAINS.base);
   return {
     status: 200,
     body: {
@@ -235,7 +244,7 @@ export async function checkBaseRisk(token) {
       name: meta.name,
       symbol: meta.symbol,
       chain: "Base",
-      risk: { level, score, flags },
+      risk: { level, score, flags, checks },
       launch: {
         launchedAt: origin.time ? new Date(origin.time * 1000).toISOString() : null,
         creator,
@@ -248,7 +257,7 @@ export async function checkBaseRisk(token) {
         from: transfers ? "every transfer since the mint" : "the top holders Base's Blockscout lists",
         largestPercent: largest,
         top10Percent: top10Share,
-        top: holders.slice(0, 5).map(([address, b]) => ({ address, percent: pct(b, circulating), tokens: Number(b) / unit })),
+        top: holders.slice(0, 5).map(([address, b]) => ({ address, percent: pct(b, circulating), tokens: Number(b) / unit, kind: topKinds.get(address)?.kind ?? null })),
       },
       supply: {
         total: Number(supply) / unit,

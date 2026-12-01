@@ -26,7 +26,7 @@
 
 import { isAddress, pad } from "viem";
 import {
-  addr, authorized, badChain, chainNotReady, chainReady, chainRequest, checkOnChain, baseLaunchesBy, baseOrigin, blockscout, blockscoutList, CHAINS, contractName, erc20, FACTORY, findLaunch,
+  addr, addressKinds, authorized, badChain, chainNotReady, chainReady, chainRequest, checkOnChain, baseLaunchesBy, baseOrigin, blockscout, blockscoutList, CHAINS, contractName, erc20, FACTORY, findLaunch,
   fullHistory, LAUNCHED, LAUNCHPAD_START, logsBetween, rh, sendJson, tokenMeta, TRANSFER, transferRow,
 } from "./_lib.js";
 
@@ -92,16 +92,19 @@ export function incomeBySender(wallet, normal, internal) {
   return [...by.values()].sort((a, b) => b.eth - a.eth);
 }
 
-/** Whether a funder is a person's wallet or a service, and what it launched: the same facts for every step back. */
+/** Whether a funder is a person's wallet or a service, and what it launched: the same facts for every step back.
+ * `funderKind` comes from its code on the chain (_lib.js addressKinds): an EIP-7702 smart wallet is a wallet, so the
+ * trail goes on through it; only a real contract or a wallet that has sent more than SERVICE_TXS ends it. */
 async function describeFunder(chain, funder, launchesOf) {
-  const [sent, code] = await Promise.all([
+  const [sent, kinds] = await Promise.all([
     chain.client.getTransactionCount({ address: funder }).catch(() => null),
-    chain.client.getCode({ address: funder }).catch(() => undefined),
+    addressKinds([funder], chain),
   ]);
-  const isContract = Boolean(code && code !== "0x");
+  const kind = kinds.get(funder)?.kind ?? null;
+  const isContract = kind === "contract";
   const isService = isContract || (sent ?? 0) > SERVICE_TXS;
   const launches = isService ? null : await launchesOf(funder).catch(() => null);
-  return { funderTransactionsSent: sent, funderIsContract: isContract, funderIsService: isService, funderLaunches: launches && { count: launches.length, tokens: launches.slice(0, 20) } };
+  return { funderTransactionsSent: sent, funderKind: kind, funderIsContract: isContract, funderIsService: isService, funderLaunches: launches && { count: launches.length, tokens: launches.slice(0, 20) } };
 }
 
 /**
@@ -395,23 +398,13 @@ async function report({ chain, token, meta, supply, dev, launchSource, moves, in
   let funding = null;
   if (firstIn) {
     const funder = low(firstIn.from);
-    const [sent, code] = await Promise.all([
-      chain.client.getTransactionCount({ address: funder }).catch(() => null),
-      chain.client.getCode({ address: funder }).catch(() => undefined),
-    ]);
-    const isContract = Boolean(code && code !== "0x");
-    const isService = isContract || (sent ?? 0) > SERVICE_TXS;
-    const launches = isService ? null : await launchesOf(funder).catch(() => null);
+    // An exchange or bridge funds thousands of wallets, so sharing one says nothing about who is behind them.
     funding = {
       funder,
       eth: eth(firstIn.value),
       time: iso(firstIn.timeStamp),
       tx: firstIn.transactionHash ?? firstIn.hash ?? null,
-      funderTransactionsSent: sent,
-      funderIsContract: isContract,
-      // An exchange or bridge funds thousands of wallets, so sharing one says nothing about who is behind them.
-      funderIsService: isService,
-      funderLaunches: launches && { count: launches.length, tokens: launches.slice(0, 20) },
+      ...(await describeFunder(chain, funder, launchesOf)),
     };
   }
   const otherLaunches = ownLaunches?.filter((l) => l.token !== token) ?? null;
@@ -448,23 +441,24 @@ async function report({ chain, token, meta, supply, dev, launchSource, moves, in
   const holds = pct(balance);
   const flags = [];
   // `code` never changes, so a caller can act on a flag without reading its sentence. `evidence` is up to five
-  // transactions behind it, newest last.
-  const flag = (severity, text, code, evidence = []) => flags.push({ code, severity, text, evidence: evidence.filter(Boolean).slice(-5) });
+  // transactions behind it, newest last. A flag about a link to another wallet says how strong it is in `strength`.
+  const flag = (severity, text, code, evidence = [], extra = {}) => flags.push({ code, severity, text, evidence: evidence.filter(Boolean).slice(-5), ...extra });
   const txsOf = (type) => rows.filter((r) => r.type === type).map((r) => r.tx);
   if (totals.sold > 0n) flag("warn", `The creator sold ${pct(totals.sold).toFixed(2)}% of the supply`, "creator_sold", txsOf("sold"));
   if (totals.pooled > 0n) flag("info", `The creator moved ${pct(totals.pooled).toFixed(2)}% of the supply into the trading pool without being paid ETH for it in the same transaction: more likely added liquidity than a sale`, "creator_added_liquidity", txsOf("pooled"));
-  if (totals.burned > 0n) flag("good", `The creator burned ${pct(totals.burned).toFixed(2)}% of the supply`, "creator_burned", txsOf("burned"));
+  // A burn is shown, never counted in the token's favour: the visible buy can be burned while other wallets keep theirs.
+  if (totals.burned > 0n) flag("info", `The creator burned ${pct(totals.burned).toFixed(2)}% of the supply`, "creator_burned", txsOf("burned"));
   if (totals.locked > 0n) flag("good", `The creator locked ${pct(totals.locked).toFixed(2)}% of the supply`, "creator_locked", txsOf("locked"));
   if (totals.sent > 0n) flag("info", `The creator sent ${pct(totals.sent).toFixed(2)}% of the supply to other addresses: check who received it`, "creator_sent_tokens", txsOf("sent"));
   if (holds >= 5) flag("info", `The creator still holds ${holds.toFixed(2)}% of the supply`, "creator_holds");
   if (claimedEth > 0) flag("info", `The creator has claimed ${claimedEth.toFixed(4)} ETH in creator fees`, "creator_fees_claimed", claims.map((c) => c.tx));
   if (otherLaunches?.length) flag("warn", `The creator launched ${otherLaunches.length} other token${otherLaunches.length === 1 ? "" : "s"} ${where}`, "creator_other_launches", otherLaunches.map((l) => l.tx));
   const funderCount = funding?.funderLaunches?.count ?? 0;
-  if (funderCount > 0) flag("warn", `The wallet that first funded the creator has launched ${funderCount} token${funderCount === 1 ? "" : "s"} itself: a probable link, not proof`, "funder_launched_tokens", [funding.tx]);
+  if (funderCount > 0) flag("warn", `The wallet that first funded the creator has launched ${funderCount} token${funderCount === 1 ? "" : "s"} itself: a probable link, not proof`, "funder_launched_tokens", [funding.tx], { strength: "probable" });
   // From the further reads.
   const backer = trail?.steps.find((st) => st.step > 1 && (st.funderLaunches ?? 0) > 0);
   if (backer) {
-    flag("warn", `A wallet ${backer.step} steps back in the creator's funding has launched ${backer.funderLaunches} token${backer.funderLaunches === 1 ? "" : "s"} itself: a probable link, not proof`, "funding_trail_launcher", trail.steps.slice(0, backer.step).map((st) => st.tx));
+    flag("warn", `A wallet ${backer.step} steps back in the creator's funding has launched ${backer.funderLaunches} token${backer.funderLaunches === 1 ? "" : "s"} itself: a probable link, not proof`, "funding_trail_launcher", trail.steps.slice(0, backer.step).map((st) => st.tx), { strength: "probable" });
   }
   if (outcomes?.length) {
     const soldOn = outcomes.filter((o) => (o.creatorSoldPercent ?? 0) > 0);
@@ -478,7 +472,17 @@ async function report({ chain, token, meta, supply, dev, launchSource, moves, in
   }
   const paidBy = senders.find((r) => r.likelyFees && r.address !== feeFrom && r.eth > 0);
   if (paidBy) flag("info", `The creator received ${paidBy.eth.toFixed(4)} ETH from ${paidBy.name}, which looks like fees`, "likely_fees_received", [paidBy.lastTx]);
-  if (!flags.length) flag("info", "Nothing stands out in what the creator did", "nothing_stands_out");
+  // What ran and what didn't, so a quiet answer can be told from a thin one. "Nothing stands out" only when all of it ran.
+  const checks = { ran: ["creatorTokenMoves", ...(fees ? ["creatorFees"] : []), "funding"], notRun: [] };
+  const step = (name, ok) => (ok ? checks.ran : checks.notRun).push(name);
+  step("otherLaunches", Array.isArray(ownLaunches));
+  step("fundingTrail", Boolean(extras && trail));
+  step("earlierLaunchOutcomes", Boolean(extras && (outcomes || (Array.isArray(otherLaunches) && !otherLaunches.length))));
+  step("ethReceivedBySender", Boolean(extras && senderNames));
+  if (checks.notRun.length) {
+    const why = extras ? "it couldn't be read in time" : "depth=basic leaves it out";
+    flag("info", `Not checked: ${checks.notRun.join(", ")} (${why})`, "partly_checked");
+  } else if (!flags.length) flag("info", "Nothing stands out in what the creator did", "nothing_stands_out");
 
   return {
     status: 200,
@@ -531,6 +535,7 @@ async function report({ chain, token, meta, supply, dev, launchSource, moves, in
       launchSearch,
       depth: extras ? "full" : "basic",
       incomplete,
+      checks,
       explorer: `${chain.explorer}/address/${dev}`,
       note: "Read from public on-chain data. 'Sent' can be a sale, a lock or a move to another wallet: check who received it. A funder is a probable link, never proof. Not financial advice.",
       updatedAt: new Date().toISOString(),

@@ -61,7 +61,8 @@ export const T = {
   priceImpact: [10, 25],
   roundTripLoss: [15, 35],
 };
-// Only ever a caution: EIP-7702 smart wallets look like contracts and push this number up on healthy tokens.
+// Only ever a caution, for now. Until Dec 2026 smart wallets (EIP-7702) were counted here and pushed it up on healthy
+// tokens; they count as wallets now (holders.js), so this may block again once real answers show where to set it.
 const CAUTION_ONLY = new Set(["unknownContracts"]);
 const MIN_HOLDERS = 50;
 const MIN_AGE_SEC = 3600;
@@ -105,9 +106,9 @@ export function assessToken({ holders, dev, risk }, now = Date.now()) {
   const s = holders.body.summary;
   flag(level(s.largestWalletPercent, "largestWallet"), "whale", `One wallet holds ${pct(s.largestWalletPercent)} of the supply.`);
   flag(level(s.top10WalletsPercent, "top10Wallets"), "concentrated", `The ten largest wallets hold ${pct(s.top10WalletsPercent)}.`);
-  flag(level(s.linkedGroupsPercent, "linkedGroups"), "linked_wallets", `Wallets funded by the same source hold ${pct(s.linkedGroupsPercent)}: probably one person, not proven.`);
+  flag(level(s.linkedGroupsPercent, "linkedGroups"), "linked_wallets", `Wallets funded by the same source hold ${pct(s.linkedGroupsPercent)}: probably one owner, not proven.`);
   flag(level(s.snipersStillHoldPercent, "snipersStillHold"), "snipers", `Wallets that bought in the first seconds still hold ${pct(s.snipersStillHoldPercent)}.`);
-  flag(level(s.unknownContractsPercent, "unknownContracts"), "unknown_contracts", `Unnamed contracts hold ${pct(s.unknownContractsPercent)} (smart wallets count here too).`);
+  flag(level(s.unknownContractsPercent, "unknownContracts"), "unknown_contracts", `Unnamed contracts hold ${pct(s.unknownContractsPercent)}.`);
   const count = holders.body.token?.holders;
   if (Number.isFinite(count) && count < MIN_HOLDERS) flag("caution", "few_holders", `Only ${count} holders.`);
 

@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import handler, { buildReport, dexPairs, movesSince, priceBlock, readSince, websiteOf } from "../api/report.js";
+import handler, { buildReport, dexPairs, movesSince, priceBlock, readSince, showsTokenOf, websiteOf } from "../api/report.js";
 
 const TOKEN = "0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96";
 const CREATOR = "0x1111111111111111111111111111111111111111";
@@ -214,4 +214,43 @@ test("bad inputs are refused before anything is read", async () => {
   assert.equal((await call({ token: "0x12" })).body.error, "bad_token");
   assert.equal((await call({ token: TOKEN, chain: "solana" })).body.error, "bad_chain");
   assert.equal((await call({ token: TOKEN, since: "yesterday" })).body.error, "bad_since");
+});
+
+// What Page Reader answers with expect=<token>.
+const page = (found, rendering = { needsJavaScript: false }) => ({
+  status: 200,
+  body: { url: "https://test.example/", expected: { address: TOKEN, found, in: found ? ["text"] : [] }, rendering },
+});
+
+test("the listed website must show the token: a site that doesn't is a caution, and unreadable is no answer", () => {
+  assert.equal(showsTokenOf(page(true)), true);
+  assert.equal(showsTokenOf(page(false)), false);
+  // Built by JavaScript that couldn't run in time: it may show the address once rendered, so it's not known.
+  assert.equal(showsTokenOf(page(false, { needsJavaScript: true, rendered: false })), null);
+  assert.equal(showsTokenOf(page(false, { needsJavaScript: true, rendered: true })), false);
+  assert.equal(showsTokenOf(null), null); // timed out
+  assert.equal(showsTokenOf({ status: 400, body: { error: "bad_url" } }), null);
+
+  const shown = report({ page: page(true) }).body;
+  assert.equal(shown.site.showsToken, true);
+  assert.ok(!shown.verdict.flags.some((f) => f.code === "site_does_not_show_token"));
+
+  const copy = report({ page: page(false) }).body;
+  assert.equal(copy.site.showsToken, false);
+  const flag = copy.verdict.flags.find((f) => f.code === "site_does_not_show_token");
+  assert.equal(flag.level, "caution");
+  assert.match(copy.verdict.line, /listed website doesn't show this token's address/);
+  assert.equal(copy.verdict.light, "green"); // one caution alone, as in Safe Swap
+
+  const unknown = report({ page: null }).body;
+  assert.equal(unknown.site.showsToken, null);
+  assert.ok(!unknown.verdict.flags.some((f) => f.code === "site_does_not_show_token"));
+});
+
+test("the line never gives the same number twice: a fact a flag already states is left out", () => {
+  const body = report({ holders: holders({ top10WalletsPercent: 27 }) }).body;
+  assert.ok(body.verdict.flags.some((f) => f.code === "concentrated"));
+  assert.equal((body.verdict.line.match(/27\.0%/g) ?? []).length, 1);
+  assert.doesNotMatch(body.verdict.line, /The largest wallet holds/);
+  assert.equal(body.verdict.facts.length, 3);
 });

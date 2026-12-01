@@ -1,8 +1,10 @@
-// Official Autonomo API: who really holds a token, who sniped its launch, and which wallets are probably one person.
+// Official Autonomo API: who really holds a token, who sniped its launch, and which wallets probably have one owner.
 //
 // GET /v1/holders/<token address>   (header: x-api-key: <TOOLS_API_KEY>)
 //
 // 1. Top holders, with the pool, the launch contracts and burns set apart, and unnamed contracts counted on their own.
+//    What each holder is comes from its code on the chain (_lib.js addressKinds): an EIP-7702 smart wallet is a
+//    wallet, not a contract, so it counts in the largest wallet, the top 10, linked groups and snipers.
 // 2. Linked wallets: top holders whose first ETH came from the same wallet. Exchanges and other services are ignored,
 //    since thousands of strangers share them.
 // 3. Snipers: wallets that bought from the launch contract in the first 15 seconds, how much they took and still hold,
@@ -12,7 +14,8 @@
 // Holders, trades and wallet histories come from the Blockscout PRO API (BLOCKSCOUT_KEY, roughly 60 to 110 requests a
 // call); balances and wallet checks from the chain. Based on the audit method in an advisor's notes (Nov 2026).
 //
-// A link is always "probable", never proven. Every claim comes with the addresses and transactions behind it.
+// A shared funder is always "probable", never proven: each link flag says its strength in `strength`. Every claim comes
+// with the addresses and transactions behind it.
 //
 // ?chain=base reads Base instead. Holders come from Base's Blockscout when it has indexed the token; it misses many
 // new ones, so otherwise every transfer since the mint is read from the chain and added up. Snipers are read from
@@ -21,8 +24,8 @@
 
 import { isAddress } from "viem";
 import {
-  authorized, badChain, chainNotReady, chainReady, chainRequest, checkOnChain, baseOrigin, blockscout, blockscoutList, CHAINS, contractName, erc20, findLaunch, firstLog, isPoolOf,
-  hasBlockscout, logsBetween, rh, sendJson, tokenMeta, TRANSFER, transferRow,
+  addressKinds, authorized, badChain, chainNotReady, chainReady, chainRequest, checkOnChain, baseOrigin, blockscout, blockscoutList, CHAINS, contractName, erc20, findLaunch, firstLog, isPoolOf,
+  hasBlockscout, isWalletKind, logsBetween, rh, sendJson, tokenMeta, TRANSFER, transferRow,
 } from "./_lib.js";
 import { pad } from "viem";
 
@@ -74,13 +77,37 @@ async function firstFunder(wallet, chain) {
   return { funder: low(first.from), eth: Number(first.value) / 1e18, time: iso(first.timeStamp), at: Number(first.timeStamp), tx: first.transactionHash ?? first.hash ?? null };
 }
 
-/** Whether an address funds so many wallets that sharing it means nothing: a contract, or a very busy wallet. */
+/** Whether an address funds so many wallets that sharing it means nothing: a contract, or a very busy wallet. A smart
+ * wallet is a wallet here: only how much it has sent can make it a service. */
 async function isService(address, chain) {
-  const [sent, code] = await Promise.all([
+  const [sent, kinds] = await Promise.all([
     chain.client.getTransactionCount({ address }).catch(() => 0),
-    chain.client.getCode({ address }).catch(() => undefined),
+    addressKinds([address], chain),
   ]);
-  return Boolean(code && code !== "0x") || sent > SERVICE_TXS;
+  return kinds.get(address)?.kind === "contract" || sent > SERVICE_TXS;
+}
+
+/** A holder as Blockscout lists it, with what it says about the address kept as a hint for when the chain can't be read. */
+const fromBlockscout = (h) => ({
+  address: low(h.address.hash),
+  value: h.value,
+  name: h.address.name ?? null,
+  isContract: Boolean(h.address.is_contract),
+  proxyType: h.address.proxy_type ?? null,
+  delegateName: h.address.implementations?.[0]?.name ?? null,
+});
+
+/** Sets `codeKind` (wallet, smart_wallet or contract, from the chain) on the top holders, and the smart wallets' delegate. */
+async function classifyHolders(holders, chain) {
+  const top = holders.slice(0, TOP);
+  const kinds = await addressKinds(top.map((h) => h.address), chain, new Map(top.map((h) => [h.address, h])));
+  for (const h of top) {
+    const k = kinds.get(h.address);
+    h.codeKind = k?.kind ?? (h.isContract ? "contract" : "wallet");
+    h.isContract = h.codeKind === "contract";
+    if (h.codeKind === "smart_wallet") h.delegate = k?.delegate ?? null;
+  }
+  return holders;
 }
 
 async function firstTransferTime(token, chain) {
@@ -148,7 +175,7 @@ async function checkRobinhood(token) {
 
   return report({
     chain, token, started, meta, supply, dev, launchSource, early,
-    holders: page.items.map((h) => ({ address: low(h.address.hash), value: h.value, name: h.address.name ?? null, isContract: Boolean(h.address.is_contract) })),
+    holders: await classifyHolders(page.items.map(fromBlockscout), chain),
     holdersCount: Number(info?.holders_count ?? info?.holders ?? 0) || null,
     buyFrom: launchSource ? new Set([launchSource]) : null,
     windowFullyRead: (t0) => early.length < EARLY_ROWS || Number(early.at(-1).timeStamp) > t0 + SNIPE_SECONDS,
@@ -179,7 +206,7 @@ async function checkBase(token) {
 
   let holders, holdersCount;
   if (indexed) {
-    holders = page.items.map((h) => ({ address: low(h.address.hash), value: h.value, name: h.address.name ?? null, isContract: Boolean(h.address.is_contract) }));
+    holders = await classifyHolders(page.items.map(fromBlockscout), chain);
     holdersCount = Number(info?.holders_count ?? info?.holders ?? 0) || null;
   } else {
     // Not indexed yet: add up every transfer since the mint.
@@ -194,13 +221,8 @@ async function checkBase(token) {
     const held = [...balances].filter(([a, b]) => b > 0n && a !== ZERO);
     holdersCount = held.length;
     const top = held.sort((x, y) => (y[1] > x[1] ? 1 : y[1] < x[1] ? -1 : 0)).slice(0, TOP);
-    holders = await Promise.all(
-      top.map(async ([address, value]) => {
-        const code = await chain.client.getCode({ address }).catch(() => undefined);
-        const isContract = Boolean(code && code !== "0x");
-        return { address, value: value.toString(), name: isContract ? await contractName(address, chain) : null, isContract };
-      }),
-    );
+    holders = await classifyHolders(top.map(([address, value]) => ({ address, value: value.toString(), name: null, isContract: false })), chain);
+    await Promise.all(holders.filter((h) => h.isContract).map(async (h) => { h.name = await contractName(h.address, chain); }));
   }
 
   // Unnamed contracts among the top holders may be the token's own v2 or v3 pool.
@@ -237,19 +259,22 @@ async function report({ chain, token, started, meta, supply, dev, launchSource, 
   const pct = (raw) => Number((BigInt(raw) * 1_000_000n) / supply) / 10_000;
 
   // ---- 1. Top holders
+  // kind: burn, pool or launch (set apart), else what the chain's code says: wallet, smart_wallet or contract.
   const rows = holders.slice(0, TOP).map((h) => {
     const { address, isContract } = h;
     const infra = h.pool ? "pool" : infraKind(address, h.name, isContract, launchSource, chain);
+    const kind = infra ?? h.codeKind ?? (isContract ? "contract" : "wallet");
     return {
       address,
       name: h.name ?? null,
       percent: pct(h.value),
-      kind: infra ?? (isContract ? "contract" : "wallet"),
+      kind,
+      ...(kind === "smart_wallet" ? { delegate: h.delegate ?? null, delegateName: h.delegateName ?? null } : {}),
       ...(address === dev ? { isCreator: true } : {}),
     };
   });
   const sum = (list) => list.reduce((s, r) => s + r.percent, 0);
-  const wallets = rows.filter((r) => r.kind === "wallet");
+  const wallets = rows.filter((r) => isWalletKind(r.kind));
 
   // ---- 2. Linked wallets: the same first funder, once exchanges and other services are set aside
   // Started here and collected after the sniper steps, so the two run side by side.
@@ -326,36 +351,49 @@ async function report({ chain, token, started, meta, supply, dev, launchSource, 
   const { linkedGroups, fundedByCreator, service } = await linking;
 
   const infra = rows.filter((r) => ["burn", "pool", "launch"].includes(r.kind));
-  const unknown = rows.filter((r) => r.kind === "contract");
+  const contracts = rows.filter((r) => r.kind === "contract");
+  const unknown = contracts.filter((r) => !r.name);
   const ranked = [...wallets].sort((a, b) => b.percent - a.percent);
   const summary = {
     poolLaunchBurnPercent: sum(infra),
+    // Contracts with no verified name: not smart wallets (those are wallets), not the pool, the launch contracts or burns.
     unknownContractsPercent: sum(unknown),
     largestWalletPercent: ranked[0]?.percent ?? 0,
     top10WalletsPercent: sum(ranked.slice(0, 10)),
     snipersBoughtPercent: snipers.boughtPercent,
     snipersStillHoldPercent: snipers.stillHoldPercent,
     linkedGroupsPercent: sum(linkedGroups),
+    // Counted in the wallet numbers above; given apart so a caller can see how much of the supply sits in them.
+    smartWalletsPercent: sum(rows.filter((r) => r.kind === "smart_wallet")),
+    namedContractsPercent: sum(contracts.filter((r) => r.name)),
   };
 
   const flags = [];
-  const flag = (severity, text) => flags.push({ severity, text });
+  // `code` never changes, so a caller can act on a flag without reading its sentence. A flag about a link between
+  // wallets says how strong it is in `strength`: "proven" (a direct transfer) or "probable".
+  const flag = (severity, code, text, extra = {}) => flags.push({ code, severity, text, ...extra });
   const n = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
   if (snipers.boughtPercent >= 10) {
-    flag("warn", `${n(snipers.count, "wallet")} bought ${snipers.boughtPercent.toFixed(1)}% of the supply in the first ${SNIPE_SECONDS} seconds and still hold ${snipers.stillHoldPercent.toFixed(1)}%`);
+    flag("warn", "snipers", `${n(snipers.count, "wallet")} bought ${snipers.boughtPercent.toFixed(1)}% of the supply in the first ${SNIPE_SECONDS} seconds and still hold ${snipers.stillHoldPercent.toFixed(1)}%`);
   }
   if (linkedGroups.length) {
-    flag("warn", `${n(linkedGroups.length, "group")} of top holders share a first funder and hold ${summary.linkedGroupsPercent.toFixed(1)}% together: probably the same person, not proven`);
+    flag("warn", "linked_wallets", `${n(linkedGroups.length, "group")} of top holders share a first funder and hold ${summary.linkedGroupsPercent.toFixed(1)}% together: probably one owner, not proven`, { strength: "probable" });
   }
   if (fundedByCreator.length) {
-    flag("warn", `${n(fundedByCreator.length, "top holder")} got their first ETH from the creator's wallet and hold ${sum(fundedByCreator).toFixed(1)}%`);
+    flag("warn", "funded_by_creator", `${n(fundedByCreator.length, "top holder")} got their first ETH from the creator's wallet and hold ${sum(fundedByCreator).toFixed(1)}%`, { strength: "proven" });
   }
-  if (sameBlockBuyers.length) flag("info", `Several wallets bought in the same block at launch, ${n(sameBlockBuyers.length, "time")}: typical of a bundled buy`);
-  if (repeaters.length) flag("info", `${n(repeaters.length, "early buyer")} of the top ${Math.min(REPEAT_CHECKED, snipers.buyers.length)} also sniped other launches`);
-  if (summary.unknownContractsPercent >= 10) flag("info", `Unnamed contracts hold ${summary.unknownContractsPercent.toFixed(1)}%: likely bots or smart wallets, not counted as people`);
-  if (summary.top10WalletsPercent >= 30) flag("warn", `The ten largest wallets hold ${summary.top10WalletsPercent.toFixed(1)}% of the supply`);
-  else if (summary.largestWalletPercent >= 5) flag("info", `The largest wallet holds ${summary.largestWalletPercent.toFixed(1)}% of the supply`);
-  if (!flags.length) flag("info", "Nothing stands out in who holds this token or how it launched");
+  if (sameBlockBuyers.length) flag("info", "same_block_buys", `Several wallets bought in the same block at launch, ${n(sameBlockBuyers.length, "time")}: typical of a bundled buy`);
+  if (repeaters.length) flag("info", "repeat_snipers", `${n(repeaters.length, "early buyer")} of the top ${Math.min(REPEAT_CHECKED, snipers.buyers.length)} also sniped other launches`);
+  if (summary.unknownContractsPercent >= 10) flag("info", "unknown_contracts", `Unnamed contracts hold ${summary.unknownContractsPercent.toFixed(1)}%: bots, vaults or other contracts, not counted as wallets`);
+  if (summary.top10WalletsPercent >= 30) flag("warn", "concentrated", `The ten largest wallets hold ${summary.top10WalletsPercent.toFixed(1)}% of the supply`);
+  else if (summary.largestWalletPercent >= 5) flag("info", "largest_wallet", `The largest wallet holds ${summary.largestWalletPercent.toFixed(1)}% of the supply`);
+  // "Nothing stands out" only when every step ran in full: otherwise say what wasn't checked.
+  const notChecked = [
+    ...(snipers.windowFullyRead === false ? ["the end of the sniper window (too many early transfers)"] : []),
+    ...(snipers.buyers.length && !repeatChecked ? ["whether early buyers sniped other launches (out of time)"] : []),
+  ];
+  if (notChecked.length) flag("info", "partly_checked", `Not checked: ${notChecked.join("; ")}`);
+  else if (!flags.length) flag("info", "nothing_stands_out", "Nothing stands out in who holds this token or how it launched");
 
   return {
     status: 200,
@@ -372,7 +410,7 @@ async function report({ chain, token, started, meta, supply, dev, launchSource, 
       sameBlockBuyers,
       repeatSnipersChecked: repeatChecked,
       explorer: `${chain.explorer}/token/${token}`,
-      note: `Read from public on-chain data. Covers the top ${TOP} holders. Linked groups share a first funder, with exchanges and services left out: probable, never proven. Unnamed contracts are likely bots or smart wallets. Not financial advice.`,
+      note: `Read from public on-chain data. Covers the top ${TOP} holders. Smart wallets (EIP-7702) count as wallets. Linked groups share a first funder, with exchanges and services left out: probable, never proven. Not financial advice.`,
       updatedAt: new Date().toISOString(),
     },
   };

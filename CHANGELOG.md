@@ -5,6 +5,25 @@ repo gets a copy of each release.
 
 ## December 1, 2026
 
+- **Holders & Bundles counts smart wallets as wallets.** Most wallets on Robinhood Chain are smart wallets
+  (EIP-7702), which explorers mark as contracts, so Holders & Bundles counted them as unnamed contracts and left
+  them out of the largest wallet, the top 10 and linked groups. It now reads each top holder's code from the chain:
+  a smart wallet is a wallet everywhere, and each holder says its `kind`. Three numbers change meaning:
+  `largestWalletPercent` and `top10WalletsPercent` now include smart wallets, and `unknownContractsPercent` counts
+  only unnamed real contracts (`smartWalletsPercent` and `namedContractsPercent` are new, beside them). For
+  $AUTONOMO the top 10 wallets went from 15.0% to 27.3%. Safe Swap and Token Report read these numbers, so their
+  verdicts follow them, and Dev Wallet Tracker follows a creator's funding through smart wallets instead of stopping
+  there.
+- **Token Report checks that the website a token lists shows the token.** Anyone can fill in a token's DexScreener
+  listing, so a copy of a token could list a real project's site and get a clean website check. The report now
+  also reads that page for the token's address: `site.showsToken` says whether it's there, and a site that doesn't
+  show it adds the caution `site_does_not_show_token`.
+- **Quiet answers say what they rest on.** Dev Wallet Tracker and Holders & Bundles say "nothing stands out" only
+  when every step ran, and otherwise `partly_checked`, naming what wasn't checked. Dev Wallet Tracker and the Risk
+  Checker list the checks that ran and didn't (`checks`), flags about a link between wallets give its `strength`,
+  and Holders & Bundles' flags have fixed codes. A creator's burn is now `info` rather than `good`: it's shown, but
+  never counted in a token's favour.
+
 - **Search the docs, or ask them.** [/docs/search](https://autonomo.fun/docs/search) lists the guide sections that
   match as you type. Press Enter and a docs agent reads every guide and the API reference, answers, and links the
   sections it used; follow-up questions keep the conversation. It runs on Claude Opus 5.5, answers 20 questions per
