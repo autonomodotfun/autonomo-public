@@ -8,6 +8,7 @@ import { payeeOf } from "@/lib/gateway/gateway";
 import { isContractWallet, safeInfo, verifiedStatus } from "@/lib/trust/verified";
 import { approvePayToRequest, rejectPayToRequest, setCreatorPayTo, switchCreatorWallet } from "./actions";
 import { ApisTab, type ApiFilter } from "./apis";
+import { DeskTab } from "./desk";
 import { DirectoryTab } from "./directory";
 import { HistoryTab } from "./history";
 import { ReviewTab } from "./review";
@@ -34,7 +35,7 @@ type SearchParams = Promise<{
   routerNote?: string;
 }>;
 
-const TABS = { review: "Review", apis: "All APIs", router: "Router", directory: "Directory", payouts: "Payouts", history: "History" } as const;
+const TABS = { review: "Review", apis: "All APIs", router: "Router", desk: "Desk", directory: "Directory", payouts: "Payouts", history: "History" } as const;
 type Tab = keyof typeof TABS;
 const API_FILTERS: ApiFilter[] = ["all", "listed", "pending", "unlisted", "rejected", "paused"];
 
@@ -97,6 +98,7 @@ export default async function AdminPage({ searchParams }: { searchParams: Search
         )}
         {tab === "directory" && <DirectoryTab listing={params.listing} message={params.listingNote} move={params.moveUrl ? { url: params.moveUrl, method: params.moveMethod ?? "GET" } : undefined} />}
         {tab === "router" && <RouterTab message={params.routerNote?.slice(0, 600)} />}
+        {tab === "desk" && <DeskTab />}
         {tab === "history" && <HistoryTab group={params.group ?? "all"} />}
       </div>
     </div>

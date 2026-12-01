@@ -610,3 +610,107 @@ export const payerFunding = pgTable(
   },
   (t) => [primaryKey({ columns: [t.payer, t.chain] })],
 );
+
+// ---------------------------------------------------------------- Agent Desk (src/lib/desk)
+// A trading desk that runs in simulation on Autonomo's own paid APIs. Positions, cash and fills are virtual; the only
+// real money is what the desk pays for its Token Reports and Safe Swap quotes, from its own wallet.
+
+// The desk's universe: launchpad tokens that graduated to a Uniswap v4 pool, found for free on chain
+// (src/lib/desk/universe.ts), with their market numbers from DexScreener, refreshed in turns.
+export const deskTokens = pgTable(
+  "desk_tokens",
+  {
+    // Lowercased token address.
+    token: text("token").primaryKey(),
+    poolId: text("pool_id").notNull(),
+    graduatedBlock: bigint("graduated_block", { mode: "number" }).notNull(),
+    symbol: text("symbol"),
+    priceUsd: doublePrecision("price_usd"),
+    liquidityUsd: doublePrecision("liquidity_usd"),
+    // What a seller could get out of the pool: its ETH or USDG side, in dollars.
+    exitUsd: doublePrecision("exit_usd"),
+    volume24hUsd: doublePrecision("volume_24h_usd"),
+    change1h: doublePrecision("change_1h"),
+    change24h: doublePrecision("change_24h"),
+    pairCreatedAt: timestamp("pair_created_at", { withTimezone: true }),
+    // When the market numbers were last read; null until the first read.
+    marketAt: timestamp("market_at", { withTimezone: true }),
+    // The first time it met the liquidity and age floors, so a newly eligible token can be told apart.
+    eligibleSince: timestamp("eligible_since", { withTimezone: true }),
+    // Why it is never bought: a red light, a Safe Swap block, no way to sell back. Null when it can be.
+    blocked: text("blocked"),
+    // The last Token Report the desk paid for on it.
+    reportedAt: timestamp("reported_at", { withTimezone: true }),
+  },
+  (t) => [index("desk_tokens_market_at_idx").on(t.marketAt), index("desk_tokens_liquidity_idx").on(t.liquidityUsd)],
+);
+
+// One row per position a desk opened. Open while closed_at is null. Amounts are virtual.
+export const deskPositions = pgTable(
+  "desk_positions",
+  {
+    id: serial("id").primaryKey(),
+    // The mandate's id (src/lib/desk/mandate.ts), e.g. "careful".
+    desk: text("desk").notNull(),
+    token: text("token").notNull(),
+    symbol: text("symbol"),
+    // Tokens bought, from the Safe Swap quote's expected amount: in base units (what a sell quote asks for), with
+    // the token's decimals, and in whole tokens.
+    amountRaw: text("amount_raw").notNull(),
+    decimals: integer("decimals").notNull(),
+    tokens: doublePrecision("tokens").notNull(),
+    costUsd: doublePrecision("cost_usd").notNull(),
+    entryPriceUsd: doublePrecision("entry_price_usd").notNull(),
+    // What the report said at the buy, so a worse one can close the position.
+    entry: jsonb("entry").$type<{ light: string; riskLevel: string | null }>().notNull(),
+    lastReportAt: timestamp("last_report_at", { withTimezone: true }).notNull(),
+    openedAt: timestamp("opened_at", { withTimezone: true }).notNull().defaultNow(),
+    closedAt: timestamp("closed_at", { withTimezone: true }),
+    proceedsUsd: doublePrecision("proceeds_usd"),
+    exitReason: text("exit_reason"),
+  },
+  (t) => [index("desk_positions_desk_closed_idx").on(t.desk, t.closedAt)],
+);
+
+// The journal: every decision a desk made, bought, sold or refused, with each analyst's signal, the limits at that
+// moment, the fill and the receipts of the paid calls behind it.
+export const deskDecisions = pgTable(
+  "desk_decisions",
+  {
+    id: serial("id").primaryKey(),
+    desk: text("desk").notNull(),
+    token: text("token").notNull(),
+    symbol: text("symbol"),
+    action: text("action").$type<"buy" | "sell" | "refuse" | "hold">().notNull(),
+    sizeUsd: doublePrecision("size_usd"),
+    score: doublePrecision("score"),
+    reasons: jsonb("reasons").$type<string[]>().notNull().default([]),
+    signals: jsonb("signals").$type<Record<string, { signal: string; confidence: number; reasons: string[] }>>(),
+    limits: jsonb("limits").$type<Record<string, unknown>>(),
+    fill: jsonb("fill").$type<Record<string, unknown>>(),
+    receipts: jsonb("receipts").$type<{ api: string; amount: string; tx: string | null }[]>().notNull().default([]),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("desk_decisions_desk_at_idx").on(t.desk, t.at)],
+);
+
+// Every Token Report the desk paid for, kept whole: our APIs answer the present state, so storing them from day one
+// is what makes backtests possible later.
+export const deskReports = pgTable(
+  "desk_reports",
+  {
+    id: serial("id").primaryKey(),
+    token: text("token").notNull(),
+    report: jsonb("report").notNull(),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("desk_reports_token_at_idx").on(t.token, t.at)],
+);
+
+// Small named values the desk keeps between runs: the block its universe scan reached, when the last full cycle ran,
+// each desk's value at the start of the UTC day, and the lock that keeps two runs from overlapping.
+export const deskState = pgTable("desk_state", {
+  name: text("name").primaryKey(),
+  value: text("value").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});

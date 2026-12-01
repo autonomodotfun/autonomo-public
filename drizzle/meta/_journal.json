@@ -162,6 +162,13 @@
       "when": 1796018491934,
       "tag": "0022_burn_state",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1796127740909,
+      "tag": "0023_desk",
+      "breakpoints": true
     }
   ]
 }
