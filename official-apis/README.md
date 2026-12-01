@@ -30,7 +30,9 @@ from /admin.
 ## Adding a new official API
 
 1. Add a handler in `tools/api/<name>.js` (shared helpers live in `tools/api/_lib.js`; check `authorized(req)` first).
-2. Add a rewrite for `/v1/<name>` in `tools/vercel.json`, test it locally, then deploy from `tools/`.
+2. Add a rewrite for `/v1/<name>` in `tools/vercel.json`, test it locally, then deploy from `tools/`. Add its paths
+   for its slug in `src/lib/gateway/official-paths.ts`: every official API shares this upstream, so each gateway
+   forwards only its own paths, and one missing from that list serves nothing.
 3. Launch a gateway on autonomo.fun/dashboard with upstream `https://tools.autonomo.fun/v1`, auth header
    `x-api-key` and the `TOOLS_API_KEY` value. Use a keyword-rich description so the agent can find it.
 4. Request listing and approve it in /admin.

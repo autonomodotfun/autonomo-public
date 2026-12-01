@@ -10,6 +10,7 @@ import { finishGloamPayment, gloamEnabledFor, gloamOfferedFor, gloamPaymentOf, i
 import { GLOAM_USDG, GLOAM_VAULT } from "@/lib/payments/gloam-check";
 import { acceptsFor, railForAsset, x402Server } from "@/lib/payments/payments";
 import { noteRewardsCall, refHeaderOf } from "@/lib/rewards/rewards";
+import { officialPathAllowed, officialPathsText } from "@/lib/gateway/official-paths";
 import { retiredAnswer } from "@/lib/gateway/retired";
 
 // Hosted x402 gateway: autonomo.fun/x/<slug>/<path> -> <upstream>/<path>, paid per call.
@@ -95,6 +96,15 @@ async function handle(request: NextRequest, ctx: { params: Promise<{ slug: strin
     if (retired) return withHeaders(retired, slug);
     return withHeaders(Response.json({ error: "gateway_paused", message: "This API is paused by its owner." }, { status: 503 }), slug);
   }
+  const path = request.nextUrl.pathname.slice(`/x/${slug}`.length) || "/";
+  // An official API answers on its own paths only (src/lib/gateway/official-paths.ts). Nobody is charged.
+  if (isOfficial(g) && !officialPathAllowed(g, path)) {
+    const paths = officialPathsText(g.slug);
+    return withHeaders(
+      Response.json({ error: "not_found", message: paths ? `${g.name} answers at ${paths}.` : "This API has no such path." }, { status: 404 }),
+      slug,
+    );
+  }
   if (!x402Server() || gatewayOffers(g).length === 0) {
     return withHeaders(Response.json({ error: "payments_unavailable", message: "Payments are not available for this API right now." }, { status: 503 }), slug);
   }
@@ -109,7 +119,6 @@ async function handle(request: NextRequest, ctx: { params: Promise<{ slug: strin
   }
 
   const started = Date.now();
-  const path = request.nextUrl.pathname.slice(`/x/${slug}`.length) || "/";
   const gloam = gloamEnabledFor(g) ? gloamPaymentOf(request) : null;
   if (gloam) return withHeaders(await gloamCall(request, g, payTo, path, gloam, started), slug);
 
