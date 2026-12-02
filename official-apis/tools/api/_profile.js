@@ -76,7 +76,8 @@ const ERC721 = "0x80ac58cd";
 const ERC1155 = "0xd9b67a26";
 const SENTINEL = "0x0000000000000000000000000000000000000001";
 
-// The roles we know addresses by, from our own list. Each entry was checked on its chain's explorer.
+// The roles we know addresses by, from our own list. Checked Dec 2, 2026: Robinhood Chain entries against their names on
+// its explorer; Base entries only for having code (its explorer was down).
 const LAUNCHPAD = "Pons";
 const KNOWN = {
   robinhood: {

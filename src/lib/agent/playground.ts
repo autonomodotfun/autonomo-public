@@ -116,6 +116,22 @@ const REPORT_WORDS = /\b(reports?|everything|deep dive|full check|due diligence)
 // a Safe multisig.
 const PROFILE_WORDS =
   /\b(profile|what kind of address|what is (this|that) address|proxy|proxies|multisigs?|a safe\b(?!\s+(token|coin|bet|buy|to|investment|project|place|choice))|smart wallet|eip-?7702|delegates? to|contract or (a )?wallet|wallet or (a )?contract|is (this|that|it) a contract)\b/i;
+// A Stock Token's pool price against its reference. "gap", "premium" and "discount" count only beside a ticker or an
+// address, which stockIn finds.
+const GAP_WORDS = /\b(gaps?|premium|discount|reference price|stock tokens?|tokeni[sz]ed stocks?)\b/i;
+// Words in capitals that aren't a ticker here.
+const NOT_TICKERS = new Set(["A", "I", "US", "USA", "UK", "USD", "USDG", "USDC", "ETH", "WETH", "API", "APIS", "NYSE", "SEC", "ETF", "OK", "DEX", "AUTONOMO", "BASE", "RH"]);
+
+/** The Stock Token a question is about: an address, $AAPL, or a word in capitals. */
+function stockIn(q: string) {
+  const address = addressIn(q, false);
+  if (address) return { address };
+  const plain = q.replace(TX_HASH, " ").replace(HTTPS_URL, " ");
+  const words = [...plain.matchAll(/\$([A-Za-z][A-Za-z.]{0,5})\b/g), ...plain.matchAll(/(?<![\w$.])([A-Z][A-Z.]{0,4})(?![\w])/g)];
+  const symbol = words.map((m) => m[1].toUpperCase().replace(/\.+$/, "")).find((s) => !NOT_TICKERS.has(s));
+  return symbol ? { symbol } : null;
+}
+
 const PAYMENT_WORDS = /\b(paid|pay|payments?|settled?|settlement|receipt|x402)\b/i;
 const ENDPOINT_WORDS = /\b(endpoints?|x402|402|payable|health|healthy|up|down)\b/i;
 const SITE_WORDS = /\b(websites?|site|domains?|phishing|scam|legit|trust|trusted|safe)\b/i;
@@ -139,6 +155,11 @@ const GATEWAY_PATHS: Record<string, (question: string) => string | null> = {
   "address-profile": (q) => {
     const address = addressIn(q);
     return address ? `/address/${address}` : null;
+  },
+  "stock-token-gap": (q) => {
+    const stock = GAP_WORDS.test(q) ? stockIn(q) : null;
+    if (!stock) return null;
+    return stock.address ? `/gap/${stock.address}` : `/gap?symbol=${stock.symbol}`;
   },
   "payment-check": (q) => {
     const hash = q.match(TX_HASH)?.[0];
@@ -203,6 +224,7 @@ export const GATEWAY_USAGE: Record<string, string> = {
   "holders-bundles": "/holders/<token contract address>",
   "token-report": "/report/<token contract address> (optional: ?since=<unix seconds> for the creator's token moves after that time)",
   "address-profile": "/address/<any address> (optional: ?chain=base)",
+  "stock-token-gap": "/gap?symbol=<ticker> or /gap/<Stock Token address> (Robinhood Chain only; optional: &explain=1 or ?explain=1)",
   "payment-check": "/payment/<transaction hash> (optional: ?to=<address>&amount=<number>&asset=usdg|autonomo)",
   "gas-now": "/gas",
   "endpoint-health": "/endpoint?url=<url-encoded https:// link> (optional: &method=POST)",
@@ -219,6 +241,7 @@ export const MISSING_INPUT: Record<string, string> = {
   "holders-bundles": "a token contract address, and the word holders or bundles",
   "token-report": "a token contract address, and the word report",
   "address-profile": "an address",
+  "stock-token-gap": "a ticker such as AAPL or a Stock Token's address, and the word gap",
   "payment-check": "a transaction hash, and the word payment",
   "gas-now": "the word gas",
   "endpoint-health": "an https:// link, and the word endpoint or x402",
@@ -244,6 +267,7 @@ const EXAMPLE_QUESTIONS: Record<string, string> = {
   "holders-bundles": "Who holds $AUTONOMO? Check holders, bundles and snipers",
   "token-report": "Give me a full report on $AUTONOMO",
   "address-profile": "What kind of address is 0x92a99FBD386F87277b6009BFF4C56728Ec5f7354?",
+  "stock-token-gap": "What is the price gap on the AAPL stock token?",
   "payment-check": "Did this payment settle? 0x01295eba2c428270708417f658d9a4a2f0fb08bfecd1d1229e0b0752c7bfd612",
   "gas-now": "What does gas cost on Robinhood Chain right now?",
   "endpoint-health": "Is this x402 endpoint up and payable? https://autonomo.fun/x/token-lookup",
@@ -277,8 +301,10 @@ export function intentKeywords(question: string) {
   if (/\b(tokyo|futuro|zeni)\b/i.test(question)) extra.push("tokyo", "futuro", "job", "finder");
   // These three are settled by now; an address beside them is a detail of the question, not a token to look up.
   if (aboutPayment || aboutSite || (hasLink && ENDPOINT_WORDS.test(question))) return extra;
-  // A report covers the creator and the holders too, so asking for one wins over either.
-  if (aboutToken && REPORT_WORDS.test(question)) extra.push("token", "report");
+  // A report covers the creator and the holders too, so asking for one wins over either. A ticker and no address is a
+  // Stock Token: no other API reads tickers.
+  if (GAP_WORDS.test(question) && stockIn(question) && !(aboutToken && (REPORT_WORDS.test(question) || DEV_WORDS.test(question) || HOLDER_WORDS.test(question)))) extra.push("stock", "gap");
+  else if (aboutToken && REPORT_WORDS.test(question)) extra.push("token", "report");
   else if (aboutToken && DEV_WORDS.test(question)) extra.push("dev", "wallet", "tracker", "creator");
   else if (aboutToken && HOLDER_WORDS.test(question)) extra.push("holders", "bundles", "snipers");
   else if (hasAddress && PROFILE_WORDS.test(question)) extra.push("address", "profile");
@@ -315,6 +341,18 @@ export function answerFrom(data: unknown): string {
     if (typeof d.kind === "string" && d.activity && typeof d.summary === "string" && Array.isArray(d.flags)) {
       const cautions = d.flags.filter((f: Record<string, any>) => f.severity !== "high").map((f: Record<string, any>) => `• ${f.text}`);
       return [d.summary, ...cautions].join("\n");
+    }
+    // Stock Token Gap: the gap, the two prices, then the note. Without a value (STOCK_REFERENCE_MODE=address), the
+    // reference is named by its feed.
+    if (d.reference && d.pool && typeof d.state === "string" && "gap_pct" in d) {
+      const gap = typeof d.gap_pct === "number" ? `${d.gap_pct > 0 ? "+" : ""}${d.gap_pct.toFixed(2)}%` : "not available";
+      const reference = typeof d.reference.priceUsd === "number" ? `$${d.reference.priceUsd.toFixed(2)}` : d.reference.feed ?? d.reference.url;
+      return [
+        `${d.token?.symbol ?? "Stock Token"} gap: ${gap} (${d.state})`,
+        `Pool $${Number(d.pool.priceUsd).toFixed(2)} · ${d.reference.source} reference ${reference}`,
+        d.note,
+        d.disclaimer,
+      ].filter(Boolean).join("\n");
     }
     if (d.risk && typeof d.risk.level === "string") {
       const name = d.symbol ? `$${d.symbol}` : "This token";

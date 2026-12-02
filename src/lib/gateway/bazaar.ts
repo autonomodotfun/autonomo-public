@@ -108,6 +108,18 @@ export const BAZAAR_LISTINGS: Record<keyof typeof EXAMPLES, Listing> = {
       properties: { chain: { type: "string", enum: ["robinhood", "base"], description: "Optional: robinhood (the default) or base. No fallback, since every address exists on both chains" } },
     },
   },
+  "stock-token-gap": {
+    routeTemplate: "/x/stock-token-gap/gap/:token",
+    description:
+      "How far a Robinhood Stock Token's pool price on Robinhood Chain is from its reference: its Chainlink feed, or Robinhood's own bid and ask for tokens without one. The gap in percent, both prices, how old the reference is, what a seller could take out of the pool, the multiplier and any pending change, and a state that says whether the two can be compared: live, reference_stale, oracle_paused, trading_halt or sequencer_down.",
+    tags: ["stocks", "stock-tokens", "price", "oracle", "robinhood-chain"],
+    pathParams: { token: "0xaf3d76f1834a1d425780943c99ea8a608f8a93f9" },
+    pathParamsSchema: { properties: { token: { ...ADDRESS, description: "The Stock Token's address. By ticker instead: /gap?symbol=AAPL" } }, required: ["token"] },
+    query: {},
+    querySchema: {
+      properties: { explain: { type: "string", enum: ["1"], description: "Optional: adds a line on what a Stock Token is" } },
+    },
+  },
   "dev-wallet": {
     routeTemplate: "/x/dev-wallet/dev/:token",
     description:

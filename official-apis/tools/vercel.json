@@ -29,6 +29,14 @@
       "destination": "/api/address?address=:address"
     },
     {
+      "source": "/v1/gap/:token",
+      "destination": "/api/gap?token=:token"
+    },
+    {
+      "source": "/v1/gap",
+      "destination": "/api/gap"
+    },
+    {
       "source": "/v1/page",
       "destination": "/api/page"
     },

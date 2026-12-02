@@ -11,6 +11,12 @@ repo gets a copy of each release.
   supply and holders, its activity, the roles Autonomo knows it by, and warnings such as a token that copies the
   symbol of a Robinhood Stock Token, USDG or Autonomo-token. Robinhood Chain or Base, at
   `autonomo.fun/x/address-profile/address/<address>`.
+- **Stock Token Gap, a new official API.** One call says how far a Robinhood Stock Token's pool price is from its
+  reference price: its Chainlink feed, or Robinhood's own bid and ask for tokens without one. Both prices, how old
+  the reference is, what the pool could pay out, the multiplier and any change about to happen, and a state that
+  says whether the two can be compared, such as `reference_stale` while US trading is closed. Only tokens on
+  Robinhood's own list answer, so a copied ticker never does. By address or ticker, at
+  `autonomo.fun/x/stock-token-gap/gap?symbol=AAPL`.
 
 ## December 1, 2026
 

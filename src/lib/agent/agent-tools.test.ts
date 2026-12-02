@@ -96,6 +96,7 @@ test("each new API's example question routes to that API, with the path it needs
     ["holders-bundles", "holders", "/holders/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96"],
     ["token-report", "report", "/report/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96"],
     ["address-profile", "profile", "/address/0x92a99fbd386f87277b6009bff4c56728ec5f7354"],
+    ["stock-token-gap", "gap", "/gap?symbol=AAPL"],
     ["payment-check", "payment", "/payment/0x01295eba2c428270708417f658d9a4a2f0fb08bfecd1d1229e0b0752c7bfd612"],
     ["gas-now", "gas", "/gas"],
     ["endpoint-health", "endpoint", `/endpoint?url=${encodeURIComponent("https://autonomo.fun/x/token-lookup")}`],
@@ -131,6 +132,24 @@ test("asking what an address is goes to Address Profile; asking whether a token 
   }
   const answer = answerFrom(EXAMPLES["address-profile"]);
   assert.match(answer, /^A verified contract, SafeProxy, .* a Safe 1\.5\.0: 2 of 2 owners must sign/);
+});
+
+test("a Stock Token's gap is asked by ticker or address; other questions with those words go where they went", () => {
+  for (const [q, path] of [
+    ["Is TSLA trading at a premium?", "/gap?symbol=TSLA"],
+    ["What's the gap on $nvda?", "/gap?symbol=NVDA"],
+    ["Is the P stock token at a discount?", "/gap?symbol=P"],
+    ["reference price of 0xaF3D76f1834A1d425780943C99Ea8A608f8a93f9", "/gap/0xaf3d76f1834a1d425780943c99ea8a608f8a93f9"],
+  ]) {
+    assert.ok(intentKeywords(q).includes("gap"), `"${q}" → ${intentKeywords(q).join(", ")}`);
+    assert.equal(gatewayPath("stock-token-gap", q), path, q);
+  }
+  for (const q of ["What does gas cost on Robinhood Chain right now?", `Price of token ${TOKEN}`, `Who holds ${TOKEN}? Any gaps between holders?`, "Is there a discount for paying in $AUTONOMO?", "Show me the newest launches"]) {
+    assert.ok(!intentKeywords(q).includes("gap"), `"${q}" → ${intentKeywords(q).join(", ")}`);
+  }
+  assert.equal(gatewayPath("stock-token-gap", "What is the gap?"), null);
+  const answer = answerFrom(EXAMPLES["stock-token-gap"]);
+  assert.match(answer, /^AAPL gap: [+-]?\d+\.\d\d% \(live\)\nPool \$\d+\.\d\d · Chainlink reference \$\d+\.\d\d\n/);
 });
 
 test("the $AUTONOMO price goes to Token Lookup with its address; the retired Token Price is not used", () => {
