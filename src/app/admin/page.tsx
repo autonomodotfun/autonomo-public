@@ -28,6 +28,8 @@ type SearchParams = Promise<{
   payTo?: string;
   payToNote?: string;
   requestNote?: string;
+  submissionNote?: string;
+  submissionSlug?: string;
   listing?: string;
   listingNote?: string;
   moveUrl?: string;
@@ -87,7 +89,7 @@ export default async function AdminPage({ searchParams }: { searchParams: Search
       </nav>
 
       <div className="mt-8">
-        {tab === "review" && <ReviewTab />}
+        {tab === "review" && <ReviewTab message={params.submissionNote?.slice(0, 600)} published={params.submissionSlug} />}
         {tab === "apis" && <ApisTab q={(params.q ?? "").trim().slice(0, 80)} show={API_FILTERS.includes(params.show as ApiFilter) ? (params.show as ApiFilter) : "all"} />}
         {tab === "payouts" && (
           <>

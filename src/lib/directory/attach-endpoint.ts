@@ -15,9 +15,23 @@ export const DIRECT = "direct";
 // Private and link-local addresses, never fetched from the server.
 const PRIVATE_HOST = /^(10\.|127\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|192\.168\.|0\.|\[?::1?\]?$|\[?f[cd][0-9a-f]{2}:)/i;
 
-export type ReadResult =
-  | { ok: true; url: string; method: string; description: string; networks: string[]; priceUsd: string | null; payTo: string | null; row: EndpointRow }
-  | { ok: false; error: string };
+// A 402 is a few kilobytes. Reading stops here, so an endless answer can't fill the server's memory.
+const MAX_BODY_BYTES = 256_000;
+
+/** An endpoint read from its own 402. `declared` is the method the 402 says to call it with, `GET` if it doesn't say. */
+export type EndpointRead = {
+  ok: true;
+  url: string;
+  method: string;
+  declared: string;
+  description: string;
+  networks: string[];
+  priceUsd: string | null;
+  payTo: string | null;
+  row: EndpointRow;
+};
+/** `status` is what it answered instead of a usable 402, when it answered. */
+export type ReadResult = EndpointRead | { ok: false; error: string; status?: number };
 
 type PaymentRequired = {
   x402Version?: number;
@@ -31,6 +45,23 @@ function decodeHeader(value: string | null): PaymentRequired | null {
   if (!value) return null;
   try {
     return JSON.parse(Buffer.from(value, "base64").toString("utf8"));
+  } catch {
+    return null;
+  }
+}
+
+/** The answer's JSON, or null if it isn't JSON, is too long or stops arriving. */
+async function jsonBody(res: Response): Promise<PaymentRequired | null> {
+  try {
+    const decoder = new TextDecoder();
+    let text = "";
+    let size = 0;
+    for await (const chunk of (res.body ?? []) as AsyncIterable<Uint8Array>) {
+      size += chunk.byteLength;
+      if (size > MAX_BODY_BYTES) return null;
+      text += decoder.decode(chunk, { stream: true });
+    }
+    return JSON.parse(text + decoder.decode());
   } catch {
     return null;
   }
@@ -63,12 +94,14 @@ export async function readEndpoint(probe: string, method = "GET"): Promise<ReadR
     return { ok: false, error: `It didn't answer: ${(err as Error).message}` };
   }
   if (res.status !== 402) {
-    return { ok: false, error: `It answered ${res.status}, not 402. Add example query values if it needs them to ask for payment.` };
+    await res.body?.cancel().catch(() => {});
+    return { ok: false, status: res.status, error: `It answered ${res.status}, not 402. Add example query values if it needs them to ask for payment.` };
   }
   // x402 v2 puts the requirements in a header; v1 puts them in the body.
   let required = decodeHeader(res.headers.get("payment-required"));
-  if (!required?.accepts?.length) required = (await res.json().catch(() => null)) as PaymentRequired | null;
-  if (!required?.accepts?.length) return { ok: false, error: "Its 402 doesn't list any way to pay." };
+  if (required?.accepts?.length) await res.body?.cancel().catch(() => {});
+  else required = await jsonBody(res);
+  if (!required?.accepts?.length) return { ok: false, status: 402, error: "Its 402 doesn't list any way to pay." };
 
   // The resource it names must be on the same host we called, so a 402 can't file itself under someone else.
   const named = typeof required.resource === "string" ? required.resource : required.resource?.url;
@@ -90,8 +123,9 @@ export async function readEndpoint(probe: string, method = "GET"): Promise<ReadR
     DIRECT,
   );
   if (!row) return { ok: false, error: "That address can't be listed." };
+  const declared = row.method ?? "GET";
   row.method = method;
-  return { ok: true, url: row.url, method, description: row.description ?? "", networks: row.networks, priceUsd: row.priceUsd ?? null, payTo: row.payTo ?? null, row };
+  return { ok: true, url: row.url, method, declared, description: row.description ?? "", networks: row.networks, priceUsd: row.priceUsd ?? null, payTo: row.payTo ?? null, row };
 }
 
 /** Refreshes a listing's endpoint count, lowest price and chains from its endpoints. `add` adds chains read just now,
@@ -120,13 +154,17 @@ export type AttachResult = { ok: true; message: string } | { ok: false; error: s
 
 /** Reads the endpoint's 402 and adds it to the listing, or refreshes it if it's already there. */
 export async function attachEndpoint(slug: string, probe: string, method = "GET"): Promise<AttachResult> {
+  const read = await readEndpoint(probe, method);
+  return read.ok ? attachRead(slug, read) : { ok: false, error: read.error };
+}
+
+/** Adds an endpoint that was just read to the listing, or refreshes it if it's already there. */
+export async function attachRead(slug: string, read: EndpointRead): Promise<AttachResult> {
   const db = await getDb();
   const [project] = await db.select().from(schema.projects).where(eq(schema.projects.slug, slug.trim())).limit(1);
   if (!project) return { ok: false, error: `No listing at /projects/${slug}.` };
   if (project.source === "gateway") return { ok: false, error: "That's an Autonomo gateway: its endpoint is managed by the gateway itself." };
 
-  const read = await readEndpoint(probe, method);
-  if (!read.ok) return read;
   const { host, serviceName: _s, networks: _n, ...row } = read.row;
 
   const [taken] = await db

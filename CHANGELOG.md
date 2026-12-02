@@ -17,6 +17,10 @@ repo gets a copy of each release.
   says whether the two can be compared, such as `reference_stale` while US trading is closed. Only tokens on
   Robinhood's own list answer, so a copied ticker never does. By address or ticker, at
   `autonomo.fun/x/stock-token-gap/gap?symbol=AAPL`.
+- **Directory submissions are listed with their real price.** When a submitted project is approved, its paid
+  address is asked for its price, chains and wallet, and the listing gets them straight from that answer. Its text is
+  tidied by AI and checked by a person, and a project that is already listed is caught before a second listing is made.
+- **USDC on Solana is recognised by its address.** Some Solana APIs showed no dollar price before.
 
 ## December 1, 2026
 

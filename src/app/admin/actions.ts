@@ -1,7 +1,7 @@
 "use server";
 
 import { and, eq, inArray, sql } from "drizzle-orm";
-import { revalidatePath } from "next/cache";
+import { refresh, revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { isAddress } from "viem";
@@ -10,6 +10,7 @@ import { isAuthorized } from "@/lib/admin/admin-auth";
 import { logAdmin } from "@/lib/admin/admin-log";
 import { attachEndpoint as attach, detachEndpoint as detach, moveEndpoint as move } from "@/lib/directory/attach-endpoint";
 import { editListing as saveListing, parseListingFields } from "@/lib/directory/edit-listing";
+import { mergeSubmission, publishSubmission } from "@/lib/directory/publish-submission";
 import { TOKEN } from "@/lib/constants";
 import { gatewayNetworks, gatewayOffers, payeeOf, syncGatewayNetworks } from "@/lib/gateway/gateway";
 import { applyPayTo } from "@/lib/payments/pay-to";
@@ -19,6 +20,9 @@ import { runRouterJobs, saveRouteSettings, stopRouting, testAndEnable } from "@/
 import { USDG } from "@/lib/payments/payments";
 import { slugify } from "@/lib/directory/slug";
 import { revalidateCatalog } from "@/lib/directory/queries";
+
+// The Review tab's actions end in refresh() or a redirect rather than revalidatePath("/admin"): that page is rendered
+// on every visit anyway, and revalidating it would throw away the AI drafts kept for the submissions still waiting.
 
 // Server actions can be invoked from any route, so each one re-checks auth rather than trusting the proxy.
 async function requireAdmin() {
@@ -108,40 +112,30 @@ export async function rejectPayToRequest(form: FormData) {
   revalidatePath("/dashboard");
 }
 
+// Publishes a directory submission with its paid address (see src/lib/directory/publish-submission.ts). With `into`,
+// it goes into a listing that already exists instead.
 export async function approveSubmission(form: FormData) {
   await requireAdmin();
   const id = Number(form.get("id"));
-  const db = await getDb();
-  const [sub] = await db.select().from(schema.submissions).where(eq(schema.submissions.id, id)).limit(1);
-  if (!sub || sub.status !== "pending") return;
-
-  const taken = new Set(
-    (await db.select({ slug: schema.projects.slug }).from(schema.projects)).map((r) => r.slug),
-  );
-  let slug = slugify(sub.name);
-  for (let i = 2; taken.has(slug); i++) slug = `${slugify(sub.name)}-${i}`;
-
-  const [project] = await db
-    .insert(schema.projects)
-    .values({
-      slug,
-      name: sub.name,
-      description: sub.description,
-      category: sub.category,
-      website: sub.website,
-      github: sub.github,
-      twitter: sub.twitter,
-      status: "approved",
-      source: "submission",
-    })
-    .returning({ id: schema.projects.id });
-  await db
-    .update(schema.submissions)
-    .set({ status: "approved", projectId: project.id, reviewedAt: new Date() })
-    .where(eq(schema.submissions.id, id));
-  await logAdmin({ kind: "submission_approved", subject: sub.name, detail: `published as /projects/${slug}` });
-  revalidatePath("/admin");
-  revalidateCatalog();
+  const field = (name: string) => String(form.get(name) ?? "");
+  const into = field("into").trim();
+  const result = into
+    ? await mergeSubmission({ id, into, endpointUrl: field("endpointUrl") })
+    : await publishSubmission({
+        id,
+        description: field("description"),
+        category: field("category"),
+        website: field("website"),
+        endpointUrl: field("endpointUrl"),
+        separate: form.get("separate") === "on",
+      });
+  if (result.ok) {
+    await logAdmin({ kind: "submission_approved", subject: result.name, detail: into ? `settled into /projects/${result.slug}` : `published as /projects/${result.slug}` });
+    if (result.attached) await logAdmin({ kind: "endpoint_attached", subject: `/projects/${result.slug}`, detail: result.attached });
+    revalidateCatalog();
+  }
+  const note: Record<string, string> = result.ok ? { submissionNote: result.message, submissionSlug: result.slug } : { submissionNote: result.error };
+  redirect(`/admin?${new URLSearchParams({ tab: "review", ...note })}#submissions`);
 }
 
 export async function rejectSubmission(form: FormData) {
@@ -154,7 +148,7 @@ export async function rejectSubmission(form: FormData) {
     .where(and(eq(schema.submissions.id, Number(form.get("id"))), eq(schema.submissions.status, "pending")))
     .returning({ name: schema.submissions.name });
   for (const r of rejected) await logAdmin({ kind: "submission_rejected", subject: r.name, note });
-  revalidatePath("/admin");
+  refresh();
   revalidateCatalog();
 }
 
@@ -239,7 +233,7 @@ async function listGateway(id: number) {
 export async function approveGateway(form: FormData) {
   await requireAdmin();
   await listGateway(Number(form.get("id")));
-  revalidatePath("/admin");
+  refresh();
   revalidateCatalog();
 }
 
@@ -248,7 +242,7 @@ export async function approveGateways(form: FormData) {
   await requireAdmin();
   const ids = [...new Set(form.getAll("ids").map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 100);
   for (const id of ids) await listGateway(id);
-  revalidatePath("/admin");
+  refresh();
   revalidateCatalog();
 }
 
@@ -263,7 +257,7 @@ export async function rejectGateway(form: FormData) {
     .where(and(eq(schema.gateways.id, Number(form.get("id"))), eq(schema.gateways.listing, "pending")))
     .returning({ id: schema.gateways.id, slug: schema.gateways.slug, name: schema.gateways.name });
   for (const g of rejected) await logAdmin({ kind: "listing_rejected", subject: `/x/${g.slug}`, detail: g.name, note, gatewayId: g.id });
-  revalidatePath("/admin");
+  refresh();
   revalidatePath("/dashboard");
   revalidateCatalog();
 }

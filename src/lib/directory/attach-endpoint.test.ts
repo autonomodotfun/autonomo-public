@@ -58,6 +58,15 @@ test("a v1 402 with the requirements in the body works too", async () => {
   assert.deepEqual(r.networks, ["base"]);
 });
 
+test("USDC on Solana is priced by its address alone, without a token name", async () => {
+  const accepts = [{ scheme: "exact", network: "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp", asset: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", payTo: "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin", amount: "60000", extra: {} }];
+  answer(402, { header: { x402Version: 2, accepts } });
+  const r = await readEndpoint("https://api.example.org.uk/v1/chat", "POST");
+  assert.ok(r.ok);
+  assert.equal(r.priceUsd, "0.06");
+  assert.deepEqual(r.networks, ["solana"]);
+});
+
 test("a 402 can't file itself under another host", async () => {
   answer(402, { header: { ...v2, resource: { url: "https://someone-else.com/api" } } });
   const r = await readEndpoint("https://qhooks.com/api/x402/v1/qproof?chain=4663&address=0x01");

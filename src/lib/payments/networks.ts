@@ -73,7 +73,7 @@ const STABLES: Record<string, number> = {
   "0x3c499c542cef5e3811e1192ce70d8cc03d5c3359": 6, // USDC Polygon
   "0xb97ef9ef8734c71904d8002f8b6bc66dd9c48a6e": 6, // USDC Avalanche
   "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48": 6, // USDC Ethereum
-  epjfwdd5aufqssqem2qn1xzybapc8g4wegggkzwytdt1v: 6, // USDC Solana
+  epjfwdd5aufqssqem2qn1xzybapc8g4weggkzwytdt1v: 6, // USDC Solana
   "4zmmc9srt5ri5x14gagxhahii3gnpaeerypjgzjdncdu": 6, // USDC Solana Devnet
 };
 

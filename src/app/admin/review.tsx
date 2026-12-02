@@ -1,22 +1,27 @@
 import { desc, eq, inArray, sql } from "drizzle-orm";
 import { headers } from "next/headers";
+import Link from "next/link";
 import { Suspense } from "react";
 import { getDb, schema } from "@/db";
 import { CATEGORY_INFO } from "@/lib/directory/categories";
 import { payeeOf, testGateway } from "@/lib/gateway/gateway";
 import { testVerdict } from "@/lib/gateway/gateway-rules";
-import { approveGateway, approveGateways, approveSubmission, rejectGateway, rejectSubmission } from "./actions";
+import { approveGateway, approveGateways, rejectGateway, rejectSubmission } from "./actions";
 import { SelectAll } from "./select-all";
+import { CheckedSubmission } from "./submission-card";
 import { Fact, when } from "./ui";
 
 type Gateway = typeof schema.gateways.$inferSelect;
 
 // Live checks run for this many waiting APIs; a longer queue shows the rest without them, so the page stays quick.
 const CHECKED = 30;
+// The first submissions in the queue also get their listing text drafted by AI, once each.
+const DRAFTED = 10;
 const BULK_FORM = "list-selected";
 
-/** The Review tab: APIs whose creators asked to be listed, then projects sent through the listing form. */
-export async function ReviewTab() {
+/** The Review tab: APIs whose creators asked to be listed, then projects sent through the listing form. `message` is
+ * what came of the last submission decided, and `published` the listing it became. */
+export async function ReviewTab({ message, published }: { message?: string; published?: string }) {
   const db = await getDb();
   const { gateways, gatewayCalls, submissions } = schema;
   const [waiting, pending] = await Promise.all([
@@ -146,8 +151,18 @@ export async function ReviewTab() {
             ? "None. These come from the listing form, for projects that take x402 payments on their own."
             : `${pending.length} ${pending.length === 1 ? "project" : "projects"} sent through the listing form. Their payments never touch Autonomo.`}
         </p>
+        {message && (
+          <p className="mt-3 rounded-md border border-line bg-surface p-3 text-sm break-words">
+            {message}{" "}
+            {published && /^[a-z0-9-]+$/.test(published) && (
+              <Link href={`/projects/${published}`} className="underline">
+                Open /projects/{published}
+              </Link>
+            )}
+          </p>
+        )}
         <ul className="mt-4 space-y-4">
-          {pending.map((s) => (
+          {pending.map((s, i) => (
             <li key={s.id} className="rounded-lg border border-line bg-surface p-5">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <h3 className="font-medium">
@@ -174,17 +189,24 @@ export async function ReviewTab() {
                     </Fact>
                   ))}
               </dl>
-              <div className="mt-4 flex flex-wrap gap-2">
-                <form action={approveSubmission}>
-                  <input type="hidden" name="id" value={s.id} />
-                  <button className="btn-brand px-3 py-1.5 text-sm">Approve and publish</button>
-                </form>
-                <form action={rejectSubmission} className="flex flex-wrap gap-2">
-                  <input type="hidden" name="id" value={s.id} />
-                  <input name="note" maxLength={300} placeholder="Reason (optional)" aria-label={`Reason for rejecting ${s.name}`} className="field w-56 py-1.5" />
-                  <button className="rounded-md border border-line px-3 py-1.5 text-sm">Reject</button>
-                </form>
-              </div>
+              {i < CHECKED ? (
+                <Suspense
+                  fallback={
+                    <p className="mt-3 rounded-md border border-line bg-bg p-3 text-sm text-muted">
+                      {i < DRAFTED ? "Reading its paid address and drafting the listing…" : "Reading its paid address…"}
+                    </p>
+                  }
+                >
+                  <CheckedSubmission s={s} draft={i < DRAFTED} />
+                </Suspense>
+              ) : (
+                <p className="mt-3 text-sm text-muted">Not checked: only the first {CHECKED} in the queue are. Clear some to review it.</p>
+              )}
+              <form action={rejectSubmission} className="mt-3 flex flex-wrap gap-2">
+                <input type="hidden" name="id" value={s.id} />
+                <input name="note" maxLength={300} placeholder="Reason (optional)" aria-label={`Reason for rejecting ${s.name}`} className="field w-56 py-1.5" />
+                <button className="rounded-md border border-line px-3 py-1.5 text-sm">Reject</button>
+              </form>
             </li>
           ))}
         </ul>
