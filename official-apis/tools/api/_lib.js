@@ -81,7 +81,7 @@ const kinds = new Map(); // `${chain}:${address}` -> { at, value }
 const codeClients = new Map();
 
 /** A client whose reads sent in the same moment go out as one JSON-RPC batch: classifying 30 holders is 1 request. */
-function codeClient(chain) {
+export function codeClient(chain) {
   if (!codeClients.has(chain.key)) {
     const url = chain === CHAINS.base ? process.env.BASE_RPC_URL || undefined : undefined;
     const def = chain === CHAINS.base ? base : robinhood;
@@ -129,6 +129,32 @@ export async function addressKinds(addresses, chain = CHAINS.robinhood, hints = 
     out.set(a, h ? { kind: h.proxyType === "eip7702" ? "smart_wallet" : h.isContract ? "contract" : "wallet", delegate: null } : null);
   });
   return out;
+}
+
+// ---- Autonomo's splitters. A wallet has one possible splitter address per factory (contracts/README.md), known before
+// it's deployed. When a new factory is deployed it must be added here, or its splitters aren't recognised. A splitter
+// is only ever the address a factory derives (splitterOf), never an address that says it is one: anyone can deploy a
+// contract that names a seller as its recipient and keep what it is paid.
+export const SPLITTER_FACTORIES = {
+  robinhood: [
+    "0x8691b73ebe4064fbaaef05ea893cd2e5584b2c37", // BurnSplitterFactoryV2
+    "0x70a76f1e4bb8e8ffa2a8451beb93c1900c45bbd8", // BurnSplitterFactory, which older APIs are still paid through
+  ],
+  base: ["0xd15fe8df1074de6b65fbdb888ced73531c2100d6"], // BaseSplitterFactory
+};
+const splitterFactoryAbi = parseAbi(["function splitterOf(address recipient) view returns (address)"]);
+const derivedSplitters = new Map(); // chain:wallet -> its splitter addresses, which never change
+
+/** The addresses Autonomo's factories derive for a wallet's splitter on this chain, deployed or not. Throws when a
+ * factory can't be read, so a chain hiccup is never taken for "not a splitter". */
+export async function splittersFor(wallet, chain) {
+  const key = `${chain.key}:${wallet}`;
+  if (derivedSplitters.has(key)) return derivedSplitters.get(key);
+  const read = (address) => chain.client.readContract({ address, abi: splitterFactoryAbi, functionName: "splitterOf", args: [wallet] });
+  const found = (await Promise.all(SPLITTER_FACTORIES[chain.key].map(read))).map((a) => a.toLowerCase());
+  if (derivedSplitters.size > 5000) derivedSplitters.clear();
+  derivedSplitters.set(key, found);
+  return found;
 }
 
 /** For a token Robinhood Chain doesn't know: whether it's a token on Base. One read of its supply. Never throws, and

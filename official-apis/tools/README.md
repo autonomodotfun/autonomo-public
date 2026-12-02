@@ -11,6 +11,7 @@ All gateways use the same upstream base, `https://tools.autonomo.fun/v1`, and th
 | `token-lookup` | `/v1/price/<token>?chain=robinhood\|base` | Live price and market cap of any Robinhood Chain launchpad token, from its bonding curve or, once it has graduated, its launchpad Uniswap v4 pool (USDG and WETH too). On Base: its deepest DexScreener pool, with what the pool holds in ETH or USDC; finds a Base token on its own |
 | `tx-explainer` | `/v1/tx/<hash>?chain=robinhood\|base` | A transaction in plain English: launches, curve buys and sells (router and bundled buys grouped), buys and sells in Uniswap v4 pools (who traded, what reached the pool, what a hook kept), tokens created and burned with their share of the supply, spending permissions, ownership changes, pauses and code changes, the function called, transfers, fee. Each action has `details` with the amounts as numbers, and `flags` gives each finding a fixed `code`. On Base: Clanker and Zora launches with where the supply went, swaps as one line, and the fee including the L1 part. Finds a Base transaction on its own |
 | `wallet-portfolio` | `/v1/portfolio/<wallet>?days=2&chain=robinhood\|base` | ETH, USDG, WETH and $AUTONOMO, plus tokens received in the last 1–7 days, valued in USD; copies of known symbols are flagged as likely impostors. On Base: ETH, USDC, WETH and every token Alchemy lists, priced from DexScreener pools of at least $1,000; used when the wallet holds nothing on Robinhood Chain |
+| `address-profile` | `/v1/address/<address>?chain=robinhood\|base` | What an address is: a `wallet`, a `smart_wallet` (EIP-7702, with the contract it delegates to, its name and whether it's verified) or a `contract`; for a contract, verified or not, creator, creation time and age, proxy type and implementation, Safe version, threshold, owners, modules, guard and fallback handler, token standard, symbol, supply and holders; activity (first and last transaction, counts, ETH balance); `labels` from Autonomo's own list; and `flags` with fixed codes. No fallback between chains: every address exists on both |
 | `dev-wallet` | `/v1/dev/<token>?chain=robinhood\|base` | What a token's creator did: bought, burned, locked, sold and still holds, creator fees claimed and waiting, where their ETH went and came from (`received`, by sender), who first funded them and who funded that funder (`fundingTrail`, up to four steps back), other launches by the creator and that funder, and how the creator's five most recent earlier launches ended (`otherLaunches.outcomes`). Every flag has a fixed `code` and the transactions behind it (`evidence`). `depth=basic` leaves the three further reads out. Reads Base too: with `chain=base`, or on its own when the token is only there (the launchpad's fee escrow is tracked on Robinhood Chain only; on Base, `received.weth` shows the WETH launchpads pay creators). Needs `BLOCKSCOUT_KEY` |
 | `holders-bundles` | `/v1/holders/<token>?chain=robinhood\|base` | Who really holds a token: top 30 holders with the pool, launch contracts and burns set apart, each with its `kind` (`wallet`, `smart_wallet`, `contract`, `pool`, `launch`, `burn`), wallets linked by a shared first funder, snipers in the first 15 seconds and what they still hold, same-block buyers, and early buyers who sniped other launches. Reads Base too: with `chain=base`, or on its own when the token is only there. Needs `BLOCKSCOUT_KEY` |
 | `token-report` | `/v1/report/<token>?chain=robinhood\|base&since=<unix seconds>` | Everything on one token in one call: the Risk Checker, Holders & Bundles, Dev Wallet Tracker and Website Check run side by side in this process, plus whether the website the token lists shows its address (Page Reader), price, liquidity, 1 h and 24 h change and volume from DexScreener, and a `verdict`: green, orange or red with the three facts behind it in one line. With `since`, `dev.movesSince` lists the creator's token moves after that time. Reads Base too, like the checks it runs. Needs `BLOCKSCOUT_KEY` |
@@ -158,6 +159,30 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
   - **Tests.** `node --test "test/*.test.mjs"` from this folder. They are offline: KyberSwap and the chain are stubbed.
     The Page Reader, the Tx Explainer's log reading and the Dev Wallet Tracker's sums have their own files there;
     `test/fixtures/tx-logs.json` holds the logs of four real transactions.
+- Address Profile (`api/address.js`, the work in `api/_profile.js`). One batched set of chain reads at one block:
+  code, balance, nonce, and for a contract the EIP-1967 implementation, beacon and admin slots, the EIP-1822 slot,
+  slot 0, its ERC-20 reads, ERC-165 for ERC-721 and ERC-1155, and `recipient()`. Then up to 7 Blockscout requests:
+  the address, its counters, its first and last transaction, the creation transaction, and the delegate's or the
+  implementation's name. Blockscout gets 7 s; whatever it hasn't answered by then is `"unknown"`, with a `note`, and
+  the answer still goes out and is charged. Kept 5 minutes per chain and address. Measured Dec 2, 2026 on the public
+  RPC: 2 to 3.5 s.
+  - **What the chain decides.** The kind (`addressKinds`'s rule: `0xef0100` + an address is a smart wallet). A proxy:
+    EIP-1967 slots, a beacon's `implementation()`, EIP-1822, or a minimal proxy (tiny code whose one call is a
+    DELEGATECALL to an address written into it: EIP-1167 and the 44-byte and PUSH0 variants). Blockscout's
+    `proxy_type` is used only for other kinds, with `source: "explorer"`. A Safe: asked only when its code is the
+    proxy of Safe's official factories (1.3.0, 1.4.1, 1.5.0, by code hash) or its slot 0 holds one of Safe's eight
+    official singletons; `official` needs both, otherwise `safe_not_official`.
+  - **Labels** come from a list in `_profile.js` (Uniswap, Permit2, KyberSwap, the Pons launchpad's contracts,
+    USDG, WETH, Autonomo-token, Autonomo's own contracts and Safe, x402's Permit2 proxy, ERC-8004), Robinhood's
+    Stock Token list (`api/_stocks.js`, read every 10 minutes from `api.robinhood.com/rhj/assets`, last good copy
+    kept), the launchpad's launch event, and an Autonomo splitter only when a factory derives that exact address for
+    the recipient it names. Bridges aren't labelled yet: their addresses haven't been checked.
+  - **Flags.** `impostor_symbol` (high): the symbol, read as people read it (no `$`, capitals, Cyrillic and Greek
+    look-alikes folded), belongs to USDG, WETH, Autonomo-token or a Robinhood Stock Token at another address; on
+    Base, USDC, WETH and Autonomo-token. Cautions: `contract_not_verified`, `created_recently` (under 24 hours),
+    `proxy_unverified_implementation`, `delegate_not_verified`, `safe_not_official`. A plain wallet has none.
+  - **Charges.** A malformed address or chain is a 400 before any read; a chain that can't be read is a 503 with
+    `Retry-After: 30`. Every well-formed address has a profile, so everything else is a 200.
 - Token Report (`api/report.js`) calls the Risk Checker, Holders & Bundles and Dev Wallet Tracker (full depth) in
   this process, side by side, and DexScreener's `tokens/v1/<chain>/<token>` at the same time. When the token's pools
   list a website, Website Check runs on it. Beyond the ETH price (Chainlink, cached a minute), nothing new is read

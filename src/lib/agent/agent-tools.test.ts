@@ -95,6 +95,7 @@ test("each new API's example question routes to that API, with the path it needs
     ["dev-wallet", "dev", "/dev/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96"],
     ["holders-bundles", "holders", "/holders/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96"],
     ["token-report", "report", "/report/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96"],
+    ["address-profile", "profile", "/address/0x92a99fbd386f87277b6009bff4c56728ec5f7354"],
     ["payment-check", "payment", "/payment/0x01295eba2c428270708417f658d9a4a2f0fb08bfecd1d1229e0b0752c7bfd612"],
     ["gas-now", "gas", "/gas"],
     ["endpoint-health", "endpoint", `/endpoint?url=${encodeURIComponent("https://autonomo.fun/x/token-lookup")}`],
@@ -116,6 +117,20 @@ test("a Token Report is answered with its light and facts, not as a Risk Checker
   const q = "Full report on $AUTONOMO, creator included";
   assert.ok(intentKeywords(q).includes("report"), intentKeywords(q).join(", "));
   assert.ok(!intentKeywords(q).includes("dev"), intentKeywords(q).join(", "));
+});
+
+test("asking what an address is goes to Address Profile; asking whether a token is safe still goes to the Risk Checker", () => {
+  const SAFE = "0x92a99fbd386f87277b6009bff4c56728ec5f7354";
+  for (const q of [`Is ${SAFE} a Safe?`, `Is ${SAFE} a contract or a wallet?`, `Profile this address ${SAFE}`, `Is ${SAFE} a proxy?`]) {
+    assert.ok(intentKeywords(q).includes("profile"), `"${q}" → ${intentKeywords(q).join(", ")}`);
+    assert.equal(gatewayPath("address-profile", q), `/address/${SAFE}`);
+  }
+  for (const q of [`Is ${TOKEN} a safe token?`, `Is ${TOKEN} safe?`, `Is ${TOKEN} a safe buy?`]) {
+    assert.ok(intentKeywords(q).includes("risk"), `"${q}" → ${intentKeywords(q).join(", ")}`);
+    assert.ok(!intentKeywords(q).includes("profile"), `"${q}" → ${intentKeywords(q).join(", ")}`);
+  }
+  const answer = answerFrom(EXAMPLES["address-profile"]);
+  assert.match(answer, /^A verified contract, SafeProxy, .* a Safe 1\.5\.0: 2 of 2 owners must sign/);
 });
 
 test("the $AUTONOMO price goes to Token Lookup with its address; the retired Token Price is not used", () => {

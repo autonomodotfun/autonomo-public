@@ -21,6 +21,7 @@ export const OFFICIAL_PATHS: Readonly<Record<string, readonly string[]>> = {
   "token-report": ["/report/:token"],
   "safe-swap": ["/swap/quote", "/swap/build", "/swap/build/:quote"],
   "wallet-portfolio": ["/portfolio/:wallet"],
+  "address-profile": ["/address/:address"],
   "tx-explainer": ["/tx/:hash"],
   "payment-check": ["/payment/:hash"],
   "gas-now": ["/gas"],

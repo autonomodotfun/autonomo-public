@@ -96,6 +96,18 @@ export const BAZAAR_LISTINGS: Record<keyof typeof EXAMPLES, Listing> = {
     query: {},
     querySchema: { properties: { chain: chainInput("the wallet holds nothing on Robinhood Chain") } },
   },
+  "address-profile": {
+    routeTemplate: "/x/address-profile/address/:address",
+    description:
+      "What an address is on Robinhood Chain or Base: a wallet, an EIP-7702 smart wallet and the contract it delegates to, or a contract, with whether its source is verified, its creator and age, proxy and implementation, Safe version, owners and threshold, token standard, supply and holders, its activity, the roles it is known by, and warnings such as a copied token symbol.",
+    tags: ["address", "contract", "safe", "base", "robinhood-chain"],
+    pathParams: { address: "0x92a99fbd386f87277b6009bff4c56728ec5f7354" },
+    pathParamsSchema: { properties: { address: { ...ADDRESS, description: "Any address: a wallet, a contract or a token" } }, required: ["address"] },
+    query: {},
+    querySchema: {
+      properties: { chain: { type: "string", enum: ["robinhood", "base"], description: "Optional: robinhood (the default) or base. No fallback, since every address exists on both chains" } },
+    },
+  },
   "dev-wallet": {
     routeTemplate: "/x/dev-wallet/dev/:token",
     description:

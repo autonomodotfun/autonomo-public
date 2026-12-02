@@ -25,6 +25,10 @@
       "destination": "/api/portfolio?wallet=:wallet"
     },
     {
+      "source": "/v1/address/:address",
+      "destination": "/api/address?address=:address"
+    },
+    {
       "source": "/v1/page",
       "destination": "/api/page"
     },

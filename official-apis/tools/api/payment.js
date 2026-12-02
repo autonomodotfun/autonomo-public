@@ -19,7 +19,7 @@
 // Robinhood Chain, or Base when Robinhood Chain has no such transaction (_lib.js checkOnChain).
 
 import { formatUnits, isAddress, parseAbi, parseUnits } from "viem";
-import { addr, authorized, AUTONOMO, badChain, chainNotReady, chainReady, chainRequest, CHAINS, checkOnChain, sendJson, tokenMeta, TRANSFER, USDG } from "./_lib.js";
+import { addr, authorized, AUTONOMO, badChain, chainNotReady, chainReady, chainRequest, CHAINS, checkOnChain, sendJson, splittersFor, tokenMeta, TRANSFER, USDG } from "./_lib.js";
 
 const FACILITATOR = "0x68aa21699247a5f0b90661c50004e426507fe9f8"; // submits Autonomo's gateway payments and pays their gas
 const X402_PERMIT2_PROXY = "0x402085c248eea27d92e8b30b2c58ed07f9e20001";
@@ -31,20 +31,10 @@ const ASSETS = {
 };
 const assetOf = (chain, token) => Object.values(ASSETS[chain.key]).find((a) => a.token === token) ?? null;
 const assetWords = (chain) => Object.values(ASSETS[chain.key]).map((a) => a.label).join(" or ");
-// Autonomo's splitter factories (contracts/README.md). A wallet has one possible splitter address per factory. When a
-// new factory is deployed it must be added here, or payments to its splitters aren't recognised.
-const FACTORIES = {
-  robinhood: [
-    "0x8691b73ebe4064fbaaef05ea893cd2e5584b2c37", // BurnSplitterFactoryV2
-    "0x70a76f1e4bb8e8ffa2a8451beb93c1900c45bbd8", // BurnSplitterFactory, which older APIs are still paid through
-  ],
-  base: ["0xd15fe8df1074de6b65fbdb888ced73531c2100d6"], // BaseSplitterFactory
-};
+// Autonomo's splitter factories are listed in _lib.js (SPLITTER_FACTORIES), shared with Address Profile.
 const SPLIT_PERCENT = 5; // BURN_BPS on Robinhood Chain and RESERVE_BPS on Base, the same constant in every splitter
-const factoryAbi = parseAbi(["function splitterOf(address recipient) view returns (address)"]);
 const splitterAbi = parseAbi(["function recipient() view returns (address)"]);
 const cache = new Map(); // hash -> what the chain says, which never changes once mined
-const derived = new Map(); // chain:wallet -> its splitter addresses, which never change either
 
 /** How the transaction moved the money, from what it called. */
 function methodOf(tx) {
@@ -54,18 +44,6 @@ function methodOf(tx) {
   if (selector === "0xe3ee160e" || selector === "0xcf092995") return { kind: "x402-authorization", text: "An x402 payment by signed authorization: the payer signed, and someone else submitted it" };
   if (selector === "0xa9059cbb") return { kind: "transfer", text: "A plain token transfer sent by the payer, not an x402 settlement" };
   return { kind: "other", text: "The payment happened inside a larger transaction" };
-}
-
-/** The addresses Autonomo's factories derive for a wallet's splitter on this chain, deployed or not. Throws when a
- * factory can't be read, so a chain hiccup is never taken for "not a splitter". */
-async function splittersFor(wallet, chain) {
-  const key = `${chain.key}:${wallet}`;
-  if (derived.has(key)) return derived.get(key);
-  const read = (address) => chain.client.readContract({ address, abi: factoryAbi, functionName: "splitterOf", args: [wallet] });
-  const found = (await Promise.all(FACTORIES[chain.key].map(read))).map((a) => a.toLowerCase());
-  if (derived.size > 5000) derived.clear();
-  derived.set(key, found);
-  return found;
 }
 
 /** Whether a payee is an Autonomo splitter, and for which wallet. `asked` is the wallet the caller expects to have

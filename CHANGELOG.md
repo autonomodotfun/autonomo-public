@@ -3,6 +3,15 @@
 What shipped on [autonomo.fun](https://autonomo.fun), newest first. Development happens in a private repo; this
 repo gets a copy of each release.
 
+## December 2, 2026
+
+- **Address Profile, a new official API.** One call says what an address is before an agent pays it, approves it
+  or trusts it: a wallet, a smart wallet (EIP-7702) and the contract it runs, or a contract, verified or not, with
+  its creator and age, whether it's a proxy and what code it runs, a Safe's version, owners and threshold, a token's
+  supply and holders, its activity, the roles Autonomo knows it by, and warnings such as a token that copies the
+  symbol of a Robinhood Stock Token, USDG or Autonomo-token. Robinhood Chain or Base, at
+  `autonomo.fun/x/address-profile/address/<address>`.
+
 ## December 1, 2026
 
 - **The Autonomo badge shows in the directory.** Rows in [/projects](https://autonomo.fun/projects) for APIs

@@ -1022,5 +1022,76 @@
     },
     "disclaimer": "Data, not financial advice. Do your own research.",
     "updatedAt": "2026-12-01T14:44:30.833Z"
+  },
+  "address-profile": {
+    "address": "0x92a99fbd386f87277b6009bff4c56728ec5f7354",
+    "chain": "robinhood",
+    "block": 127901763,
+    "as_of": "2026-12-02T04:47:53.000Z",
+    "kind": "contract",
+    "delegate": null,
+    "contract": {
+      "verified": true,
+      "name": "SafeProxy",
+      "creator": "0x14f2982d601c9458f93bd70b218933a6f8165e7b",
+      "created": "2026-11-03T03:38:02.000Z",
+      "creationTx": "0x47e033b918f1500250c30249452df7492b0e77396ab6c0865bc326ead4c80db5",
+      "ageHours": 697.2
+    },
+    "proxy": {
+      "type": "safe",
+      "implementation": {
+        "address": "0xedd160febbd92e350d4d398fb636302fccd67c7e",
+        "name": "SafeL2",
+        "verified": true
+      },
+      "beacon": null,
+      "admin": null,
+      "upgradeable": true,
+      "source": "chain"
+    },
+    "safe": {
+      "version": "1.5.0",
+      "threshold": 2,
+      "owners": [
+        "0x8e451df31669fa84246529de1e2c601632c1aea2",
+        "0xefaa9bc262cd45a0dc57c844b5cf853d932d5802"
+      ],
+      "modules": [],
+      "moreModules": false,
+      "guard": null,
+      "fallbackHandler": "0x3efcbb83a4a7afcb4f68d501e2c2203a38be77f4",
+      "singleton": "0xedd160febbd92e350d4d398fb636302fccd67c7e",
+      "official": true
+    },
+    "token": null,
+    "activity": {
+      "firstTx": {
+        "time": "2026-11-03T05:57:58.000Z",
+        "hash": "0xa7dd585de6405f3d03a7a4d095436bed235cfff18d36415024d53a6462afd23a"
+      },
+      "lastTx": {
+        "time": "2026-11-20T05:09:37.000Z",
+        "hash": "0xdcbc78f22517f4e7be632ebe81a27af6e440d5485c157c62ae685c6e20687469"
+      },
+      "transactions": 4,
+      "tokenTransfers": 46,
+      "sent": null,
+      "balance": {
+        "eth": 0,
+        "wei": "0",
+        "usd": 0
+      }
+    },
+    "labels": [
+      {
+        "name": "Autonomo payment Safe",
+        "group": "autonomo",
+        "source": "list"
+      }
+    ],
+    "flags": [],
+    "explorer": "https://robinhoodchain.blockscout.com/address/0x92a99fbd386f87277b6009bff4c56728ec5f7354",
+    "summary": "A verified contract, SafeProxy, created 2026-11-03 by 0x14f2…5e7b. It is a Safe 1.5.0: 2 of 2 owners must sign, no modules. Known as: Autonomo payment Safe. 4 transactions, the first on 2026-11-03. Holds 0 ETH."
   }
 }

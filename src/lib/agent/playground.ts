@@ -112,6 +112,10 @@ function addressIn(q: string, allowAutonomo = true) {
 const DEV_WORDS = /\b(devs?|developers?|creators?|deployers?)\b/i;
 const HOLDER_WORDS = /\b(holders?|bundles?|bundled|snipers?|sniped|clusters?)\b/i;
 const REPORT_WORDS = /\b(reports?|everything|deep dive|full check|due diligence)\b/i;
+// What an address is. "safe" alone asks about risk, and so does "a safe token"; "a Safe" asks whether the address is
+// a Safe multisig.
+const PROFILE_WORDS =
+  /\b(profile|what kind of address|what is (this|that) address|proxy|proxies|multisigs?|a safe\b(?!\s+(token|coin|bet|buy|to|investment|project|place|choice))|smart wallet|eip-?7702|delegates? to|contract or (a )?wallet|wallet or (a )?contract|is (this|that|it) a contract)\b/i;
 const PAYMENT_WORDS = /\b(paid|pay|payments?|settled?|settlement|receipt|x402)\b/i;
 const ENDPOINT_WORDS = /\b(endpoints?|x402|402|payable|health|healthy|up|down)\b/i;
 const SITE_WORDS = /\b(websites?|site|domains?|phishing|scam|legit|trust|trusted|safe)\b/i;
@@ -131,6 +135,10 @@ const GATEWAY_PATHS: Record<string, (question: string) => string | null> = {
   "token-report": (q) => {
     const address = addressIn(q);
     return address && REPORT_WORDS.test(q) ? `/report/${address}` : null;
+  },
+  "address-profile": (q) => {
+    const address = addressIn(q);
+    return address ? `/address/${address}` : null;
   },
   "payment-check": (q) => {
     const hash = q.match(TX_HASH)?.[0];
@@ -194,6 +202,7 @@ export const GATEWAY_USAGE: Record<string, string> = {
   "dev-wallet": "/dev/<token contract address>",
   "holders-bundles": "/holders/<token contract address>",
   "token-report": "/report/<token contract address> (optional: ?since=<unix seconds> for the creator's token moves after that time)",
+  "address-profile": "/address/<any address> (optional: ?chain=base)",
   "payment-check": "/payment/<transaction hash> (optional: ?to=<address>&amount=<number>&asset=usdg|autonomo)",
   "gas-now": "/gas",
   "endpoint-health": "/endpoint?url=<url-encoded https:// link> (optional: &method=POST)",
@@ -209,6 +218,7 @@ export const MISSING_INPUT: Record<string, string> = {
   "dev-wallet": "a token contract address, and the word creator or dev",
   "holders-bundles": "a token contract address, and the word holders or bundles",
   "token-report": "a token contract address, and the word report",
+  "address-profile": "an address",
   "payment-check": "a transaction hash, and the word payment",
   "gas-now": "the word gas",
   "endpoint-health": "an https:// link, and the word endpoint or x402",
@@ -233,6 +243,7 @@ const EXAMPLE_QUESTIONS: Record<string, string> = {
   "dev-wallet": "What did the creator of $AUTONOMO do with their tokens?",
   "holders-bundles": "Who holds $AUTONOMO? Check holders, bundles and snipers",
   "token-report": "Give me a full report on $AUTONOMO",
+  "address-profile": "What kind of address is 0x92a99FBD386F87277b6009BFF4C56728Ec5f7354?",
   "payment-check": "Did this payment settle? 0x01295eba2c428270708417f658d9a4a2f0fb08bfecd1d1229e0b0752c7bfd612",
   "gas-now": "What does gas cost on Robinhood Chain right now?",
   "endpoint-health": "Is this x402 endpoint up and payable? https://autonomo.fun/x/token-lookup",
@@ -270,6 +281,7 @@ export function intentKeywords(question: string) {
   if (aboutToken && REPORT_WORDS.test(question)) extra.push("token", "report");
   else if (aboutToken && DEV_WORDS.test(question)) extra.push("dev", "wallet", "tracker", "creator");
   else if (aboutToken && HOLDER_WORDS.test(question)) extra.push("holders", "bundles", "snipers");
+  else if (hasAddress && PROFILE_WORDS.test(question)) extra.push("address", "profile");
   else if (/\b(safe|rug|risk|scam|legit)\b/i.test(question)) extra.push("risk", "rug");
   else if (hasAddress && /\b(wallet|portfolio|holdings?|holds?|balances?|owns?)\b/i.test(question)) extra.push("wallet", "portfolio");
   // A token by address, or $AUTONOMO by name, with nothing more specific asked: its price, from Token Lookup.
@@ -298,6 +310,11 @@ export function answerFrom(data: unknown): string {
         typeof d.risk?.level === "string" ? `risk ${d.risk.level}` : "",
       ].filter(Boolean).join(" · ");
       return [`${name}: ${d.verdict.light.toUpperCase()}`, ...facts, numbers, d.disclaimer ?? "Data, not financial advice."].filter(Boolean).join("\n");
+    }
+    // Address Profile: its own sentence, which already carries any high warning, then the cautions.
+    if (typeof d.kind === "string" && d.activity && typeof d.summary === "string" && Array.isArray(d.flags)) {
+      const cautions = d.flags.filter((f: Record<string, any>) => f.severity !== "high").map((f: Record<string, any>) => `• ${f.text}`);
+      return [d.summary, ...cautions].join("\n");
     }
     if (d.risk && typeof d.risk.level === "string") {
       const name = d.symbol ? `$${d.symbol}` : "This token";
