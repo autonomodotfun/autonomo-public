@@ -5,6 +5,10 @@ repo gets a copy of each release.
 
 ## December 1, 2026
 
+- **The Autonomo badge shows in the directory.** Rows in [/projects](https://autonomo.fun/projects) for APIs
+  launched on Autonomo now carry the Autonomo badge, as they were meant to; a mistake in the query had left it off
+  every row.
+
 - **Holders & Bundles counts smart wallets as wallets.** Most wallets on Robinhood Chain are smart wallets
   (EIP-7702), which explorers mark as contracts, so Holders & Bundles counted them as unnamed contracts and left
   them out of the largest wallet, the top 10 and linked groups. It now reads each top holder's code from the chain:

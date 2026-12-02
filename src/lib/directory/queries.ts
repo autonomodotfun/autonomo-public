@@ -64,9 +64,11 @@ export type ProjectListItem = {
 };
 
 // Same rule as listAutonomoGateways, so the rows tagged "Autonomo" are exactly the APIs on the Autonomo tab.
-const hasAutonomoGateway = sql<boolean>`exists (
+// The project's id is written with its table: in a select from projects alone, drizzle prints ${projects.id} as a bare
+// "id", which inside this subquery is the gateway's own id, so no row was ever tagged.
+export const hasAutonomoGateway = sql<boolean>`exists (
   select 1 from ${schema.gateways} g
-  where g.project_id = ${projects.id} and g.listing = 'listed' and g.status = 'active' and g.autonomo_amount is not null
+  where g.project_id = ${projects}.id and g.listing = 'listed' and g.status = 'active' and g.autonomo_amount is not null
 )`;
 
 export function parseProjectQuery(params: Record<string, string | string[] | undefined>): ProjectQuery {
