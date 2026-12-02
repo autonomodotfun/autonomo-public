@@ -61,12 +61,16 @@ export type Limits = {
   boundBy: string;
 };
 
-/** The risk manager: how big a buy may be right now, or why there may be none. */
-export function buyLimits(mandate: Mandate, book: Book, valueUsd: number, market: Market, dayStartValueUsd: number | null) {
+/**
+ * The risk manager: how big a buy may be right now, or why there may be none. Without a market, only the limits that
+ * hold whatever the token (open positions, the day's loss, cash over the reserve): free to check before paying for a
+ * report, so no report is bought just to be refused.
+ */
+export function buyLimits(mandate: Mandate, book: Book, valueUsd: number, market: Market | null, dayStartValueUsd: number | null) {
   const caps: [string, number][] = [
     ["trade size", mandate.tradeUsd],
     ["position limit", LIMITS.maxPositionUsd],
-    ["1% of the pool", ((market.liquidityUsd ?? 0) * LIMITS.maxPoolPercent) / 100],
+    ...(market ? [["1% of the pool", ((market.liquidityUsd ?? 0) * LIMITS.maxPoolPercent) / 100] as [string, number]] : []),
     ["20% of the portfolio", (valueUsd * LIMITS.maxPortfolioPercent) / 100],
     ["cash reserve", book.cashUsd - (valueUsd * LIMITS.minCashPercent) / 100],
   ];

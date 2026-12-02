@@ -234,3 +234,50 @@ test("the day's starting value is kept once a day, and a run within 30 minutes i
   io.later(11);
   assert.equal((await runDesk(io, CAREFUL)).full, true);
 });
+
+/** Gives the desk `n` open positions of `costUsd` each, on tokens other than the candidates, priced at their entry. */
+function holding(io: FakeDesk, n: number, costUsd: number) {
+  for (let i = 0; i < n; i++) {
+    const token = `0x${(0xc0 + i).toString(16).padStart(40, "0")}`;
+    const tokens = costUsd / 0.001;
+    io.markets.set(token, healthyMarket());
+    io.positions.push({
+      id: io.positions.length + 1, token, symbol: `HELD${i}`, amountRaw: (BigInt(tokens) * 10n ** 18n).toString(), decimals: 18, tokens, costUsd,
+      entryPriceUsd: 0.001, openedAt: io.now(), lastReportAt: io.now(), entry: { light: "green", riskLevel: "low" },
+    });
+  }
+}
+
+test("with no room for a buy, no report on a new token is paid for: cash at the reserve, positions full, or the day's loss", async () => {
+  const atReserve = deskWithTwoCandidates();
+  holding(atReserve, 8, 100); // $200 cash left, the 20% reserve
+  const run = await runDesk(atReserve, CAREFUL);
+  assert.equal(run.full, true);
+  assert.deepEqual(atReserve.paidCalls, []);
+  assert.deepEqual(atReserve.decisions, []);
+  assert.match(run.notes.join(" "), /No reports on new tokens: The limits leave \$[\d.]+ \(cash reserve\)/);
+
+  const full = deskWithTwoCandidates();
+  holding(full, LIMITS.maxOpenPositions, 20);
+  assert.match((await runDesk(full, CAREFUL)).notes.join(" "), /No reports on new tokens: Already 10 open positions/);
+  assert.deepEqual(full.paidCalls, []);
+
+  const down = deskWithTwoCandidates();
+  down.state.set("day_start:careful:2026-12-01", "1200");
+  assert.match((await runDesk(down, CAREFUL)).notes.join(" "), /No reports on new tokens: Down 16.67% today/);
+  assert.deepEqual(down.paidCalls, []);
+});
+
+test("a buy that uses the last room stops the cycle's reports there; held tokens are still rechecked", async () => {
+  const io = deskWithTwoCandidates();
+  io.reports.set(TOKEN_B, cleanReport({}, TOKEN_B));
+  holding(io, 7, 100); // room for one more $100 buy
+  io.positions[0].lastReportAt = new Date(io.clock.getTime() - 7 * 3_600_000);
+  io.reports.set(io.positions[0].token, cleanReport({}, io.positions[0].token));
+  const run = await runDesk(io, CAREFUL);
+  assert.equal(run.held, 1);
+  assert.deepEqual(run.bought, ["CLEAN"]);
+  assert.deepEqual(io.paidCalls, ["token-report", "token-report", "safe-swap"]);
+  assert.deepEqual(io.saved, [io.positions[0].token, TOKEN_A]);
+  assert.match(run.notes.join(" "), /No reports on new tokens: The limits leave/);
+});

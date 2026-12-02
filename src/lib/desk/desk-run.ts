@@ -1,6 +1,6 @@
 import { formatUnits } from "viem";
 import { analyze, type Market, type Signals, type TokenReport } from "@/lib/desk/analysts";
-import { bookValue, decideBuy, priceExit, reportExit, score, type Position } from "@/lib/desk/decide";
+import { bookValue, buyLimits, decideBuy, priceExit, reportExit, score, type Position } from "@/lib/desk/decide";
 import { LAUNCHPAD_START, type Graduation } from "@/lib/desk/universe";
 import { excludedTokens, RECHECK_HOURS, type Mandate } from "@/lib/desk/mandate";
 import type { MarketRow } from "@/lib/desk/market";
@@ -224,10 +224,16 @@ export async function runDesk(io: DeskIO, mandate: Mandate, options: RunOptions 
       }
     }
 
-    // 4b. New candidates.
+    // 4b. New candidates. Before each paid report, the limits that hold whatever the token are checked for free: with
+    // the positions full, cash down to the reserve or the day's loss limit reached, every report would be refused.
     const exclude = [...book.positions.map((p) => p.token), ...excludedTokens()];
     const candidates = await io.candidates(now, exclude, Math.min(options.reportsPerCycle, Math.max(0, reportsLeft)));
     for (const c of candidates) {
+      const { refused: noRoom } = buyLimits(mandate, book, bookValue(book, markets), null, dayStart);
+      if (noRoom) {
+        summary.notes.push(`No reports on new tokens: ${noRoom}`);
+        break;
+      }
       const r = await pay(() => io.report(c.token, null));
       if (!r) break;
       if (!r.ok) {
