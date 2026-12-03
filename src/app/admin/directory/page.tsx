@@ -1,5 +1,5 @@
 import { asc, ilike, or } from "drizzle-orm";
-import Link from "next/link";
+import { Link } from "../link";
 import { connection } from "next/server";
 import { getDb, schema } from "@/db";
 import { formatUsd, networkLabel } from "@/lib/payments/networks";

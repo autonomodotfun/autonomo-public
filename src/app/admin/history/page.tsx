@@ -1,4 +1,4 @@
-import Link from "next/link";
+import { Link } from "../link";
 import { connection } from "next/server";
 import { ADMIN_EVENT_LABELS, recentAdminEvents, type AdminEventKind } from "@/lib/admin/admin-log";
 import { Opening } from "../nav";

@@ -62,6 +62,14 @@ export type DraftText = { description: string; category: Category; notes: string
 /** One line of a check's answer. `draft` is null when the model gave no text that can be used. */
 export type CheckLine = { check: Check } | { facts: SubmissionFacts } | { draft: DraftText | null };
 
+/** One thing to check. `path` is where an API's test call goes; `draft` asks for a submission's text to be drafted. */
+export type CheckRequest = { kind: ReviewKind; id: number; path?: string; draft?: boolean };
+export const checkKey = (r: Pick<CheckRequest, "kind" | "id">) => `${r.kind}-${r.id}`;
+/** The most things one request checks. */
+export const CHECKS_MAX = 40;
+/** One line of /admin/check: something found about one of them, or that there's nothing more. `gone`: it isn't waiting. */
+export type BatchLine = { key: string } & (CheckLine | { done: true; gone?: boolean });
+
 /** What an admin action says when it's done. */
 export type ActionResult = { ok: boolean; message: string; href?: string; hrefLabel?: string };
 

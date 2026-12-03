@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { Link } from "./link";
 import { useState } from "react";
 import { CopyButton } from "@/components/copy-button";
 import type { ActionResult, FoundDuplicate, SubmissionFacts } from "@/lib/admin/review";

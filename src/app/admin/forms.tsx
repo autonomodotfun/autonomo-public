@@ -95,10 +95,10 @@ export function SubmitButton({
   );
 }
 
-/** A search or lookup that changes the address. Its `SubmitButton` turns until the results are in. */
+/** A search or lookup that changes the address. Its `SubmitButton` turns until the results are in. Nothing is loaded ahead (see link.tsx). */
 export function LookupForm({ action, children, className }: { action: string; children: React.ReactNode; className?: string }) {
   return (
-    <Form action={action} scroll={false} className={className}>
+    <Form action={action} scroll={false} prefetch={false} className={className}>
       {children}
     </Form>
   );

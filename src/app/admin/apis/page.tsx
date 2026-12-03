@@ -1,5 +1,5 @@
 import { and, desc, eq, ilike, inArray, or, sql, type SQL } from "drizzle-orm";
-import Link from "next/link";
+import { Link } from "../link";
 import { connection } from "next/server";
 import { getDb, schema } from "@/db";
 import { shortAddress } from "@/lib/admin/review";

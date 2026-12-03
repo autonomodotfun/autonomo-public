@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { Link } from "./link";
 import { createContext, useCallback, useContext, useRef, useState } from "react";
 import type { ActionResult } from "@/lib/admin/review";
 

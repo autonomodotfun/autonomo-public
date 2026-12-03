@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useRef, useState } from "react";
-import { verdictOf, type Check, type CheckLine, type DraftText, type ReviewKind, type Step, type SubmissionFacts, type Verdict } from "@/lib/admin/review";
+import { checkKey, CHECKS_MAX, verdictOf, type BatchLine, type Check, type CheckRequest, type DraftText, type ReviewKind, type Step, type SubmissionFacts, type Verdict } from "@/lib/admin/review";
 import { Spinner } from "./spinner";
 
 // Runs the live checks from the page (/admin/check) and shows each one as it comes in. A button pressed meanwhile
@@ -25,45 +25,53 @@ export type Result = {
 type Options = { path?: string; draft?: boolean };
 type Job = { item: Checkable; options: Options; run: number };
 
-// Checks call other people's servers, so a long queue is worked through a few at a time.
-const AT_ONCE = 4;
-
 const resultKey = (item: Checkable) => `${item.key}@${item.version}`;
 
 export function useChecks() {
   const [results, setResults] = useState<Record<string, Result>>({});
-  const queue = useRef<Job[]>([]);
-  const active = useRef(0);
+  const waiting = useRef<Job[]>([]);
   const runs = useRef(new Map<string, number>());
 
-  const work = useCallback(() => {
-    while (active.current < AT_ONCE && queue.current.length) {
-      const job = queue.current.shift()!;
-      const key = resultKey(job.item);
-      if (runs.current.get(key) !== job.run) continue;
-      active.current++;
-      const update = (change: (r: Result) => Result) => {
-        if (runs.current.get(key) === job.run) setResults((all) => (all[key] ? { ...all, [key]: change(all[key]) } : all));
-      };
-      check(job.item, job.options, (line) =>
-        update((r) => {
-          if ("check" in line) return { ...r, checks: { ...r.checks, [line.check.id]: line.check } };
-          if ("facts" in line) return { ...r, facts: line.facts };
-          return { ...r, draft: line.draft, drafting: false };
-        }),
-      )
-        // A draft that never came is none, so it isn't asked for over and over.
-        .then((error) => update((r) => ({ ...r, state: error ? "failed" : "done", error, drafting: false, draft: r.drafting ? (r.draft ?? null) : r.draft })))
-        .finally(() => {
-          active.current--;
-          work();
-        });
-    }
+  /** Changes one job's result, unless it has been started again since. */
+  const update = useCallback((job: Job, change: (r: Result) => Result) => {
+    const key = resultKey(job.item);
+    if (runs.current.get(key) === job.run) setResults((all) => (all[key] ? { ...all, [key]: change(all[key]) } : all));
   }, []);
 
-  /** Checks one thing. `first` puts it at the head of the queue. */
+  const send = useCallback(
+    async (jobs: Job[]) => {
+      const byKey = new Map(jobs.map((job) => [checkKey(job.item), job]));
+      const finish = (job: Job, error?: string) => {
+        byKey.delete(checkKey(job.item));
+        // A draft that never came is none, so it isn't asked for over and over.
+        update(job, (r) => ({ ...r, state: error ? "failed" : "done", error, drafting: false, draft: r.drafting ? (r.draft ?? null) : r.draft }));
+      };
+      // The server stops starting new ones when a request gets long, so what's left is asked for again.
+      while (byKey.size) {
+        const before = byKey.size;
+        // Not one that has been started again since: that one is in a request of its own.
+        const left = [...byKey.values()].filter((job) => runs.current.get(resultKey(job.item)) === job.run);
+        if (!left.length) return;
+        for (const job of left) update(job, (r) => ({ ...r, checks: {} }));
+        const error = await check(left.slice(0, CHECKS_MAX), (line) => {
+          const job = byKey.get(line.key);
+          if (!job) return;
+          if ("done" in line) return finish(job, line.gone ? "It isn't waiting any more. Refresh the page." : undefined);
+          update(job, (r) => {
+            if ("check" in line) return { ...r, checks: { ...r.checks, [line.check.id]: line.check } };
+            if ("facts" in line) return { ...r, facts: line.facts };
+            return { ...r, draft: line.draft, drafting: false };
+          });
+        });
+        if (error || byKey.size === before) for (const job of [...byKey.values()]) finish(job, error ?? CUT_OFF);
+      }
+    },
+    [update],
+  );
+
+  /** Checks one thing. Those started together go out in one request. */
   const run = useCallback(
-    (item: Checkable, options: Options = {}, first = false) => {
+    (item: Checkable, options: Options = {}) => {
       const key = resultKey(item);
       const id = (runs.current.get(key) ?? 0) + 1;
       runs.current.set(key, id);
@@ -72,26 +80,29 @@ export function useChecks() {
         // The form a submission is published with stays while it's checked again.
         [key]: { state: "running", path: options.path ?? "", checks: {}, facts: all[key]?.facts, draft: all[key]?.draft, drafting: Boolean(options.draft) },
       }));
-      const job = { item, options, run: id };
-      if (first) queue.current.unshift(job);
-      else queue.current.push(job);
-      work();
+      waiting.current.push({ item, options, run: id });
+      if (waiting.current.length === 1) queueMicrotask(() => void send(waiting.current.splice(0)));
     },
-    [work],
+    [send],
   );
 
   const started = useCallback((item: Checkable) => runs.current.has(resultKey(item)), []);
   return { run, started, resultOf: (item: Checkable): Result | undefined => results[resultKey(item)] };
 }
 
-/** Reads one thing's checks, line by line. Answers why it stopped, or nothing when it got to the end. */
-async function check(item: Checkable, { path, draft }: Options, onLine: (line: CheckLine) => void): Promise<string | undefined> {
-  const params = new URLSearchParams({ kind: item.kind, id: String(item.id) });
-  if (path) params.set("path", path);
-  if (draft) params.set("draft", "1");
+const CUT_OFF = "The checks were cut off. Check again.";
+
+/** Reads several things' checks, line by line. Answers why it stopped, or nothing when it got to the end. */
+async function check(jobs: Job[], onLine: (line: BatchLine) => void): Promise<string | undefined> {
+  const items: CheckRequest[] = jobs.map(({ item, options }) => ({ kind: item.kind, id: item.id, path: options.path, draft: options.draft }));
   try {
-    const res = await fetch(`/admin/check?${params}`, { headers: { "x-autonomo-admin": "1" }, cache: "no-store" });
-    if (res.status === 404) return "It isn't waiting any more. Refresh the page.";
+    const res = await fetch("/admin/check", {
+      method: "POST",
+      headers: { "x-autonomo-admin": "1", "content-type": "application/json" },
+      body: JSON.stringify({ items }),
+      cache: "no-store",
+    });
+    if (res.status === 429) return "Too many requests from here in the last minute. Wait a minute, then check again.";
     if (!res.ok || !res.body) return `The checks answered ${res.status}. Reload the page.`;
     const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
     let rest = "";
@@ -100,11 +111,11 @@ async function check(item: Checkable, { path, draft }: Options, onLine: (line: C
       rest += value ?? "";
       const lines = rest.split("\n");
       rest = lines.pop()!;
-      for (const line of lines) if (line) onLine(JSON.parse(line) as CheckLine);
+      for (const line of lines) if (line) onLine(JSON.parse(line) as BatchLine);
       if (done) return undefined;
     }
   } catch {
-    return "The checks were cut off. Check again.";
+    return CUT_OFF;
   }
 }
 

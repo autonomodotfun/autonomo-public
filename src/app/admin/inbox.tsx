@@ -49,8 +49,8 @@ export function Inbox({ items, now }: { items: ReviewItem[]; now: number }) {
   const result = current && resultOf(current);
   useEffect(() => {
     if (!current) return;
-    if (!started(current)) run(current, { path: current.kind === "api" ? current.path : undefined, draft: current.kind === "submission" }, true);
-    else if (current.kind === "submission" && result?.state === "done" && result.draft === undefined) run(current, { draft: true }, true);
+    if (!started(current)) run(current, { path: current.kind === "api" ? current.path : undefined, draft: current.kind === "submission" });
+    else if (current.kind === "submission" && result?.state === "done" && result.draft === undefined) run(current, { draft: true });
   }, [current, result, run, started]);
 
   function choose(key: string) {
@@ -166,13 +166,13 @@ export function Inbox({ items, now }: { items: ReviewItem[]; now: number }) {
             ← All waiting
           </button>
           {current.kind === "api" && (
-            <ApiReview key={current.key} item={current} result={result} now={now} onRun={(path) => run(current, { path }, true)} onDecided={() => done([current.key])} />
+            <ApiReview key={current.key} item={current} result={result} now={now} onRun={(path) => run(current, { path })} onDecided={() => done([current.key])} />
           )}
           {current.kind === "submission" && (
-            <SubmissionReview key={current.key} item={current} result={result} now={now} onRun={() => run(current, { draft: true }, true)} onDecided={() => done([current.key])} />
+            <SubmissionReview key={current.key} item={current} result={result} now={now} onRun={() => run(current, { draft: true })} onDecided={() => done([current.key])} />
           )}
           {current.kind === "payout" && (
-            <PayoutReview key={current.key} item={current} result={result} now={now} onRun={() => run(current, {}, true)} onDecided={() => done([current.key])} />
+            <PayoutReview key={current.key} item={current} result={result} now={now} onRun={() => run(current, {})} onDecided={() => done([current.key])} />
           )}
         </section>
       )}

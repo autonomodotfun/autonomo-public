@@ -1,5 +1,5 @@
 import { desc, eq, sql } from "drizzle-orm";
-import Link from "next/link";
+import { Link } from "../link";
 import { connection } from "next/server";
 import { isAddress } from "viem";
 import { getDb, schema } from "@/db";
