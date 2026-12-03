@@ -97,6 +97,10 @@ const ROADMAP: Stage[] = [
             title: "Creators can get paid into a multisig Safe",
             note: "Moving the money takes more than one signature, so a single stolen key can't empty it",
           },
+          {
+            title: "Outside audit of the contracts",
+            note: "The provider bond, burn and rewards contracts, by Kann Audits. The published report has 5 findings, 2 low and 3 informational: 3 are fixed and 2 acknowledged",
+          },
         ],
       },
       {
@@ -128,8 +132,7 @@ const ROADMAP: Stage[] = [
     status: "later",
     items: [
       { title: "API reputation score", note: "Uptime, success rate and real payers, with an open formula and no paid placement" },
-      { title: "Router", note: "One endpoint per need, the best provider picked automatically, fallback if one fails, payment only for valid answers" },
-      { title: "Bond audit and Router rules", note: "An outside audit of the bond contract, and the Router skips an API for 30 days after a slash" },
+      { title: "Router", note: "One endpoint per need, the best provider picked automatically, fallback if one fails, payment only for valid answers. An API is left out for 30 days after a slash" },
       { title: "Verifier network", note: "Anyone stakes $AUTONOMO to check API quality" },
       { title: "ZK private payments", note: "Private for the agent, with public proof" },
     ],

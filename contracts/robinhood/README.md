@@ -57,7 +57,8 @@ Deployed on Nov 19, 2026 from Remix with [`flat/BurnSplitterV2.flat.sol`](flat/B
 on with 10000 runs, EVM version cancun), in block 118128151, at
 [`0x8691b73eBE4064FbAaeF05Ea893cD2e5584b2C37`](https://robinhoodchain.blockscout.com/address/0x8691b73eBE4064FbAaeF05Ea893cD2e5584b2C37).
 Its code matches this folder's build apart from the four constructor addresses and the metadata stamps. The one-file copy is
-left as Remix compiled it, so its header still says "Not deployed yet". It is **not audited**.
+left as Remix compiled it, so its header still says "Not deployed yet. Not audited." Kann Audits reviewed the contract
+later that month: [its report](#provider-bond) has one finding on the splitters, L-02, which is acknowledged.
 
 Switching to it gives every payee a new splitter address, because the factory is new. The app moves all APIs at once when
 `BURN_SPLITTER_FACTORY` changes, and `BURN_SPLITTER_FACTORY_PREVIOUS` (set to the v1 factory) keeps the daily run flushing
@@ -142,6 +143,19 @@ creator gets the rest back after a waiting period. One bond per wallet, for all 
 Kann Audits reviewed it in November 2026 and reported three findings on it, none above low. No bond was ever locked in
 version 1, so the fixes went into **version 2**, `ProviderBondV2`. Version 1's source stays beside it, unchanged, as `ProviderBond`. Kann re-checked the three
 fixes on Nov 28, 2026 and found no new issue in them.
+
+[Kann's report](https://kannaudits.com/audits/autonomo-x402-launchpad-december-2026)
+([PDF](https://kannaudits.com/reports/Autonomo-security-review-2026-12-01.pdf)) was published on Dec 3, 2026. It covers
+`ProviderBond`, `BurnSplitterV2`, `BuybackBurner`, `MirrorBurnPot`, `AutonomoRewardsVesting`, `BaseSplitter` and
+`shared/Interfaces.sol`, at commit [`b2390709db`](https://github.com/autonomodotfun/autonomo-public/commit/b2390709db). It
+has five findings, 2 low and 3 informational. The three on the bond (L-01, I-01, I-02) are fixed in version 2. The other
+two are acknowledged, and the deployed contracts they are about can't change:
+
+- **L-02**: if an issuer freezes the one address the splitters send their 5% to, every splitter's `flush` of that token
+  fails until it is unfrozen. The fix is planned for the next splitter version.
+- **I-03**: a stolen keeper key could send the mirror pot's whole float into a buyback at a price it profits from. What
+  limits that today is under [Mirror burn for Base payments](#mirror-burn-for-base-payments). A rate limit is planned for
+  the next pot.
 
 Version 2 was deployed on Nov 29, 2026 at
 [`0xd76CbD6f38649aA13Ac1817c8451A655f2E90E51`](https://robinhoodchain.blockscout.com/address/0xd76CbD6f38649aA13Ac1817c8451A655f2E90E51),

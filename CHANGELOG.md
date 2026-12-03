@@ -12,6 +12,12 @@ repo gets a copy of each release.
 - **Stock Token Gap: the depth, and two corrections.** The answer now carries the largest buy and sell under 2% price
   impact. A pool with no liquidity at its price no longer counts as the deepest, and a Uniswap v4 pool's fee now
   includes the protocol's share.
+- **The security review is public.** Kann Audits published its
+  [report on Autonomo's contracts](https://kannaudits.com/audits/autonomo-x402-launchpad-december-2026): 5 findings,
+  2 low and 3 informational. 3 are fixed, and 2 are acknowledged, with changes planned in the next versions of those
+  contracts. The [partners page](https://autonomo.fun/partners) and the contracts README now link the report, and the
+  partners page says where Kann's other 7 findings were: in the site's code, outside the report. On the
+  [roadmap](https://autonomo.fun/roadmap), the audit moved to Shipped.
 
 ## December 2, 2026
 

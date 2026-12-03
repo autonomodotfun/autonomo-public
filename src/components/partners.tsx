@@ -120,8 +120,11 @@ export const PARTNERS: Partner[] = [
     href: "https://kannaudits.com",
     what: "Security audit",
     about:
-      "Kann Audits is a Web3 security audit company. In November 2026 it audited Autonomo's contracts on Robinhood Chain and Base: the provider bond, the burn contracts and the rewards vesting. It reported 12 findings, in the contracts and in the site code around them, and reviewed our fixes. Every fix is public, commit by commit.",
-    guides: [{ href: "https://github.com/autonomodotfun/autonomo-public/pull/1", label: "See the fixes, commit by commit" }],
+      "Kann Audits is a Web3 security audit company. In November 2026 it audited Autonomo's contracts on Robinhood Chain and Base: the provider bond, the burn contracts and the rewards vesting. It reported 12 findings. 5 are in the contracts and in its published report, 2 low and 3 informational: 3 are fixed, and 2 are acknowledged, with changes planned in the next versions of those contracts. The other 7 were in the site's code and are outside the report. Kann reviewed our fixes, and they are public, commit by commit.",
+    guides: [
+      { href: "https://kannaudits.com/audits/autonomo-x402-launchpad-december-2026", label: "Read the report" },
+      { href: "https://github.com/autonomodotfun/autonomo-public/pull/1", label: "See the fixes, commit by commit" },
+    ],
     pageOnly: true,
   },
 ];
