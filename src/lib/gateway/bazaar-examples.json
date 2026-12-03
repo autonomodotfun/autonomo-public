@@ -1103,17 +1103,17 @@
       "status": "active"
     },
     "chain": "robinhood",
-    "block": 127948019,
-    "as_of": "2026-12-02T06:14:25.000Z",
+    "block": 128011579,
+    "as_of": "2026-12-02T08:13:42.000Z",
     "state": "live",
-    "gap_pct": 0.154,
+    "gap_pct": 0.125,
     "reference": {
       "source": "Chainlink",
       "feed": "0x6b22a786baa607d76728168703a39ea9c99f2cd0",
       "hours": "24/5",
       "priceUsd": 351.457663,
       "updatedAt": "2026-12-01T14:33:54.000Z",
-      "ageSeconds": 56431,
+      "ageSeconds": 63588,
       "deviationPct": 0.5
     },
     "pool": {
@@ -1121,25 +1121,25 @@
       "dex": "uniswap",
       "version": "v4",
       "pairedWith": "USDG",
-      "priceUsd": 351.999776,
+      "priceUsd": 351.895846,
       "priceFrom": "the pool, on chain",
-      "feePct": 0.3,
-      "liquidityUsd": 269905,
-      "exitLiquidityUsd": 213396,
-      "volume24hUsd": 33497,
+      "feePct": 0.3499,
+      "liquidityUsd": 269888,
+      "exitLiquidityUsd": 212750,
+      "volume24hUsd": 36026,
       "liquidityFrom": "DexScreener",
       "others": [
         {
           "pool": "0x8bb3514e2204e1cdf3ac149efee7ff04d91b719f",
           "version": "v3",
-          "priceUsd": 352.7144,
-          "exitLiquidityUsd": 114199
+          "priceUsd": 353.0146,
+          "exitLiquidityUsd": 109785
         },
         {
           "pool": "0xaae0d815ee56e4092a5e5c2911e676fea50b2d6d",
           "version": "v3",
-          "priceUsd": 352.8735,
-          "exitLiquidityUsd": 75600
+          "priceUsd": 353.0537,
+          "exitLiquidityUsd": 76374
         }
       ],
       "poolsFound": 24
@@ -1150,16 +1150,161 @@
     },
     "quote": {
       "source": "Robinhood",
-      "bid": 352.8844424802995,
-      "ask": 352.9545188234871,
-      "shareBid": 352.5,
-      "shareAsk": 352.57,
-      "gap_pct": -0.261,
-      "generatedAt": "2026-12-02T06:14:20.956277046Z",
+      "bid": 353.02459516667466,
+      "ask": 353.1046824160319,
+      "shareBid": 352.64,
+      "shareAsk": 352.72,
+      "gap_pct": -0.331,
+      "generatedAt": "2026-12-02T08:13:27.848513410Z",
       "isTradingHalt": false
     },
-    "depth": null,
-    "note": "Both prices are live. The feed updates when the price has moved 0.5%, so a gap of that size or less can be the feed waiting. The gap is smaller than this pool's 0.3% fee.",
+    "depth": {
+      "buyUsd": 48300,
+      "sellUsd": 86100,
+      "under": "2% price impact",
+      "from": "Pool Depth"
+    },
+    "note": "Both prices are live. The feed updates when the price has moved 0.5%, so a gap of that size or less can be the feed waiting. The gap is smaller than this pool's 0.3499% fee.",
+    "disclaimer": "Data, not financial advice."
+  },
+  "pool-depth": {
+    "token": {
+      "address": "0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96",
+      "symbol": "AUTONOMO",
+      "name": "Autonomopad",
+      "decimals": 18,
+      "launchpad": true
+    },
+    "chain": "robinhood",
+    "block": 128009959,
+    "as_of": "2026-12-02T08:10:46.000Z",
+    "price": 0.00018881275,
+    "priceFrom": "0x0785dca2d20352f173f88dd63a0d052ce017a7ba729f5d2a78fdb77a535f7195",
+    "ethUsd": 1688.11,
+    "pools": [
+      {
+        "pool": "0x0785dca2d20352f173f88dd63a0d052ce017a7ba729f5d2a78fdb77a535f7195",
+        "dex": "uniswap",
+        "version": "v4",
+        "pairedWith": "ETH",
+        "priceUsd": 0.00018881275,
+        "feePct": 0,
+        "hook": "0xe5e702641ea86f4ae6cc3cdaed2b886f976be044",
+        "liquidityUsd": 32752,
+        "exitLiquidityUsd": 16529,
+        "launchpad": true,
+        "quoted": true,
+        "smallBuyCost_pct": 3.006,
+        "smallSellCost_pct": 3.006
+      },
+      {
+        "pool": "0x140a586465c280c995bb56c211733f68bacd4ee8a60bb0690fb507a1d4b0201c",
+        "dex": "uniswap",
+        "version": "v4",
+        "pairedWith": "USDG",
+        "priceUsd": 0.00017943117,
+        "feePct": 7.093,
+        "hook": null,
+        "liquidityUsd": 972,
+        "exitLiquidityUsd": 656,
+        "quoted": true,
+        "smallBuyCost_pct": 7.098,
+        "smallSellCost_pct": 7.097
+      }
+    ],
+    "poolsFound": 3,
+    "buy": [
+      {
+        "usd": 100,
+        "available": true,
+        "tokens": 510647.0668924552,
+        "avgPrice": 0.00019583,
+        "impact_pct": 0.595,
+        "cost_pct": 3.583,
+        "pool": "0x0785dca2d20352f173f88dd63a0d052ce017a7ba729f5d2a78fdb77a535f7195"
+      },
+      {
+        "usd": 500,
+        "available": true,
+        "tokens": 2493260.9883490466,
+        "avgPrice": 0.000200541,
+        "impact_pct": 2.93,
+        "cost_pct": 5.848,
+        "pool": "0x0785dca2d20352f173f88dd63a0d052ce017a7ba729f5d2a78fdb77a535f7195"
+      }
+    ],
+    "sell": [
+      {
+        "usd": 100,
+        "available": true,
+        "tokens": 529625.2534147406,
+        "receivesUsd": 96.4167,
+        "avgPrice": 0.000182047,
+        "impact_pct": 0.595,
+        "cost_pct": 3.583,
+        "pool": "0x0785dca2d20352f173f88dd63a0d052ce017a7ba729f5d2a78fdb77a535f7195"
+      },
+      {
+        "usd": 500,
+        "available": true,
+        "tokens": 2648126.267073703,
+        "receivesUsd": 470.7595,
+        "avgPrice": 0.000177771,
+        "impact_pct": 2.93,
+        "cost_pct": 5.848,
+        "pool": "0x0785dca2d20352f173f88dd63a0d052ce017a7ba729f5d2a78fdb77a535f7195"
+      }
+    ],
+    "round_trip": [
+      {
+        "usd": 100,
+        "loss_pct": 7.018,
+        "fees_pct": 5.921,
+        "backUsd": 92.9818,
+        "buyPool": "0x0785dca2d20352f173f88dd63a0d052ce017a7ba729f5d2a78fdb77a535f7195",
+        "sellPool": "0x0785dca2d20352f173f88dd63a0d052ce017a7ba729f5d2a78fdb77a535f7195"
+      },
+      {
+        "usd": 500,
+        "loss_pct": 11.202,
+        "fees_pct": 5.921,
+        "backUsd": 443.9913,
+        "buyPool": "0x0785dca2d20352f173f88dd63a0d052ce017a7ba729f5d2a78fdb77a535f7195",
+        "sellPool": "0x0785dca2d20352f173f88dd63a0d052ce017a7ba729f5d2a78fdb77a535f7195"
+      }
+    ],
+    "max_size": {
+      "buy": {
+        "under2pct": {
+          "usd": 336,
+          "pool": "0x0785dca2d20352f173f88dd63a0d052ce017a7ba729f5d2a78fdb77a535f7195"
+        },
+        "under5pct": {
+          "usd": 865,
+          "pool": "0x0785dca2d20352f173f88dd63a0d052ce017a7ba729f5d2a78fdb77a535f7195"
+        }
+      },
+      "sell": {
+        "under2pct": {
+          "usd": 335,
+          "pool": "0x0785dca2d20352f173f88dd63a0d052ce017a7ba729f5d2a78fdb77a535f7195"
+        },
+        "under5pct": {
+          "usd": 871,
+          "pool": "0x0785dca2d20352f173f88dd63a0d052ce017a7ba729f5d2a78fdb77a535f7195"
+        }
+      }
+    },
+    "transfer_tax_pct": 0,
+    "transfer_tax": "none: the launchpad's standard token, which has no transfer tax",
+    "flags": [
+      {
+        "severity": "caution",
+        "code": "pools_disagree",
+        "text": "The pools quoted differ in price by more than 2%: see pools."
+      }
+    ],
+    "note": "Each size is quoted in one of the token's own pools, the best for that size. Routes through several pools aren't searched. A round trip quotes each leg on the pools as they are now, so it counts both sides' impact: what a buy and a later sell would lose if the price came back in between. Selling back in the same moment would lose about fees_pct.",
     "disclaimer": "Data, not financial advice."
   }
 }

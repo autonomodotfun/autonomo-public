@@ -97,6 +97,7 @@ test("each new API's example question routes to that API, with the path it needs
     ["token-report", "report", "/report/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96"],
     ["address-profile", "profile", "/address/0x92a99fbd386f87277b6009bff4c56728ec5f7354"],
     ["stock-token-gap", "gap", "/gap?symbol=AAPL"],
+    ["pool-depth", "depth", "/depth/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96?sizes=100"],
     ["payment-check", "payment", "/payment/0x01295eba2c428270708417f658d9a4a2f0fb08bfecd1d1229e0b0752c7bfd612"],
     ["gas-now", "gas", "/gas"],
     ["endpoint-health", "endpoint", `/endpoint?url=${encodeURIComponent("https://autonomo.fun/x/token-lookup")}`],
@@ -150,6 +151,32 @@ test("a Stock Token's gap is asked by ticker or address; other questions with th
   assert.equal(gatewayPath("stock-token-gap", "What is the gap?"), null);
   const answer = answerFrom(EXAMPLES["stock-token-gap"]);
   assert.match(answer, /^AAPL gap: [+-]?\d+\.\d\d% \(live\)\nPool \$\d+\.\d\d · Chainlink reference \$\d+\.\d\d\n/);
+});
+
+test("what a trade would cost goes to Pool Depth, with the sizes the question names", () => {
+  const AAPL = "0xaf3d76f1834a1d425780943c99ea8a608f8a93f9";
+  for (const [q, path] of [
+    [`What's the slippage on a $1,000 buy of ${AAPL}?`, `/depth/${AAPL}?sizes=1000`],
+    [`Pool depth of the stock token ${AAPL} at $250 and $5k`, `/depth/${AAPL}?sizes=250,5000`],
+    [`How much can I sell of ${TOKEN} under 2% price impact?`, `/depth/${TOKEN}`],
+    [`Round trip cost for ${TOKEN} with $2?`, `/depth/${TOKEN}`], // under the smallest size: the defaults
+  ]) {
+    assert.ok(intentKeywords(q).includes("depth"), `"${q}" → ${intentKeywords(q).join(", ")}`);
+    assert.ok(!intentKeywords(q).includes("gap"), q);
+    assert.equal(gatewayPath("pool-depth", q), path, q);
+  }
+  for (const q of [`Price of token ${TOKEN}`, `Is ${TOKEN} safe?`, `Full report on ${TOKEN}, slippage included`, "What is the price gap on the AAPL stock token?", "What's slippage?"]) {
+    assert.ok(!intentKeywords(q).includes("depth"), `"${q}" → ${intentKeywords(q).join(", ")}`);
+  }
+  assert.equal(gatewayPath("pool-depth", `Price of token ${TOKEN}`), null);
+  const answer = answerFrom(EXAMPLES["pool-depth"]);
+  assert.match(answer, /^\$AUTONOMO pool depth at \$0\.0\d+, block \d+:\nBuy: \$100 costs \d\.\d\d% \(impact \d\.\d\d%\) · /);
+  assert.match(answer, /\nUnder 2% price impact: buy up to \$\d+, sell up to \$\d+\n/);
+  assert.match(answer, /Data, not financial advice\.$/);
+  // A token nothing takes back says so, and an unknown transfer tax is never read as none.
+  const stuck = answerFrom({ ...EXAMPLES["pool-depth"], sell: "unavailable", transfer_tax_pct: null });
+  assert.match(stuck, /\nSell: unavailable\n/);
+  assert.match(stuck, /Transfer tax: not checked\./);
 });
 
 test("the $AUTONOMO price goes to Token Lookup with its address; the retired Token Price is not used", () => {

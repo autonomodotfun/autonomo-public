@@ -12,7 +12,8 @@ All gateways use the same upstream base, `https://tools.autonomo.fun/v1`, and th
 | `tx-explainer` | `/v1/tx/<hash>?chain=robinhood\|base` | A transaction in plain English: launches, curve buys and sells (router and bundled buys grouped), buys and sells in Uniswap v4 pools (who traded, what reached the pool, what a hook kept), tokens created and burned with their share of the supply, spending permissions, ownership changes, pauses and code changes, the function called, transfers, fee. Each action has `details` with the amounts as numbers, and `flags` gives each finding a fixed `code`. On Base: Clanker and Zora launches with where the supply went, swaps as one line, and the fee including the L1 part. Finds a Base transaction on its own |
 | `wallet-portfolio` | `/v1/portfolio/<wallet>?days=2&chain=robinhood\|base` | ETH, USDG, WETH and $AUTONOMO, plus tokens received in the last 1–7 days, valued in USD; copies of known symbols are flagged as likely impostors. On Base: ETH, USDC, WETH and every token Alchemy lists, priced from DexScreener pools of at least $1,000; used when the wallet holds nothing on Robinhood Chain |
 | `address-profile` | `/v1/address/<address>?chain=robinhood\|base` | What an address is: a `wallet`, a `smart_wallet` (EIP-7702, with the contract it delegates to, its name and whether it's verified) or a `contract`; for a contract, verified or not, creator, creation time and age, proxy type and implementation, Safe version, threshold, owners, modules, guard and fallback handler, token standard, symbol, supply and holders; activity (first and last transaction, counts, ETH balance); `labels` from Autonomo's own list; and `flags` with fixed codes. No fallback between chains: every address exists on both |
-| `stock-token-gap` | `/v1/gap/<token>` or `/v1/gap?symbol=AAPL` (`explain=1`) | How far a Robinhood Stock Token's pool price is from its reference: its Chainlink feed, or the middle of Robinhood's token bid and ask for tokens without one (`reference.source` names it). `gap_pct`, both prices, the reference's age, the pool's fee and what it could pay out, up to two more pools, the multiplier now and pending, Robinhood's quote, and a `state`: `live`, `reference_stale`, `oracle_paused`, `trading_halt` or `sequencer_down`. Robinhood Chain only, and only tokens on Robinhood's list |
+| `stock-token-gap` | `/v1/gap/<token>` or `/v1/gap?symbol=AAPL` (`explain=1`) | How far a Robinhood Stock Token's pool price is from its reference: its Chainlink feed, or the middle of Robinhood's token bid and ask for tokens without one (`reference.source` names it). `gap_pct`, both prices, the reference's age, the pool's fee and what it could pay out, the largest buy and sell under 2% impact, up to two more pools, the multiplier now and pending, Robinhood's quote, and a `state`: `live`, `reference_stale`, `oracle_paused`, `trading_halt` or `sequencer_down`. Robinhood Chain only, and only tokens on Robinhood's list |
+| `pool-depth` | `/v1/depth/<token>` (`sizes=100,500,1000`) | What a buy or a sell of each size (dollars) would really cost, quoted on chain at one block in the token's own pools or launchpad curve: what comes out, `avgPrice`, `impact_pct` (the size's effect alone), `cost_pct` (with fees and what a hook takes), `round_trip` losses, `max_size` (the largest buy and sell under 2% and 5% impact), each pool's price, fee, hook and liquidity, and `sell: "unavailable"` when no pool takes one. `transfer_tax_pct` is 0 for launchpad tokens and null, "not checked", for the rest. Robinhood Chain only |
 | `dev-wallet` | `/v1/dev/<token>?chain=robinhood\|base` | What a token's creator did: bought, burned, locked, sold and still holds, creator fees claimed and waiting, where their ETH went and came from (`received`, by sender), who first funded them and who funded that funder (`fundingTrail`, up to four steps back), other launches by the creator and that funder, and how the creator's five most recent earlier launches ended (`otherLaunches.outcomes`). Every flag has a fixed `code` and the transactions behind it (`evidence`). `depth=basic` leaves the three further reads out. Reads Base too: with `chain=base`, or on its own when the token is only there (the launchpad's fee escrow is tracked on Robinhood Chain only; on Base, `received.weth` shows the WETH launchpads pay creators). Needs `BLOCKSCOUT_KEY` |
 | `holders-bundles` | `/v1/holders/<token>?chain=robinhood\|base` | Who really holds a token: top 30 holders with the pool, launch contracts and burns set apart, each with its `kind` (`wallet`, `smart_wallet`, `contract`, `pool`, `launch`, `burn`), wallets linked by a shared first funder, snipers in the first 15 seconds and what they still hold, same-block buyers, and early buyers who sniped other launches. Reads Base too: with `chain=base`, or on its own when the token is only there. Needs `BLOCKSCOUT_KEY` |
 | `token-report` | `/v1/report/<token>?chain=robinhood\|base&since=<unix seconds>` | Everything on one token in one call: the Risk Checker, Holders & Bundles, Dev Wallet Tracker and Website Check run side by side in this process, plus whether the website the token lists shows its address (Page Reader), price, liquidity, 1 h and 24 h change and volume from DexScreener, and a `verdict`: green, orange or red with the three facts behind it in one line. With `since`, `dev.movesSince` lists the creator's token moves after that time. Reads Base too, like the checks it runs. Needs `BLOCKSCOUT_KEY` |
@@ -187,7 +188,8 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
 - Stock Token Gap (`api/gap.js`, the work in `api/_gap.js`, the feeds in `api/_stockfeeds.js`). Robinhood's list first
   (`api/_stocks.js`): an address or a symbol that isn't on it is a 404 `not_listed` before anything else is read. Then
   DexScreener's pools, Robinhood's quote and the ETH price side by side, then one batch of chain reads at one block.
-  Kept 15 s while `live`, 5 minutes otherwise. Measured Dec 2, 2026 on the public RPC: 0.6 to 2.3 s.
+  Kept 15 s while `live`, 5 minutes otherwise. Measured Dec 2, 2026 on the public RPC, 0.28 s away: 2.4 to 4.2 s, of
+  which the depth is about 2.4 s.
   - **Reference.** The token's Chainlink feed (35 of 205 Stock Tokens had one on Dec 2, 2026; a new feed has to be added
     to the table). GOOGL, NVDA, SNDK and TSLA also have a 24/7 feed, used while US trading is closed. The other tokens
     use the middle of Robinhood's `tokenBid` and `tokenAsk`, and answer 503 when that quote can't be had. Both already
@@ -202,8 +204,35 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
     side, never by stated liquidity. The three deepest Uniswap v3 and v4 pools are priced on chain; the deepest answers.
     A v4 price more than 10% off DexScreener's is dropped. With none to read, DexScreener's price is used and named.
     72 of the 205 had no pool on Dec 2, 2026 (404 `no_pool`). `note` says when the pool could pay out less than $1,000.
+    A pool with no liquidity at its price comes last and says so: what DexScreener lists it as holding isn't tradable.
+    A v4 pool's `feePct` adds the protocol's fee to the LP's, as the PoolManager does.
+  - **Depth.** `depth` is the largest buy and sell, in dollars, under 2% price impact, from Pool Depth at the same block
+    (within about 2.5%). It is null when it can't be read, or takes over 4 s: the gap answers without it.
   - **`STOCK_REFERENCE_MODE=address`** drops the feed's value and Robinhood's quote, keeping the gap, the state, the pool
     price and the feed's address. The default is `value`.
+- Pool Depth (`api/depth.js`, the work in `api/_depth.js`, the pools in `api/_pools.js`, shared with Stock Token Gap).
+  DexScreener's pools, the ETH price, and the token with what the launch factory says of it, side by side; then every
+  pool's state and all quotes at one block. Kept 30 s per token and set of sizes. Measured Dec 2, 2026 on the public RPC:
+  2.4 s in the middle over 39 tokens, where each round trip to the chain took about 0.3 s; it makes up to nine in a row.
+  - **Pools.** Those against USDG, WETH or ETH. A v4 pool's key must hash to its id; a v3 or v2 pool must come from
+    Uniswap's own factory (the addresses are Uniswap's list for chain 4663); and the pair must be right. A launchpad
+    token's pool or curve comes from the launch factory, so it answers with DexScreener down. The four deepest are
+    quoted, by what a seller could take out, pools with no liquidity at their price last. The first one's price is the
+    reference. The rest are listed with the reason they aren't quoted.
+  - **Quotes.** Uniswap's own quoters by `eth_call`, which include the pool's fee and what a hook takes; the reserves for
+    v2; the launchpad's formula for a curve (it gave the exact amount of 10 real trades). Up to eight of one pool to a
+    Multicall3 call; one that fails there, for anything but the pool running dry, is asked again alone, since it may only
+    have run short of shared gas. Beside KyberSwap, where its route was the same single pool: within 0.002% on Dec 2, 2026.
+  - **Cost and impact.** `cost_pct` is everything lost against `price`. `impact_pct` is the size's effect alone, against
+    the pool's own price after its fees. A hook's take can't be read, so it's measured with a quote of $1 or less.
+  - **Round trip.** `loss_pct` quotes each leg on the pools as they are, as Safe Swap does: a buy and a later sell, if the
+    price came back in between. Selling back in the same moment would lose about `fees_pct`.
+  - **Largest size.** Searched in the three deepest pools within 5% of the price: a grid, then two narrower ones, so about
+    1% apart. `capped` means the search ended before the impact did: it's at least that.
+  - **What it can't see.** A quote never moves the token: a transfer tax, or a token that refuses to be sold, needs Tx
+    Preview's simulator. Launchpad tokens share one contract with neither. Routes through several pools aren't searched.
+  - **Flags.** `sell_unavailable` and `no_active_liquidity` (high); `buy_unavailable`, `curve_empty`, `thin_pool` (under
+    $1,000), `pools_disagree` (over 2%) and `snipe_tax` (the launchpad's opening tax) are cautions.
 - Token Report (`api/report.js`) calls the Risk Checker, Holders & Bundles and Dev Wallet Tracker (full depth) in
   this process, side by side, and DexScreener's `tokens/v1/<chain>/<token>` at the same time. When the token's pools
   list a website, Website Check runs on it. Beyond the ETH price (Chainlink, cached a minute), nothing new is read

@@ -11,12 +11,11 @@
 // stale as well while the market is open.
 
 import { parseAbi } from "viem";
-import { codeClient, CHAINS, ethUsd, USDG, WETH } from "./_lib.js";
+import { codeClient, CHAINS, ethUsd, USDG } from "./_lib.js";
+import { fetchPairs, poolsFrom, priceFromSqrt, QUOTE_DECIMALS, quoteName, UNISWAP, v4Keeps } from "./_pools.js";
+import { depthUnder2 } from "./_depth.js";
 import { FEED_DEVIATION_PCT, FEED_HEARTBEAT_SEC, STOCK_FEEDS } from "./_stockfeeds.js";
 
-export const STATE_VIEW = "0xf3334192d15450cdd385c8b70e03f9a6bd9e673b"; // Uniswap v4 StateView, from the standard deployer
-const ETH = "0x0000000000000000000000000000000000000000";
-const DECIMALS = { [USDG]: 6, [WETH]: 18, [ETH]: 18 };
 const POOLS_READ = 3; // the deepest pools, each priced on chain: the first answers, the others are the cross-check
 const HEARTBEAT_GRACE_SEC = 3_600;
 const SEQUENCER_SEC = 300; // Robinhood Chain makes about 8 blocks a second; a head this old means it has stopped
@@ -24,7 +23,7 @@ const DISAGREE_PCT = 2;
 const LISTED_OFF_PCT = 10; // a v4 pool's currencies can't be read back from its id, so its price must be near the listed one
 const THIN_USD = 1_000;
 const QUOTE_MS = 3_000;
-const POOLS_MS = 5_000;
+const DEPTH_MS = 4_000; // past it the answer goes out with depth null
 
 // ---------------------------------------------------------------- when the 24/5 feeds trade
 
@@ -101,38 +100,6 @@ export async function fetchQuote(stock, fetcher = fetch) {
   }
 }
 
-/**
- * A token's pools, deepest first. Deepest is what a seller could take out: the USDG or ETH side. The other side counts
- * for nothing here, since a pool prices it itself: a pool holding one token "worth" a million would come first. Pools
- * against another token (AAPL against SPY, a meme against AAPL) have no such side and are left out.
- */
-export function poolsFrom(pairs, token, ethPrice) {
-  const out = [];
-  for (const p of pairs ?? []) {
-    const quote = low(p.quoteToken?.address);
-    if (low(p.baseToken?.address) !== token || DECIMALS[quote] === undefined) continue;
-    const side = num(p.liquidity?.quote);
-    const exit = side === null ? null : quote === USDG ? side : ethPrice ? side * ethPrice : null;
-    if (!(exit > 0)) continue;
-    const version = (p.labels ?? []).find((l) => l === "v3" || l === "v4") ?? null;
-    const id = low(p.pairAddress);
-    const readable = p.dexId === "uniswap" && ((version === "v3" && /^0x[0-9a-f]{40}$/.test(id)) || (version === "v4" && /^0x[0-9a-f]{64}$/.test(id)));
-    out.push({ id, quote, version, dex: p.dexId ?? null, readable, listedUsd: num(p.priceUsd), liquidityUsd: num(p.liquidity?.usd), exitLiquidityUsd: exit, volume24hUsd: num(p.volume?.h24) });
-  }
-  return out.sort((a, b) => b.exitLiquidityUsd - a.exitLiquidityUsd);
-}
-
-/** A token's pools on DexScreener, or null when it doesn't answer (which isn't the same as having none). */
-export async function fetchPairs(token, fetcher = fetch) {
-  try {
-    const res = await fetcher(`https://api.dexscreener.com/token-pairs/v1/robinhood/${token}`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(POOLS_MS) });
-    const pairs = res.ok ? await res.json() : null;
-    return Array.isArray(pairs) ? pairs : null;
-  } catch {
-    return null;
-  }
-}
-
 // ---------------------------------------------------------------- what the chain says
 
 const abi = parseAbi([
@@ -146,25 +113,20 @@ const abi = parseAbi([
   "function token0() view returns (address)",
   "function token1() view returns (address)",
   "function fee() view returns (uint24)",
+  "function liquidity() view returns (uint128)",
+  "function getLiquidity(bytes32 id) view returns (uint128)",
   "function getSlot0(bytes32 id) view returns (uint160 sqrtPriceX96, int24 tick, uint24 protocolFee, uint24 lpFee)",
 ]);
 
-/** The token's price in the quote asset, from a pool's square-root price. */
-export function priceFromSqrt(sqrtPriceX96, tokenIs0, tokenDecimals, quoteDecimals) {
-  const raw = (Number(sqrtPriceX96) / 2 ** 96) ** 2; // token1 per token0, in smallest units
-  if (!(raw > 0) || !Number.isFinite(raw)) return null;
-  return tokenIs0 ? raw * 10 ** (tokenDecimals - quoteDecimals) : (1 / raw) * 10 ** (tokenDecimals - quoteDecimals);
-}
-
 /** Everything read from the chain at one block. A feed or token read that fails throws; a pool that can't be read, or
  * doesn't hold this token and its quote asset, is left out. */
-export async function readChain(stock, pools, client = codeClient(CHAINS.robinhood)) {
-  const blockNumber = await client.getBlockNumber();
+export async function readChain(stock, pools, client = codeClient(CHAINS.robinhood), atBlock = null) {
+  const blockNumber = atBlock ?? (await client.getBlockNumber());
   const at = { blockNumber };
   const token = stock.address;
   const read = (address, functionName, args = []) => client.readContract({ address, abi, functionName, args, ...at });
   const feeds = STOCK_FEEDS[token];
-  const round = async (feed) => {
+  const feedRound = async (feed) => {
     const [r, decimals] = await Promise.all([read(feed, "latestRoundData"), read(feed, "decimals")]);
     if (r[1] <= 0n) throw new Error("the feed answered no price");
     return { feed, priceUsd: Number(r[1]) / 10 ** Number(decimals), updatedAt: Number(r[3]) };
@@ -172,15 +134,16 @@ export async function readChain(stock, pools, client = codeClient(CHAINS.robinho
   const pool = async (p) => {
     try {
       if (p.version === "v3") {
-        const [s, t0, t1, fee] = await Promise.all([read(p.id, "slot0"), read(p.id, "token0"), read(p.id, "token1"), read(p.id, "fee")]);
+        const [s, t0, t1, fee, liquidity] = await Promise.all([read(p.id, "slot0"), read(p.id, "token0"), read(p.id, "token1"), read(p.id, "fee"), read(p.id, "liquidity")]);
         const pair = [low(t0), low(t1)];
         if (!pair.includes(token) || !pair.includes(p.quote)) return null;
-        return { ...p, inQuote: priceFromSqrt(s[0], pair[0] === token, stock.decimals ?? 18, DECIMALS[p.quote]), feePct: Number(fee) / 10_000 };
+        return { ...p, active: liquidity > 0n, inQuote: priceFromSqrt(s[0], pair[0] === token, stock.decimals ?? 18, QUOTE_DECIMALS[p.quote]), feePct: Number(fee) / 10_000 };
       }
       // A v4 pool is an id in the PoolManager; its two currencies are in address order. lpFee is 0 for a dynamic fee.
-      const s = await read(STATE_VIEW, "getSlot0", [p.id]);
+      const [s, liquidity] = await Promise.all([read(UNISWAP.stateView, "getSlot0", [p.id]), read(UNISWAP.stateView, "getLiquidity", [p.id])]);
       if (s[0] === 0n) return null;
-      return { ...p, checkListed: true, inQuote: priceFromSqrt(s[0], BigInt(token) < BigInt(p.quote), stock.decimals ?? 18, DECIMALS[p.quote]), feePct: Number(s[3]) > 0 ? Number(s[3]) / 10_000 : null };
+      const tokenIs0 = BigInt(token) < BigInt(p.quote);
+      return { ...p, active: liquidity > 0n, checkListed: true, inQuote: priceFromSqrt(s[0], tokenIs0, stock.decimals ?? 18, QUOTE_DECIMALS[p.quote]), feePct: Number(s[3]) > 0 ? round((1 - v4Keeps(s[2], s[3], tokenIs0).sell) * 100, 4) : null };
     } catch {
       return null;
     }
@@ -188,7 +151,7 @@ export async function readChain(stock, pools, client = codeClient(CHAINS.robinho
   const [block, multiplier, nextMultiplier, effectiveAt, oraclePaused, feed, feed247, read_] = await Promise.all([
     client.getBlock(at),
     read(token, "uiMultiplier"), read(token, "newUIMultiplier").catch(() => null), read(token, "effectiveAt").catch(() => null), read(token, "oraclePaused"),
-    feeds ? round(feeds.feed) : null, feeds?.feed247 ? round(feeds.feed247) : null,
+    feeds ? feedRound(feeds.feed) : null, feeds?.feed247 ? feedRound(feeds.feed247) : null,
     Promise.all(pools.filter((p) => p.readable).slice(0, POOLS_READ).map(pool)),
   ]);
   return {
@@ -226,13 +189,13 @@ export function stateOf({ chain, reference, quote, open, nowSec }) {
  * The answer, from what was read. No network. Null pool means no pool price could be had: the caller answers 404 or 503.
  * `mode` "address" leaves out the feed's value and Robinhood's quote, so the agent reads the reference itself.
  */
-export function describe({ stock, chain, pools, quote, ethPrice, nowMs, mode = "value", explain = false }) {
+export function describe({ stock, chain, pools, quote, ethPrice, nowMs, depth = null, mode = "value", explain = false }) {
   const open = marketOpen(chain.blockTime * 1000);
   const reference = pickReference(chain, quote, open);
   if (!reference) return null;
   const inUsd = (p) => (p.quote === USDG ? p.inQuote : ethPrice ? p.inQuote * ethPrice : null);
   const trusted = (p) => p.priceUsd > 0 && (!p.checkListed || p.listedUsd === null || Math.abs(pct(p.priceUsd, p.listedUsd)) <= LISTED_OFF_PCT);
-  const priced = chain.pools.map((p) => ({ ...p, priceUsd: inUsd(p), priceFrom: "the pool, on chain" })).filter(trusted);
+  const priced = chain.pools.map((p) => ({ ...p, priceUsd: inUsd(p), priceFrom: "the pool, on chain" })).filter(trusted).sort((a, b) => Number(b.active !== false) - Number(a.active !== false));
   // No Uniswap pool to read (another exchange's, say): DexScreener's price for the deepest pool, named as such.
   if (!priced.length) {
     const listed = pools.find((p) => p.listedUsd > 0);
@@ -253,7 +216,11 @@ export function describe({ stock, chain, pools, quote, ethPrice, nowMs, mode = "
   if (pending) notes.push(`A new multiplier of ${pending.value} takes effect at ${pending.effectiveAt}: the price steps then for a reason that isn't the market.`);
   if (disagree) notes.push(`The token's deepest pools differ by more than ${DISAGREE_PCT}%: see pool.others.`);
   if (main.priceFrom === "DexScreener") notes.push("The pool's price is DexScreener's, from its last trade: this pool couldn't be read on chain.");
-  else if (pools[0].id !== main.id && pools[0].exitLiquidityUsd > main.exitLiquidityUsd) notes.push(`A deeper pool (${pools[0].dex ?? "another exchange"}, about $${Math.round(pools[0].exitLiquidityUsd)}) couldn't be read on chain.`);
+  else if (pools[0].id !== main.id && pools[0].exitLiquidityUsd > main.exitLiquidityUsd) {
+    const idle = priced.some((p) => p.id === pools[0].id && p.active === false);
+    notes.push(`A deeper pool (${pools[0].dex ?? "another exchange"}, about $${Math.round(pools[0].exitLiquidityUsd)}) ${idle ? "has no liquidity at its price right now" : "couldn't be read on chain"}.`);
+  }
+  if (main.active === false) notes.push("This pool has no liquidity at its price right now, so its price is a leftover and nothing can trade there.");
   if (main.exitLiquidityUsd < THIN_USD) notes.push(`This pool holds only about $${Math.round(main.exitLiquidityUsd)} on its ${main.quote === USDG ? "USDG" : "ETH"} side, so a small trade moves its price.`);
   if (gap !== null && !isFeed && main.priceUsd >= quote.bid && main.priceUsd <= quote.ask) notes.push("The pool's price is between Robinhood's bid and ask.");
   if (gap !== null && main.feePct !== null && Math.abs(gap) < main.feePct) notes.push(`The gap is smaller than this pool's ${main.feePct}% fee.`);
@@ -276,14 +243,14 @@ export function describe({ stock, chain, pools, quote, ethPrice, nowMs, mode = "
       ...(isFeed ? { deviationPct: FEED_DEVIATION_PCT } : { basis: "middle of Robinhood's token bid and ask: this token has no Chainlink feed" }),
     },
     pool: {
-      pool: main.id, dex: main.dex, version: main.version, pairedWith: main.quote === USDG ? "USDG" : main.quote === WETH ? "WETH" : "ETH",
+      pool: main.id, dex: main.dex, version: main.version, pairedWith: quoteName(main.quote),
       priceUsd: round(main.priceUsd, 6), priceFrom: main.priceFrom, feePct: main.feePct,
       liquidityUsd: main.liquidityUsd === null ? null : Math.round(main.liquidityUsd), exitLiquidityUsd: Math.round(main.exitLiquidityUsd), volume24hUsd: main.volume24hUsd === null ? null : Math.round(main.volume24hUsd),
       liquidityFrom: "DexScreener", others, poolsFound: pools.length,
     },
     multiplier: { now: chain.multiplier, pending },
     quote: value && quote ? { source: "Robinhood", bid: quote.bid, ask: quote.ask, shareBid: quote.shareBid, shareAsk: quote.shareAsk, gap_pct: blind ? null : round(pct(main.priceUsd, (quote.bid + quote.ask) / 2), 3), generatedAt: quote.generatedAt, isTradingHalt: quote.isTradingHalt } : null,
-    depth: null,
+    depth,
     note: notes.join(" "),
     disclaimer: "Data, not financial advice.",
   };
@@ -311,8 +278,15 @@ export async function gapFor(stock, { mode = "value", explain = false } = {}) {
     if (ethPrice === null && poolsFrom(pairs, stock.address, 1).length) return { status: 503, body: { error: "source_unavailable", message: "Couldn't read the ETH price right now. Try again in a moment." } };
     return { status: 404, body: { error: "no_pool", message: `${stock.symbol} has no pool against USDG or ETH on Robinhood Chain.` } };
   }
-  const chain = await readChain(stock, pools);
-  const body = describe({ stock, chain, pools, quote, ethPrice, nowMs: Date.now(), mode, explain });
+  const client = codeClient(CHAINS.robinhood);
+  const blockNumber = await client.getBlockNumber();
+  // The depth comes from Pool Depth, at the same block. It is an extra: without it the gap is still the gap.
+  const late = new Promise((resolve) => setTimeout(() => resolve(null), DEPTH_MS).unref?.());
+  const [chain, depth] = await Promise.all([
+    readChain(stock, pools, client, blockNumber),
+    Promise.race([depthUnder2(stock, pairs, ethPrice, blockNumber, client).catch(() => null), late]),
+  ]);
+  const body = describe({ stock, chain, pools, quote, ethPrice, nowMs: Date.now(), depth, mode, explain });
   if (!body) return { status: 503, body: { error: "source_unavailable", message: "Couldn't read this token's reference or pool price right now. Try again in a moment." } };
   return { status: 200, body };
 }

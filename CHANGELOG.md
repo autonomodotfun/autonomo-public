@@ -3,6 +3,16 @@
 What shipped on [autonomo.fun](https://autonomo.fun), newest first. Development happens in a private repo; this
 repo gets a copy of each release.
 
+## December 3, 2026
+
+- **Pool Depth, a new official API.** One call says what a buy or a sell of a token would really cost, quoted on
+  chain at one block in its own pools or launchpad curve: what comes out for each size in dollars, the price impact
+  and the whole cost with fees, what a round trip loses, and the largest buy and sell under 2% and 5% impact. A
+  token no pool takes back says so. At `autonomo.fun/x/pool-depth/depth/<token>`.
+- **Stock Token Gap: the depth, and two corrections.** The answer now carries the largest buy and sell under 2% price
+  impact. A pool with no liquidity at its price no longer counts as the deepest, and a Uniswap v4 pool's fee now
+  includes the protocol's share.
+
 ## December 2, 2026
 
 - **Address Profile, a new official API.** One call says what an address is before an agent pays it, approves it

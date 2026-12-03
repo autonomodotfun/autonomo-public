@@ -5,7 +5,8 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import handler from "../api/gap.js";
-import { describe, holidays, marketOpen, poolsFrom, priceFromSqrt, quoteFrom, readChain, stateOf } from "../api/_gap.js";
+import { describe, holidays, marketOpen, quoteFrom, readChain, stateOf } from "../api/_gap.js";
+import { poolsFrom, priceFromSqrt } from "../api/_pools.js";
 import { FEED_HEARTBEAT_SEC, STOCK_FEEDS } from "../api/_stockfeeds.js";
 import { parseStockList, setStockTokensForTest } from "../api/_stocks.js";
 import { USDG, WETH } from "../api/_lib.js";
@@ -265,12 +266,35 @@ const reads = { latestRoundData: [1n, 35_145_766_300n, 0n, BigInt(sec(NOW) - 60)
 const v3Pool = { id: V3, quote: USDG, version: "v3", readable: true };
 
 test("everything is read at one block; a v3 pool of other tokens is left out", async () => {
-  const good = await readChain(bySymbol.get("AAPL"), [v3Pool], client({ ...reads, slot0: [2n ** 96n, 0], token0: AAPL, token1: USDG, fee: 3000 }));
+  const good = await readChain(bySymbol.get("AAPL"), [v3Pool], client({ ...reads, slot0: [2n ** 96n, 0], token0: AAPL, token1: USDG, fee: 3000, liquidity: 5n }));
   assert.equal(good.feed.priceUsd, 351.457663);
   assert.equal(good.pools.length, 1);
   assert.equal(good.pools[0].feePct, 0.3);
-  const other = await readChain(bySymbol.get("AAPL"), [v3Pool], client({ ...reads, slot0: [2n ** 96n, 0], token0: TSLA, token1: USDG, fee: 3000 }));
+  const other = await readChain(bySymbol.get("AAPL"), [v3Pool], client({ ...reads, slot0: [2n ** 96n, 0], token0: TSLA, token1: USDG, fee: 3000, liquidity: 5n }));
   assert.deepEqual(other.pools, []);
+});
+
+test("a v4 pool's fee is the LP fee and the protocol's; a pool with no liquidity at its price comes last", async () => {
+  const v4Pool = { id: V4, quote: USDG, version: "v4", readable: true, listedUsd: null, exitLiquidityUsd: 50_000 };
+  const slot = { getSlot0: [2n ** 96n, 0, 2_048_500, 3000], getLiquidity: 0n }; // 500 each way to the protocol, as on AAPL's pool
+  const chain = await readChain(bySymbol.get("AAPL"), [v4Pool], client({ ...reads, ...slot }));
+  assert.equal(chain.pools[0].feePct, 0.3499); // 0.05% then 0.3%, one after the other
+  assert.equal(chain.pools[0].active, false);
+  const idle = { ...chainAt().pools[0], active: false, exitLiquidityUsd: 900_000, inQuote: 340, listedUsd: 340 };
+  const b = answer({ chain: chainAt({ pools: [idle, { ...chainAt().pools[0], id: V3, active: true }] }) });
+  assert.equal(b.pool.pool, V3);
+  assert.equal(b.pool.priceUsd, 352);
+  // The deeper pool was read; it has nothing at its price, and the note says that rather than that it couldn't be read.
+  const listed = { id: idle.id, dex: "uniswap", quote: USDG, exitLiquidityUsd: 900_000, listedUsd: 340 };
+  const n = answer({ chain: chainAt({ pools: [idle, { ...chainAt().pools[0], id: V3, active: true }] }), pools: [listed, { ...listed, id: V3, exitLiquidityUsd: 75_000 }] }).note;
+  assert.match(n, /A deeper pool \(uniswap, about \$900000\) has no liquidity at its price right now\./);
+  assert.doesNotMatch(n, /couldn't be read/);
+  assert.match(answer({ chain: chainAt({ pools: [idle] }) }).note, /no liquidity at its price/);
+});
+
+test("the depth is passed through as it is, and null without it", () => {
+  assert.equal(answer().depth, null);
+  assert.deepEqual(answer({ depth: { buyUsd: 49_200, sellUsd: 86_100 } }).depth, { buyUsd: 49_200, sellUsd: 86_100 });
 });
 
 test("a pool that can't be read is left out; a feed that can't be read, or answers 0, fails the call", async () => {

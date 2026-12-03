@@ -120,6 +120,17 @@ export const BAZAAR_LISTINGS: Record<keyof typeof EXAMPLES, Listing> = {
       properties: { explain: { type: "string", enum: ["1"], description: "Optional: adds a line on what a Stock Token is" } },
     },
   },
+  "pool-depth": {
+    routeTemplate: "/x/pool-depth/depth/:token",
+    description:
+      "What a buy or a sell of a token would really cost on Robinhood Chain, quoted on chain at one block in its own Uniswap pools or launchpad curve. For each size in dollars: what comes out, the average price, the price impact and the whole cost with fees; what a round trip loses; the largest buy and sell under 2% and 5% impact; each pool's price, fee, hook and liquidity; and whether a sell goes through at all. One pool per trade, no multi-hop routes.",
+    tags: ["liquidity", "slippage", "price-impact", "token", "robinhood-chain"],
+    ...token("The"),
+    query: {},
+    querySchema: {
+      properties: { sizes: { type: "string", pattern: "^[0-9.,]+$", description: "Optional: up to 6 sizes in dollars, 10 to 50000 each, separated by commas. 100,500,1000,5000 when left out" } },
+    },
+  },
   "dev-wallet": {
     routeTemplate: "/x/dev-wallet/dev/:token",
     description:

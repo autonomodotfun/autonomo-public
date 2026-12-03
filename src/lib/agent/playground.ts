@@ -116,6 +116,16 @@ const REPORT_WORDS = /\b(reports?|everything|deep dive|full check|due diligence)
 // a Safe multisig.
 const PROFILE_WORDS =
   /\b(profile|what kind of address|what is (this|that) address|proxy|proxies|multisigs?|a safe\b(?!\s+(token|coin|bet|buy|to|investment|project|place|choice))|smart wallet|eip-?7702|delegates? to|contract or (a )?wallet|wallet or (a )?contract|is (this|that|it) a contract)\b/i;
+// What a trade of a given size would cost. "liquidity" alone stays with the price and the checks, which show it.
+const DEPTH_WORDS = /\b(depth|slippage|price impact|round[- ]trips?|how (much|big|large) (can|could) (i|you|we|one|anyone) (buy|sell)|(largest|biggest|max(imum)?) (buy|sell|size|trade))\b/i;
+
+/** The dollar sizes a question names ($250, $1,000, $5k), as Pool Depth takes them, or nothing when it names none. */
+function sizesIn(q: string) {
+  const sizes = [...q.matchAll(/\$\s?(\d[\d,]*(?:\.\d{1,2})?)(k)?\b/gi)].map((m) => Number(m[1].replace(/,/g, "")) * (m[2] ? 1_000 : 1));
+  const ok = [...new Set(sizes)].filter((n) => n >= 10 && n <= 50_000).slice(0, 6);
+  return ok.length ? `?sizes=${ok.join(",")}` : "";
+}
+
 // A Stock Token's pool price against its reference. "gap", "premium" and "discount" count only beside a ticker or an
 // address, which stockIn finds.
 const GAP_WORDS = /\b(gaps?|premium|discount|reference price|stock tokens?|tokeni[sz]ed stocks?)\b/i;
@@ -160,6 +170,10 @@ const GATEWAY_PATHS: Record<string, (question: string) => string | null> = {
     const stock = GAP_WORDS.test(q) ? stockIn(q) : null;
     if (!stock) return null;
     return stock.address ? `/gap/${stock.address}` : `/gap?symbol=${stock.symbol}`;
+  },
+  "pool-depth": (q) => {
+    const address = addressIn(q);
+    return address && DEPTH_WORDS.test(q) ? `/depth/${address}${sizesIn(q)}` : null;
   },
   "payment-check": (q) => {
     const hash = q.match(TX_HASH)?.[0];
@@ -225,6 +239,7 @@ export const GATEWAY_USAGE: Record<string, string> = {
   "token-report": "/report/<token contract address> (optional: ?since=<unix seconds> for the creator's token moves after that time)",
   "address-profile": "/address/<any address> (optional: ?chain=base)",
   "stock-token-gap": "/gap?symbol=<ticker> or /gap/<Stock Token address> (Robinhood Chain only; optional: &explain=1 or ?explain=1)",
+  "pool-depth": "/depth/<token contract address> (Robinhood Chain only; optional: ?sizes=<up to 6 dollar sizes, 10 to 50000, separated by commas>)",
   "payment-check": "/payment/<transaction hash> (optional: ?to=<address>&amount=<number>&asset=usdg|autonomo)",
   "gas-now": "/gas",
   "endpoint-health": "/endpoint?url=<url-encoded https:// link> (optional: &method=POST)",
@@ -242,6 +257,7 @@ export const MISSING_INPUT: Record<string, string> = {
   "token-report": "a token contract address, and the word report",
   "address-profile": "an address",
   "stock-token-gap": "a ticker such as AAPL or a Stock Token's address, and the word gap",
+  "pool-depth": "a token contract address, and the word depth or slippage",
   "payment-check": "a transaction hash, and the word payment",
   "gas-now": "the word gas",
   "endpoint-health": "an https:// link, and the word endpoint or x402",
@@ -268,6 +284,7 @@ const EXAMPLE_QUESTIONS: Record<string, string> = {
   "token-report": "Give me a full report on $AUTONOMO",
   "address-profile": "What kind of address is 0x92a99FBD386F87277b6009BFF4C56728Ec5f7354?",
   "stock-token-gap": "What is the price gap on the AAPL stock token?",
+  "pool-depth": "What is the pool depth of $AUTONOMO? What would a $100 buy lose to slippage?",
   "payment-check": "Did this payment settle? 0x01295eba2c428270708417f658d9a4a2f0fb08bfecd1d1229e0b0752c7bfd612",
   "gas-now": "What does gas cost on Robinhood Chain right now?",
   "endpoint-health": "Is this x402 endpoint up and payable? https://autonomo.fun/x/token-lookup",
@@ -303,7 +320,9 @@ export function intentKeywords(question: string) {
   if (aboutPayment || aboutSite || (hasLink && ENDPOINT_WORDS.test(question))) return extra;
   // A report covers the creator and the holders too, so asking for one wins over either. A ticker and no address is a
   // Stock Token: no other API reads tickers.
-  if (GAP_WORDS.test(question) && stockIn(question) && !(aboutToken && (REPORT_WORDS.test(question) || DEV_WORDS.test(question) || HOLDER_WORDS.test(question)))) extra.push("stock", "gap");
+  // Depth words name one API, so they win over every other, a report aside.
+  if (aboutToken && DEPTH_WORDS.test(question) && !REPORT_WORDS.test(question)) extra.push("pool", "depth");
+  else if (GAP_WORDS.test(question) && stockIn(question) && !(aboutToken && (REPORT_WORDS.test(question) || DEV_WORDS.test(question) || HOLDER_WORDS.test(question)))) extra.push("stock", "gap");
   else if (aboutToken && REPORT_WORDS.test(question)) extra.push("token", "report");
   else if (aboutToken && DEV_WORDS.test(question)) extra.push("dev", "wallet", "tracker", "creator");
   else if (aboutToken && HOLDER_WORDS.test(question)) extra.push("holders", "bundles", "snipers");
@@ -351,6 +370,29 @@ export function answerFrom(data: unknown): string {
         `${d.token?.symbol ?? "Stock Token"} gap: ${gap} (${d.state})`,
         `Pool $${Number(d.pool.priceUsd).toFixed(2)} · ${d.reference.source} reference ${reference}`,
         d.note,
+        d.disclaimer,
+      ].filter(Boolean).join("\n");
+    }
+    // Pool Depth: the cost of each size both ways, the largest sizes, then what stands out.
+    if (d.max_size && Array.isArray(d.round_trip) && "transfer_tax_pct" in d) {
+      const pct = (n: unknown) => (typeof n === "number" ? `${n.toFixed(2)}%` : "?");
+      const side = (label: string, rows: unknown) =>
+        Array.isArray(rows)
+          ? `${label}: ${rows.map((r: Record<string, any>) => `${compactUsd(r.usd)} ${r.available ? `costs ${pct(r.cost_pct)} (impact ${pct(r.impact_pct)})` : "can't be filled"}`).join(" · ")}`
+          : `${label}: unavailable`;
+      const largest = (key: "buy" | "sell") => {
+        const m = d.max_size[key]?.under2pct;
+        return typeof m?.usd === "number" ? `${key} ${m.capped ? "at least" : "up to"} ${compactUsd(m.usd)}` : "";
+      };
+      const sizes = [largest("buy"), largest("sell")].filter(Boolean).join(", ");
+      const flags = Array.isArray(d.flags) ? d.flags.map((f: Record<string, any>) => `• ${f.text}`) : [];
+      return [
+        `${d.token?.symbol ? `$${d.token.symbol}` : "This token"} pool depth at ${usd(Number(d.price))}, block ${d.block}:`,
+        side("Buy", d.buy),
+        side("Sell", d.sell),
+        sizes ? `Under 2% price impact: ${sizes}` : "",
+        ...flags,
+        d.transfer_tax_pct === null ? "Transfer tax: not checked." : "",
         d.disclaimer,
       ].filter(Boolean).join("\n");
     }
