@@ -1,7 +1,7 @@
 import "server-only";
 import { eq } from "drizzle-orm";
 import { unstable_cache } from "next/cache";
-import { erc20Abi, formatUnits, parseAbi, type Hex } from "viem";
+import { BaseError, erc20Abi, formatUnits, HttpRequestError, LimitExceededRpcError, parseAbi, RpcRequestError, TimeoutError, type Hex } from "viem";
 import { getDb, schema } from "@/db";
 import { TOKEN } from "@/lib/constants";
 import { averagePriceEth, client, ethUsd } from "@/lib/payments/pool-price";
@@ -127,6 +127,14 @@ const safeAbi = parseAbi([
   "function VERSION() view returns (string)",
 ]);
 
+/** Whether a read failed on the way to the chain, such as a rate limit, rather than because of what's there. */
+export function chainUnread(e: unknown): boolean {
+  if (!(e instanceof BaseError)) return false;
+  return Boolean(
+    e.walk((x) => x instanceof HttpRequestError || x instanceof TimeoutError || x instanceof LimitExceededRpcError || (x instanceof RpcRequestError && (x.code === 429 || x.code === -32005))),
+  );
+}
+
 /**
  * A Safe's signers and how many must sign, read from Robinhood Chain. Null when the address isn't a Safe there;
  * throws when the chain can't be read, so a slow RPC isn't taken as "not a Safe".
@@ -143,7 +151,8 @@ export async function safeInfo(address: string) {
       client.readContract({ ...at, functionName: "VERSION" }),
     ]);
     return { owners: owners.map((o) => o.toLowerCase()), threshold: Number(threshold), version };
-  } catch {
+  } catch (e) {
+    if (chainUnread(e)) throw new Error("couldn't read the chain");
     return null;
   }
 }

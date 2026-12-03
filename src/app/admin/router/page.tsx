@@ -1,13 +1,17 @@
 import { CAPABILITIES, ROUTER } from "@/lib/router/router";
 import { OFFICIAL_ROUTES } from "@/lib/router/router-apis";
 import { routerEnabled, routerOverview, type RouterRow } from "@/lib/router/router-gateway";
-import { runRouterJobsNow, saveRouting, stopRoutingApi, testRouting } from "./actions";
+import { connection } from "next/server";
+import { runRouterJobsNow, saveRouting, stopRoutingApi, testRouting } from "../actions";
+import { ActionForm, SubmitButton } from "../forms";
+import { Tag, Title } from "../ui";
 
 /**
- * The Router tab: which APIs can be routed, what record each has, and the buttons that test one, switch it on or
+ * Which APIs can be routed, what record each has, and the buttons that test one, switch it on or
  * take it out. An API is routed once it has passed the format test and has 20 measured calls with 95% valid answers.
  */
-export async function RouterTab({ message }: { message?: string }) {
+export default async function RouterPage() {
+  await connection();
   let rows: RouterRow[] | null = null;
   try {
     rows = await routerOverview();
@@ -17,14 +21,19 @@ export async function RouterTab({ message }: { message?: string }) {
   const on = routerEnabled();
 
   return (
-    <>
+    <div className="mt-8">
       <section>
-        <h2 className="text-lg font-semibold">Router</h2>
-        <p className="mt-1 max-w-2xl text-sm text-muted">
-          An agent asks <code>/route/&lt;capability&gt;</code> for a service and Autonomo picks the API. An API is picked once it
-          has passed the format test and has {ROUTER.measuredWindow} measured calls with {ROUTER.minAnswerRate * 100}% valid
-          answers. Probes build that record: three a day at first, then one a day.
-        </p>
+        <Title
+          about={
+            <>
+              An agent asks <code>/route/&lt;capability&gt;</code> for a service and Autonomo picks the API. An API is picked once
+              it has passed the format test and has {ROUTER.measuredWindow} measured calls with {ROUTER.minAnswerRate * 100}% valid
+              answers. Probes build that record: three a day at first, then one a day.
+            </>
+          }
+        >
+          Router
+        </Title>
         <p className={`mt-3 rounded-lg border p-3 text-sm ${on ? "border-line" : "border-warn"}`}>
           {on ? (
             <>
@@ -38,7 +47,6 @@ export async function RouterTab({ message }: { message?: string }) {
             </>
           )}
         </p>
-        {message && <p className="mt-3 rounded-lg border border-line bg-surface p-3 text-sm">{message}</p>}
 
         {rows === null ? (
           <p className="mt-6 rounded-lg border border-warn p-4 text-sm">
@@ -49,9 +57,9 @@ export async function RouterTab({ message }: { message?: string }) {
           <p className="mt-6 rounded-lg border border-dashed border-line p-6 text-sm text-muted">No API serves a capability yet. Set one up below.</p>
         ) : (
           <>
-            <form action={runRouterJobsNow} className="mt-4">
-              <button className="rounded-md border border-line px-3 py-1.5 text-sm hover:bg-surface">Run the probes that are due now</button>
-            </form>
+            <ActionForm action={runRouterJobsNow} className="mt-4">
+              <SubmitButton busy="Running the probes… this can take 40 seconds">Run the probes that are due now</SubmitButton>
+            </ActionForm>
             <ul className="mt-4 divide-y divide-line rounded-lg border border-line">
               {rows.map((row) => (
                 <ApiRow key={row.gateway.id} row={row} />
@@ -62,13 +70,18 @@ export async function RouterTab({ message }: { message?: string }) {
       </section>
 
       <section id="routing-settings" className="mt-12">
-        <h2 className="text-lg font-semibold">Set how an API is routed</h2>
-        <p className="mt-1 max-w-2xl text-sm text-muted">
-          For an API that isn&apos;t in the list above yet. The path is what comes after <code>/x/&lt;slug&gt;</code>, with the
-          capability&apos;s inputs in braces. The mapping says where each standard field is in the API&apos;s own answer; leave it
-          empty if the API already uses the standard names. Saving takes the API out of routing until it passes the test again.
-        </p>
-        <form action={saveRouting} className="mt-3 grid max-w-2xl gap-3 text-sm">
+        <Title
+          about={
+            <>
+              For an API that isn&apos;t in the list above yet. The path is what comes after <code>/x/&lt;slug&gt;</code>, with the
+              capability&apos;s inputs in braces. The mapping says where each standard field is in the API&apos;s own answer; leave it
+              empty if the API already uses the standard names. Saving takes the API out of routing until it passes the test again.
+            </>
+          }
+        >
+          Set how an API is routed
+        </Title>
+        <ActionForm action={saveRouting} className="mt-3 grid max-w-2xl gap-3 text-sm">
           <div className="flex flex-wrap gap-3">
             <label className="grid gap-1">
               API slug
@@ -95,9 +108,11 @@ export async function RouterTab({ message }: { message?: string }) {
             <textarea name="mapping" rows={3} className="field font-mono" placeholder={'{"price_usd": "priceUsd", "as_of": "updatedAt"}'} />
           </label>
           <div>
-            <button className="btn-brand px-3 py-2">Save</button>
+            <SubmitButton look="brand" busy="Saving…" className="px-3 py-2">
+              Save
+            </SubmitButton>
           </div>
-        </form>
+        </ActionForm>
         <details className="mt-4 max-w-2xl text-sm">
           <summary className="cursor-pointer text-muted">Fields each capability must answer with</summary>
           <ul className="mt-2 space-y-1 font-mono text-xs text-muted">
@@ -109,7 +124,7 @@ export async function RouterTab({ message }: { message?: string }) {
           </ul>
         </details>
       </section>
-    </>
+    </div>
   );
 }
 
@@ -127,7 +142,6 @@ function ApiRow({ row }: { row: RouterRow }) {
         : stats.measured < ROUTER.measuredWindow
           ? { tone: "muted" as const, text: `Building its record: ${stats.measured} of ${ROUTER.measuredWindow} calls` }
           : { tone: "warn" as const, text: "Off its record" };
-  const color = state.tone === "ok" ? "border-accent text-accent" : state.tone === "warn" ? "border-warn text-warn" : "border-line text-faint";
 
   return (
     <li className="p-4 text-sm">
@@ -136,11 +150,11 @@ function ApiRow({ row }: { row: RouterRow }) {
           {g.name} <span className="font-mono text-xs font-normal text-faint">/x/{g.slug}</span>
         </p>
         <p className="flex flex-wrap gap-1.5 text-xs">
-          <span className={`rounded-full border px-2 py-0.5 ${color}`}>{state.text}</span>
-          {api.official && <span className="rounded-full border border-line px-2 py-0.5 text-faint">Official: never tier 1</span>}
+          <Tag tone={state.tone}>{state.text}</Tag>
+          {api.official && <Tag tone="muted">Official: never tier 1</Tag>}
         </p>
       </div>
-      <p className="mt-1 font-mono text-xs break-all text-muted">
+      <p className="mt-1 font-mono text-xs break-words text-muted">
         {settings.capability} · {settings.path} · ${api.priceUsd} a call{preset ? " · settings from the built-in list" : ""}
       </p>
       <p className="mt-1 text-xs text-muted">
@@ -151,15 +165,19 @@ function ApiRow({ row }: { row: RouterRow }) {
         {stats.lastSlash ? ` · slashed ${new Date(stats.lastSlash).toISOString().slice(0, 10)}` : ""}
       </p>
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <form action={testRouting}>
+        <ActionForm action={testRouting}>
           <input type="hidden" name="id" value={g.id} />
-          <button className="rounded-md border border-line px-2.5 py-1 hover:bg-surface">{api.formatOk ? "Run the format test again" : "Run the format test and switch on"}</button>
-        </form>
+          <SubmitButton busy="Testing…" className="px-2.5 py-1">
+            {api.formatOk ? "Run the format test again" : "Run the format test and switch on"}
+          </SubmitButton>
+        </ActionForm>
         {api.formatOk && (
-          <form action={stopRoutingApi}>
+          <ActionForm action={stopRoutingApi}>
             <input type="hidden" name="id" value={g.id} />
-            <button className="rounded-md border border-line px-2.5 py-1 hover:bg-surface">Take out of routing</button>
-          </form>
+            <SubmitButton busy="Taking it out…" className="px-2.5 py-1">
+              Take out of routing
+            </SubmitButton>
+          </ActionForm>
         )}
       </div>
     </li>

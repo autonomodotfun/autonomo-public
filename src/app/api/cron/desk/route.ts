@@ -5,7 +5,7 @@ import { CAREFUL } from "@/lib/desk/mandate";
 
 // The Agent Desk's run (src/lib/desk/desk-run.ts), every 10 minutes from vercel.json: new tokens, free market
 // numbers, price exits, and every 30 minutes the full cycle with paid Token Reports and Safe Swap quotes. Phase 1 runs
-// one desk, Careful, privately: its journal is on /admin?tab=desk.
+// one desk, Careful, privately: its journal is on /admin/desk.
 //
 // Env:
 //   DESK_ENABLED       "1" to run. Anything else and the cron answers without doing anything.

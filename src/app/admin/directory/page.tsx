@@ -1,48 +1,74 @@
+import { asc, ilike, or } from "drizzle-orm";
+import Link from "next/link";
+import { connection } from "next/server";
+import { getDb, schema } from "@/db";
 import { formatUsd, networkLabel } from "@/lib/payments/networks";
 import { DIRECT, listingEndpoints } from "@/lib/directory/attach-endpoint";
 import { Avatar } from "@/components/project-row";
-import { attachListingEndpoint, detachListingEndpoint, editListing, moveListingEndpoint } from "./actions";
+import { detachListingEndpoint, editListing } from "../actions";
+import { ActionForm, LookupForm, SubmitButton } from "../forms";
+import { Opening } from "../nav";
+import { Title } from "../ui";
+import { AttachEndpoint } from "./attach";
+
+const MATCHES = 20;
+
+/** Listings whose name or slug has the text in it. */
+async function matching(text: string) {
+  const db = await getDb();
+  const { projects } = schema;
+  const like = `%${text.replace(/[%_\\]/g, "\\$&")}%`;
+  return db
+    .select({ slug: projects.slug, name: projects.name, logoUrl: projects.logoUrl, status: projects.status })
+    .from(projects)
+    .where(or(ilike(projects.name, like), ilike(projects.slug, like)))
+    .orderBy(asc(projects.name))
+    .limit(MATCHES);
+}
 
 /** Opens a directory listing to add paid endpoints from each endpoint's own 402, and to edit its description, links
  * and logo. */
-export async function DirectoryTab({ listing, message, move }: { listing?: string; message?: string; move?: { url: string; method: string } }) {
-  const slug = listing?.trim() ?? "";
-  const data = slug ? await listingEndpoints(slug) : null;
+export default async function DirectoryPage({ searchParams }: { searchParams: Promise<{ listing?: string }> }) {
+  await connection();
+  const { listing } = await searchParams;
+  const text = (listing ?? "").trim().replace(/^.*\/projects\//, "").slice(0, 80);
+  const data = text ? await listingEndpoints(text) : null;
+  const matches = text && !data ? await matching(text) : [];
 
   return (
-    <section id="endpoints">
-      <h2 className="text-lg font-semibold">Directory listings</h2>
-      <p className="mt-1 text-sm text-muted">
-        Open a listing to edit its description, links and logo, or to add paid endpoints. Endpoints are for an x402 API
-        listed from a submission, which has only a description and links. Give a URL that answers 402:
-        the price, chains, token and pay-to wallet are read from that answer, and nothing is paid. Add example query
-        values if the API needs them to ask for payment; they aren&apos;t stored.
-      </p>
-      {message && (
-        <div className="mt-3 rounded-md border border-line bg-surface p-3 text-sm break-words">
-          <p>{message}</p>
-          {move && data && (
-            <form action={moveListingEndpoint} className="mt-2">
-              <input type="hidden" name="slug" value={data.project.slug} />
-              <input type="hidden" name="url" value={move.url} />
-              <input type="hidden" name="method" value={move.method} />
-              <button className="btn-brand px-3 py-1.5 text-xs">Move it to {data.project.name}</button>
-            </form>
-          )}
-        </div>
-      )}
+    <section id="endpoints" className="mt-8">
+      <Title about="Open a listing to edit its description, links and logo, or to add paid endpoints.">Directory listings</Title>
 
-      {/* Keyed by the listing shown, so the field always says which listing is open after a form sends you back here. */}
-      <form key={slug} className="mt-4 flex flex-wrap items-end gap-3 text-sm">
-        <input type="hidden" name="tab" value="directory" />
+      {/* Keyed by the listing shown, so the field says which one is open. */}
+      <LookupForm key={text} action="/admin/directory" className="mt-4 flex flex-wrap items-end gap-3 text-sm">
         <label className="grid gap-1">
-          Listing (the slug in /projects/…)
-          <input name="listing" required defaultValue={slug} placeholder="qproof" spellCheck={false} className="field w-64 font-mono" />
+          Name, or the address of its page
+          <input name="listing" type="search" required defaultValue={text} placeholder="qproof" spellCheck={false} className="field w-72" />
         </label>
-        <button className="rounded-md border border-line px-3 py-2">Show</button>
-      </form>
+        <SubmitButton busy="Looking…" className="px-3 py-2">
+          Find it
+        </SubmitButton>
+      </LookupForm>
 
-      {slug && !data && <p className="mt-4 text-sm text-warn">No listing at /projects/{slug}.</p>}
+      {text && !data && matches.length === 0 && <p className="mt-4 text-sm text-warn">No listing has &quot;{text}&quot; in its name.</p>}
+      {matches.length > 0 && (
+        <ul className="mt-4 divide-y divide-line rounded-lg border border-line text-sm">
+          {matches.map((m) => (
+            <li key={m.slug}>
+              <Link href={`/admin/directory?listing=${m.slug}`} className="flex items-center gap-3 p-3 hover:bg-surface">
+                <Avatar name={m.name} src={m.logoUrl} />
+                <span className="font-medium">{m.name}</span>
+                <span className="font-mono text-xs text-faint">/projects/{m.slug}</span>
+                {m.status === "hidden" && <span className="text-xs text-warn">hidden</span>}
+                <span className="ml-auto">
+                  <Opening />
+                </span>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+      {matches.length === MATCHES && <p className="mt-2 text-sm text-muted">Showing the first {MATCHES}. Type more of the name.</p>}
       {data && (
         <div className="mt-4 rounded-lg border border-line bg-surface p-5 text-sm">
           <p className="flex items-center gap-3 font-medium">
@@ -61,18 +87,20 @@ export async function DirectoryTab({ listing, message, move }: { listing?: strin
             <ul className="mt-3 grid gap-2">
               {data.endpoints.map((e) => (
                 <li key={e.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line pt-2">
-                  <span className="font-mono text-xs break-all">
+                  <span className="font-mono text-xs break-words">
                     <span className="text-accent">{e.method}</span> {e.url}
                   </span>
                   <span className="font-mono text-xs">{formatUsd(e.priceUsd)}</span>
                   <span className="text-xs text-muted">{e.network ? networkLabel(e.network) : "no chain"}</span>
                   <span className="font-mono text-xs text-faint">{e.payTo}</span>
                   {e.facilitator === DIRECT ? (
-                    <form action={detachListingEndpoint} className="ml-auto">
+                    <ActionForm action={detachListingEndpoint} className="ml-auto">
                       <input type="hidden" name="slug" value={data.project.slug} />
                       <input type="hidden" name="id" value={e.id} />
-                      <button className="text-xs text-warn underline">Remove</button>
-                    </form>
+                      <SubmitButton look="quiet" busy="Removing…" className="text-xs">
+                        Remove
+                      </SubmitButton>
+                    </ActionForm>
                   ) : (
                     <span className="ml-auto text-xs text-faint">from the {e.facilitator} import</span>
                   )}
@@ -84,21 +112,7 @@ export async function DirectoryTab({ listing, message, move }: { listing?: strin
           {data.project.source === "gateway" ? (
             <p className="mt-4 text-muted">This is an Autonomo gateway: its endpoint is managed by the gateway itself.</p>
           ) : (
-            <form action={attachListingEndpoint} className="mt-4 flex flex-wrap items-end gap-3">
-              <input type="hidden" name="slug" value={data.project.slug} />
-              <label className="grid min-w-0 flex-1 gap-1">
-                Endpoint URL that answers 402
-                <input name="url" type="url" required placeholder="https://api.example.com/v1/thing?param=example" spellCheck={false} className="field font-mono" />
-              </label>
-              <label className="grid gap-1">
-                Method
-                <select name="method" defaultValue="GET" className="field w-24">
-                  <option>GET</option>
-                  <option>POST</option>
-                </select>
-              </label>
-              <button className="btn-brand px-3 py-2">Add to {data.project.name}</button>
-            </form>
+            <AttachEndpoint key={data.project.slug} slug={data.project.slug} name={data.project.name} />
           )}
         </div>
       )}
@@ -115,7 +129,7 @@ type EditableListing = NonNullable<Awaited<ReturnType<typeof listingEndpoints>>>
 function EditListing({ project: p }: { project: EditableListing }) {
   const gateway = p.source === "gateway";
   return (
-    <form key={p.slug} id="edit" action={editListing} className="mt-6 grid gap-3 rounded-lg border border-line bg-surface p-5 text-sm">
+    <ActionForm key={p.slug} id="edit" action={editListing} className="mt-6 grid scroll-mt-6 gap-3 rounded-lg border border-line bg-surface p-5 text-sm">
       <h3 className="font-semibold">Edit {p.name}</h3>
       <input type="hidden" name="slug" value={p.slug} />
       {gateway ? (
@@ -155,8 +169,10 @@ function EditListing({ project: p }: { project: EditableListing }) {
       </label>
       <p className="text-xs text-faint">A blank field clears that link. Changes show on the listing straight away.</p>
       <div>
-        <button className="btn-brand px-3 py-2">Save {p.name}</button>
+        <SubmitButton look="brand" busy="Saving…" className="px-3 py-2">
+          Save {p.name}
+        </SubmitButton>
       </div>
-    </form>
+    </ActionForm>
   );
 }

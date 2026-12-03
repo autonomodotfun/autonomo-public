@@ -1,0 +1,228 @@
+"use client";
+
+import { useCallback, useRef, useState } from "react";
+import { verdictOf, type Check, type CheckLine, type DraftText, type ReviewKind, type Step, type SubmissionFacts, type Verdict } from "@/lib/admin/review";
+import { Spinner } from "./spinner";
+
+// Runs the live checks from the page (/admin/check) and shows each one as it comes in. A button pressed meanwhile
+// doesn't wait for them, and a decision doesn't run the others again.
+
+/** What can be checked: `version` changes when the thing itself does, so it's checked again. */
+export type Checkable = { kind: ReviewKind; id: number; key: string; version: string; steps: Step[] };
+
+export type Result = {
+  state: "running" | "done" | "failed";
+  /** Why it failed. */
+  error?: string;
+  path: string;
+  checks: Record<string, Check>;
+  facts?: SubmissionFacts;
+  /** Undefined until it's in; null when there's none. */
+  draft?: DraftText | null;
+  drafting: boolean;
+};
+
+type Options = { path?: string; draft?: boolean };
+type Job = { item: Checkable; options: Options; run: number };
+
+// Checks call other people's servers, so a long queue is worked through a few at a time.
+const AT_ONCE = 4;
+
+const resultKey = (item: Checkable) => `${item.key}@${item.version}`;
+
+export function useChecks() {
+  const [results, setResults] = useState<Record<string, Result>>({});
+  const queue = useRef<Job[]>([]);
+  const active = useRef(0);
+  const runs = useRef(new Map<string, number>());
+
+  const work = useCallback(() => {
+    while (active.current < AT_ONCE && queue.current.length) {
+      const job = queue.current.shift()!;
+      const key = resultKey(job.item);
+      if (runs.current.get(key) !== job.run) continue;
+      active.current++;
+      const update = (change: (r: Result) => Result) => {
+        if (runs.current.get(key) === job.run) setResults((all) => (all[key] ? { ...all, [key]: change(all[key]) } : all));
+      };
+      check(job.item, job.options, (line) =>
+        update((r) => {
+          if ("check" in line) return { ...r, checks: { ...r.checks, [line.check.id]: line.check } };
+          if ("facts" in line) return { ...r, facts: line.facts };
+          return { ...r, draft: line.draft, drafting: false };
+        }),
+      )
+        // A draft that never came is none, so it isn't asked for over and over.
+        .then((error) => update((r) => ({ ...r, state: error ? "failed" : "done", error, drafting: false, draft: r.drafting ? (r.draft ?? null) : r.draft })))
+        .finally(() => {
+          active.current--;
+          work();
+        });
+    }
+  }, []);
+
+  /** Checks one thing. `first` puts it at the head of the queue. */
+  const run = useCallback(
+    (item: Checkable, options: Options = {}, first = false) => {
+      const key = resultKey(item);
+      const id = (runs.current.get(key) ?? 0) + 1;
+      runs.current.set(key, id);
+      setResults((all) => ({
+        ...all,
+        // The form a submission is published with stays while it's checked again.
+        [key]: { state: "running", path: options.path ?? "", checks: {}, facts: all[key]?.facts, draft: all[key]?.draft, drafting: Boolean(options.draft) },
+      }));
+      const job = { item, options, run: id };
+      if (first) queue.current.unshift(job);
+      else queue.current.push(job);
+      work();
+    },
+    [work],
+  );
+
+  const started = useCallback((item: Checkable) => runs.current.has(resultKey(item)), []);
+  return { run, started, resultOf: (item: Checkable): Result | undefined => results[resultKey(item)] };
+}
+
+/** Reads one thing's checks, line by line. Answers why it stopped, or nothing when it got to the end. */
+async function check(item: Checkable, { path, draft }: Options, onLine: (line: CheckLine) => void): Promise<string | undefined> {
+  const params = new URLSearchParams({ kind: item.kind, id: String(item.id) });
+  if (path) params.set("path", path);
+  if (draft) params.set("draft", "1");
+  try {
+    const res = await fetch(`/admin/check?${params}`, { headers: { "x-autonomo-admin": "1" }, cache: "no-store" });
+    if (res.status === 404) return "It isn't waiting any more. Refresh the page.";
+    if (!res.ok || !res.body) return `The checks answered ${res.status}. Reload the page.`;
+    const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+    let rest = "";
+    for (;;) {
+      const { done, value } = await reader.read();
+      rest += value ?? "";
+      const lines = rest.split("\n");
+      rest = lines.pop()!;
+      for (const line of lines) if (line) onLine(JSON.parse(line) as CheckLine);
+      if (done) return undefined;
+    }
+  } catch {
+    return "The checks were cut off. Check again.";
+  }
+}
+
+// ---------- showing them ----------
+
+const NO_ANSWER: Pick<Check, "state" | "text"> = { state: "look", text: "No answer. Check again." };
+
+/** The verdict so far, or null while it's being checked. */
+export function verdictFor(result: Result | undefined, steps: Step[]): Verdict | null {
+  if (!result || result.state === "running") {
+    // The text can still be on its way with every check in.
+    if (!result || steps.some((s) => !result.checks[s.id])) return null;
+  }
+  return verdictOf(steps.map((s) => result.checks[s.id] ?? NO_ANSWER));
+}
+
+const VERDICTS: Record<Verdict, { text: string; color: string }> = {
+  ready: { text: "Ready", color: "border-green-600 text-green-700 dark:border-green-400 dark:text-green-400" },
+  look: { text: "Look closer", color: "border-accent text-accent" },
+  problem: { text: "Problem", color: "border-warn text-warn" },
+};
+
+export function VerdictPill({ verdict, checking }: { verdict: Verdict | null; checking: boolean }) {
+  if (!verdict) {
+    return (
+      <span className="inline-flex items-center gap-1.5 rounded-full border border-line px-2 py-0.5 text-xs whitespace-nowrap text-muted">
+        {checking && <Spinner className="size-3" />}
+        {checking ? "Checking…" : "Not checked"}
+      </span>
+    );
+  }
+  const v = VERDICTS[verdict];
+  return <span className={`rounded-full border px-2 py-0.5 text-xs font-medium whitespace-nowrap ${v.color}`}>{v.text}</span>;
+}
+
+const MARKS: Record<Check["state"], { mark: string; color: string; said: string }> = {
+  pass: { mark: "✓", color: "text-green-700 dark:text-green-400", said: "Good" },
+  look: { mark: "!", color: "text-accent", said: "Look closer" },
+  fail: { mark: "✕", color: "text-warn", said: "Problem" },
+  info: { mark: "i", color: "text-muted", said: "Note" },
+};
+
+/** Every check of one thing, in order: turning until its answer is in. */
+export function CheckList({ result, steps }: { result: Result | undefined; steps: Step[] }) {
+  const running = result?.state === "running";
+  return (
+    <ul className="divide-y divide-line">
+      {steps.map((s) => {
+        const found = result?.checks[s.id];
+        const c = found ?? (result && !running ? NO_ANSWER : null);
+        const m = c && MARKS[c.state];
+        return (
+          <li key={s.id} className="grid grid-cols-[1.25rem_1fr] gap-x-3 py-2.5 text-sm">
+            <span className={`pt-0.5 text-center font-bold ${m?.color ?? "text-faint"}`}>
+              {m ? (
+                <>
+                  <span aria-hidden>{m.mark}</span>
+                  <span className="sr-only">{m.said}:</span>
+                </>
+              ) : running ? (
+                <Spinner className="inline size-3.5" />
+              ) : (
+                <span aria-hidden>·</span>
+              )}
+            </span>
+            <div className="min-w-0">
+              <p>
+                <span className="font-medium">{s.label}</span>
+                {c && <span className={c.state === "pass" || c.state === "info" ? "text-muted" : m?.color}> · {c.text}</span>}
+              </p>
+              {found?.lines && found.lines.length > 0 && (
+                <ul className="mt-1 grid gap-0.5 font-mono text-xs break-all text-muted">
+                  {found.lines.map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ul>
+              )}
+              {found?.preview && (
+                <details className="mt-1 text-xs">
+                  <summary className="cursor-pointer text-muted hover:text-ink">What it answered</summary>
+                  <pre className="mt-1 max-h-48 overflow-auto rounded-md border border-line bg-bg p-2 font-mono break-all whitespace-pre-wrap">{found.preview}</pre>
+                </details>
+              )}
+            </div>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
+/** Runs a thing's checks again: for an API, at a path of its own that really answers. */
+export function CheckAgain({ result, withPath, initialPath = "", onRun }: { result: Result | undefined; withPath: boolean; initialPath?: string; onRun: (path: string) => void }) {
+  const [path, setPath] = useState(initialPath);
+  const running = result?.state === "running";
+  return (
+    <form
+      className="flex flex-wrap items-end gap-2 text-sm"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!running) onRun(path.trim());
+      }}
+    >
+      {withPath && (
+        <label className="grid min-w-0 flex-1 gap-1 text-xs text-muted">
+          Test call to this path
+          <input value={path} onChange={(e) => setPath(e.target.value)} placeholder="/forecast?city=Lisbon" spellCheck={false} autoComplete="off" className="field py-1.5 font-mono text-ink" />
+        </label>
+      )}
+      <button disabled={running} className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-line px-3 py-1.5 hover:border-faint disabled:cursor-wait disabled:opacity-60">
+        {running && <Spinner />}
+        {running ? "Checking…" : result ? "Check again" : "Check it now"}
+      </button>
+      {result?.state === "failed" && (
+        <p role="alert" className="w-full text-warn">
+          {result.error}
+        </p>
+      )}
+    </form>
+  );
+}

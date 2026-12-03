@@ -2,16 +2,18 @@ import { bookValue, markValue } from "@/lib/desk/decide";
 import { dailyBudgetUsd, deskBalanceUsd, deskWallet, spentTodayUsd } from "@/lib/desk/desk-pay";
 import { deskOverview } from "@/lib/desk/desk-store";
 import { CAREFUL, LIMITS } from "@/lib/desk/mandate";
-import { when } from "./ui";
+import { connection } from "next/server";
+import { Title, when } from "../ui";
 
 const usd = (v: number | null | undefined) => (v === null || v === undefined ? "—" : `$${v.toLocaleString("en-US", { maximumFractionDigits: 2 })}`);
 const pct = (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(1)}%`;
 
 /**
- * The Desk tab: the Careful desk's private run (phase 1 of AGENT_DESK_SPEC.md). Its value, open positions, the
+ * The Careful desk's private run (phase 1 of AGENT_DESK_SPEC.md). Its value, open positions, the
  * journal with each decision's signals and receipts, and what it spent. Simulated trading: no real funds.
  */
-export async function DeskTab() {
+export default async function DeskPage() {
+  await connection();
   let data: Awaited<ReturnType<typeof deskOverview>> | null = null;
   try {
     data = await deskOverview(CAREFUL.id);
@@ -23,12 +25,12 @@ export async function DeskTab() {
   const enabled = process.env.DESK_ENABLED?.trim() === "1";
 
   return (
-    <section>
-      <h2 className="text-lg font-semibold">Agent Desk: {CAREFUL.name}</h2>
-      <p className="mt-1 max-w-2xl text-sm text-muted">
-        {CAREFUL.style} Simulated trading with {usd(LIMITS.startingCashUsd)} of virtual USDG: no real funds. The reports and
-        quotes behind each decision are real paid calls from the desk&apos;s wallet.
-      </p>
+    <section className="mt-8">
+      <Title
+        about={`${CAREFUL.style} Simulated trading with ${usd(LIMITS.startingCashUsd)} of virtual USDG: no real funds. The reports and quotes behind each decision are real paid calls from the desk's wallet.`}
+      >
+        Agent Desk: {CAREFUL.name}
+      </Title>
       <dl className="mt-3 grid gap-1 rounded-lg border border-line p-3 text-sm sm:grid-cols-2">
         <Line label="Running">{enabled ? "yes, every 10 minutes" : "no (DESK_ENABLED isn't 1)"}</Line>
         <Line label="Wallet">{wallet ?? "none (DESK_PRIVATE_KEY isn't set): free reads only"}</Line>

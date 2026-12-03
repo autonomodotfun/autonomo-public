@@ -1,18 +1,27 @@
 import { and, desc, eq, ilike, inArray, or, sql, type SQL } from "drizzle-orm";
 import Link from "next/link";
+import { connection } from "next/server";
 import { getDb, schema } from "@/db";
-import { payeeOf } from "@/lib/gateway/gateway";
-import { setApiStatus, setProjectFlags } from "./actions";
-import { when } from "./ui";
+import { shortAddress } from "@/lib/admin/review";
+import { examplePath } from "@/lib/admin/review-checks";
+import { isOfficial, payeeOf } from "@/lib/gateway/gateway";
+import { setApiStatus, setProjectFlags } from "../actions";
+import { ActionForm, LookupForm, SubmitButton } from "../forms";
+import { apiSteps, pricesOf } from "../items";
+import { Opening } from "../nav";
+import { Tag, Title, when } from "../ui";
+import { ApiChecker } from "./checker";
 
 const SHOW = { all: "All", listed: "Listed", pending: "Waiting", unlisted: "Not listed", rejected: "Rejected", paused: "Paused" } as const;
-export type ApiFilter = keyof typeof SHOW;
+type ApiFilter = keyof typeof SHOW;
 const LIMIT = 200;
 
-const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
-
-/** The All APIs tab: every API launched through Autonomo, with what it earns and the switches for each. */
-export async function ApisTab({ q, show }: { q: string; show: ApiFilter }) {
+/** Every API launched through Autonomo, with what it earns, its live checks and the switches for each. */
+export default async function ApisPage({ searchParams }: { searchParams: Promise<{ q?: string; show?: string }> }) {
+  await connection();
+  const params = await searchParams;
+  const q = (params.q ?? "").trim().slice(0, 80);
+  const show: ApiFilter = params.show && params.show in SHOW ? (params.show as ApiFilter) : "all";
   const db = await getDb();
   const { gateways, gatewayCalls, projects } = schema;
   const filters: SQL[] = [];
@@ -45,35 +54,36 @@ export async function ApisTab({ q, show }: { q: string; show: ApiFilter }) {
     : [];
   const byApi = new Map(calls.map((c) => [c.id, c]));
   const href = (patch: { show?: ApiFilter; q?: string }) => {
-    const p = new URLSearchParams({ tab: "apis" });
+    const p = new URLSearchParams();
     const s = patch.show ?? show;
     const query = patch.q ?? q;
     if (s !== "all") p.set("show", s);
     if (query) p.set("q", query);
-    return `/admin?${p}`;
+    return p.size ? `/admin/apis?${p}` : "/admin/apis";
   };
+  // What "Check it" starts from: a path that's known to answer.
+  const paths = new Map(await Promise.all(rows.filter(({ g }) => isOfficial(g) || byApi.get(g.id)?.settled).map(async ({ g }) => [g.id, await examplePath(g)] as const)));
 
   return (
-    <>
+    <div className="mt-8">
       <section>
-        <h2 className="text-lg font-semibold">All APIs</h2>
-        <p className="mt-1 text-sm text-muted">Every API launched through Autonomo, newest first. Paid calls are for the last 30 days.</p>
+        <Title about="Every API launched through Autonomo, newest first. Paid calls are for the last 30 days.">All APIs</Title>
 
-        <form action="/admin" className="mt-4 flex flex-wrap gap-2 text-sm">
-          <input type="hidden" name="tab" value="apis" />
+        <LookupForm action="/admin/apis" className="mt-4 flex flex-wrap gap-2 text-sm">
           {show !== "all" && <input type="hidden" name="show" value={show} />}
           <input name="q" type="search" defaultValue={q} placeholder="Name, paid address or creator wallet" aria-label="Search APIs" className="field w-72 py-1.5" />
-          <button className="rounded-md border border-line px-3 py-1.5">Search</button>
+          <SubmitButton busy="Searching…">Search</SubmitButton>
           {q && (
-            <Link href={href({ q: "" })} className="self-center text-muted underline">
-              Clear
+            <Link href={href({ q: "" })} className="inline-flex items-center gap-1.5 self-center text-muted underline">
+              Clear <Opening />
             </Link>
           )}
-        </form>
+        </LookupForm>
         <nav aria-label="Filter" className="mt-3 flex flex-wrap gap-1 text-sm">
           {(Object.keys(SHOW) as ApiFilter[]).map((k) => (
-            <Link key={k} href={href({ show: k })} aria-current={show === k ? "page" : undefined} className={`rounded-md px-2.5 py-1 ${show === k ? "bg-surface font-medium text-ink" : "text-muted hover:text-ink"}`}>
+            <Link key={k} href={href({ show: k })} aria-current={show === k ? "page" : undefined} className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 ${show === k ? "bg-surface font-medium text-ink" : "text-muted hover:text-ink"}`}>
               {SHOW[k]}
+              <Opening />
             </Link>
           ))}
         </nav>
@@ -99,41 +109,47 @@ export async function ApisTab({ q, show }: { q: string; show: ApiFilter }) {
                       {featured && <Tag tone="ok">Featured</Tag>}
                     </p>
                   </div>
-                  <p className="mt-1 font-mono text-xs break-all text-muted">
-                    {[g.acceptUsdg ? `$${Number(g.priceUsd)} USDG` : null, g.autonomoAmount ? `${g.autonomoAmount} $AUTONOMO` : null].filter(Boolean).join(" or ")} · creator{" "}
+                  <p className="mt-1 font-mono text-xs break-words text-muted">
+                    {pricesOf(g).join(" or ") || "no price"} · creator{" "}
                     <Link href={href({ q: g.owner })} className="underline" title={g.owner}>
-                      {short(g.owner)}
+                      {shortAddress(g.owner)}
                     </Link>
-                    {g.payTo ? ` · paid at ${short(payeeOf(g))}` : ""} · launched {when(g.createdAt).slice(0, 10)}
+                    {g.payTo ? ` · paid at ${shortAddress(payeeOf(g))}` : ""} · launched {when(g.createdAt).slice(0, 10)}
                   </p>
                   <p className="mt-1 text-xs text-muted">
                     {c ? `${c.calls} paid ${c.calls === 1 ? "call" : "calls"}, ${c.settled} settled, last ${when(new Date(c.last as string)).slice(0, 16)}` : "No paid calls in 30 days"}
                     <span className="text-faint"> · {g.upstreamUrl}</span>
                   </p>
-                  <div className="mt-3 flex flex-wrap items-center gap-2">
-                    <form action={setApiStatus}>
+                  <ApiChecker item={{ kind: "api", id: g.id, key: `api-${g.id}`, version: g.updatedAt.toISOString(), steps: apiSteps(g) }} path={paths.get(g.id) ?? ""}>
+                    <ActionForm action={setApiStatus}>
                       <input type="hidden" name="id" value={g.id} />
                       <input type="hidden" name="status" value={g.status === "active" ? "paused" : "active"} />
-                      <button className="rounded-md border border-line px-2.5 py-1 hover:bg-surface">{g.status === "active" ? "Pause" : "Resume"}</button>
-                    </form>
+                      <SubmitButton busy={g.status === "active" ? "Pausing…" : "Resuming…"} className="px-2.5 py-1">
+                        {g.status === "active" ? "Pause" : "Resume"}
+                      </SubmitButton>
+                    </ActionForm>
                     {projectSlug && (
                       <>
-                        <form action={setProjectFlags}>
+                        <ActionForm action={setProjectFlags}>
                           <input type="hidden" name="slug" value={projectSlug} />
                           <input type="hidden" name="status" value={hidden ? "approved" : "hidden"} />
-                          <button className="rounded-md border border-line px-2.5 py-1 hover:bg-surface">{hidden ? "Show in directory" : "Hide from directory"}</button>
-                        </form>
-                        <form action={setProjectFlags}>
+                          <SubmitButton busy={hidden ? "Showing…" : "Hiding…"} className="px-2.5 py-1">
+                            {hidden ? "Show in directory" : "Hide from directory"}
+                          </SubmitButton>
+                        </ActionForm>
+                        <ActionForm action={setProjectFlags}>
                           <input type="hidden" name="slug" value={projectSlug} />
                           <input type="hidden" name="featured" value={featured ? "off" : "on"} />
-                          <button className="rounded-md border border-line px-2.5 py-1 hover:bg-surface">{featured ? "Stop featuring" : "Feature"}</button>
-                        </form>
+                          <SubmitButton busy={featured ? "Removing…" : "Featuring…"} className="px-2.5 py-1">
+                            {featured ? "Stop featuring" : "Feature"}
+                          </SubmitButton>
+                        </ActionForm>
                         <Link href={`/projects/${projectSlug}`} className="text-muted underline hover:text-ink">
                           Directory page
                         </Link>
                       </>
                     )}
-                  </div>
+                  </ApiChecker>
                 </li>
               );
             })}
@@ -143,12 +159,10 @@ export async function ApisTab({ q, show }: { q: string; show: ApiFilter }) {
       </section>
 
       <section className="mt-12">
-        <h2 className="text-lg font-semibold">Hide or feature another project</h2>
-        <p className="mt-1 text-sm text-muted">
-          For directory projects that weren&apos;t launched here, such as imported ones. Use the last part of the project&apos;s
-          page address as its slug.
-        </p>
-        <form action={setProjectFlags} className="mt-3 flex flex-wrap items-end gap-3 text-sm">
+        <Title about="For directory projects that weren't launched here, such as imported ones. Use the last part of the project's page address as its slug.">
+          Hide or feature another project
+        </Title>
+        <ActionForm action={setProjectFlags} clears className="mt-3 flex flex-wrap items-end gap-3 text-sm">
           <label className="grid gap-1">
             Slug
             <input name="slug" required className="field w-56" placeholder="e.g. corbits" />
@@ -169,14 +183,11 @@ export async function ApisTab({ q, show }: { q: string; show: ApiFilter }) {
               <option value="off">Stop featuring</option>
             </select>
           </label>
-          <button className="btn-brand px-3 py-2">Save</button>
-        </form>
+          <SubmitButton look="brand" busy="Saving…" className="px-3 py-2">
+            Save
+          </SubmitButton>
+        </ActionForm>
       </section>
-    </>
+    </div>
   );
-}
-
-function Tag({ tone, children }: { tone: "ok" | "warn" | "muted"; children: React.ReactNode }) {
-  const color = tone === "ok" ? "border-accent text-accent" : tone === "warn" ? "border-warn text-warn" : "border-line text-faint";
-  return <span className={`rounded-full border px-2 py-0.5 ${color}`}>{children}</span>;
 }
