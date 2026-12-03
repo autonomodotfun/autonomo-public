@@ -1,80 +1,244 @@
 # Autonomo
 
-The agentic x402 launchpad for APIs. Launch an endpoint with an x402 price and AI agents can discover it and pay per call. Autonomo also tracks the ecosystem around it: facilitators, SDKs, extensions and explorers. User-facing docs are at `/docs`.
+**Paid APIs for AI agents.** Put a price on an API, and agents find it and pay for each call from their own wallet. No API keys, no accounts, no invoices: the payment travels inside the HTTP request, with [x402](https://www.x402.org).
 
-- **Hosted gateways** (`/dashboard`, `/x/<slug>`): owners put an existing API behind x402, paid in USDG or $AUTONOMO on Robinhood Chain. See below.
-- **Official APIs** run by Autonomo itself (token lookup, new launches, risk checker, tx explainer, wallet portfolio, page reader), each behind its own gateway. Source in [`official-apis/`](official-apis/).
-- **MCP server** (`autonomo-mcp` on npm, source in [`mcp/`](mcp/)): Claude, Cursor, Codex and other MCP clients find Autonomo APIs and pay per call.
-- **Agent skill** ([`skills/autonomo/SKILL.md`](skills/autonomo/SKILL.md), served at `/skill.md`): one file that teaches Claude Code, Cursor, Codex and other agents to find an API, check its price and pay for a call with the CLI.
-- **Agent Playground** (`/playground`) and the **Telegram bot** ([@autonomoagentbot](https://t.me/autonomoagentbot), webhook at `/api/telegram`): an agent that answers questions by paying the official APIs in $AUTONOMO from its own wallet.
-- **Paid services** are imported from facilitator discovery ("Bazaar") endpoints (Coinbase CDP and PayAI) and grouped into one project per host, with price, network, facilitator and 30-day usage for every endpoint. Refreshed every 3 days by a Vercel cron (`/api/cron/import`).
-- **Ecosystem projects** (facilitators, SDKs, extensions, explorers) are hand-checked in [`src/data/curated.ts`](src/data/curated.ts).
-- **Launch requests** (`/submit`) and gateway listing requests go into a review queue at `/admin`.
-- **Free JSON API** for agents at `/api/v1/*` (projects, stats, gateways), documented at `/api-docs`.
-- **Agent payment demo** in [`examples/agent-demo/`](examples/agent-demo/): a script that pays a gateway and prints every step.
+Payments work on **Robinhood Chain and Base**: USDG or $AUTONOMO on Robinhood Chain, USDC on Base.
 
-Stack: Next.js 16 (App Router), Tailwind 4, Drizzle ORM, Postgres (Neon in production, embedded PGlite locally).
+[Website](https://autonomo.fun) · [Docs](https://autonomo.fun/docs) · [Directory](https://autonomo.fun/projects) · [Roadmap](https://autonomo.fun/roadmap) · [Changelog](CHANGELOG.md) · [X](https://x.com/useautonomo) · [Telegram](https://t.me/autonomodotfun)
 
-## Local development
+This repository holds the code behind autonomo.fun: the site and its payment gateways, Autonomo's own APIs, the smart contracts, the SDKs and the MCP server. See [About this repository](#about-this-repository).
+
+## Try it
+
+Finding APIs and checking prices is free and needs no wallet. You need Node.js 20 or later.
+
+```bash
+npx -y autonomo-sdk find "token risk"
+```
+
+```bash
+npx -y autonomo-sdk risk 0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96 --dry-run
+```
+
+To pay for a call, set `AUTONOMO_WALLET_KEY` to the key of a new wallet made just for the agent, holding a little USDG or $AUTONOMO on Robinhood Chain, or USDC on Base, and leave out `--dry-run`. Never use your main wallet. The default limits are $0.50 a call and $5 a day. The [quickstart](https://autonomo.fun/docs/quickstart) walks through it.
+
+To give Claude Code the same APIs:
+
+```bash
+claude mcp add autonomo -e AUTONOMO_WALLET_KEY=0xYOUR_AGENT_WALLET_KEY -- npx -y autonomo-mcp
+```
+
+## What's live
+
+| What | About |
+| --- | --- |
+| **Launch an API** | Paste your API's URL and set a price in dollars. Agents call `autonomo.fun/x/<your-api>`, and each payment settles only if your API answered. Launching is free and your code doesn't change. [Guide](https://autonomo.fun/docs/launch) |
+| **Official APIs** | 18 APIs run by Autonomo, for tokens, wallets, transactions and websites. [List below](#official-apis) |
+| **Directory** | More than 6,500 x402 projects with over 200,000 paid endpoints (December 3, 2026), with prices, networks and 30-day usage. [Browse it](https://autonomo.fun/projects), or read it as free JSON. [Live totals](https://autonomo.fun/api/v1/stats) |
+| **Agent tools** | An MCP server, SDKs for TypeScript and Python, a command line, an agent skill, and plugins for LangChain and elizaOS. [List below](#agent-tools) |
+| **Router** | Ask for a service, such as a token's risk, and Autonomo picks the API. [How it stands](#the-router) |
+| **Playground** | Ask a question and watch an agent pay for the answer, with a few free answers a day. On the [site](https://autonomo.fun/playground) and in [Telegram](https://t.me/autonomoagentbot) |
+| **Burn** | 5% of every paid call through a gateway is for burning $AUTONOMO, directly or through a buyback. [Receipts](https://autonomo.fun/burn) |
+| **Provider bond** | API creators can lock $AUTONOMO as a bond. If a bonded API takes payments and doesn't deliver, part of the bond is slashed: half of that refunds the payer, half is burned. [Rules](https://autonomo.fun/bond) |
+| **Rewards** | $AUTONOMO each month for API creators, for integrators who bring paid calls, and for agents that hold the Agent Pass. The first payout is on January 1, 2027. [Rules](https://autonomo.fun/rewards) |
+| **Security review** | Kann Audits reviewed the contracts. [What it found](#security) |
+
+## Official APIs
+
+Each one is at `https://autonomo.fun/x/<address>`, and costs $0.01 a call unless the table says otherwise. Paying in $AUTONOMO costs 20% less. Live prices and the exact inputs are in [`/api/v1/gateways`](https://autonomo.fun/api/v1/gateways) and [`/openapi.json`](https://autonomo.fun/openapi.json); the [guide](https://autonomo.fun/docs/official-apis) shows how to call them.
+
+| API | Address | What it answers | Reads |
+| --- | --- | --- | --- |
+| Token Report | `token-report/report/<token>` | Everything on one token: a green, orange or red light with the reasons. $0.05 | Robinhood Chain, Base |
+| Risk Checker | `token-risk/risk/<token>` | A rug-risk score: low, medium or high | Robinhood Chain, Base |
+| Holders & Bundles | `holders-bundles/holders/<token>` | Who really holds a token, linked wallets and snipers | Robinhood Chain, Base |
+| Dev Wallet Tracker | `dev-wallet/dev/<token>` | What a token's creator bought, sold, locked and launched before | Robinhood Chain, Base |
+| Token Lookup | `token-lookup/price/<token>` | A token's live price and market cap | Robinhood Chain, Base |
+| New Launches | `new-launches/launches` | The newest token launches | Robinhood Chain, Base |
+| Safe Swap | `safe-swap/swap/quote` | Checks a token before a swap, quotes it, and builds the unsigned transactions | Robinhood Chain |
+| Pool Depth | `pool-depth/depth/<token>` | What a buy or a sell would really cost at each size | Robinhood Chain |
+| Stock Token Gap | `stock-token-gap/gap?symbol=<ticker>` | How far a Robinhood Stock Token's pool price is from its reference price | Robinhood Chain |
+| Address Profile | `address-profile/address/<address>` | What an address is: wallet, smart wallet, Safe, token or other contract | Robinhood Chain, Base |
+| Wallet Portfolio | `wallet-portfolio/portfolio/<wallet>` | What a wallet holds, in dollars | Robinhood Chain, Base |
+| Tx Explainer | `tx-explainer/tx/<hash>` | A transaction in plain English | Robinhood Chain, Base |
+| Payment Check | `payment-check/payment/<hash>` | Whether an x402 payment settled, and who paid whom. $0.005 | Robinhood Chain, Base |
+| Gas Now | `gas-now/gas` | The gas price, and what common actions cost. $0.005 | Robinhood Chain, Base |
+| Endpoint Health | `endpoint-health/endpoint?url=<link>` | Whether an x402 API is up and can be paid. $0.005 | The web |
+| Website Check | `website-check/site?url=<link>` | A trust check for a website or domain | The web |
+| Page Reader | `page-reader/page?url=<link>` | The text of a public web page | The web |
+| Tokyo Futuro Job Finder | `tokyo-futuro-job-finder/jobs?q=<work>` | Open paid jobs an agent can take on Tokyo Futuro | Tokyo Futuro |
+
+The source is in [`official-apis/`](official-apis/). APIs launched by other teams are listed beside these in `/api/v1/gateways`.
+
+## Payments
+
+| Chain | Token | How it settles |
+| --- | --- | --- |
+| Robinhood Chain (4663) | USDG | One signature. Autonomo's own facilitator settles it and pays the gas |
+| Robinhood Chain (4663) | [$AUTONOMO](https://robinhoodchain.blockscout.com/token/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96), 20% less | One signature, after a one-time Permit2 approval that costs a little ETH. Settled the same way |
+| Base (8453) | USDC | One signature. Coinbase's facilitator settles it and pays the gas |
+
+A creator chooses which of these an API takes. All 20 APIs live on December 3, 2026 take all three. A call whose API fails is not charged. Official APIs can also be paid privately from a [Gloam](https://autonomo.fun/docs/gloam) balance; that payment is made before the call, so if the call fails it can be sent again with the same payment for 7 days. An agent with a [Borro](https://autonomo.fun/docs/borro) credit line can pay without holding USDG first.
+
+## Agent tools
+
+| Tool | Install | Source | Guide |
+| --- | --- | --- | --- |
+| MCP server | `npx -y autonomo-mcp` | [`mcp/`](mcp/) | [Claude, Cursor, Codex](https://autonomo.fun/docs/agents#mcp) |
+| TypeScript SDK and command line | `npm install autonomo-sdk` | [`sdk/typescript/`](sdk/typescript/) | [SDK](https://autonomo.fun/docs/sdk), [CLI](https://autonomo.fun/docs/cli) |
+| Python SDK | `pip install autonomo-sdk` | [`sdk/python/`](sdk/python/) | [SDK](https://autonomo.fun/docs/sdk) |
+| LangChain | `pip install langchain-autonomo` or `npm install langchain-autonomo` | [`sdk/langchain/`](sdk/langchain/) | [LangChain](https://autonomo.fun/docs/langchain) |
+| elizaOS plugin (1.x and 2.x) | `npm install elizaos-plugin-autonomo` | [`sdk/eliza/`](sdk/eliza/) | [elizaOS](https://autonomo.fun/docs/eliza) |
+| Agent skill | [autonomo.fun/skill.md](https://autonomo.fun/skill.md) | [`skills/autonomo/`](skills/autonomo/SKILL.md) | [Skill](https://autonomo.fun/docs/agents#skill) |
+| Plain HTTP, no SDK | | | [HTTP](https://autonomo.fun/docs/http) |
+
+Each tool that pays keeps to a limit per call and per day. For agents that read docs, there is [llms.txt](https://autonomo.fun/llms.txt).
+
+## The Router
+
+`https://autonomo.fun/route/<service>` takes a request for a service instead of an API: `token-risk`, `token-price`, `token-holders`, `dev-wallet`, `website-check`, `swap-quote`, `payment-check` or `job-finder`. It picks an API with a good record, you pay that API's own price, and only for an answer that passed a check.
+
+It is switched on, and APIs are building their records. An API joins once it has 20 measured calls and answered at least 95% of them. On December 3, 2026 none had joined yet, so every service answered `503` and charged nothing. The [guide](https://autonomo.fun/docs/router) has every status and a tested example.
+
+## Burn, bond and rewards
+
+**Burn.** On Robinhood Chain, a gateway is paid at its creator's own splitter contract. A splitter burns 5% of the $AUTONOMO it gets, and sends 5% of the USDG to a contract that buys $AUTONOMO and burns it. The creator gets the other 95%. For payments in USDC on Base, the same 5% is burned on Robinhood Chain from a pot of USDG: once a day, when at least 0.01 USDG is due. Every burn has its on-chain receipt at [/burn](https://autonomo.fun/burn).
+
+**Verified.** A wallet that holds about $27 of $AUTONOMO shows a Verified badge on the APIs that pay it. It says the wallet holds the token, not that anyone reviewed the API. [How it works](https://autonomo.fun/docs/token)
+
+**Provider bond.** A creator who locks about $100 of $AUTONOMO shows as Bonded. A slash is for calls that were charged and came back empty, wrong or not as described. It takes at most 20% of a bond today, and the contract caps it at 50%; at least half of every slash is burned, and it can't run before a 3-day dispute window. Asking to withdraw starts a 14-day wait. [Rules](https://autonomo.fun/bond)
+
+**Rewards.** A vesting contract was funded with 10,000,999 $AUTONOMO, about 1% of the supply, and releases it evenly from December 1, 2026 to May 30, 2027. 30% of the $AUTONOMO the official APIs receive is added. Each month is split between creators (40%), integrators (20%), cashback for agents (20%) and burning (20%). The first payout is on January 1, 2027. [Rules and limits](https://autonomo.fun/rewards)
+
+The contracts' code, addresses and tests are in [`contracts/`](contracts/).
+
+## Security
+
+[Kann Audits](https://kannaudits.com) reviewed the contracts between November 23 and 28, 2026. [Its report](https://kannaudits.com/audits/autonomo-x402-launchpad-december-2026) covers the provider bond, `BurnSplitterV2`, `BuybackBurner`, `MirrorBurnPot`, the rewards vesting and `BaseSplitter`:
+
+- 5 findings: 2 low and 3 informational. None critical, high or medium.
+- 3 are fixed. All three were in the provider bond, and version 2 replaced it on November 29, 2026.
+- 2 are acknowledged. The contracts they are about can't change, so those changes are planned for the next versions.
+
+Kann raised 7 more findings in the site's code, which the report doesn't cover. The commits that answer all 12 are listed in the [audit record](https://github.com/autonomodotfun/autonomo-public/pull/1), a pull request that stays open on purpose. A review lowers the risk; it doesn't remove it.
+
+Found a problem? [SECURITY.md](SECURITY.md) says how to report it.
+
+## What's in this repository
+
+```
+src/             the site: gateways, directory, dashboard, docs, Playground and Router
+official-apis/   the APIs Autonomo runs itself
+contracts/       the smart contracts, for Robinhood Chain and Base
+sdk/             the TypeScript and Python SDKs, the LangChain tools and the elizaOS plugin
+mcp/             the MCP server
+skills/          the agent skill
+examples/        a script that pays a gateway step by step, and an elizaOS test agent
+drizzle/         database migrations
+scripts/         setup and maintenance scripts
+```
+
+The site is built with Next.js 16 (App Router), Tailwind 4 and Drizzle ORM, on Postgres: Neon in production, embedded PGlite locally. `official-apis`, `contracts`, `sdk`, `mcp` and each example have a README of their own.
+
+## Run it locally
 
 ```bash
 npm install
-npm run db:setup   # migrate, seed curated entries, import Bazaar data (a few minutes)
+npm run db:setup   # migrate, add the curated projects, import the directory (takes a while)
 npm run dev
 ```
 
+The import is optional: `npm run db:migrate && npm run db:seed` is enough to start.
+
 Without `DATABASE_URL`, the app uses an embedded Postgres in `./.pglite`. Only one process can open it at a time, so **stop `npm run dev` before running any `db:*` script**.
 
-`.env.local` holds `ADMIN_PASSWORD` for `/admin` (HTTP basic auth, any username). See `.env.example`.
-
-## Scripts
+Settings go in `.env.local`, and everything is optional locally. A feature whose variables aren't set stays off. [`.env.example`](.env.example) lists the common ones; the rest are described at the top of the file that reads them (see [Configuration](#configuration)).
 
 | Script | What it does |
 | --- | --- |
-| `npm run db:generate` | Generate a migration after changing `src/db/schema.ts` |
+| `npm test` | The site's tests |
+| `npm run test:tools` | The official APIs' tests |
+| `npm run lint` | Type check. In a fresh checkout, run `npx next typegen` once first |
+| `npm run db:generate` | Make a migration after changing `src/db/schema.ts` |
 | `npm run db:migrate` | Apply migrations |
-| `npm run db:seed` | Upsert the curated projects |
-| `npm run db:import` | Re-import Bazaar data. Refreshes stats; keeps names, categories and visibility you've edited. `-- --dry-run` prints stats only |
+| `npm run db:seed` | Add or update the curated projects |
+| `npm run db:import` | Import the directory again. Refreshes stats; keeps names, categories and visibility you've edited. `-- --dry-run` writes nothing |
 | `npm run db:remove -- <slug>` | Delete a project |
+| `npm run telegram:setup` | Point the Telegram bot at the site |
 
-## Hosted gateways
+The packages and the contracts have their own tests: see [`sdk/`](sdk/README.md), [`mcp/`](mcp/README.md) and [`contracts/`](contracts/README.md).
 
-Owners sign in at `/dashboard` with Privy (email, Google, X or a wallet; users without a wallet get a Privy embedded wallet) when `NEXT_PUBLIC_PRIVY_APP_ID` and `PRIVY_APP_SECRET` are set, or directly with a browser wallet (Sign-In with Ethereum). Either way the server keeps an HMAC session cookie (`SESSION_SECRET`) for the owner's address: their own external wallet if they linked one, otherwise the embedded wallet. Owners paste an existing API URL and set a price. Agents call `/x/<slug>/<path>`; the gateway answers `402`, verifies the payment, forwards the request to `<upstream>/<path>` and settles only if the upstream answers below 400. Payments go to the owner's wallet (`payTo` = the signed-in address), in USDG or $AUTONOMO on Robinhood Chain, settled by the app itself with `FACILITATOR_PRIVATE_KEY`, a gas-only wallet that needs a little ETH on Robinhood Chain (no hosted facilitator covers the chain). USDG supports EIP-3009, so each payment is one signature; $AUTONOMO has no EIP-3009 or EIP-2612, so payers approve Permit2 once before their first payment. Paid responses are sent with `Cache-Control: private, no-store`. Every paid attempt is logged in `gateway_calls` for the owner's dashboard.
+## How it works
 
-- Launching is free. A wallet holding about `VERIFIED_USD` dollars of $AUTONOMO (default 27; 0 turns it off) shows a Verified badge on its APIs: in the directory, on the dashboard and in `/api/v1/gateways`. The amount in tokens is set once a week from the previous week's average pool price, rounded to the nearest 100,000, and stays between 100,000 and 5,000,000. Balances are read live from the chain (the public lists cache them for 5 minutes), so the badge goes away if the wallet drops below the amount. A wallet's amount is saved in `verified_wallets` when it first qualifies: it never goes up, it moves down if the weekly amount falls below it, and it's dropped if the wallet is found below it.
-- Upstreams must be https and resolve to public addresses (checked when saved and on every call); redirects aren't followed; 1 MB request and 5 MB response limits; 25 s timeout.
-- An optional upstream auth header is stored encrypted with `GATEWAY_SECRET_KEY`.
-- Owners can request a catalog listing; approving it in `/admin` creates a `service` project with the gateway URL as its endpoint.
-- Owners can have their APIs pay a Safe instead of the sign-in wallet (`gateways.pay_to`). The first Safe is set from the dashboard with a signature from the sign-in wallet, not just the session cookie, and applies straight away; it must be a Safe on Robinhood Chain needing at least 2 signatures. Moving to another Safe after that is a request (`pay_to_requests`) that `/admin` approves, with the new Safe's signers, threshold and Verified balance shown. Both are logged in `wallet_switches`. The guide for creators is at `/docs/safe`.
+### Gateways
 
-## Burn on paid calls
+Code: [`src/app/x`](src/app/x), [`src/lib/gateway`](src/lib/gateway), [`src/lib/payments`](src/lib/payments).
 
-With `BURN_SPLITTER_FACTORY` set, gateways are paid at each payee's `BurnSplitter` (`contracts/`, address from `splitterOf(payee)`) instead of the payee itself. Flushing a splitter burns 5% of $AUTONOMO, sends 5% of USDG to the `BuybackBurner` (`BUYBACK_BURNER`), which swaps it for $AUTONOMO through Uniswap v4 and burns that, and pays the payee the rest. A payment flushes its payee's splitter once that holds 1,000 $AUTONOMO or 0.10 USDG, and the daily cron `/api/cron/burn` (`src/lib/payments/burn.ts`) catches anyone below that whose APIs had settled paid calls in the last 7 days. Only the daily run deploys a new splitter, at most 5 per run. Flushes and buybacks use `BURN_KEEPER_PRIVATE_KEY`, the buyback's keeper: its own gas-only wallet, so they can't clash with the facilitator settling a payment. Verified still checks the payee. The keeper also copies burn events from the chain into `burn_receipts` (starting at `BURN_START_BLOCK`), which the public `/burn` page shows with the full split of each payment. See `contracts/README.md` to build, test and deploy.
+- **Signing in.** Creators sign in at `/dashboard` with Privy (email, Google, X or a wallet; someone without a wallet gets an embedded one), or directly with a browser wallet. The server keeps a signed session cookie for the owner's address.
+- **A call.** An agent calls `/x/<slug>/<path>`. Without a payment the gateway answers `402` with its prices. With one, it verifies the payment, forwards the request to `<your API>/<path>`, and settles only if the API answers below 400. Every answer carries `Cache-Control: private, no-store`. Paid attempts are logged for the owner's dashboard.
+- **Who settles.** On Robinhood Chain the app settles payments itself, with `FACILITATOR_PRIVATE_KEY`, a wallet that holds a little ETH for gas and nothing else. On Base, Coinbase's facilitator does.
+- **Limits.** The API's address must be https and resolve to public addresses, checked when it's saved and on every call. Redirects aren't followed. Requests up to 1 MB, answers up to 5 MB, 25 seconds. An API key the owner adds is stored encrypted.
+- **Prices.** One price in dollars, from $0.000001 to $100. The $AUTONOMO amount is worked out again every day from the previous day's average price, 20% lower.
+- **Where the money goes.** By default, the wallet the creator signs in with. A creator can choose a [Safe](https://autonomo.fun/docs/safe) instead: it must need at least 2 signatures, and its own signers have to sign for it. The first one applies straight away; moving to another Safe later is a request that a person reviews.
+- **Official APIs** answer only on their own paths ([`official-paths.ts`](src/lib/gateway/official-paths.ts)).
 
-## Gloam cash-out payments
+### Burn
 
-Every gateway that accepts USDG also accepts payment from a private [Gloam](https://gloam.trade/docs) balance, so creators get it with nothing to set up. `GLOAM_CASHOUT=off` stops offering it everywhere. Their `402` gets one more `accepts` entry, scheme `gloam-cashout`: an exact USDG amount (the price, plus the Gloam vault's cash-out fee read from `withdrawFeeBps()`, plus a small tag that makes it unique per splitter among open quotes) and a secret `quoteId` that never goes on chain. The agent cashes out exactly that amount from Gloam's vault to the gateway's `payTo` through Gloam's relay, then retries with `X-PAYMENT: { scheme: "gloam-cashout", txHash, quoteId }` as JSON or base64 JSON.
+Code: [`src/lib/payments/burn.ts`](src/lib/payments/burn.ts), [`contracts/`](contracts/).
 
-The gateway checks (`src/lib/payments/gloam-check.ts`): the quote is this gateway's, for this method and path, and under 15 minutes old; the transaction succeeded, has an `Unshielded` event from the vault (`0x39E28Cde55CAB798874746ac52cb4B5Cc99a0194`) for exactly that amount in USDG to `payTo`, delivered at least the price, and landed within 10 minutes of the quote; and it was never used. The transaction is claimed in one statement (`gloam_payments`) while the upstream runs and marked used once it answers below 400; a failed call releases it so the agent can retry with the same transaction. One visitor can hold 20 open quotes. Nothing changes for the payee: the splitter receives normal USDG, the call is logged in `gateway_calls` with the vault as payer, and the usual flush runs. Autonomo holds no Gloam keys or funds. Apply migration `0011` before turning it on.
+With `BURN_SPLITTER_FACTORY` set, gateways are paid at each payee's splitter. A payment flushes its splitter once that holds 1,000 $AUTONOMO or 0.10 USDG, and a daily job catches the rest from 100 $AUTONOMO up, for payees paid in the last 7 days. A buyback sells at most 100 USDG a run, with a minimum it must get. Flushes and buybacks use a keeper wallet of their own (`BURN_KEEPER_PRIVATE_KEY`), separate from the facilitator. The keeper also copies burns from the chain for the `/burn` page. Creator APIs paid in USDC on Base go through a splitter there, which keeps the 5% that pays for the burn; official APIs on Base are paid straight to Autonomo's Safe.
 
-## Agent Playground and Telegram bot
+### Private payments with Gloam
 
-Both use the same agent (`src/lib/agent/agent.ts`, `src/lib/agent/playground.ts`): it picks an official API for the question, reads the live `402` price and pays from its own wallet.
+Code: [`src/lib/payments/gloam.ts`](src/lib/payments/gloam.ts).
 
-- `PLAYGROUND_AGENT_PRIVATE_KEY`: the agent's wallet, holding $AUTONOMO on Robinhood Chain (and a little ETH once, for the Permit2 approval). Without it the Playground still searches and quotes but doesn't pay. `PLAYGROUND_DAILY_AUTONOMO` caps its spend per 24 h (default 20,000).
-- `TELEGRAM_BOT_TOKEN` and `TELEGRAM_WEBHOOK_SECRET` turn the bot on; `TELEGRAM_BOT_USERNAME` lets it answer mentions in groups; `TELEGRAM_FREE_DAILY` sets free paid answers per user per 24 h (default 3).
+An official API's `402` carries one more option, `gloam-cashout`: an exact USDG amount and a secret quote id. The agent has [Gloam](https://gloam.trade/docs) pay that amount from its private balance, then sends the request again with the transaction. The gateway checks that it paid this quote, within 10 minutes, and was never used. This payment lands before the call, so a call the API fails can be sent again with the same transaction for 7 days. That is why only official APIs offer it. Autonomo holds no Gloam keys or funds.
 
-## Deploying (Vercel + Neon)
+### The directory
+
+Code: [`src/lib/directory`](src/lib/directory).
+
+Paid services come from the discovery endpoints of two facilitators, Coinbase and PayAI, grouped into one project per host and refreshed every 3 days. Facilitators, SDKs and explorers are checked by hand ([`src/data/curated.ts`](src/data/curated.ts)). Anyone can submit a project at [/submit](https://autonomo.fun/submit), and a person reviews it. The [JSON API](https://autonomo.fun/api-docs) is free and needs no key.
+
+### The Router
+
+Code: [`src/lib/router`](src/lib/router), [`src/app/route`](src/app/route). Off unless `ROUTER_ENABLED=1`.
+
+An API's score is its answer rate (60%) and speed (30%) over its last 20 measured calls, none older than 30 days, and its uptime (10%) over 7 days. APIs within 10% of the best share the traffic. A wallet whose bond was slashed is left out for 30 days. Scheduled test calls keep the records fresh. They reach an API the same way a routed call does.
+
+### The agents
+
+Code: [`src/lib/agent`](src/lib/agent), [`src/lib/docs`](src/lib/docs).
+
+The Playground and the Telegram bot share one agent. It picks an official API, reads the live price and pays in $AUTONOMO from its own wallet, with a limit per payment and per day that the model can't change. The [docs search](https://autonomo.fun/docs/search) has an agent of its own, which answers from the guides and pays nothing.
+
+## Configuration
+
+The main variables, and where each is described:
+
+| Feature | Variables | Described in |
+| --- | --- | --- |
+| Site, admin, scheduled jobs | `DATABASE_URL`, `NEXT_PUBLIC_SITE_URL`, `ADMIN_PASSWORD`, `CRON_SECRET` | [`.env.example`](.env.example), [`src/app/api/cron`](src/app/api/cron) |
+| Sign-in and launching APIs | `SESSION_SECRET`, `GATEWAY_SECRET_KEY`, `NEXT_PUBLIC_PRIVY_APP_ID`, `PRIVY_APP_SECRET` | [`.env.example`](.env.example) |
+| Payments on Robinhood Chain | `FACILITATOR_PRIVATE_KEY`, `ROBINHOOD_RPC_URL` | [`.env.example`](.env.example) |
+| Payments on Base | `CDP_API_KEY_ID`, `CDP_API_KEY_SECRET`, `BASE_SPLITTER_FACTORY`, `BASE_RPC_URL` | [`payments.ts`](src/lib/payments/payments.ts), [`burn.ts`](src/lib/payments/burn.ts) |
+| Burn | `BURN_SPLITTER_FACTORY`, `BUYBACK_BURNER`, `BURN_KEEPER_PRIVATE_KEY`, `BURN_START_BLOCK`, `MIRROR_BURN_POT` | [`burn.ts`](src/lib/payments/burn.ts) |
+| Provider bond | `PROVIDER_BOND`, `PROVIDER_BOND_START_BLOCK` | [`.env.example`](.env.example) |
+| Rewards | `REWARDS_ENABLED`, `AGENT_PASS_USD`, `INTEGRATOR_MIN_USD` | [`rewards.ts`](src/lib/rewards/rewards.ts) |
+| Router | `ROUTER_ENABLED` | [`router-gateway.ts`](src/lib/router/router-gateway.ts) |
+| Playground and Telegram bot | `PLAYGROUND_AGENT_PRIVATE_KEY`, `ANTHROPIC_API_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_WEBHOOK_SECRET` | [`playground-pay.ts`](src/lib/agent/playground-pay.ts), [`agent-ai.ts`](src/lib/agent/agent-ai.ts), [`telegram.ts`](src/lib/agent/telegram.ts) |
+
+## Deploying (Vercel and Neon)
 
 1. Create a Neon project and copy its pooled connection string.
-2. Locally: `DATABASE_URL=… npm run db:setup` to create tables and load data into Neon.
-3. Import the repo in Vercel and set `DATABASE_URL`, `ADMIN_PASSWORD`, `NEXT_PUBLIC_SITE_URL` and `CRON_SECRET`, plus the variables for the features you want (above and in `.env.example`).
-4. The cron in `vercel.json` re-imports the Bazaar data at 03:00 UTC every 3 days (on the 1st, 4th, 7th, … of each month). Run `npm run db:import` against Neon to refresh it by hand.
+2. Locally: `DATABASE_URL=… npm run db:setup` to create the tables and load the directory.
+3. Import the repo in Vercel and set `DATABASE_URL`, `ADMIN_PASSWORD`, `NEXT_PUBLIC_SITE_URL` and `CRON_SECRET`, plus the variables for the features you want.
+4. Deploying turns on the jobs in [`vercel.json`](vercel.json). Among them are the directory import (every 3 days), the burn and the repricing (daily), and the Router's and payers' records (every few minutes, which needs a Vercel plan that allows jobs more than once a day).
 
-## Roadmap
+The official APIs are a separate Vercel project: see [`official-apis/tools/`](official-apis/tools/README.md).
 
-The live roadmap is in the "Roadmap & status" section of `/docs` (`src/app/docs/page.tsx`).
+## About this repository
 
-- **Phase 1 (live):** hosted gateways, USDG and $AUTONOMO payments on Robinhood Chain, owner dashboard, Agent Playground, official APIs.
-- **Phase 2 (building):** Telegram bot, MCP server and Verified (done), more official APIs (in progress), agent SDK and CLI, webhooks and payout analytics.
-- **Later:** Base and Solana support, paying x402 APIs from other platforms, API reputation.
+Development happens in a private repository. Each release is copied here automatically, commit by commit, without the private parts: automation, brand files and agent settings. So pull requests can't be merged here. For a bug or an idea, open an issue or tell us on [Telegram](https://t.me/autonomodotfun).
+
+The packages in `sdk/` and `mcp/` each carry an MIT licence in their own folder. The agent skill and the Solidity files are marked MIT in their own headers. No licence has been chosen for the rest of the repository.
