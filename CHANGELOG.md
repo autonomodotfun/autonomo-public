@@ -5,6 +5,25 @@ repo gets a copy of each release.
 
 ## December 4, 2026
 
+- **A public scorecard for Token Report.** `autonomo.fun/scorecard` checks the report's lights against what happened
+  next: for every Token Report sold, the price 6, 24 and 72 hours later, by light. A light is worth something only if
+  a green one is followed by fewer crashes than a red one, and until now nobody could say. A token counts once a day,
+  who paid isn't kept, tokens still on their bonding curve aren't counted, and a light shows its shares once it has 20
+  readings.
+- **Token Report is stricter with its lights.** A price down 30% or more in a day (it was 50%), a listed website that
+  warns, or one that doesn't show the token's address now turns the light orange on its own. The softer cautions
+  (thin liquidity, the holders, the token's age) still need a second one. Safe Swap keeps its own rule.
+- **Token Report says what a trade costs.** A new `cost` block: what buying $100 of the token and selling it
+  straight back would lose, in percent and in dollars, with the time it was measured. It comes from two KyberSwap
+  routes, on Robinhood Chain and on Base. A loss from 15% is a caution, from 35% the light is red, and a token with a
+  route to buy and none to sell back is red.
+- **Risk Checker says what its score means.** The score counts warning signs, so a 0 means no scam pattern was
+  found, not that the token is safe. Every answer now says so in `risk.meaning`, next to the score. It also judges
+  liquidity on Robinhood Chain now, as it did on Base: what a seller could get out of the pool, or of the curve.
+- **Dev Wallet Tracker reads a lock's date.** A transfer to a contract that calls itself a locker no longer counts
+  as a lock on its name alone. For the time locks whose code we have read, the tracker asks the locker what it holds
+  today: `locks` gives what is still locked, what has reached its date and can be taken out, and the next unlock
+  date. A lock counts in a token's favour only when that date is 30 days or more away.
 - **Token Chart, a new official API.** Price candles for any token on Robinhood Chain, built from its own trades:
   1-minute to daily candles, up to 500, with the volume and the number of trades. Every Uniswap v4 pool and launchpad
   curve the token trades in against ETH, WETH or USDG is merged by volume, trades against ETH are valued at the ETH

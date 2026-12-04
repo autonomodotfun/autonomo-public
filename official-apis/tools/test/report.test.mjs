@@ -4,7 +4,8 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import handler, { buildReport, dexPairs, movesSince, priceBlock, readSince, showsTokenOf, websiteOf } from "../api/report.js";
+import handler, { buildReport, costOf, dexPairs, lightOf, measureCost, movesSince, priceBlock, readSince, showsTokenOf, websiteOf } from "../api/report.js";
+import { KyberError, roundTrip } from "../api/swap.js";
 
 const TOKEN = "0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96";
 const CREATOR = "0x1111111111111111111111111111111111111111";
@@ -49,7 +50,7 @@ const risk = (level = "low", market = {}) => ({
   body: {
     name: "Test",
     symbol: "TST",
-    risk: { level, score: 1, flags: [{ severity: "info", text: "No major red flags in holder or trading data" }] },
+    risk: { level, score: 1, flags: [{ severity: "info", text: "No scam pattern found in the checks that ran" }] },
     launch: { launchedAt: "2026-11-20T00:00:00.000Z", creator: CREATOR },
     market: { priceUsd: 0.0002, priceEth: 1e-7, graduated: true, marketCapUsd: 200_000, ...market },
   },
@@ -100,7 +101,7 @@ test("a healthy token is green, with every block filled and three facts in one l
   assert.match(body.disclaimer, /not financial advice/);
 });
 
-test("the light follows Safe Swap's thresholds: any block is red, two cautions orange, one caution green", () => {
+test("the light follows Safe Swap's thresholds: any block is red, two cautions orange, one soft caution green", () => {
   assert.equal(report({ holders: holders({ largestWalletPercent: 16 }) }).body.verdict.light, "red");
   assert.equal(report({ risk: risk("high") }).body.verdict.light, "red");
   const two = report({ holders: holders({ largestWalletPercent: 9, top10WalletsPercent: 26 }) }).body.verdict;
@@ -119,6 +120,126 @@ test("thin liquidity, a 24 hour crash and a risky website each caution", () => {
   const all = report({ pairs: [pair({ liquidity: { usd: 1_500, quote: 0.2 }, priceChange: { h24: -60 } })], site: site("high") }).body.verdict;
   assert.deepEqual(all.flags.map((f) => f.code), ["thin_liquidity", "price_crash", "site_warning"]);
   assert.equal(all.light, "orange");
+});
+
+test("a crash, a site that warns and a site without the token each turn the light orange on their own", () => {
+  const crash = report({ pairs: [pair({ priceChange: { h24: -35 } })] }).body.verdict;
+  assert.deepEqual(crash.flags.map((f) => f.code), ["price_crash"]);
+  assert.equal(crash.light, "orange");
+  assert.match(crash.facts[0], /down 35\.0% in 24 hours/);
+  // The crash starts at 30% down in a day.
+  assert.equal(report({ pairs: [pair({ priceChange: { h24: -30 } })] }).body.verdict.light, "orange");
+  assert.deepEqual(report({ pairs: [pair({ priceChange: { h24: -29.9 } })] }).body.verdict.flags, []);
+
+  const warned = report({ site: site("high") }).body.verdict;
+  assert.deepEqual(warned.flags.map((f) => f.code), ["site_warning"]);
+  assert.equal(warned.light, "orange");
+
+  // The softer cautions still need company: one alone keeps the light green, as in Safe Swap.
+  assert.equal(report({ holders: holders({ largestWalletPercent: 9 }) }).body.verdict.light, "green");
+  assert.equal(report({ risk: risk("medium") }).body.verdict.light, "green");
+
+  assert.equal(lightOf([]), "green");
+  assert.equal(lightOf([{ level: "caution", code: "whale" }]), "green");
+  assert.equal(lightOf([{ level: "caution", code: "whale" }, { level: "caution", code: "very_new" }]), "orange");
+  assert.equal(lightOf([{ level: "caution", code: "site_does_not_show_token" }]), "orange");
+  assert.equal(lightOf([{ level: "caution", code: "price_crash" }, { level: "block", code: "risk_high" }]), "red");
+});
+
+test("the line leads with the caution that turned the light, ahead of the softer ones", () => {
+  const v = report({ holders: holders({ largestWalletPercent: 9, top10WalletsPercent: 26 }), pairs: [pair({ liquidity: { usd: 1_500, quote: 0.2 }, priceChange: { h24: -40 } })] }).body.verdict;
+  assert.equal(v.light, "orange");
+  assert.deepEqual(v.flags.map((f) => f.code), ["whale", "concentrated", "thin_liquidity", "price_crash"]);
+  assert.match(v.facts[0], /down 40\.0% in 24 hours/);
+  assert.match(v.facts[1], /One wallet holds 9\.0%/);
+});
+
+const measured = (percent, extra = {}) => ({ percent, paidIn: "USDG", at: NOW - 5_000, ...extra });
+
+test("the cost block: what $100 there and back loses, with its date", () => {
+  const body = report({ cost: measured(5.2649) }).body;
+  assert.deepEqual(body.cost, { forUsd: 100, roundTripLossPercent: 5.26, roundTripLossUsd: 5.26, paidIn: "USDG", source: "KyberSwap", measuredAt: new Date(NOW - 5_000).toISOString() });
+  assert.equal(body.costNote, undefined);
+  assert.deepEqual(body.verdict.flags, []);
+  assert.equal(body.verdict.light, "green");
+  assert.equal(costOf(measured(2, { paidIn: "USDC" })).cost.paidIn, "USDC");
+});
+
+test("the cost is judged as Safe Swap judges a round trip: 15% cautions, 35% blocks, no way back blocks", () => {
+  const heavy = report({ cost: measured(20) }).body.verdict;
+  assert.deepEqual(heavy.flags.map((f) => [f.level, f.code]), [["caution", "round_trip"]]);
+  assert.match(heavy.flags[0].message, /Buying \$100 of it and selling right away would lose about 20\.0%/);
+  assert.equal(heavy.light, "green"); // one soft caution alone
+  assert.equal(report({ cost: measured(40) }).body.verdict.light, "red");
+  assert.deepEqual(report({ cost: measured(14.9) }).body.verdict.flags, []);
+
+  const stuck = report({ cost: { noRoute: "sell", paidIn: "USDG", at: NOW } }).body;
+  assert.equal(stuck.cost, null);
+  assert.match(stuck.costNote, /none to sell it back/);
+  assert.deepEqual(stuck.verdict.flags.map((f) => [f.level, f.code]), [["block", "no_sell_route"]]);
+  assert.equal(stuck.verdict.light, "red");
+});
+
+test("no cost is never a flag: no route to buy, or a measure that didn't come back", () => {
+  const none = report({ cost: { noRoute: "buy", paidIn: "USDG", at: NOW } }).body;
+  assert.equal(none.cost, null);
+  assert.match(none.costNote, /no route to buy this token/);
+  assert.deepEqual(none.verdict.flags, []);
+  const curve = costOf({ noRoute: "buy" }, { venue: "bonding curve" });
+  assert.match(curve.costNote, /still on its bonding curve/);
+  const missing = report({ cost: null }).body;
+  assert.equal(missing.cost, null);
+  assert.match(missing.costNote, /couldn't be measured/);
+  assert.deepEqual(missing.verdict.flags, []);
+});
+
+test("a round trip is two routes: the dollars in, and what comes back", async () => {
+  const USDG = "0x5fc5360d0400a0fd4f2af552add042d716f1d168";
+  const calls = [];
+  const routes = (outs) => async (tokenIn, tokenOut, amountIn, taker, base) => {
+    calls.push({ tokenIn, tokenOut, amountIn: String(amountIn), taker, base });
+    const out = outs.shift();
+    if (out instanceof Error) throw out;
+    return { routeSummary: { amountOut: out } };
+  };
+  const ok = await roundTrip("robinhood", TOKEN, 100, routes(["5000000000000000000000", "94740000"]));
+  assert.equal(ok.paidIn, "USDG");
+  assert.equal(Number(ok.percent.toFixed(2)), 5.26);
+  assert.deepEqual(calls.map((c) => [c.tokenIn, c.tokenOut, c.amountIn, c.taker]), [[USDG, TOKEN, "100000000", undefined], [TOKEN, USDG, "5000000000000000000000", undefined]]);
+  // More back than went in is no loss, not a negative one.
+  assert.equal((await roundTrip("robinhood", TOKEN, 100, routes(["1", "100500000"]))).percent, 0);
+  assert.deepEqual(await roundTrip("robinhood", TOKEN, 100, routes([new KyberError("no route")])), { noRoute: "buy", paidIn: "USDG" });
+  assert.deepEqual(await roundTrip("robinhood", TOKEN, 100, routes(["0"])), { noRoute: "buy", paidIn: "USDG" });
+  assert.deepEqual(await roundTrip("robinhood", TOKEN, 100, routes(["1000", new KyberError("no route")])), { noRoute: "sell", paidIn: "USDG" });
+  // KyberSwap not answering, or an answer with no amount, is never read as "no route".
+  await assert.rejects(roundTrip("robinhood", TOKEN, 100, routes([new Error("KyberSwap didn't answer (TimeoutError)")])));
+  await assert.rejects(roundTrip("robinhood", TOKEN, 100, routes(["1000", undefined])));
+  await assert.rejects(roundTrip("solana", TOKEN, 100, routes([])));
+  // On Base the dollars are USDC, on KyberSwap's Base address.
+  calls.length = 0;
+  assert.equal((await roundTrip("base", TOKEN, 100, routes(["1000", "99000000"]))).paidIn, "USDC");
+  assert.equal(calls[0].tokenIn, "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913");
+  assert.match(calls[0].base, /kyberswap\.com\/base\//);
+});
+
+test("the cost is measured once a minute per token, and a failed measure is no cost", async () => {
+  let asked = 0;
+  const measure = async () => (asked++, { percent: 3, paidIn: "USDG" });
+  const a = await measureCost("robinhood", "0xcost1", measure, NOW);
+  assert.equal(a.percent, 3);
+  assert.ok(a.at > 0);
+  assert.equal(await measureCost("robinhood", "0xcost1", measure, NOW + 30_000), a);
+  assert.equal(asked, 1);
+  await measureCost("robinhood", "0xcost1", measure, NOW + 61_000);
+  assert.equal(asked, 2);
+  await measureCost("base", "0xcost1", measure, NOW);
+  assert.equal(asked, 3); // the same address on another chain is another token
+  // A failure isn't kept: the next report measures again.
+  let failed = 0;
+  const down = async () => { failed++; throw new Error("KyberSwap answered 503"); };
+  assert.equal(await measureCost("robinhood", "0xcost2", down, NOW), null);
+  assert.equal(await measureCost("robinhood", "0xcost2", down, NOW), null);
+  assert.equal(failed, 2);
 });
 
 test("a token still on its bonding curve: the curve's ETH is the liquidity, and there's no change yet", () => {
@@ -240,7 +361,7 @@ test("the listed website must show the token: a site that doesn't is a caution, 
   const flag = copy.verdict.flags.find((f) => f.code === "site_does_not_show_token");
   assert.equal(flag.level, "caution");
   assert.match(copy.verdict.line, /listed website doesn't show this token's address/);
-  assert.equal(copy.verdict.light, "green"); // one caution alone, as in Safe Swap
+  assert.equal(copy.verdict.light, "orange"); // enough on its own: a copy of a token can list a real project's site
 
   const unknown = report({ page: null }).body;
   assert.equal(unknown.site.showsToken, null);

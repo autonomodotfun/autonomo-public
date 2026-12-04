@@ -183,9 +183,9 @@ export function readQuote(id, now = Date.now()) {
 
 export class KyberError extends Error {}
 
-async function kyber(path, { params, body } = {}) {
-  const url = new URL(KYBER + path);
-  for (const [k, v] of Object.entries(params ?? {})) url.searchParams.set(k, String(v));
+async function kyber(path, { params, body, base = KYBER } = {}) {
+  const url = new URL(base + path);
+  for (const [k, v] of Object.entries(params ?? {})) if (v !== undefined && v !== null) url.searchParams.set(k, String(v));
   let res;
   try {
     res = await fetch(url, {
@@ -203,8 +203,42 @@ async function kyber(path, { params, body } = {}) {
   return json.data;
 }
 
-const route = (tokenIn, tokenOut, amountIn, taker) =>
-  kyber("/routes", { params: { tokenIn, tokenOut, amountIn: amountIn.toString(), origin: taker } });
+const route = (tokenIn, tokenOut, amountIn, taker, base) =>
+  kyber("/routes", { params: { tokenIn, tokenOut, amountIn: amountIn.toString(), origin: taker }, base });
+
+// Where a round trip can be measured with no wallet behind it (Token Report's cost block): KyberSwap's address for the
+// chain and the dollar token paid in, 6 decimals each. Swaps themselves stay on Robinhood Chain.
+const ROUND_TRIPS = {
+  robinhood: { base: KYBER, stable: USDG, symbol: "USDG" },
+  base: { base: "https://aggregator-api.kyberswap.com/base/api/v1", stable: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", symbol: "USDC" },
+};
+
+/**
+ * What buying `usd` dollars of a token and selling it straight back would lose, in percent: the pools' fees, any token
+ * tax and the price impact, both ways. The same measure as a quote's round_trip_loss_pct. Two routes, quotes only:
+ * nothing is built, signed or sent.
+ *
+ * Answers { percent, paidIn }, or { noRoute: "buy" | "sell", paidIn } when KyberSwap has no route that way. Throws
+ * when KyberSwap didn't answer or its answer can't be read, so "couldn't measure" is never taken for "no route".
+ */
+export async function roundTrip(chainKey, token, usd, routeFor = route) {
+  const on = ROUND_TRIPS[chainKey];
+  if (!on) throw new Error(`Round trips aren't measured on ${chainKey}`);
+  const amountIn = BigInt(Math.round(usd * 1e6));
+  const out = async (tokenIn, tokenOut, amount) => {
+    try {
+      return BigInt((await routeFor(tokenIn, tokenOut, amount, undefined, on.base))?.routeSummary?.amountOut ?? "x");
+    } catch (e) {
+      if (e instanceof KyberError) return null;
+      throw e;
+    }
+  };
+  const bought = await out(on.stable, token, amountIn);
+  if (bought === null || bought <= 0n) return { noRoute: "buy", paidIn: on.symbol };
+  const back = await out(token, on.stable, bought);
+  if (back === null) return { noRoute: "sell", paidIn: on.symbol };
+  return { percent: Math.max(0, (1 - Number((back * 1_000_000n) / amountIn) / 1_000_000) * 100), paidIn: on.symbol };
+}
 
 // ---------------------------------------------------------------- checking KyberSwap's calldata
 

@@ -82,7 +82,7 @@ export const BAZAAR_LISTINGS: Record<keyof typeof EXAMPLES, Listing> = {
   "token-risk": {
     routeTemplate: "/x/token-risk/risk/:token",
     description:
-      "A rug-risk score for a token on Robinhood Chain or Base, from holder concentration, the creator's share, launch-block buyers, trading patterns and, on Base, how much ETH or USDC its main pool holds, with each flag explained. Useful before buying a new token. A heuristic from public data, not financial advice.",
+      "A rug-risk score for a token on Robinhood Chain or Base, from holder concentration, the creator's share, launch-block buyers, trading patterns and how much a seller could get out of its main pool or curve, with each flag explained. The score counts warning signs, and the answer says in words what it means: a 0 is no scam pattern found, not a safety rating. Useful before buying a new token. A heuristic from public data, not financial advice.",
     tags: ["risk", "rug-check", "token-safety", "base", "robinhood-chain"],
     ...bothChains,
   },
@@ -179,7 +179,7 @@ export const BAZAAR_LISTINGS: Record<keyof typeof EXAMPLES, Listing> = {
   "dev-wallet": {
     routeTemplate: "/x/dev-wallet/dev/:token",
     description:
-      "What a token's creator did with it, on Robinhood Chain or Base: tokens bought, burned, locked, sold and still held, where their ETH went and came from, who funded the wallet and who funded that funder, up to four steps back, and how the creator's earlier launches ended. Each flag has a fixed code and the transactions behind it. On Base the creator is found from Clanker and Zora launches.",
+      "What a token's creator did with it, on Robinhood Chain or Base: tokens bought, burned, sold and still held, what sits in a time lock and until which date, where their ETH went and came from, who funded the wallet and who funded that funder, up to four steps back, and how the creator's earlier launches ended. Each flag has a fixed code and the transactions behind it. On Base the creator is found from Clanker and Zora launches.",
     tags: ["dev-wallet", "creator", "token-safety", "base", "robinhood-chain"],
     ...bothChains,
     querySchema: {
@@ -199,7 +199,7 @@ export const BAZAAR_LISTINGS: Record<keyof typeof EXAMPLES, Listing> = {
   "token-report": {
     routeTemplate: "/x/token-report/report/:token",
     description:
-      "One report on a token, on Robinhood Chain or Base: a green, orange or red light with the three facts behind it, the rug-risk score, who holds it and which wallets share a funder, what the creator holds, sold and launched before, the website's age and certificate, and price, liquidity and 1 hour and 24 hour change. With since, the creator's token moves after that time.",
+      "One report on a token, on Robinhood Chain or Base: a green, orange or red light with the three facts behind it, the rug-risk score, who holds it and which wallets share a funder, what the creator holds, sold and launched before, the website's age and certificate, price, liquidity and 1 hour and 24 hour change, and what buying $100 of it and selling straight back would lose. With since, the creator's token moves after that time.",
     tags: ["token-report", "token-safety", "holders", "base", "robinhood-chain"],
     ...token("The", "on Robinhood Chain or Base"),
     query: {},

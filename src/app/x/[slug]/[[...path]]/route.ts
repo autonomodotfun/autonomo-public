@@ -12,6 +12,7 @@ import { acceptsFor, railForAsset, x402Server } from "@/lib/payments/payments";
 import { noteRewardsCall, refHeaderOf } from "@/lib/rewards/rewards";
 import { officialPathAllowed, officialPathsText } from "@/lib/gateway/official-paths";
 import { retiredAnswer } from "@/lib/gateway/retired";
+import { recordOutcome, SCORED_SLUG } from "@/lib/scorecard/scorecard-store";
 
 // Hosted x402 gateway: autonomo.fun/x/<slug>/<path> -> <upstream>/<path>, paid per call.
 // Payments go to the owner's wallet, or to its burn splitter when burning is on (src/lib/payments/burn.ts); the upstream is
@@ -24,6 +25,8 @@ import { retiredAnswer } from "@/lib/gateway/retired";
 // Base off per API (acceptBase); where Base is paid, and why it's off, is worked out in src/lib/payments/base-pay.ts.
 // A call may carry X-Autonomo-Ref, the ref code of whoever brought it. It is noted with a settled payment for the
 // monthly rewards (src/lib/rewards/rewards.ts) and never passed on to the API.
+// A Token Report that is sold leaves a row for the public scorecard (src/lib/scorecard): the light it gave and the
+// price then, read from a copy of the answer after it is sent. Who paid isn't kept.
 
 // Upstream calls may take up to 25 s (see forward()); leave headroom for payment verification and settlement.
 export const maxDuration = 60;
@@ -140,7 +143,9 @@ async function handle(request: NextRequest, ctx: { params: Promise<{ slug: strin
     const payer = (settlement?.payer ?? auth.from ?? null)?.toString().toLowerCase() ?? null;
     const tx = typeof settlement?.transaction === "string" ? settlement.transaction : null;
     const refHeader = refHeaderOf(request);
+    const scored = scoredCopy(g, res, settled);
     after(async () => {
+      if (scored) await noteOutcome(scored, payer);
       await recordCall({
         gatewayId: g.id,
         method: request.method,
@@ -163,6 +168,20 @@ async function handle(request: NextRequest, ctx: { params: Promise<{ slug: strin
     });
   }
   return withHeaders(res, slug);
+}
+
+/** A copy of a sold Token Report's answer, for the scorecard to read once the answer is sent. Null for anything else. */
+function scoredCopy(g: Gateway, res: Response, sold: boolean) {
+  return sold && res.status === 200 && isOfficial(g) && g.slug === SCORED_SLUG ? res.clone() : null;
+}
+
+/** Leaves the scorecard's row for a sold report. A report that can't be read or stored never fails the call. */
+async function noteOutcome(copy: Response, payer: string | null) {
+  try {
+    await recordOutcome(await copy.json(), payer);
+  } catch (e) {
+    console.error("scorecard row failed", e instanceof Error ? e.message : e);
+  }
 }
 
 /** Adds the Gloam cash-out option to an x402 402 answer. If no quote can be issued, the answer goes out as it was. */
@@ -217,7 +236,9 @@ async function gloamCall(
 
   const burnBps = payTo === payeeOf(g) ? 0 : BURN_BPS;
   const refHeader = refHeaderOf(request);
+  const scored = scoredCopy(g, upstream, succeeded);
   after(async () => {
+    if (scored) await noteOutcome(scored, null);
     // The payer is Gloam's vault, so the call can count for a ref code but not for anyone's cashback.
     if (succeeded) await noteRewardsCall({ gatewayId: g.id, official: isOfficial(g), tx: payment.txHash, payer: GLOAM_VAULT, refHeader, hiddenPayer: true });
     await recordCall({

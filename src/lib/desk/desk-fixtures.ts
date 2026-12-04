@@ -10,7 +10,7 @@ export function cleanReport(over: Partial<TokenReport> = {}, token = TOKEN_A): T
     token: { address: token, symbol: "CLEAN", ageHours: 200, creator: "0x1111111111111111111111111111111111111111" },
     verdict: { light: "green", facts: ["A seller can get about $20.0k out of the pool."], flags: [] },
     price: { usd: 0.001, liquidityUsd: 40_000, exitLiquidityUsd: 20_000 },
-    risk: { level: "low", score: 0, flags: [{ severity: "info", text: "No major red flags in holder or trading data" }] },
+    risk: { level: "low", score: 0, flags: [{ severity: "info", text: "No scam pattern found in the checks that ran" }] },
     holders: { count: 900, largestWalletPercent: 3, top10WalletsPercent: 12, linkedGroupsPercent: 0, snipersStillHoldPercent: 0 },
     dev: { holdsPercent: 0, boughtPercent: 0, soldPercent: 0, sentPercent: 0, burnedPercent: 0, lockedPercent: 0, otherLaunches: 0, flags: [] },
     site: { domain: "clean.example", caution: "low", ageDays: 400 },

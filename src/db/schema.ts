@@ -719,3 +719,43 @@ export const deskState = pgTable("desk_state", {
   value: text("value").notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
+
+// The scorecard (src/lib/scorecard): what the price did after a Token Report was sold, by the light the report gave.
+// One row for a token's first report sold on a UTC day: the light, its flags and the price then, and the price 6, 24
+// and 72 hours later, read for free from DexScreener by a cron. No payer is kept: the row says nothing about who asked.
+export const reportOutcomes = pgTable(
+  "report_outcomes",
+  {
+    id: serial("id").primaryKey(),
+    chain: text("chain").notNull(),
+    // Lowercased token address.
+    token: text("token").notNull(),
+    // The UTC day the report was sold on: a token counts once a day, however often it is asked about.
+    day: date("day").notNull(),
+    at: timestamp("at", { withTimezone: true }).notNull(),
+    symbol: text("symbol"),
+    light: text("light").notNull(),
+    // The codes of the verdict's flags, to see later which of them a crash follows.
+    flags: jsonb("flags").$type<string[]>().notNull().default([]),
+    priceUsd: doublePrecision("price_usd").notNull(),
+    // The pool the report read its price from, so the later prices come from the same one while it is listed.
+    pool: text("pool"),
+    // What a seller could get out of the pool then, and what a round trip of $100 lost, when the report had them.
+    exitUsd: doublePrecision("exit_usd"),
+    roundTripPct: doublePrecision("round_trip_pct"),
+    // Paid for by one of Autonomo's own wallets (the Agent Desk, the test wallets), so the page can say how many were.
+    house: boolean("house").notNull().default(false),
+    // Each mark: when it was read, and the price and exit liquidity found. Read with no price: the token had no
+    // pool on DexScreener then, or the mark was reached too late to be a fair reading.
+    read6hAt: timestamp("read_6h_at", { withTimezone: true }),
+    price6h: doublePrecision("price_6h"),
+    exit6h: doublePrecision("exit_6h"),
+    read24hAt: timestamp("read_24h_at", { withTimezone: true }),
+    price24h: doublePrecision("price_24h"),
+    exit24h: doublePrecision("exit_24h"),
+    read72hAt: timestamp("read_72h_at", { withTimezone: true }),
+    price72h: doublePrecision("price_72h"),
+    exit72h: doublePrecision("exit_72h"),
+  },
+  (t) => [uniqueIndex("report_outcomes_token_day_idx").on(t.chain, t.token, t.day), index("report_outcomes_at_idx").on(t.at)],
+);

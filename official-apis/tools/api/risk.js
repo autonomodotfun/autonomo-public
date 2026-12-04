@@ -6,9 +6,11 @@
 // transfer since launch to get current balances, and reads every curve trade plus, once the token has graduated,
 // every swap in its Uniswap v4 pool. From that it reports holder concentration, what the creator and the
 // launch-block buyers still hold, trading activity, price and curve progress,
-// then turns those into plain-English flags and a low / medium / high score. Everything is read from the chain.
+// then turns those into plain-English flags and a low / medium / high score. Everything is read from the chain,
+// except what a graduated token's deepest pool holds to sell into, which is DexScreener's count (_pools.js).
 //
-// This is a heuristic, not advice: a low score doesn't make a token safe.
+// This is a heuristic, not advice: a low score doesn't make a token safe. The score counts warning signs, so a 0
+// means none was found, and `risk.meaning` says so in words next to it (_riskscore.js).
 //
 // ?chain=base checks a token on Base instead (_riskbase.js). Left out, it's Robinhood Chain, or Base when Robinhood
 // Chain has no launch of the token but Base has the token (_lib.js checkOnChain).
@@ -17,7 +19,9 @@ import { timingSafeEqual } from "node:crypto";
 import { createPublicClient, defineChain, http, isAddress, parseAbi, toHex } from "viem";
 import { base } from "viem/chains";
 import { addressKinds, badChain, chainNotReady, chainReady, chainRequest, checkOnChain, findPool, findsOldLaunches, launchLog } from "./_lib.js";
+import { fetchPairs, poolsFrom } from "./_pools.js";
 import { checkBaseRisk } from "./_riskbase.js";
+import { liquidityFlag, meaningOf, NOTHING_FOUND } from "./_riskscore.js";
 
 const TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 const BUY = "0xec36bf571f136799e8dc0b0b8bea4b04d8bd3d43de838aab0d5fc21d4cbfc455"; // data: ethIn, tokensOut, fee, fee
@@ -127,7 +131,7 @@ async function check(token) {
 
   // After graduation, trading moves to the launchpad's Uniswap v4 pool, so its swaps count as well.
   const pool = await findPool(token, latest, launchBlock);
-  const [name, symbol, decimals, supply, launchedBlock, transfers, trades, swaps, ethPrice] = await Promise.all([
+  const [name, symbol, decimals, supply, launchedBlock, transfers, trades, swaps, ethPrice, pairs] = await Promise.all([
     rh.readContract({ address: token, abi: erc20, functionName: "name" }).catch(() => null),
     rh.readContract({ address: token, abi: erc20, functionName: "symbol" }).catch(() => null),
     rh.readContract({ address: token, abi: erc20, functionName: "decimals" }).catch(() => 18),
@@ -137,6 +141,8 @@ async function check(token) {
     curveTrades(curve, launchBlock, latest),
     pool ? logsBetween({ address: POOL_MANAGER, topics: [V4_SWAP, pool.id] }, pool.block, latest) : [],
     ethUsd(),
+    // Only a graduated token has pools to list. Null when DexScreener doesn't answer: the liquidity check then didn't run.
+    pool ? fetchPairs(token) : null,
   ]);
 
   // Current balances from every transfer since launch (exact). Buys are tokens leaving the curve; sells are the
@@ -247,12 +253,21 @@ async function check(token) {
     flag(2, `Most buyers already sold: ${holders.length} of ${buyers.size} still hold (often a sign of bot volume)`);
   }
   if (sells24h > buys24h * 1.5 && sells24h >= 10) flag(1, "More sells than buys in the last 24 hours");
-  if (!flags.length) flags.push({ severity: "info", text: "No major red flags in holder or trading data" });
+  // What a seller could get out: the ETH in the curve, or once graduated the ETH or USDG side of the deepest pool
+  // DexScreener lists. A graduated token it lists no such pool for is left unjudged, not flagged: the chain shows it
+  // has a pool.
+  const deepest = pool ? poolsFrom(pairs, token, ethPrice)[0] ?? null : null;
+  const exit = pool
+    ? deepest && { usd: deepest.exitLiquidityUsd, quoteSymbol: deepest.quoteSymbol, from: "deepest pool on DexScreener" }
+    : graduationEth > 0 && { usd: Math.max(0, netEth) * ethPrice, quoteSymbol: "ETH", from: "bonding curve" };
+  const thin = exit ? liquidityFlag({ exitUsd: exit.usd, quoteSymbol: exit.quoteSymbol, onCurve: !pool }) : null;
+  if (thin) flag(thin.points, thin.text);
+  if (!flags.length) flags.push({ severity: "info", text: NOTHING_FOUND });
   const level = score >= 6 ? "high" : score >= 3 ? "medium" : "low";
-  // What the score rests on, so a quiet answer can be told from a thin one. Liquidity is judged on Base only so far.
+  // What the score rests on, so a quiet answer can be told from a thin one.
   const checks = {
-    ran: ["holderConcentration", "creatorHoldings", "creatorSales", "launchBlockBuyers", "holderCount", "botVolume", "sells24h"],
-    notRun: ["liquidity"],
+    ran: ["holderConcentration", "creatorHoldings", "creatorSales", "launchBlockBuyers", "holderCount", "botVolume", "sells24h", ...(exit ? ["liquidity"] : [])],
+    notRun: exit ? [] : ["liquidity"],
   };
   // Holders are every address with a balance, smart wallets (EIP-7702) and plain wallets alike; `kind` says which.
   const topKinds = await addressKinds(holders.slice(0, 5).map(([a]) => a));
@@ -264,7 +279,7 @@ async function check(token) {
       name,
       symbol,
       chain: "Robinhood Chain",
-      risk: { level, score, flags, checks },
+      risk: { level, score, meaning: meaningOf(score, level), flags, checks },
       launch: {
         launchedAt: new Date(Number(launchedBlock.timestamp) * 1000).toISOString(),
         creator,
@@ -305,6 +320,9 @@ async function check(token) {
         priceSource: lastSwap ? "uniswap-v4" : last ? "curve" : null,
         graduated: Boolean(pool),
         marketCapUsd: priceUsd === null ? null : (priceUsd * Number(supply)) / unit,
+        // What a seller could get out, in dollars, and where the number is from. Null when it couldn't be read.
+        exitLiquidityUsd: exit ? Math.round(exit.usd) : null,
+        exitLiquidityFrom: exit ? exit.from : null,
         curveProgress: graduationEth > 0 ? { netEth, targetEth: graduationEth, percent: Math.max(0, Math.min(100, (netEth / graduationEth) * 100)) } : null,
       },
       explorer: `${EXPLORER}/token/${token}`,

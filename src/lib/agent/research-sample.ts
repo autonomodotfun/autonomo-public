@@ -50,7 +50,7 @@ function riskAnswer(token: string, story: Exclude<Story, "none">) {
             { severity: "medium", text: "6 wallets bought in the launch block (22% of supply)" },
             { severity: "info", text: "More sells than buys in the last 24 hours" },
           ]
-        : [{ severity: "info", text: "No major red flags in holder or trading data" }],
+        : [{ severity: "info", text: "No scam pattern found in the checks that ran" }],
     },
     launch: { launchedAt: new Date(Date.now() - 5 * 3600_000).toISOString(), creator: CREATOR, launchTx: LAUNCH_TX },
     holders: {

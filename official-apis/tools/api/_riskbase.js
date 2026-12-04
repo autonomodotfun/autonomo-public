@@ -14,6 +14,7 @@
 // The flags and score use the same thresholds as Robinhood Chain, plus one for thin liquidity.
 
 import { addressKinds, blockscout, CHAINS, contractName, erc20, ethUsd, isPoolOf, logsCapped, baseOrigin, tokenMeta, TRANSFER, transferRow } from "./_lib.js";
+import { liquidityFlag, meaningOf, NOTHING_FOUND } from "./_riskscore.js";
 
 const ZERO = "0x0000000000000000000000000000000000000000";
 const DEAD = "0x000000000000000000000000000000000000dead";
@@ -220,12 +221,12 @@ export async function checkBaseRisk(token) {
     }
     if (trading.sells24h > trading.buys24h * 1.5 && trading.sells24h >= 10) flag(1, "More sells than buys in the last 24 hours");
   }
-  // Only on Base: what a seller could get out of the deepest pool.
+  // What a seller could get out of the deepest pool: the same rule as on Robinhood Chain (_riskscore.js).
   if (main?.exitUsd != null) {
-    if (main.exitUsd < 1_000) flag(3, `Its main pool holds only $${main.exitUsd.toFixed(0)} in ${main.quoteSymbol} to sell into`);
-    else if (main.exitUsd < 10_000) flag(1, `Its main pool holds $${Math.round(main.exitUsd).toLocaleString("en-US")} in ${main.quoteSymbol} to sell into`);
+    const thin = liquidityFlag({ exitUsd: main.exitUsd, quoteSymbol: main.quoteSymbol });
+    if (thin) flag(thin.points, thin.text);
   } else if (!pools.length && inPool === 0n) flag(2, "No trading pool found for this token");
-  if (!flags.length) flags.push({ severity: "info", text: "No major red flags in holder or trading data" });
+  if (!flags.length) flags.push({ severity: "info", text: NOTHING_FOUND });
   const level = score >= 6 ? "high" : score >= 3 ? "medium" : "low";
   // What the score rests on: without the whole transfer history, the trading checks can't run on Base.
   const withHistory = ["creatorSales", "launchBlockBuyers", "holderCount", "botVolume", "sells24h"];
@@ -244,7 +245,7 @@ export async function checkBaseRisk(token) {
       name: meta.name,
       symbol: meta.symbol,
       chain: "Base",
-      risk: { level, score, flags, checks },
+      risk: { level, score, meaning: meaningOf(score, level), flags, checks },
       launch: {
         launchedAt: origin.time ? new Date(origin.time * 1000).toISOString() : null,
         creator,

@@ -13,12 +13,15 @@
 //            same page with expect=<token>: anyone can fill in a DexScreener listing, so a copy of a token can list a
 //            real project's site. A site that doesn't show the token's address raises a caution
 // plus price, liquidity, 1 h and 24 h change and volume from the token's deepest DexScreener pool (for a Robinhood
-// Chain token still on its bonding curve, the ETH in the curve), and a verdict: green, orange or red, with the three
-// facts that matter most in one line.
+// Chain token still on its bonding curve, the ETH in the curve), the trading cost (what buying $100 of the token and
+// selling it straight back would lose, from two KyberSwap routes) and a verdict: green, orange or red, with the
+// three facts that matter most in one line.
 //
 // The verdict starts from Safe Swap's thresholds (swap.js assessToken), so a token Safe Swap would block is red here.
+// It is stricter than Safe Swap on what already happened: a price down 30% in a day, or a listed website that warns
+// or doesn't show the token, turns the light orange on its own (lightOf).
 // Like Safe Swap, it fails closed: when the risk, holders or dev check can't run, it answers 503 (the caller isn't
-// charged) rather than a report with holes in it. The site and price blocks are best effort: null, with the reason.
+// charged) rather than a report with holes in it. The site, price and cost blocks are best effort: null, with the reason.
 //
 // A report states facts and a light. It never says buy or sell.
 
@@ -29,7 +32,7 @@ import holdersHandler from "./holders.js";
 import pageHandler from "./page.js";
 import riskHandler from "./risk.js";
 import siteHandler from "./site.js";
-import { assessToken, verdictOf } from "./swap.js";
+import { assessToken, level, roundTrip } from "./swap.js";
 
 // The gateway waits 25 s; past this the report answers 503 instead of timing out. The checks keep their results in
 // their own caches, so the same token asked again a minute later comes back quickly.
@@ -40,14 +43,30 @@ const DEX_TIMEOUT_MS = 6_000;
 // A page built by JavaScript can take longer than this to render, and is then null too.
 export const PAGE_TIMEOUT_MS = 6_000;
 
-// Report-only flags, on top of Safe Swap's. Each is a caution: one alone keeps the light green, as in Safe Swap.
+// Report-only flags, on top of Safe Swap's. Each is a caution.
 export const THIN_EXIT_USD = 1_000; // what a seller could get out of the pool, in dollars
-export const CRASH_24H_PERCENT = -50;
+export const CRASH_24H_PERCENT = -30;
+// The trading cost: what buying this many dollars of the token and selling it straight back would lose. Measured
+// beside the checks and best effort: past this wait, or when KyberSwap doesn't answer, the report goes out without it.
+export const COST_USD = 100;
+export const COST_TIMEOUT_MS = 8_000;
+const COST_CACHE_MS = 60_000;
 const SHOWN_HOLDERS = 10;
 
 export const DISCLAIMER = "Data, not financial advice. Do your own research.";
 
-const LIGHTS = { ok: "green", caution: "orange", block: "red" };
+// These cautions turn the light orange on their own: each is something that already happened to the token, or to the
+// website it lists. The softer ones (thin liquidity, the holders, the age, the round trip) say what could happen, and
+// one of them alone keeps the light green, as in Safe Swap.
+export const HARD_CAUTIONS = new Set(["price_crash", "site_warning", "site_does_not_show_token"]);
+
+/** The light for a list of flags: any block is red; one hard caution, or two cautions of any kind, is orange. */
+export function lightOf(flags) {
+  if (flags.some((f) => f.level === "block")) return "red";
+  const cautions = flags.filter((f) => f.level === "caution");
+  return cautions.length >= 2 || cautions.some((f) => HARD_CAUTIONS.has(f.code)) ? "orange" : "green";
+}
+
 const OUTGOING = new Set(["sold", "sent", "pooled", "burned", "locked"]);
 const STABLE_QUOTES = new Set([USDG, "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913"]); // USDG, USDC on Base
 const ETH_QUOTES = new Set(["0x0000000000000000000000000000000000000000", WETH, "0x4200000000000000000000000000000000000006"]);
@@ -230,10 +249,38 @@ export function movesSince(devBody, since) {
 }
 
 /**
- * The report from the four checks' answers ({ status, body } each, site may be null), the DexScreener pools and the
- * ETH price. Returns { status, body }, or { status: 503, retry } when a check couldn't run.
+ * The cost block from a measured round trip (swap.js roundTrip, with the time it was measured: `at`), or null and the
+ * reason. What a round trip loses depends on its size, so the block always says the size it was measured for.
  */
-export function buildReport({ token, risk, holders, dev, site, siteUrl, page = null, pairs, ethPrice, since = null, now = Date.now() }) {
+export function costOf(cost, price = null) {
+  if (typeof cost?.percent === "number") {
+    const percent = Number(cost.percent.toFixed(2));
+    return {
+      cost: {
+        forUsd: COST_USD,
+        roundTripLossPercent: percent,
+        roundTripLossUsd: Number(((COST_USD * percent) / 100).toFixed(2)),
+        paidIn: cost.paidIn ?? null,
+        source: "KyberSwap",
+        measuredAt: new Date(cost.at ?? Date.now()).toISOString(),
+      },
+      costNote: null,
+    };
+  }
+  if (cost?.noRoute === "sell") return { cost: null, costNote: "KyberSwap has a route to buy this token and none to sell it back, so what a round trip loses can't be measured." };
+  if (cost?.noRoute === "buy") {
+    const curve = price?.venue === "bonding curve" ? " The token is still on its bonding curve." : "";
+    return { cost: null, costNote: `KyberSwap has no route to buy this token, so what a round trip loses isn't known.${curve}` };
+  }
+  return { cost: null, costNote: "The trading cost couldn't be measured this time." };
+}
+
+/**
+ * The report from the four checks' answers ({ status, body } each, site may be null), the DexScreener pools, the
+ * ETH price and the measured round trip (null when it couldn't be measured). Returns { status, body }, or
+ * { status: 503, retry } when a check couldn't run.
+ */
+export function buildReport({ token, risk, holders, dev, site, siteUrl, page = null, pairs, ethPrice, cost = null, since = null, now = Date.now() }) {
   const assessed = assessToken({ holders, dev, risk }, now);
   if (assessed.notFound) return { status: 404, body: { error: "not_found", message: holders.body?.message ?? "No token found at this address." } };
   if (assessed.failed) {
@@ -270,6 +317,8 @@ export function buildReport({ token, risk, holders, dev, site, siteUrl, page = n
   const devBlock = d && {
     creator: d.creator?.address ?? null,
     ...d.supply,
+    // The creator's time locks as the lockers report them: what is still locked and until when. Null when none.
+    locks: d.locks ?? null,
     otherLaunches: d.otherLaunches?.count ?? null,
     earlierLaunches: d.otherLaunches?.outcomes ?? null,
     flags: d.flags ?? [],
@@ -293,9 +342,21 @@ export function buildReport({ token, risk, holders, dev, site, siteUrl, page = n
   if (siteBlock?.caution === "high") flags.push({ level: "caution", code: "site_warning", message: siteBlock.summary });
   // Some honest projects don't print their address on the page, so this is a caution, never a block.
   if (showsToken === false) flags.push({ level: "caution", code: "site_does_not_show_token", message: "The listed website doesn't show this token's address." });
-  const light = LIGHTS[verdictOf(flags)];
-  const ranked = [...flags.filter((f) => f.level === "block"), ...flags.filter((f) => f.level === "caution")].map((f) => f.message);
-  const facts = [...ranked, ...plainFacts({ price, holders: holdersBlock, dev: devBlock, ageHours, said: new Set(flags.map((f) => f.code)) })].slice(0, 3);
+  // The trading cost, judged as Safe Swap judges a quote's round trip: no way back out blocks, a heavy loss cautions.
+  const { cost: costBlock, costNote } = costOf(cost, price);
+  if (cost?.noRoute === "sell") flags.push({ level: "block", code: "no_sell_route", message: "No route to sell this token back: you might not be able to get out." });
+  const costLevel = costBlock ? level(costBlock.roundTripLossPercent, "roundTripLoss") : null;
+  if (costLevel) {
+    flags.push({ level: costLevel, code: "round_trip", message: `Buying ${usd(COST_USD)} of it and selling right away would lose about ${pct(costBlock.roundTripLossPercent)} (tax, fees, price impact).` });
+  }
+  const light = lightOf(flags);
+  // The line leads with what weighs most: blocks, then the cautions that turn the light on their own, then the rest.
+  const cautions = flags.filter((f) => f.level === "caution");
+  const ranked = [...flags.filter((f) => f.level === "block"), ...cautions.filter((f) => HARD_CAUTIONS.has(f.code)), ...cautions.filter((f) => !HARD_CAUTIONS.has(f.code))].map((f) => f.message);
+  const said = new Set(flags.map((f) => f.code));
+  // The Risk Checker's own sentence, quoted in its flag, can already say what the pool holds to sell into.
+  if (flags.some((f) => /to sell into/.test(f.message ?? ""))) said.add("thin_liquidity");
+  const facts = [...ranked, ...plainFacts({ price, holders: holdersBlock, dev: devBlock, ageHours, said })].slice(0, 3);
 
   return {
     status: 200,
@@ -312,7 +373,9 @@ export function buildReport({ token, risk, holders, dev, site, siteUrl, page = n
       ...(h.chainNote ? { chainNote: h.chainNote } : {}),
       verdict: { light, line: facts.join(" "), facts, flags },
       price,
-      risk: r ? { level: r.risk?.level ?? null, score: r.risk?.score ?? null, flags: r.risk?.flags ?? [] } : null,
+      cost: costBlock,
+      ...(costNote ? { costNote } : {}),
+      risk: r ? { level: r.risk?.level ?? null, score: r.risk?.score ?? null, meaning: r.risk?.meaning ?? null, flags: r.risk?.flags ?? [] } : null,
       holders: holdersBlock,
       dev: devBlock,
       site: siteBlock,
@@ -334,6 +397,24 @@ export function readSince(raw, now = Date.now()) {
 }
 
 const late = (ms) => new Promise((resolve) => setTimeout(() => resolve(null), ms).unref?.());
+
+const costs = new Map(); // chain:token -> { at, value }
+
+/** The round trip for COST_USD, kept a minute per token. Null when KyberSwap didn't answer in time: never an error. */
+export async function measureCost(chainKey, token, measure = roundTrip, now = Date.now()) {
+  const key = `${chainKey}:${token}`;
+  const hit = costs.get(key);
+  if (hit && now - hit.at < COST_CACHE_MS) return hit.value;
+  const value = await Promise.race([measure(chainKey, token, COST_USD).then((c) => ({ ...c, at: Date.now() })), late(COST_TIMEOUT_MS)]).catch((e) => {
+    console.error("cost", e?.message);
+    return null;
+  });
+  if (value) {
+    if (costs.size > 2000) costs.clear();
+    costs.set(key, { at: now, value });
+  }
+  return value;
+}
 
 export default async function handler(req, res) {
   if (!authorized(req)) return sendJson(res, 401, { error: "unauthorized" });
@@ -363,6 +444,7 @@ export default async function handler(req, res) {
     const started = Date.now();
     const checks = Promise.all([run(riskHandler, query), run(holdersHandler, query), run(devHandler, query), ethUsd().catch(() => null)]);
     const first = market(asked.chain.key);
+    const firstCost = measureCost(asked.chain.key, token);
     // Past the deadline nobody awaits these any more; a late failure mustn't become an unhandled rejection.
     checks.catch(() => {});
     first.catch(() => {});
@@ -375,8 +457,13 @@ export default async function handler(req, res) {
     // Left out, the chain can turn out to be Base (the checks fall back there); the pools are then read on Base.
     const chainKey = holders.status === 200 ? holders.body.chain ?? "robinhood" : asked.chain.key;
     const left = Math.max(0, REPORT_DEADLINE_MS - (Date.now() - started));
-    const m = (await Promise.race([chainKey === asked.chain.key ? first : market(chainKey), late(left)])) ?? { pairs: null, siteUrl: null, site: null, page: null };
-    const result = buildReport({ token, risk, holders, dev, site: m.site, siteUrl: m.siteUrl, page: m.page, pairs: m.pairs, ethPrice, since: since.since });
+    const same = chainKey === asked.chain.key;
+    const [found, cost] = await Promise.all([
+      Promise.race([same ? first : market(chainKey), late(left)]),
+      Promise.race([same ? firstCost : measureCost(chainKey, token), late(left)]),
+    ]);
+    const m = found ?? { pairs: null, siteUrl: null, site: null, page: null };
+    const result = buildReport({ token, risk, holders, dev, site: m.site, siteUrl: m.siteUrl, page: m.page, pairs: m.pairs, ethPrice, cost, since: since.since });
     if (result.retry) res.setHeader("Retry-After", String(RETRY_SEC));
     return sendJson(res, result.status, result.body);
   } catch (e) {

@@ -29,6 +29,7 @@ import {
   addr, addressKinds, authorized, badChain, chainNotReady, chainReady, chainRequest, checkOnChain, baseLaunchesBy, baseOrigin, blockscout, blockscoutList, CHAINS, contractName, erc20, FACTORY, findLaunch,
   fullHistory, LAUNCHED, LAUNCHPAD_START, logsBetween, rh, sendJson, tokenMeta, TRANSFER, transferRow,
 } from "./_lib.js";
+import { lockFacts, lockFlags, readLocks, timeLockAt } from "./_locks.js";
 
 const ZERO = "0x0000000000000000000000000000000000000000";
 const DEAD = "0x000000000000000000000000000000000000dead";
@@ -45,6 +46,7 @@ const SENDERS = 8; // senders of the creator's ETH that are listed
 const SENDER_NAMES = 4; // of those, how many get a name lookup
 const QUIET_DAYS = 7; // a token with no transfer for this long has gone quiet
 const EXTRAS_MS = 9_000; // the further reads share this much time, so a report stays well inside the gateway's 25 s
+const LOCKS_MS = 4_000; // reading the creator's time locks from the lockers: two or three calls, only when there are any
 const WETH_BASE = "0x4200000000000000000000000000000000000006";
 
 const CACHE_MS = 10 * 60_000;
@@ -223,7 +225,8 @@ export function classify(incoming, other, launchSource, chain = CHAINS.robinhood
   const venue = other === chain.poolManager || (launchSource && other === launchSource);
   if (incoming) return other === ZERO ? "minted" : venue ? "bought" : "received";
   if (other === ZERO || other === DEAD) return "burned";
-  if (other === LOCKER) return "locked";
+  // Only the launchpad's own locker and the time locks whose code was read (_locks.js): a name alone proves nothing.
+  if (other === LOCKER || timeLockAt(chain, other)) return "locked";
   return venue ? "sold" : "sent";
 }
 
@@ -361,15 +364,26 @@ async function report({ chain, token, meta, supply, dev, launchSource, moves, in
     const who = await blockscout(`/api/v2/addresses/${a}`, {}, chain).catch(() => null);
     if (who) named.set(a, { name: who.name ?? null, isContract: Boolean(who.is_contract) });
   }
+  // A contract that calls itself a locker and isn't one whose code was read: its tokens stay "sent", and it is named.
+  const selfNamedLocks = new Map();
   for (const r of rows) {
     const who = named.get(r.counterparty);
     if (!who) continue;
     r.counterpartyName = who.name;
     r.counterpartyIsContract = who.isContract;
-    if (r.type === "sent" && who.isContract && /lock|vest/i.test(who.name ?? "")) r.type = "locked";
+    if (r.type === "sent" && who.isContract && /lock|vest/i.test(who.name ?? "")) selfNamedLocks.set(r.counterparty, { name: who.name, raw: (selfNamedLocks.get(r.counterparty)?.raw ?? 0n) + r.raw });
     else if (r.type === "sent" && who.isContract && /pool|pair|router/i.test(who.name ?? "")) r.type = paidIn.has(low(r.tx)) ? "sold" : "pooled";
   }
   for (const r of rows) totals[r.type] += r.raw;
+
+  // What the creator's locks are worth today: the lockers say whose the tokens are and from when they can leave.
+  const lockedRows = rows.filter((r) => r.type === "locked");
+  const forGood = lockedRows.filter((r) => r.counterparty === LOCKER).reduce((s, r) => s + r.raw, 0n);
+  const lockers = [...new Set(lockedRows.map((r) => r.counterparty).filter((a) => a !== LOCKER))];
+  const liveLocks = lockers.length
+    ? await Promise.race([readLocks(chain, lockers, token).catch(() => null), new Promise((done) => setTimeout(() => done(null), LOCKS_MS))])
+    : [];
+  const locks = lockFacts({ locks: liveLocks, creator: dev, sentRaw: totals.locked - forGood, pct });
 
   // Creator fees: ETH the fee escrow paid out to the creator, and what is still waiting there (Robinhood Chain only).
   const claims = internal
@@ -448,7 +462,13 @@ async function report({ chain, token, meta, supply, dev, launchSource, moves, in
   if (totals.pooled > 0n) flag("info", `The creator moved ${pct(totals.pooled).toFixed(2)}% of the supply into the trading pool without being paid ETH for it in the same transaction: more likely added liquidity than a sale`, "creator_added_liquidity", txsOf("pooled"));
   // A burn is shown, never counted in the token's favour: the visible buy can be burned while other wallets keep theirs.
   if (totals.burned > 0n) flag("info", `The creator burned ${pct(totals.burned).toFixed(2)}% of the supply`, "creator_burned", txsOf("burned"));
-  if (totals.locked > 0n) flag("good", `The creator locked ${pct(totals.locked).toFixed(2)}% of the supply`, "creator_locked", txsOf("locked"));
+  // A lock counts in the token's favour only when its date was read and is far enough away (_locks.js).
+  if (forGood > 0n) flag("info", `The creator sent ${pct(forGood).toFixed(2)}% of the supply to the launchpad's locker, which has no way to send tokens out`, "creator_locked_for_good", lockedRows.filter((r) => r.counterparty === LOCKER).map((r) => r.tx));
+  for (const f of lockFlags(locks)) flag(f.severity, f.text, f.code, lockedRows.filter((r) => r.counterparty !== LOCKER).map((r) => r.tx), f.extra);
+  for (const [address, l] of selfNamedLocks) {
+    const name = String(l.name ?? "").replace(/[^\x20-\x7e]/g, "").slice(0, 40);
+    flag("info", `The creator sent ${pct(l.raw).toFixed(2)}% of the supply to a contract named "${name}". Its code hasn't been read by this check, so it counts as sent, not locked`, "unread_locker", rows.filter((r) => r.counterparty === address).map((r) => r.tx));
+  }
   if (totals.sent > 0n) flag("info", `The creator sent ${pct(totals.sent).toFixed(2)}% of the supply to other addresses: check who received it`, "creator_sent_tokens", txsOf("sent"));
   if (holds >= 5) flag("info", `The creator still holds ${holds.toFixed(2)}% of the supply`, "creator_holds");
   if (claimedEth > 0) flag("info", `The creator has claimed ${claimedEth.toFixed(4)} ETH in creator fees`, "creator_fees_claimed", claims.map((c) => c.tx));
@@ -479,8 +499,12 @@ async function report({ chain, token, meta, supply, dev, launchSource, moves, in
   step("fundingTrail", Boolean(extras && trail));
   step("earlierLaunchOutcomes", Boolean(extras && (outcomes || (Array.isArray(otherLaunches) && !otherLaunches.length))));
   step("ethReceivedBySender", Boolean(extras && senderNames));
+  if (lockers.length) {
+    step("lockTerms", locks.read);
+    if (!locks.read) incomplete.push("locks");
+  }
   if (checks.notRun.length) {
-    const why = extras ? "it couldn't be read in time" : "depth=basic leaves it out";
+    const why = extras || checks.notRun.every((n) => n === "lockTerms") ? "it couldn't be read in time" : "depth=basic leaves it out";
     flag("info", `Not checked: ${checks.notRun.join(", ")} (${why})`, "partly_checked");
   } else if (!flags.length) flag("info", "Nothing stands out in what the creator did", "nothing_stands_out");
 
@@ -500,9 +524,13 @@ async function report({ chain, token, meta, supply, dev, launchSource, moves, in
         soldPercent: pct(totals.sold),
         pooledPercent: pct(totals.pooled),
         burnedPercent: pct(totals.burned),
+        // Everything the creator ever sent to a locker. What is still locked today, and until when, is in `locks`.
         lockedPercent: pct(totals.locked),
         sentPercent: pct(totals.sent),
       },
+      // The creator's time locks as the lockers report them now: what is still locked and until when, what has
+      // reached its date, and each lock. Null when the creator sent nothing to a time lock.
+      locks: lockers.length ? locks : null,
       tokenMoves: {
         count: rows.length,
         list: rows.slice(-LIST_MAX).map(({ raw, ...r }) => ({ ...r, tokens: Number(raw) / unit, percent: pct(raw) })),

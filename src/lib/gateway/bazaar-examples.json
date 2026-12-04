@@ -59,10 +59,11 @@
     "risk": {
       "level": "low",
       "score": 0,
+      "meaning": "No scam pattern found in the checks that ran. That isn't a safety rating: the score only counts warning signs, and a token with none can still lose its value.",
       "flags": [
         {
           "severity": "info",
-          "text": "No major red flags in holder or trading data"
+          "text": "No scam pattern found in the checks that ran"
         }
       ]
     },
@@ -252,6 +253,7 @@
       "lockedPercent": 0,
       "sentPercent": 0
     },
+    "locks": null,
     "tokenMoves": {
       "count": 10,
       "list": [
@@ -915,10 +917,11 @@
     "risk": {
       "level": "low",
       "score": 0,
+      "meaning": "No scam pattern found in the checks that ran. That isn't a safety rating: the score only counts warning signs, and a token with none can still lose its value.",
       "flags": [
         {
           "severity": "info",
-          "text": "No major red flags in holder or trading data"
+          "text": "No scam pattern found in the checks that ran"
         }
       ]
     },
@@ -974,6 +977,7 @@
       "burnedPercent": 1.0415,
       "lockedPercent": 0,
       "sentPercent": 0,
+      "locks": null,
       "otherLaunches": 0,
       "earlierLaunches": null,
       "flags": [
