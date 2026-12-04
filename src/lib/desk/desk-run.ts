@@ -1,18 +1,19 @@
 import { formatUnits } from "viem";
 import { analyze, type Market, type Signals, type TokenReport } from "@/lib/desk/analysts";
-import { bookValue, buyLimits, decideBuy, priceExit, reportExit, score, type Position } from "@/lib/desk/decide";
+import { bookValue, buyLimits, coolOff, decideBuy, priceExit, rank, reportExit, score, screen, STOP_LOSS, type PoolToken, type Position } from "@/lib/desk/decide";
 import { LAUNCHPAD_START, type Graduation } from "@/lib/desk/universe";
-import { excludedTokens, RECHECK_HOURS, type Mandate } from "@/lib/desk/mandate";
+import { boundsOf, COST_FRESH_HOURS, excludedTokens, RECHECK_HOURS, type Mandate } from "@/lib/desk/mandate";
 import type { MarketRow } from "@/lib/desk/market";
 
-// One run of the desk (spec section 2), every 10 minutes from /api/cron/desk:
+// One run of the desk (spec section 2), every 5 minutes from /api/cron/desk:
 //   1. Universe: new graduated launchpad tokens, from the chain (free).
 //   2. Market: DexScreener numbers for held tokens and, in turns, the rest of the universe (free).
 //   3. Price exits on held tokens, every run: stop loss, take profit, time limit. This is the "at once when a held
 //      token moves sharply" part.
 //   4. Every 30 minutes, the full cycle: a fresh Token Report on each held token every 6 hours (creator sells, risk
-//      worsens, score turns negative), then Token Reports on the best new candidates, the analysts, the risk manager
-//      and the portfolio manager, and a buy filled at a Safe Swap quote.
+//      worsens, score turns negative), then the new tokens. Those are chosen for free first: the mandate's floors and
+//      market filters, its order, and what a trade there and back would cost. Only then a paid Token Report, the
+//      analysts, the risk manager and the portfolio manager, and a buy filled at a Safe Swap quote.
 // Every decision goes to the journal with its signals, limits, fill and receipts. Everything the cycle reads or
 // writes goes through DeskIO, so it runs the same against the database (desk-store.ts) and in tests.
 
@@ -30,6 +31,9 @@ export type Quote = {
   price_impact_pct?: number | null;
   round_trip_loss_pct?: number | null;
 };
+
+/** A free measure of what buying a token and selling it straight back loses. `noRoute`: it can't be bought, or not sold back. */
+export type Cost = { ok: true; percent: number } | { ok: false; error: string; noRoute?: boolean };
 
 export type StoredPosition = Position & { id: number; amountRaw: string; decimals: number; lastReportAt: Date };
 
@@ -62,8 +66,16 @@ export type DeskIO = {
   readMarkets(tokens: string[]): Promise<{ rows: Map<string, MarketRow>; read: Set<string> }>;
   saveMarkets(rows: Map<string, MarketRow>, read: Set<string>, now: Date): Promise<void>;
   storedMarkets(tokens: string[]): Promise<Map<string, Market>>;
-  /** Tokens worth a report: eligible, not blocked, not held, not reported lately, the most interesting first. */
-  candidates(now: Date, exclude: string[], limit: number): Promise<{ token: string; symbol: string | null }[]>;
+  /**
+   * Tokens the desk may look at: over these floors, priced lately, not blocked, not in `exclude`, and neither
+   * refused nor sold by this desk in the last `againHours`. In no particular order.
+   */
+  pool(q: { desk: string; now: Date; exclude: string[]; floors: { liquidityUsd: number; ageHours: number }; againHours: number }): Promise<PoolToken[]>;
+  /** When this desk last closed a position on a stop loss. */
+  lastStopLoss(desk: string): Promise<Date | null>;
+  /** Free: what buying `usd` of the token and selling it straight back would lose. */
+  cost(token: string, usd: number): Promise<Cost>;
+  saveCost(token: string, percent: number, usd: number, at: Date): Promise<void>;
   reportsToday(now: Date): Promise<number>;
   block(token: string, why: string): Promise<void>;
   /** Whether the desk has a wallet to pay with. Without one, the cycle only reads free data. */
@@ -84,9 +96,11 @@ export type RunOptions = {
   marketTokens: number;
   reportsPerCycle: number;
   reportsPerDay: number;
+  /** Free cost measures per cycle, two KyberSwap calls each: what keeps a cycle short when many tokens are too dear. */
+  costChecksPerCycle: number;
 };
 
-export const DEFAULT_RUN: RunOptions = { fullEveryMinutes: 30, marketTokens: 600, reportsPerCycle: 2, reportsPerDay: 40 };
+export const DEFAULT_RUN: RunOptions = { fullEveryMinutes: 30, marketTokens: 600, reportsPerCycle: 2, reportsPerDay: 40, costChecksPerCycle: 6 };
 
 export type RunSummary = {
   skipped?: string;
@@ -156,7 +170,7 @@ export async function runDesk(io: DeskIO, mandate: Mandate, options: RunOptions 
     const sell = async (p: StoredPosition, reason: string, extra: { signals?: Signals; score?: number; receipts?: Receipt[] } = {}) => {
       const q = await io.quote(p.token, USDG_TOKEN, BigInt(p.amountRaw), "sell");
       if (!q.ok) {
-        // Kept, and tried again next run; noted in the journal only on a full cycle, so a stuck sell isn't noted every 10 minutes.
+        // Kept, and tried again next run; noted in the journal only on a full cycle, so a stuck sell isn't noted every 5 minutes.
         if (full) await io.journal({ desk: mandate.id, token: p.token, symbol: p.symbol, action: "hold", reasons: [reason, `Couldn't sell yet: ${q.error}`], signals: extra.signals ?? null, score: extra.score ?? null, receipts: extra.receipts ?? [], at: now });
         return false;
       }
@@ -182,10 +196,13 @@ export async function runDesk(io: DeskIO, mandate: Mandate, options: RunOptions 
       return true;
     };
 
-    // 3. Price exits, every run.
+    // 3. Price exits, every run. A stop loss that fires here starts the pause on new buys, sold yet or not.
+    let stoppedNow = false;
     for (const p of [...book.positions]) {
       const reason = priceExit(mandate, p, markets.get(p.token) ?? null, now);
-      if (reason) await sell(p, reason);
+      if (!reason) continue;
+      if (reason.startsWith(STOP_LOSS)) stoppedNow = true;
+      await sell(p, reason);
     }
     if (!full) return summary;
     await io.setState(`full_at:${mandate.id}`, String(now.getTime()));
@@ -224,16 +241,55 @@ export async function runDesk(io: DeskIO, mandate: Mandate, options: RunOptions 
       }
     }
 
-    // 4b. New candidates. Before each paid report, the limits that hold whatever the token are checked for free: with
-    // the positions full, cash down to the reserve or the day's loss limit reached, every report would be refused.
+    // 4b. New tokens. Everything free comes first, so no report is bought just to be refused: the pause after a stop
+    // loss, the mandate's floors and market filters, its order, the limits that hold whatever the token (positions
+    // full, cash down to the reserve, the day's loss limit) and what a trade there and back would cost.
+    const maxReports = Math.min(options.reportsPerCycle, Math.max(0, reportsLeft));
+    const paused = maxReports > 0 ? coolOff(mandate, stoppedNow ? now : mandate.coolOffHours > 0 ? await io.lastStopLoss(mandate.id) : null, now) : null;
+    if (paused) summary.notes.push(`No reports on new tokens: ${paused}`);
     const exclude = [...book.positions.map((p) => p.token), ...excludedTokens()];
-    const candidates = await io.candidates(now, exclude, Math.min(options.reportsPerCycle, Math.max(0, reportsLeft)));
+    const { floors } = boundsOf(mandate);
+    const pool = maxReports > 0 && !paused ? await io.pool({ desk: mandate.id, now, exclude, floors, againHours: mandate.againHours }) : [];
+    const candidates = rank(mandate, pool.filter((t) => !screen(mandate, t.market)), now);
+    const costLimit = mandate.maxRoundTripPercent;
+    let reports = 0;
+    let costChecks = 0;
     for (const c of candidates) {
+      if (reports >= maxReports || paidStopped) break;
       const { refused: noRoom } = buyLimits(mandate, book, bookValue(book, markets), null, dayStart);
       if (noRoom) {
         summary.notes.push(`No reports on new tokens: ${noRoom}`);
         break;
       }
+      if (costLimit !== null) {
+        // The cost at the size the desk would trade, so this free check and the paid quote's own measure agree.
+        const known = c.cost && c.cost.usd === mandate.tradeUsd && now.getTime() - c.cost.at.getTime() < COST_FRESH_HOURS * 3_600_000 ? c.cost.percent : null;
+        let cost = known;
+        let dear: string | null = null;
+        if (cost === null) {
+          if (costChecks >= options.costChecksPerCycle) break;
+          costChecks++;
+          const measured = await io.cost(c.token, mandate.tradeUsd);
+          if (measured.ok) {
+            cost = measured.percent;
+            await io.saveCost(c.token, cost, mandate.tradeUsd, now);
+          } else if (measured.noRoute) {
+            dear = measured.error;
+          } else {
+            // Not measured, so not judged: it keeps its place for the next cycle, and no report is bought on it blind.
+            summary.notes.push(`Cost of ${c.symbol ?? c.token} not measured: ${measured.error}`);
+            continue;
+          }
+        }
+        if (cost !== null && cost > costLimit) dear = `Buying $${mandate.tradeUsd} of it and selling straight back would lose about ${cost}%, over the ${costLimit}% limit`;
+        if (dear) {
+          // A free refusal: nothing was paid, so no receipts.
+          await io.journal({ desk: mandate.id, token: c.token, symbol: c.symbol, action: "refuse", reasons: [dear], fill: cost === null ? null : { roundTripLossPct: cost, measuredUsd: mandate.tradeUsd }, receipts: [], at: now });
+          summary.refused++;
+          continue;
+        }
+      }
+      reports++;
       const r = await pay(() => io.report(c.token, null));
       if (!r) break;
       if (!r.ok) {
@@ -242,17 +298,13 @@ export async function runDesk(io: DeskIO, mandate: Mandate, options: RunOptions 
       }
       await io.saveReport(c.token, r.data, now);
       const symbol = r.data.token.symbol ?? c.symbol;
-      const market = markets.get(c.token) ?? (await io.storedMarkets([c.token])).get(c.token) ?? null;
+      const market = markets.get(c.token) ?? c.market;
       const signals = analyze(r.data, market);
       if (r.data.verdict.light === "red") await io.block(c.token, `Red light: ${r.data.verdict.facts?.[0] ?? "a check blocks it"}`);
       const refuse = async (reasons: string[], extra: Partial<Decision> = {}) => {
         await io.journal({ desk: mandate.id, token: c.token, symbol, action: "refuse", reasons, signals, receipts: [r.receipt], at: now, ...extra });
         summary.refused++;
       };
-      if (!market) {
-        await refuse(["No market data"], { score: score(signals, mandate) });
-        continue;
-      }
       const value = bookValue(book, markets);
       const decision = decideBuy({ mandate, report: r.data, signals, market, book, valueUsd: value, dayStartValueUsd: dayStart });
       if (decision.action === "refuse") {
@@ -275,6 +327,14 @@ export async function runDesk(io: DeskIO, mandate: Mandate, options: RunOptions 
       }
       if (mandate.greenOnly && q.data.verdict !== "ok") {
         await refuse([`Safe Swap cautions`, ...why], { score: decision.score, limits: decision.limits, receipts });
+        continue;
+      }
+      // The quote's own measure of the cost, at the real size: kept for the next ranking, and the last word on the limit.
+      const loss = q.data.round_trip_loss_pct ?? null;
+      if (loss !== null) await io.saveCost(c.token, loss, decision.sizeUsd, now);
+      if (costLimit !== null && (loss === null || loss > costLimit)) {
+        const reason = loss === null ? "The quote doesn't say what selling straight back would lose" : `Buying and selling straight back would lose ${loss}%, over the ${costLimit}% limit`;
+        await refuse([reason], { score: decision.score, limits: decision.limits, receipts, fill: { quoteId: q.data.quote_id.slice(0, 24), roundTripLossPct: loss, priceImpactPct: q.data.price_impact_pct ?? null } });
         continue;
       }
       const decimals = await io.decimals(c.token);

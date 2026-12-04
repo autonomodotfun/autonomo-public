@@ -1,12 +1,14 @@
 import "server-only";
-import { and, count, desc, eq, gte, inArray, isNull, sql } from "drizzle-orm";
+import { and, count, desc, eq, gte, inArray, isNull, like, sql } from "drizzle-orm";
 import { createPublicClient, defineChain, erc20Abi, http, type Hex } from "viem";
 import { getDb, schema } from "@/db";
 import { TOKEN } from "@/lib/constants";
 import type { Market, TokenReport } from "@/lib/desk/analysts";
+import { roundTripCost } from "@/lib/desk/cost";
+import { STOP_LOSS } from "@/lib/desk/decide";
 import { deskPay, deskWallet, type PaidCall } from "@/lib/desk/desk-pay";
 import type { DeskIO, Paid, Quote, StoredPosition } from "@/lib/desk/desk-run";
-import { FLOORS, LIMITS, REPORT_AGAIN_HOURS } from "@/lib/desk/mandate";
+import { boundsOf, FLOORS, LIMITS, type Mandate } from "@/lib/desk/mandate";
 import { readMarkets, type MarketRow } from "@/lib/desk/market";
 import { scanGraduations } from "@/lib/desk/universe";
 
@@ -28,6 +30,8 @@ const site = () => (process.env.NEXT_PUBLIC_SITE_URL || "https://autonomo.fun").
 const HOUR = 3_600_000;
 /** Tokens with a pool this deep are priced every 20 minutes; the rest of the universe once a day. */
 const ACTIVE_LIQUIDITY = 5_000;
+/** The most tokens a desk's pool holds: far more than are over the floors at once. */
+const POOL_ROWS = 500;
 
 function paid<T>(r: PaidCall, valid: (d: any) => boolean): Paid<T> {
   if (!r.ok) return { ok: false, status: r.status, error: r.error, budget: r.budget };
@@ -130,29 +134,62 @@ export function deskIO(): DeskIO {
       }
       return out;
     },
-    async candidates(now, exclude, limit) {
-      if (limit <= 0) return [];
+    async pool({ desk, now, exclude, floors, againHours }) {
       const db = await getDb();
       const rows = await db
-        .select({ token: deskTokens.token, symbol: deskTokens.symbol })
+        .select({
+          token: deskTokens.token,
+          symbol: deskTokens.symbol,
+          priceUsd: deskTokens.priceUsd,
+          liquidityUsd: deskTokens.liquidityUsd,
+          exitUsd: deskTokens.exitUsd,
+          volume24hUsd: deskTokens.volume24hUsd,
+          change1h: deskTokens.change1h,
+          change24h: deskTokens.change24h,
+          pairCreatedAt: deskTokens.pairCreatedAt,
+          eligibleSince: deskTokens.eligibleSince,
+          roundTripPct: deskTokens.roundTripPct,
+          roundTripUsd: deskTokens.roundTripUsd,
+          roundTripAt: deskTokens.roundTripAt,
+        })
         .from(deskTokens)
         .where(
           and(
             isNull(deskTokens.blocked),
-            gte(deskTokens.liquidityUsd, FLOORS.liquidityUsd),
-            sql`${deskTokens.pairCreatedAt} <= ${new Date(now.getTime() - FLOORS.ageHours * HOUR)}`,
+            gte(deskTokens.liquidityUsd, floors.liquidityUsd),
+            sql`${deskTokens.pairCreatedAt} <= ${new Date(now.getTime() - floors.ageHours * HOUR)}`,
             gte(deskTokens.marketAt, new Date(now.getTime() - 2 * HOUR)),
-            sql`(${deskTokens.reportedAt} is null or ${deskTokens.reportedAt} < ${new Date(now.getTime() - REPORT_AGAIN_HOURS * HOUR)})`,
+            // Each desk waits on its own refusals and sales, free or paid: another desk's don't count.
+            sql`${deskTokens.token} not in (select ${deskDecisions.token} from ${deskDecisions} where ${deskDecisions.desk} = ${desk} and ${deskDecisions.action} in ('refuse', 'sell') and ${deskDecisions.at} >= ${new Date(now.getTime() - againHours * HOUR)})`,
             exclude.length ? sql`${deskTokens.token} not in (${sql.join(exclude.map((t) => sql`${t}`), sql`, `)})` : undefined,
           ),
         )
-        // Newly eligible first, then the pools trading the most for their size.
-        .orderBy(
-          sql`(${deskTokens.eligibleSince} >= ${new Date(now.getTime() - 24 * HOUR)}) desc nulls last`,
-          sql`${deskTokens.volume24hUsd} / nullif(${deskTokens.liquidityUsd}, 0) desc nulls last`,
-        )
-        .limit(limit);
-      return rows;
+        // The order is the mandate's (rank, in decide.ts); this one only decides which rows a very long list keeps.
+        .orderBy(sql`${deskTokens.liquidityUsd} desc nulls last`)
+        .limit(POOL_ROWS);
+      return rows.map((r) => ({
+        token: r.token,
+        symbol: r.symbol,
+        market: { priceUsd: r.priceUsd, liquidityUsd: r.liquidityUsd, exitUsd: r.exitUsd, volume24hUsd: r.volume24hUsd, change1h: r.change1h, change24h: r.change24h },
+        ageHours: r.pairCreatedAt ? (now.getTime() - r.pairCreatedAt.getTime()) / HOUR : null,
+        eligibleSince: r.eligibleSince,
+        cost: r.roundTripPct !== null && r.roundTripUsd !== null && r.roundTripAt ? { percent: r.roundTripPct, usd: r.roundTripUsd, at: r.roundTripAt } : null,
+      }));
+    },
+    async lastStopLoss(desk) {
+      const db = await getDb();
+      const [row] = await db
+        .select({ at: deskPositions.closedAt })
+        .from(deskPositions)
+        .where(and(eq(deskPositions.desk, desk), like(deskPositions.exitReason, `${STOP_LOSS}%`)))
+        .orderBy(sql`${deskPositions.closedAt} desc nulls last`)
+        .limit(1);
+      return row?.at ?? null;
+    },
+    cost: (token, usd) => roundTripCost(token, usd, wallet),
+    async saveCost(token, percent, usd, at) {
+      const db = await getDb();
+      await db.update(deskTokens).set({ roundTripPct: percent, roundTripUsd: usd, roundTripAt: at }).where(eq(deskTokens.token, token));
     },
     async reportsToday(now) {
       const db = await getDb();
@@ -219,9 +256,11 @@ export async function readBook(desk: string): Promise<{ cashUsd: number; positio
   return { cashUsd, positions };
 }
 
-/** What the admin page shows: the book, the newest decisions and the closed positions. */
-export async function deskOverview(desk: string, decisions = 60) {
+/** What the admin page shows of one desk: the book, the newest decisions and the closed positions. */
+export async function deskOverview(mandate: Mandate, decisions = 60) {
   const db = await getDb();
+  const desk = mandate.id;
+  const floor = boundsOf(mandate).floors.liquidityUsd;
   const [book, journal, closed, universe] = await Promise.all([
     readBook(desk),
     db.select().from(deskDecisions).where(eq(deskDecisions.desk, desk)).orderBy(desc(deskDecisions.at), desc(deskDecisions.id)).limit(decisions),
@@ -230,7 +269,7 @@ export async function deskOverview(desk: string, decisions = 60) {
       .select({
         tokens: count(),
         priced: sql<number>`count(${deskTokens.marketAt})::int`,
-        eligible: sql<number>`count(*) filter (where ${deskTokens.liquidityUsd} >= ${FLOORS.liquidityUsd} and ${deskTokens.blocked} is null)::int`,
+        eligible: sql<number>`count(*) filter (where ${deskTokens.liquidityUsd} >= ${floor} and ${deskTokens.blocked} is null)::int`,
         blocked: sql<number>`count(${deskTokens.blocked})::int`,
       })
       .from(deskTokens),

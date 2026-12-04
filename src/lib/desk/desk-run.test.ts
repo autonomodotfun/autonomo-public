@@ -5,8 +5,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Market, TokenReport } from "@/lib/desk/analysts";
 import { cleanReport, healthyMarket, TOKEN_A, TOKEN_B } from "@/lib/desk/desk-fixtures";
-import { runDesk, USDG_TOKEN, type Decision, type DeskIO, type Paid, type Quote, type StoredPosition } from "@/lib/desk/desk-run";
-import { CAREFUL, LIMITS } from "@/lib/desk/mandate";
+import type { PoolToken } from "@/lib/desk/decide";
+import { DEFAULT_RUN, runDesk, USDG_TOKEN, type Cost, type Decision, type DeskIO, type Paid, type Quote, type StoredPosition } from "@/lib/desk/desk-run";
+import { CAREFUL, CAREFUL_V2, LIMITS } from "@/lib/desk/mandate";
 import type { MarketRow } from "@/lib/desk/market";
 
 const receipt = (api: string) => ({ api, amount: api === "token-report" ? "0.05" : "0.01", tx: `https://robinhoodchain.blockscout.com/tx/0x${api.length}` });
@@ -20,8 +21,16 @@ class FakeDesk implements DeskIO {
   quoteVerdict: Quote["verdict"] = "ok";
   budgetLeft = Infinity;
   candidateList: string[] = [];
+  /** Each pool's age in hours: 400 when not set. */
+  ages = new Map<string, number>();
+  /** What the free cost check answers: 1.2% when not set. */
+  costs = new Map<string, Cost>();
+  costCalls: string[] = [];
+  stored = new Map<string, NonNullable<PoolToken["cost"]>>();
+  /** What a buy quote says a round trip loses. */
+  roundTrip: number | null = 1.2;
   blocked = new Map<string, string>();
-  positions: (StoredPosition & { closed?: { proceeds: number; reason: string } })[] = [];
+  positions: (StoredPosition & { closed?: { proceeds: number; reason: string; at: Date } })[] = [];
   decisions: Decision[] = [];
   saved: string[] = [];
   paidCalls: string[] = [];
@@ -49,9 +58,23 @@ class FakeDesk implements DeskIO {
   }
   async saveMarkets() {}
   async storedMarkets(tokens: string[]) { return new Map(tokens.filter((t) => this.markets.has(t)).map((t) => [t, this.markets.get(t)!])); }
-  async candidates(_now: Date, exclude: string[], limit: number) {
-    return this.candidateList.filter((t) => !exclude.includes(t) && !this.blocked.has(t)).slice(0, limit).map((token) => ({ token, symbol: null }));
+  async pool(q: Parameters<DeskIO["pool"]>[0]) {
+    const since = q.now.getTime() - q.againHours * 3_600_000;
+    const decided = new Set(this.decisions.filter((d) => d.desk === q.desk && (d.action === "refuse" || d.action === "sell") && d.at.getTime() >= since).map((d) => d.token));
+    return this.candidateList
+      .filter((t) => !q.exclude.includes(t) && !this.blocked.has(t) && !decided.has(t) && this.markets.has(t))
+      .map((token): PoolToken => ({ token, symbol: null, market: this.markets.get(token)!, ageHours: this.ages.get(token) ?? 400, eligibleSince: null, cost: this.stored.get(token) ?? null }))
+      .filter((t) => (t.market.liquidityUsd ?? 0) >= q.floors.liquidityUsd && (t.ageHours ?? 0) >= q.floors.ageHours);
   }
+  async lastStopLoss() {
+    const stops = this.positions.filter((p) => p.closed?.reason.startsWith("Stop loss")).map((p) => p.closed!.at.getTime());
+    return stops.length ? new Date(Math.max(...stops)) : null;
+  }
+  async cost(token: string): Promise<Cost> {
+    this.costCalls.push(token);
+    return this.costs.get(token) ?? { ok: true, percent: 1.2 };
+  }
+  async saveCost(token: string, percent: number, usd: number, at: Date) { this.stored.set(token, { percent, usd, at }); }
   async reportsToday() { return this.saved.length; }
   async block(token: string, why: string) { this.blocked.set(token, why); }
   private charge<T>(api: string, data: T, cost: number): Paid<T> {
@@ -73,7 +96,7 @@ class FakeDesk implements DeskIO {
     // Tokens have 18 decimals here; USDG 6.
     const out = buying ? BigInt(Math.floor((Number(amountIn) / 1e6 / price) * 1e6)) * 10n ** 12n : BigInt(Math.floor((Number(amountIn) / 1e18) * price * 1e6));
     const flags = this.quoteVerdict === "ok" ? [] : [{ level: this.quoteVerdict, code: "whale", message: "One wallet holds 16.0% of the supply." }];
-    return this.charge<Quote>("safe-swap", { verdict: buying ? this.quoteVerdict : "ok", flags, quote_id: "eyJ0b2tlbkluIjoiMHg1ZmM1MzYw.sig", expected_out: out.toString(), price_impact_pct: 0.4, round_trip_loss_pct: 1.2 }, 0.01);
+    return this.charge<Quote>("safe-swap", { verdict: buying ? this.quoteVerdict : "ok", flags, quote_id: "eyJ0b2tlbkluIjoiMHg1ZmM1MzYw.sig", expected_out: out.toString(), price_impact_pct: 0.4, round_trip_loss_pct: this.roundTrip }, 0.01);
   }
   async decimals() { return 18; }
   async book() {
@@ -85,7 +108,7 @@ class FakeDesk implements DeskIO {
     this.positions.push({ ...p, id });
     return id;
   }
-  async close(id: number, proceeds: number, reason: string) { this.positions.find((p) => p.id === id)!.closed = { proceeds, reason }; }
+  async close(id: number, proceeds: number, reason: string, at: Date) { this.positions.find((p) => p.id === id)!.closed = { proceeds, reason, at }; }
   async touch(id: number, at: Date) { this.positions.find((p) => p.id === id)!.lastReportAt = at; }
   async journal(d: Decision) { this.decisions.push(d); }
   later(minutes: number) { this.clock = new Date(this.clock.getTime() + minutes * 60_000); }
@@ -280,4 +303,248 @@ test("a buy that uses the last room stops the cycle's reports there; held tokens
   assert.deepEqual(io.paidCalls, ["token-report", "token-report", "safe-swap"]);
   assert.deepEqual(io.saved, [io.positions[0].token, TOKEN_A]);
   assert.match(run.notes.join(" "), /No reports on new tokens: The limits leave/);
+});
+
+// ---------------------------------------------------------------- Careful v2
+
+/** A clean report on a token old enough for Careful v2. */
+const oldReport = (token = TOKEN_A, over: Partial<TokenReport> = {}) =>
+  cleanReport({ token: { address: token, symbol: token === TOKEN_A ? "CLEAN" : "OTHER", ageHours: 600, creator: "0x1111111111111111111111111111111111111111" }, ...over }, token);
+
+/** A desk whose candidates all pass Careful v2's free filters: deep, old, calmly traded pools with clean reports. */
+function v2Desk(...tokens: string[]) {
+  const io = new FakeDesk();
+  for (const t of tokens) {
+    io.markets.set(t, healthyMarket());
+    io.reports.set(t, oldReport(t));
+  }
+  io.candidateList = tokens;
+  return io;
+}
+
+test("Careful v2 measures the cost for free, then buys $50 of a deep, old, calm and clean token, on its own book", async () => {
+  const io = v2Desk(TOKEN_A);
+  const run = await runDesk(io, CAREFUL_V2);
+  assert.deepEqual(run.bought, ["CLEAN"]);
+  assert.deepEqual(io.costCalls, [TOKEN_A]);
+  assert.deepEqual(io.paidCalls, ["token-report", "safe-swap"]);
+  const [buy] = io.decisions;
+  assert.equal(buy.desk, "careful-v2");
+  assert.equal(buy.sizeUsd, 50);
+  assert.equal(buy.fill?.roundTripLossPct, 1.2);
+  assert.deepEqual(io.stored.get(TOKEN_A), { percent: 1.2, usd: 50, at: io.clock }); // the quote's own measure, kept
+  assert.equal((await io.book()).cashUsd, 950);
+  assert.equal(io.state.get("day_start:careful-v2:2026-12-01"), "1000");
+  assert.equal(io.state.get("day_start:careful:2026-12-01"), undefined);
+});
+
+test("Careful v2's free filters: a thin, young, untraded, frenzied, spiking or crashing token is never paid for", async () => {
+  const io = new FakeDesk();
+  const cases: [Partial<Market>, number?][] = [
+    [{ liquidityUsd: 29_000, volume24hUsd: 9_000 }], // under $30k
+    [{ volume24hUsd: 2_000 }], // 0.05x the pool in a day
+    [{ volume24hUsd: 64_000 }], // 1.6x
+    [{ change1h: 11 }],
+    [{ change24h: 31 }],
+    [{ change24h: -31 }],
+    [{}, 300], // a pool 12.5 days old
+  ];
+  cases.forEach(([over, age], i) => {
+    const token = `0x${(0xd0 + i).toString(16).padStart(40, "0")}`;
+    io.markets.set(token, healthyMarket(over));
+    io.reports.set(token, oldReport(token));
+    if (age) io.ages.set(token, age);
+    io.candidateList.push(token);
+  });
+  const run = await runDesk(io, CAREFUL_V2);
+  assert.equal(run.full, true);
+  assert.deepEqual([io.paidCalls, io.costCalls, io.decisions], [[], [], []]);
+  // The first Careful pays for reports on the same list.
+  await runDesk(io, CAREFUL);
+  assert.deepEqual(io.paidCalls.filter((c) => c === "token-report").length, 2);
+});
+
+test("a round trip over 4% is refused before any report is paid for, the deepest pool is measured first, and a cycle measures only so many", async () => {
+  const io = v2Desk(TOKEN_A, TOKEN_B);
+  io.markets.set(TOKEN_B, healthyMarket({ liquidityUsd: 90_000, volume24hUsd: 30_000 }));
+  io.costs.set(TOKEN_B, { ok: true, percent: 6.1 });
+  const run = await runDesk(io, CAREFUL_V2);
+  assert.deepEqual(io.costCalls, [TOKEN_B, TOKEN_A]);
+  const [refuse, buy] = io.decisions;
+  assert.deepEqual([refuse.token, refuse.action, refuse.reasons], [TOKEN_B, "refuse", ["Buying $50 of it and selling straight back would lose about 6.1%, over the 4% limit"]]);
+  assert.deepEqual(refuse.receipts, []);
+  assert.equal(refuse.fill?.roundTripLossPct, 6.1);
+  assert.deepEqual([buy.token, buy.action], [TOKEN_A, "buy"]);
+  assert.deepEqual(io.paidCalls, ["token-report", "safe-swap"]); // for the cheap one only
+  assert.equal(run.refused, 1);
+  assert.equal(io.stored.get(TOKEN_B)?.percent, 6.1);
+
+  // Once a cost is known, the cheapest goes first, whatever the pool's depth.
+  const known = v2Desk(TOKEN_A, TOKEN_B);
+  known.markets.set(TOKEN_B, healthyMarket({ liquidityUsd: 90_000, volume24hUsd: 30_000 }));
+  known.stored.set(TOKEN_A, { percent: 0.9, usd: 50, at: new Date(known.clock.getTime() - 48 * 3_600_000) });
+  await runDesk(known, CAREFUL_V2);
+  assert.deepEqual(known.costCalls, [TOKEN_A, TOKEN_B]); // measured anew: the stored one is two days old
+  assert.deepEqual(known.saved, [TOKEN_A, TOKEN_B]);
+
+  // A cost measured in the last hours isn't measured again.
+  const fresh = v2Desk(TOKEN_A);
+  fresh.stored.set(TOKEN_A, { percent: 5, usd: 50, at: new Date(fresh.clock.getTime() - 3_600_000) });
+  await runDesk(fresh, CAREFUL_V2);
+  assert.deepEqual([fresh.costCalls, fresh.paidCalls], [[], []]);
+  assert.match(fresh.decisions[0].reasons[0], /would lose about 5%, over the 4% limit/);
+
+  // Three dear tokens and two measures a cycle: the third waits.
+  const many = v2Desk(TOKEN_A, TOKEN_B, "0x00000000000000000000000000000000000000cc");
+  for (const t of many.candidateList) many.costs.set(t, { ok: true, percent: 8 });
+  await runDesk(many, CAREFUL_V2, { ...DEFAULT_RUN, costChecksPerCycle: 2 });
+  assert.equal(many.costCalls.length, 2);
+  assert.deepEqual(many.paidCalls, []);
+});
+
+test("a cost that can't be measured buys no report: an outage waits for the next cycle, no route is a refusal", async () => {
+  const io = v2Desk(TOKEN_A, TOKEN_B);
+  io.costs.set(TOKEN_A, { ok: false, error: "KyberSwap didn't answer (TimeoutError)" });
+  io.costs.set(TOKEN_B, { ok: false, noRoute: true, error: "KyberSwap has no route to sell it back" });
+  const run = await runDesk(io, CAREFUL_V2);
+  assert.deepEqual(io.paidCalls, []);
+  assert.match(run.notes.join(" "), /Cost of 0x0{38}aa not measured: KyberSwap didn't answer \(TimeoutError\)/);
+  assert.deepEqual(io.decisions.map((d) => [d.token, d.action, d.reasons[0], d.receipts.length]), [[TOKEN_B, "refuse", "KyberSwap has no route to sell it back", 0]]);
+
+  io.later(31);
+  io.costs.delete(TOKEN_A);
+  io.costs.delete(TOKEN_B);
+  assert.deepEqual((await runDesk(io, CAREFUL_V2)).bought, ["CLEAN"]);
+  assert.deepEqual(io.costCalls, [TOKEN_A, TOKEN_B, TOKEN_A]); // the refused one waits its three days
+});
+
+test("the quote's own round trip has the last word: over 4% at the real size refuses the buy and keeps the cost", async () => {
+  const io = v2Desk(TOKEN_A);
+  io.roundTrip = 5.2;
+  await runDesk(io, CAREFUL_V2);
+  assert.equal(io.positions.length, 0);
+  const [refuse] = io.decisions;
+  assert.equal(refuse.reasons[0], "Buying and selling straight back would lose 5.2%, over the 4% limit");
+  assert.deepEqual(refuse.receipts.map((r) => r.api), ["token-report", "safe-swap"]);
+  assert.equal(refuse.fill?.roundTripLossPct, 5.2);
+  assert.equal(io.stored.get(TOKEN_A)?.percent, 5.2);
+  assert.equal(io.blocked.size, 0);
+
+  const blind = v2Desk(TOKEN_A);
+  blind.roundTrip = null;
+  await runDesk(blind, CAREFUL_V2);
+  assert.equal(blind.positions.length, 0);
+  assert.match(blind.decisions[0].reasons[0], /doesn't say what selling straight back would lose/);
+
+  // The first Careful never read that number, and still doesn't.
+  const v1 = v2Desk(TOKEN_A);
+  v1.roundTrip = 9;
+  assert.deepEqual((await runDesk(v1, CAREFUL)).bought, ["CLEAN"]);
+  assert.deepEqual(v1.costCalls, []);
+  assert.equal(v1.stored.get(TOKEN_A)?.percent, 9);
+});
+
+test("clean means clean: one caution keeps a report's light green, and Careful v2 still refuses", async () => {
+  const flagged = oldReport(TOKEN_A, { verdict: { light: "green", facts: [], flags: [{ level: "caution", code: "site_does_not_show_token", message: "The listed website doesn't show this token's address." }] } });
+  const io = v2Desk(TOKEN_A);
+  io.reports.set(TOKEN_A, flagged);
+  await runDesk(io, CAREFUL_V2);
+  assert.deepEqual(io.decisions[0].reasons, ["The report flags it; Careful v2 buys with no flag at all", "The listed website doesn't show this token's address."]);
+  assert.deepEqual(io.paidCalls, ["token-report"]); // no quote is bought on it
+
+  const v1 = v2Desk(TOKEN_A);
+  v1.reports.set(TOKEN_A, flagged);
+  assert.deepEqual((await runDesk(v1, CAREFUL)).bought, ["CLEAN"]);
+});
+
+test("after a stop loss, Careful v2 buys nothing new for six hours; the first Careful buys again in the same run", async () => {
+  const io = v2Desk(TOKEN_A);
+  await runDesk(io, CAREFUL_V2);
+  io.later(5);
+  io.markets.set(TOKEN_A, healthyMarket({ priceUsd: 0.00085 }));
+  const stop = await runDesk(io, CAREFUL_V2); // five minutes on, between full cycles
+  assert.deepEqual([stop.full, stop.sold], [false, ["CLEAN"]]);
+
+  io.markets.set(TOKEN_B, healthyMarket());
+  io.reports.set(TOKEN_B, oldReport(TOKEN_B));
+  io.candidateList = [TOKEN_B];
+  const paid = io.paidCalls.length;
+  io.later(30);
+  const paused = await runDesk(io, CAREFUL_V2);
+  assert.equal(paused.full, true);
+  assert.match(paused.notes.join(" "), /No reports on new tokens: A stop loss 30 minutes ago: no new buys for 6 hours after one/);
+  io.later(5 * 60 + 29); // 5 h 59 min after the stop
+  assert.match((await runDesk(io, CAREFUL_V2)).notes.join(" "), /A stop loss 5\.98 hours ago/);
+  assert.deepEqual([io.paidCalls.length, io.costCalls], [paid, [TOKEN_A]]);
+  io.later(31);
+  assert.deepEqual((await runDesk(io, CAREFUL_V2)).bought, ["OTHER"]);
+
+  // A stop loss inside a full cycle pauses that same cycle.
+  const scene = (mandate: typeof CAREFUL) => async () => {
+    const d = v2Desk(TOKEN_A);
+    await runDesk(d, mandate);
+    d.later(30);
+    d.markets.set(TOKEN_A, healthyMarket({ priceUsd: 0.00085 }));
+    d.markets.set(TOKEN_B, healthyMarket());
+    d.reports.set(TOKEN_B, oldReport(TOKEN_B));
+    d.candidateList = [TOKEN_B];
+    return runDesk(d, mandate);
+  };
+  const v2 = await scene(CAREFUL_V2)();
+  assert.deepEqual([v2.full, v2.sold, v2.bought], [true, ["CLEAN"], []]);
+  assert.match(v2.notes.join(" "), /A stop loss 0 minutes ago/);
+  const v1 = await scene(CAREFUL)();
+  assert.deepEqual([v1.sold, v1.bought], [["CLEAN"], ["OTHER"]]);
+});
+
+test("a token the desk refused or sold isn't looked at again for three days; the first Careful waits one day", async () => {
+  const io = v2Desk(TOKEN_A);
+  io.roundTrip = 5.2; // refused on the quote
+  await runDesk(io, CAREFUL_V2);
+  io.roundTrip = 1.2;
+  io.later(71 * 60);
+  await runDesk(io, CAREFUL_V2);
+  assert.deepEqual([io.saved.length, io.costCalls.length], [1, 1]);
+  io.later(61);
+  assert.deepEqual((await runDesk(io, CAREFUL_V2)).bought, ["CLEAN"]);
+
+  // Sold counts too: after the stop loss, the token is out for three days, well past the six-hour pause.
+  io.later(5);
+  io.markets.set(TOKEN_A, healthyMarket({ priceUsd: 0.00085 }));
+  assert.deepEqual((await runDesk(io, CAREFUL_V2)).sold, ["CLEAN"]);
+  io.markets.set(TOKEN_A, healthyMarket());
+  const before = io.costCalls.length;
+  io.later(71 * 60);
+  await runDesk(io, CAREFUL_V2);
+  assert.equal(io.costCalls.length, before);
+  io.later(61);
+  assert.deepEqual((await runDesk(io, CAREFUL_V2)).bought, ["CLEAN"]);
+
+  const v1 = deskWithTwoCandidates();
+  v1.candidateList = [TOKEN_A];
+  v1.quoteVerdict = "caution";
+  await runDesk(v1, CAREFUL);
+  v1.later(23 * 60);
+  await runDesk(v1, CAREFUL);
+  assert.equal(v1.saved.length, 1);
+  v1.later(61);
+  await runDesk(v1, CAREFUL);
+  assert.equal(v1.saved.length, 2);
+});
+
+test("Careful v2's own limits: four open positions, and no new buys from 5% down on the day", async () => {
+  const full = v2Desk(TOKEN_A);
+  holding(full, 4, 50);
+  assert.match((await runDesk(full, CAREFUL_V2)).notes.join(" "), /No reports on new tokens: Already 4 open positions/);
+  assert.deepEqual([full.paidCalls, full.costCalls], [[], []]);
+
+  const down = v2Desk(TOKEN_A);
+  down.state.set("day_start:careful-v2:2026-12-01", "1060");
+  assert.match((await runDesk(down, CAREFUL_V2)).notes.join(" "), /No reports on new tokens: Down 5\.66% today/);
+  assert.deepEqual([down.paidCalls, down.costCalls], [[], []]);
+
+  // The same day leaves the first Careful free to buy.
+  const v1 = v2Desk(TOKEN_A);
+  v1.state.set("day_start:careful:2026-12-01", "1060");
+  assert.deepEqual((await runDesk(v1, CAREFUL)).bought, ["CLEAN"]);
 });

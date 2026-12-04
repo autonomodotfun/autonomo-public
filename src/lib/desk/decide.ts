@@ -1,5 +1,5 @@
 import type { Market, Signals, TokenReport } from "@/lib/desk/analysts";
-import { FLOORS, LIMITS, type AnalystName, type Mandate } from "@/lib/desk/mandate";
+import { boundsOf, LIMITS, type AnalystName, type Mandate } from "@/lib/desk/mandate";
 
 // The risk manager and the portfolio manager (spec section 2, steps 3 and 4), as pure functions. The risk manager's
 // limits are hard: no signal, score or mandate gets past them. Selling is never refused.
@@ -17,6 +17,21 @@ export type Position = {
 };
 
 export type Book = { cashUsd: number; positions: Position[] };
+
+/** A token the desk could look at: its free market numbers, its pool's age and the last trading cost measured on it. */
+export type PoolToken = {
+  token: string;
+  symbol: string | null;
+  market: Market;
+  ageHours: number | null;
+  /** When it first met the desk-wide floors. */
+  eligibleSince: Date | null;
+  /** What buying `usd` of it and selling straight back lost, in percent. */
+  cost: { percent: number; usd: number; at: Date } | null;
+};
+
+/** How a stop-loss exit's reason starts: what the pause after a stop loss looks for. */
+export const STOP_LOSS = "Stop loss";
 
 const SIGN = { bullish: 1, neutral: 0, bearish: -1 } as const;
 const LIGHT_RANK: Record<string, number> = { green: 0, orange: 1, red: 2 };
@@ -83,12 +98,57 @@ export function buyLimits(mandate: Mandate, book: Book, valueUsd: number, market
     maxUsd: round(Math.max(0, maxUsd)),
     boundBy,
   };
-  if (book.positions.length >= LIMITS.maxOpenPositions) return { limits, refused: `Already ${LIMITS.maxOpenPositions} open positions` };
-  if (dayStartValueUsd && (valueUsd / dayStartValueUsd - 1) * 100 <= LIMITS.dailyLossPercent) {
+  const { maxOpenPositions, dailyLossPercent } = boundsOf(mandate);
+  if (book.positions.length >= maxOpenPositions) return { limits, refused: `Already ${maxOpenPositions} open positions` };
+  if (dayStartValueUsd && (valueUsd / dayStartValueUsd - 1) * 100 <= dailyLossPercent) {
     return { limits, refused: `Down ${round((1 - valueUsd / dayStartValueUsd) * 100)}% today: no new buys until tomorrow (UTC)` };
   }
   if (maxUsd < LIMITS.minTradeUsd) return { limits, refused: `The limits leave $${round(Math.max(0, maxUsd))} (${boundBy}), under the $${LIMITS.minTradeUsd} minimum` };
   return { limits, refused: null };
+}
+
+/**
+ * The free filters on a token's market numbers, before any paid report: null when it passes, or why it doesn't. They
+ * keep the desk out of pools nobody trades, pools in a frenzy, and tokens that just spiked or crashed.
+ */
+export function screen(mandate: Mandate, m: Market) {
+  const s = mandate.screen;
+  if (!s) return null;
+  const turnover = m.liquidityUsd ? (m.volume24hUsd ?? 0) / m.liquidityUsd : 0;
+  if (turnover < s.turnover[0]) return `A day's volume is ${times(turnover)} the pool, under ${s.turnover[0]}x`;
+  if (turnover > s.turnover[1]) return `A day's volume is ${times(turnover)} the pool, over ${s.turnover[1]}x`;
+  const h1 = m.change1h ?? 0;
+  const h24 = m.change24h ?? 0;
+  if (h1 > s.maxUp1hPercent) return `Up ${round(h1)}% in the last hour, over ${s.maxUp1hPercent}%`;
+  if (h24 > s.maxUp24hPercent) return `Up ${round(h24)}% in 24 hours, over ${s.maxUp24hPercent}%`;
+  if (h24 < -s.maxDown24hPercent) return `Down ${round(-h24)}% in 24 hours, over ${s.maxDown24hPercent}%`;
+  return null;
+}
+
+/**
+ * The order tokens get their report in. "hottest": newly eligible first, then the most traded for their size.
+ * "deepest": the tokens whose measured cost is within the limit, cheapest first, then those never measured, deepest
+ * pool first, then those that measured too expensive (they are measured again when their turn comes).
+ */
+export function rank(mandate: Mandate, pool: PoolToken[], now: Date) {
+  const depth = (t: PoolToken) => t.market.liquidityUsd ?? 0;
+  if (mandate.order === "hottest") {
+    const fresh = (t: PoolToken) => (t.eligibleSince && now.getTime() - t.eligibleSince.getTime() <= 24 * 3_600_000 ? 1 : 0);
+    const turnover = (t: PoolToken) => (depth(t) > 0 && t.market.volume24hUsd !== null ? t.market.volume24hUsd / depth(t) : -1);
+    return [...pool].sort((a, b) => fresh(b) - fresh(a) || turnover(b) - turnover(a));
+  }
+  const limit = mandate.maxRoundTripPercent ?? Infinity;
+  const group = (t: PoolToken) => (t.cost === null ? 1 : t.cost.percent > limit ? 2 : 0);
+  return [...pool].sort((a, b) => group(a) - group(b) || (a.cost && b.cost ? a.cost.percent - b.cost.percent : 0) || depth(b) - depth(a));
+}
+
+/** The pause after a stop loss: why there is no new buy right now, or null. */
+export function coolOff(mandate: Mandate, lastStopAt: Date | null, now: Date) {
+  if (!(mandate.coolOffHours > 0) || !lastStopAt) return null;
+  const hours = (now.getTime() - lastStopAt.getTime()) / 3_600_000;
+  if (hours >= mandate.coolOffHours) return null;
+  const ago = hours < 1 ? `${Math.round(hours * 60)} minutes` : `${round(hours)} hours`;
+  return `A stop loss ${ago} ago: no new buys for ${mandate.coolOffHours} hours after one`;
 }
 
 export type BuyDecision =
@@ -110,10 +170,16 @@ export function decideBuy(input: {
   const refuse = (...reasons: string[]): BuyDecision => ({ action: "refuse", score: s, reasons, limits: null });
 
   const holders = report.holders?.count ?? 0;
-  if ((market.liquidityUsd ?? 0) < FLOORS.liquidityUsd) return refuse(`Pool liquidity under $${FLOORS.liquidityUsd.toLocaleString("en-US")}`);
-  if (holders < FLOORS.holders) return refuse(`${holders} holders, under the ${FLOORS.holders} floor`);
-  if ((report.token.ageHours ?? 0) < FLOORS.ageHours) return refuse(`Less than ${FLOORS.ageHours} hours old`);
+  const { floors } = boundsOf(mandate);
+  if ((market.liquidityUsd ?? 0) < floors.liquidityUsd) return refuse(`Pool liquidity under $${floors.liquidityUsd.toLocaleString("en-US")}`);
+  if (holders < floors.holders) return refuse(`${holders} holders, under the ${floors.holders} floor`);
+  if ((report.token.ageHours ?? 0) < floors.ageHours) return refuse(`Less than ${span(floors.ageHours)} old`);
+  const screened = screen(mandate, market);
+  if (screened) return refuse(screened);
   if (mandate.greenOnly && report.verdict.light !== "green") return refuse(`The report's light is ${report.verdict.light}; ${mandate.name} buys green only`);
+  // One caution keeps a report's light green, so a green light alone doesn't mean nothing was found.
+  const flagged = report.verdict.flags ?? [];
+  if (mandate.cleanOnly && flagged.length) return refuse(`The report flags it; ${mandate.name} buys with no flag at all`, ...flagged.map((f) => f.message));
   const vetoes = Object.entries(signals).filter(([, v]) => v.signal === "bearish" && v.confidence >= mandate.vetoConfidence);
   if (vetoes.length) return refuse(...vetoes.map(([name, v]) => `${cap(name)} analyst: ${v.reasons[0]}`));
   if (s < mandate.buyScore) return refuse(`Score ${s} is under the ${mandate.buyScore} a buy needs`);
@@ -132,7 +198,7 @@ export function priceExit(mandate: Mandate, p: Position, market: Market | null, 
   const price = market?.priceUsd ?? null;
   if (price !== null && p.entryPriceUsd > 0) {
     const change = (price / p.entryPriceUsd - 1) * 100;
-    if (change <= mandate.stopLossPercent) return `Stop loss: ${round(change)}% since the buy`;
+    if (change <= mandate.stopLossPercent) return `${STOP_LOSS}: ${round(change)}% since the buy`;
     if (change >= mandate.takeProfitPercent) return `Take profit: +${round(change)}% since the buy`;
   }
   const hours = (now.getTime() - p.openedAt.getTime()) / 3_600_000;
@@ -155,3 +221,5 @@ export function reportExit(mandate: Mandate, p: Position, report: TokenReport, s
 
 const round = (v: number) => Math.round(v * 100) / 100;
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+const times = (v: number) => `${v >= 10 ? Math.round(v) : v.toFixed(v >= 1 ? 1 : 2)}x`;
+const span = (hours: number) => (hours >= 48 && hours % 24 === 0 ? `${hours / 24} days` : `${hours} hours`);

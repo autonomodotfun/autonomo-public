@@ -641,6 +641,11 @@ export const deskTokens = pgTable(
     blocked: text("blocked"),
     // The last Token Report the desk paid for on it.
     reportedAt: timestamp("reported_at", { withTimezone: true }),
+    // The last trading cost measured on it: what buying round_trip_usd dollars of it and selling straight back lost,
+    // in percent, from a free KyberSwap route there and back or from a Safe Swap quote.
+    roundTripPct: doublePrecision("round_trip_pct"),
+    roundTripUsd: doublePrecision("round_trip_usd"),
+    roundTripAt: timestamp("round_trip_at", { withTimezone: true }),
   },
   (t) => [index("desk_tokens_market_at_idx").on(t.marketAt), index("desk_tokens_liquidity_idx").on(t.liquidityUsd)],
 );

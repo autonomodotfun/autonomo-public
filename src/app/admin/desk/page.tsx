@@ -1,22 +1,40 @@
 import { bookValue, markValue } from "@/lib/desk/decide";
 import { dailyBudgetUsd, deskBalanceUsd, deskWallet, spentTodayUsd } from "@/lib/desk/desk-pay";
 import { deskOverview } from "@/lib/desk/desk-store";
-import { CAREFUL, LIMITS } from "@/lib/desk/mandate";
+import { activeMandate, boundsOf, LIMITS, MANDATES, type Mandate } from "@/lib/desk/mandate";
 import { connection } from "next/server";
 import { Title, when } from "../ui";
 
 const usd = (v: number | null | undefined) => (v === null || v === undefined ? "—" : `$${v.toLocaleString("en-US", { maximumFractionDigits: 2 })}`);
 const pct = (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(1)}%`;
 
+/** A mandate's rules in one line, for the page. */
+function rules(m: Mandate) {
+  const { floors, maxOpenPositions, dailyLossPercent } = boundsOf(m);
+  const age = floors.ageHours >= 48 ? `${Math.round(floors.ageHours / 24)} days` : `${floors.ageHours} hours`;
+  return [
+    `${usd(m.tradeUsd)} a trade, up to ${maxOpenPositions} positions`,
+    `no new buys once down ${-dailyLossPercent}% on the day${m.coolOffHours ? ` or for ${m.coolOffHours} hours after a stop loss` : ""}`,
+    `pools from ${usd(floors.liquidityUsd)}, ${age} old, ${floors.holders} holders`,
+    ...(m.maxRoundTripPercent === null ? [] : [`a trade there and back may cost ${m.maxRoundTripPercent}% at most`]),
+    `exits at ${m.stopLossPercent}% and +${m.takeProfitPercent}%`,
+  ].join(" · ");
+}
+
 /**
- * The Careful desk's private run (phase 1 of AGENT_DESK_SPEC.md). Its value, open positions, the
- * journal with each decision's signals and receipts, and what it spent. Simulated trading: no real funds.
+ * The desk's private run (phase 1 of AGENT_DESK_SPEC.md): the desk the cron runs (DESK_MANDATE), with its value, open
+ * positions, the journal with each decision's signals and receipts, and what it spent. Any other desk that has a
+ * record keeps one line at the foot. Simulated trading: no real funds.
  */
 export default async function DeskPage() {
   await connection();
+  const mandate = activeMandate();
   let data: Awaited<ReturnType<typeof deskOverview>> | null = null;
+  let others: { mandate: Mandate; data: Awaited<ReturnType<typeof deskOverview>> }[] = [];
   try {
-    data = await deskOverview(CAREFUL.id);
+    data = await deskOverview(mandate);
+    const rest = Object.values(MANDATES).filter((m) => m.id !== mandate.id);
+    others = (await Promise.all(rest.map(async (m) => ({ mandate: m, data: await deskOverview(m, 1) })))).filter((o) => o.data.book.positions.length + o.data.closed.length > 0);
   } catch (e) {
     console.error("desk overview failed", e);
   }
@@ -27,16 +45,17 @@ export default async function DeskPage() {
   return (
     <section className="mt-8">
       <Title
-        about={`${CAREFUL.style} Simulated trading with ${usd(LIMITS.startingCashUsd)} of virtual USDG: no real funds. The reports and quotes behind each decision are real paid calls from the desk's wallet.`}
+        about={`${mandate.style} Simulated trading with ${usd(LIMITS.startingCashUsd)} of virtual USDG: no real funds. The reports and quotes behind each decision are real paid calls from the desk's wallet.`}
       >
-        Agent Desk: {CAREFUL.name}
+        Agent Desk: {mandate.name}
       </Title>
       <dl className="mt-3 grid gap-1 rounded-lg border border-line p-3 text-sm sm:grid-cols-2">
-        <Line label="Running">{enabled ? "yes, every 10 minutes" : "no (DESK_ENABLED isn't 1)"}</Line>
+        <Line label="Running">{enabled ? "yes, every 5 minutes" : "no (DESK_ENABLED isn't 1)"}</Line>
         <Line label="Wallet">{wallet ?? "none (DESK_PRIVATE_KEY isn't set): free reads only"}</Line>
         <Line label="Wallet USDG">{usd(balance)}</Line>
         <Line label="Spent today">{spent === null ? "—" : `${usd(spent)} of ${usd(dailyBudgetUsd())}`}</Line>
       </dl>
+      <p className="mt-3 text-sm text-muted">{rules(mandate)}</p>
 
       {data === null ? (
         <p className="mt-6 rounded-lg border border-warn p-4 text-sm">
@@ -44,6 +63,27 @@ export default async function DeskPage() {
         </p>
       ) : (
         <Overview data={data} />
+      )}
+
+      {others.length > 0 && (
+        <>
+          <h3 className="mt-6 font-medium">Other desks</h3>
+          <p className="mt-1 text-sm text-muted">Not running: nothing checks their exits, so their open positions are held whatever the price does.</p>
+          <ul className="mt-2 divide-y divide-line rounded-lg border border-line text-sm">
+            {others.map(({ mandate: m, data: d }) => {
+              const value = bookValue(d.book, d.markets);
+              const wins = d.closed.filter((p) => (p.proceedsUsd ?? 0) > p.costUsd).length;
+              return (
+                <li key={m.id} className="flex flex-wrap justify-between gap-2 p-3">
+                  <span className="font-medium">{m.name}</span>
+                  <span className="text-muted">
+                    {usd(LIMITS.startingCashUsd)} → {usd(value)} ({pct((value / LIMITS.startingCashUsd - 1) * 100)}) · {d.closed.length} trades closed, {wins} won · {d.book.positions.length} still open
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        </>
       )}
     </section>
   );

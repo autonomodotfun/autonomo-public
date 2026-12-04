@@ -33,7 +33,8 @@ export type TokenReport = {
     flags?: { code: string; severity: string; text: string }[];
     movesSince?: { outPercent: number; soldPercent: number; sentPercent: number; complete: boolean } | null;
   } | null;
-  site?: { domain?: string; caution?: string; ageDays?: number | null } | null;
+  /** `showsToken`: whether the listed website prints this token's address; null when the page couldn't be read. */
+  site?: { domain?: string; caution?: string; ageDays?: number | null; showsToken?: boolean | null } | null;
 };
 
 /** Free market numbers for one token, from its deepest DexScreener pool. */
@@ -116,14 +117,23 @@ export function devAnalyst(r: TokenReport): Signal {
   return say("bullish", 50, `The creator holds ${pct(holds)} and sold nothing`);
 }
 
-/** Site: the website the token lists, if any. */
+/** A site registered more recently than this is a minus: it was set up for the launch. */
+const NEW_SITE_DAYS = 14;
+
+/**
+ * Site: the website the token lists, if any. Only a site with some age counts in the token's favour: a site that
+ * doesn't show the token, or one registered days ago, is a minus, and a young one with nothing flagged says nothing.
+ */
 export function siteAnalyst(r: TokenReport): Signal {
   const s = r.site;
   if (!s) return say("neutral", 20, "No website listed");
   if (s.caution === "high") return say("bearish", 60, `Website Check warns about ${s.domain}`);
+  if (s.showsToken === false) return say("bearish", 60, `${s.domain} doesn't show this token's address`);
+  const age = s.ageDays ?? null;
+  if (age !== null && age < NEW_SITE_DAYS) return say("bearish", 50, `${s.domain} was registered ${age} ${age === 1 ? "day" : "days"} ago`);
   if (s.caution === "medium") return say("neutral", 40, `Website Check says to look closer at ${s.domain}`);
-  if ((s.ageDays ?? 0) >= 180) return say("bullish", 50, `${s.domain} has been registered for ${s.ageDays} days`);
-  return say("bullish", 30, `Nothing stands out about ${s.domain}`);
+  if (age !== null && age >= 180) return say("bullish", 50, `${s.domain} has been registered for ${age} days`);
+  return say("neutral", 30, age === null ? `Nothing stands out about ${s.domain}; its age is unknown` : `Nothing stands out about ${s.domain}, registered ${age} days ago`);
 }
 
 /** Market: trend, liquidity and volume, from free reads. */
