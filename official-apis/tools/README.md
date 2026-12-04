@@ -58,6 +58,11 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
   Robinhood Chain found nothing, and only once Base is set up). A token on both chains gets the Robinhood Chain
   answer. `chain=robinhood` looks there only, and a Base token's 404 then says to pass `chain=base`. Measured per report: Dev Wallet about 2 to 5 Blockscout and 12 to 14 RPC
   requests; Holders about 2 to 10 Blockscout requests for a new token and about 50 for a large one like Brett.
+- Windows on Base are given in seconds, never in blocks: Base went from a block every 2 seconds to one every 0.2 seconds
+  in November 2026. `blocksIn` (`api/_lib.js`) measures the pace over the newest 10,000 blocks, at most every 10
+  minutes (0.2 s when it can't). `blockPast` finds where a window after an older block ends by the blocks' own times,
+  so Holders reads the whole 15 seconds after a launch from before the change too. New Launches and Gas Now's Clanker
+  launches look back an hour, then 6 hours, then a day; Gas Now's USDC transfers and swaps are the newest of 10 seconds.
 - Token Risk on Base (`api/_riskbase.js`): there's no bonding curve, so holders and trades come from every transfer
   since the mint when there are at most 40,000 of them (read within 9 s), otherwise from the top holders Base's
   Blockscout lists, with 24 hour trades from DexScreener. Pools (the v4 PoolManager, DexScreener's pairs, contracts

@@ -14,7 +14,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { createPublicClient, defineChain, http, parseAbi, toHex } from "viem";
 import { base } from "viem/chains";
-import { addr as lowAddr, badChain, BASE_LAUNCHPADS, chainNotReady, chainReady, chainRequest, CHAINS, erc20 as erc20Full, ethUsd as ethUsdCached, launchedToken, logsBetween, tokenMeta } from "./_lib.js";
+import { addr as lowAddr, badChain, BASE_LAUNCHPADS, chainNotReady, chainReady, chainRequest, CHAINS, erc20 as erc20Full, ethUsd as ethUsdCached, launchedToken, logsBetween, searchBack, tokenMeta } from "./_lib.js";
 import { dexPools } from "./_riskbase.js";
 
 const FACTORY = "0x7ed598bcef8bd9edd8c97a195c6d13f40801ec7e";
@@ -179,22 +179,19 @@ export default async function handler(req, res) {
   }
 }
 
-// ---- Base: Clanker and Zora launches (the launchpads _lib.js knows). Base makes a block every 2 seconds, so the
-// search widens from an hour to a day until there are enough.
-const BASE_SPANS = [1_800n, 10_800n, 43_200n];
-
+// ---- Base: Clanker and Zora launches (the launchpads _lib.js knows). The search widens from an hour to a day until
+// there are enough.
 async function baseFeed(limit) {
   const chain = CHAINS.base;
   const client = chain.client;
   const [latest, ethPrice] = await Promise.all([client.getBlockNumber(), ethUsdCached()]);
-  let found = [];
-  for (const span of BASE_SPANS) {
+  const launchesFrom = async (from) => {
     const lists = await Promise.all(
-      BASE_LAUNCHPADS.map((p) => logsBetween({ address: p.factory, topics: [p.topic0] }, latest - span, latest, chain).then((logs) => logs.map((log) => ({ p, log })))),
+      BASE_LAUNCHPADS.map((p) => logsBetween({ address: p.factory, topics: [p.topic0] }, from, latest, chain).then((logs) => logs.map((log) => ({ p, log })))),
     );
-    found = lists.flat();
-    if (found.length >= limit) break;
-  }
+    return lists.flat();
+  };
+  const found = await searchBack(launchesFrom, (list) => list.length >= limit, latest, chain);
   const order = (x) => BigInt(x.log.blockNumber) * 100_000n + BigInt(x.log.logIndex);
   const newest = found.sort((a, b) => (order(b) > order(a) ? 1 : -1)).slice(0, limit);
 

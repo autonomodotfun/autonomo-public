@@ -24,7 +24,7 @@
 
 import { isAddress } from "viem";
 import {
-  addressKinds, authorized, badChain, chainNotReady, chainReady, chainRequest, checkOnChain, baseOrigin, blockscout, blockscoutList, CHAINS, contractName, erc20, findLaunch, firstLog, isPoolOf,
+  addressKinds, authorized, badChain, chainNotReady, chainReady, chainRequest, checkOnChain, baseOrigin, blockPast, blockscout, blockscoutList, CHAINS, contractName, erc20, findLaunch, firstLog, isPoolOf,
   hasBlockscout, isWalletKind, logsBetween, rh, sendJson, tokenMeta, TRANSFER, transferRow,
 } from "./_lib.js";
 import { pad } from "viem";
@@ -40,11 +40,11 @@ const REPEAT_CHECKED = 10; // biggest early buyers checked against other launche
 const REPEAT_TOKENS = 5; // other tokens looked at for each of them, newest first
 const SERVICE_TXS = 5000; // a funder that has sent more than this is an exchange or a service
 const REPEAT_DEADLINE_MS = 14_000; // past this, the repeat-sniper step is skipped so the answer stays in time
+const REPEAT_END_MS = 20_000; // and past this it's given up (the gateway waits 25 seconds)
 
 const CACHE_MS = 10 * 60_000;
 const cache = new Map(); // token -> { at, status, body }
 const firstTransferAt = new Map(); // token -> time of its first transfer, which never changes
-const BASE_SNIPE_BLOCKS = 10n; // Base makes a block every 2 seconds, so 10 blocks cover the snipe window
 
 const iso = (ts) => new Date(Number(ts) * 1000).toISOString();
 const low = (a) => String(a ?? "").toLowerCase();
@@ -129,6 +129,13 @@ async function firstTransferTime(token, chain) {
   return at;
 }
 
+/** What a promise gives, or null when it takes longer than `ms`. */
+export async function inTime(promise, ms) {
+  let timer;
+  const late = new Promise((done) => { timer = setTimeout(done, Math.max(0, ms), null); });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+
 /** Other tokens a wallet bought within the snipe window of their first transfer. */
 async function otherSnipes(wallet, token, chain) {
   const rows = await blockscoutList("tokentx", { address: wallet, sort: "desc", page: 1, offset: 200 }, chain);
@@ -182,6 +189,14 @@ async function checkRobinhood(token) {
   });
 }
 
+/** A token's transfers in the snipe window, from the chain. Blocks go by their time, since Base's pace has changed. */
+export async function firstSeconds(token, origin, chain) {
+  const time = origin.time ?? Number((await chain.client.getBlock({ blockNumber: origin.block })).timestamp);
+  const end = await blockPast(origin.block, time, SNIPE_SECONDS, origin.latest, chain);
+  const rows = (await logsBetween({ address: token, topics: [TRANSFER] }, origin.block, end, chain)).map(transferRow);
+  return rows.filter((t) => Number(t.timeStamp) <= time + SNIPE_SECONDS);
+}
+
 async function checkBase(token) {
   const chain = CHAINS.base;
   const started = Date.now();
@@ -200,9 +215,7 @@ async function checkBase(token) {
   const launchSource = origin?.mintedTo ?? null;
 
   // The first seconds after the mint, read from the chain.
-  const early = origin
-    ? (await logsBetween({ address: token, topics: [TRANSFER] }, origin.block, origin.block + BASE_SNIPE_BLOCKS, chain)).map(transferRow)
-    : [];
+  const early = origin ? await firstSeconds(token, origin, chain) : [];
 
   let holders, holdersCount;
   if (indexed) {
@@ -343,9 +356,9 @@ async function report({ chain, token, started, meta, supply, dev, launchSource, 
   let repeatChecked = false;
   if (snipers.buyers.length && Date.now() - started < REPEAT_DEADLINE_MS) {
     const top = snipers.buyers.slice(0, REPEAT_CHECKED);
-    const found = await Promise.all(top.map((s) => otherSnipes(s.address, token, chain).catch(() => null)));
-    top.forEach((s, i) => { s.otherLaunchesSniped = found[i]; });
-    repeatChecked = true;
+    const found = await inTime(Promise.all(top.map((s) => otherSnipes(s.address, token, chain).catch(() => null))), started + REPEAT_END_MS - Date.now());
+    if (found) top.forEach((s, i) => { s.otherLaunchesSniped = found[i]; });
+    repeatChecked = found !== null;
   }
   const repeaters = snipers.buyers.filter((s) => s.otherLaunchesSniped?.length);
   const { linkedGroups, fundedByCreator, service } = await linking;

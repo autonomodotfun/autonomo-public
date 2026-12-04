@@ -14,8 +14,8 @@
 
 import { encodeFunctionData, parseAbi, toHex } from "viem";
 import {
-  authorized, badChain, BASE_LAUNCHPADS, BUY, chainNotReady, chainReady, chainRequest, CHAINS, ethUsd, FACTORY, getLogs, LAUNCHED, logsBetween, rh,
-  sendJson, TRANSFER, USDG,
+  authorized, badChain, BASE_LAUNCHPADS, blocksIn, BUY, chainNotReady, chainReady, chainRequest, CHAINS, ethUsd, FACTORY, getLogs, LAUNCHED, logsBetween, rh,
+  searchBack, sendJson, TRANSFER, USDG,
 } from "./_lib.js";
 
 const SPAN = 29_000n; // log queries without an address filter may span 30,000 blocks (about an hour)
@@ -134,8 +134,7 @@ const V4_SWAP = "0x40e9cecb9f5f1f1c5b9c97dec2917b7ee92e57ba5563708daca94dd84ad71
 const GAS_ORACLE = "0x420000000000000000000000000000000000000F"; // Base's GasPriceOracle predeploy
 const oracleAbi = parseAbi(["function getL1FeeUpperBound(uint256) view returns (uint256)"]);
 const ETH_SEND_BYTES = 110n; // about the size of a signed plain ETH send
-const BASE_RECENT = 20n; // blocks searched for busy kinds of transaction (40 seconds on Base)
-const BASE_LAUNCHES = 43_200n; // a day, for Clanker launches
+const BASE_BUSY_SECONDS = 10; // searched for USDC transfers and swaps: hundreds of transactions
 let basePriceCache = null;
 let baseUsageCache = null;
 
@@ -159,21 +158,32 @@ async function typicalOnBase(logs, keep) {
   return { gas: median(kept.map((u) => u.gas)), l1Fee: median(kept.map((u) => u.l1Fee)), samples: kept.length };
 }
 
+/** The logs of transactions that are in the list once. A plain transfer moves the token once; most others move it more. */
+export function onceOnly(logs) {
+  const times = new Map();
+  for (const l of logs) times.set(l.transactionHash, (times.get(l.transactionHash) ?? 0) + 1);
+  return logs.filter((l) => times.get(l.transactionHash) === 1);
+}
+
 async function baseUsage(latest) {
   if (baseUsageCache && Date.now() - baseUsageCache.at < USAGE_MS) return baseUsageCache.value;
   const chain = CHAINS.base;
   const client = chain.client;
   const v4 = BASE_LAUNCHPADS[0]; // Clanker v4, the busiest launchpad the API knows
+  const busyFrom = latest - (await blocksIn(BASE_BUSY_SECONDS, chain));
+  // A wider search that fails keeps what the narrower one found.
+  let launched = [];
+  const launchesFrom = async (from) => (launched = await logsBetween({ address: v4.factory, topics: [v4.topic0] }, from, latest, chain).catch(() => launched));
   const [usdcMoves, swaps, launches, sendEthGas, sendEthL1] = await Promise.all([
-    logsBetween({ address: USDC_BASE, topics: [TRANSFER] }, latest - BASE_RECENT, latest, chain).catch(() => []),
-    logsBetween({ address: chain.poolManager, topics: [V4_SWAP] }, latest - BASE_RECENT, latest, chain).catch(() => []),
-    logsBetween({ address: v4.factory, topics: [v4.topic0] }, latest - BASE_LAUNCHES, latest, chain).catch(() => []),
+    logsBetween({ address: USDC_BASE, topics: [TRANSFER] }, busyFrom, latest, chain).catch(() => []),
+    logsBetween({ address: chain.poolManager, topics: [V4_SWAP] }, busyFrom, latest, chain).catch(() => []),
+    searchBack(launchesFrom, (logs) => new Set(logs.map((l) => l.transactionHash)).size >= SAMPLES, latest, chain),
     client.estimateGas({ account: DEAD, to: DEAD, value: 0n }).catch(() => null),
     client.readContract({ address: GAS_ORACLE, abi: oracleAbi, functionName: "getL1FeeUpperBound", args: [ETH_SEND_BYTES] }).catch(() => null),
   ]);
   const [usdc, swap, launch] = await Promise.all([
     // Only plain transfers sent straight to USDC, not USDC moving inside a bigger transaction.
-    typicalOnBase(usdcMoves, (tx) => tx.to?.toLowerCase() === USDC_BASE && tx.input.startsWith(ERC20_TRANSFER)),
+    typicalOnBase(onceOnly(usdcMoves), (tx) => tx.to?.toLowerCase() === USDC_BASE && tx.input.startsWith(ERC20_TRANSFER)),
     typicalOnBase(swaps),
     typicalOnBase(launches),
   ]);

@@ -295,6 +295,57 @@ export async function logsBetween(filter, from, to, chain = CHAINS.robinhood) {
   }
 }
 
+// ---- how fast a chain makes blocks. Windows are given in seconds and turned into blocks by a measured pace, since it
+// changes: Base made a block every 2 seconds, and every 0.2 seconds since November 2026.
+const PACE_BLOCKS = 10_000n; // measured over this many of the newest blocks
+const PACE_MS = 10 * 60_000;
+const USUAL_PACE = { robinhood: 0.1, base: 0.2 }; // seconds a block, for when it can't be measured
+const paces = new Map(); // chain -> { at, seconds }
+
+async function pace(chain) {
+  const hit = paces.get(chain.key);
+  if (hit && Date.now() - hit.at < PACE_MS) return hit.seconds;
+  try {
+    const newest = await chain.client.getBlock();
+    const older = await chain.client.getBlock({ blockNumber: newest.number - PACE_BLOCKS });
+    const seconds = Number(newest.timestamp - older.timestamp) / Number(PACE_BLOCKS);
+    if (!(seconds > 0)) throw new Error("block times don't add up");
+    paces.set(chain.key, { at: Date.now(), seconds });
+    return seconds;
+  } catch {
+    return hit?.seconds ?? USUAL_PACE[chain.key];
+  }
+}
+
+/** About how many blocks a chain makes in some seconds, at its pace now. */
+export async function blocksIn(seconds, chain) {
+  return BigInt(Math.ceil(seconds / (await pace(chain))));
+}
+
+/** A block made more than `seconds` after `block`, which was made at `time`: all the blocks of those seconds come before
+ * it, whatever the pace was then. The newest block when those seconds aren't over yet. */
+export async function blockPast(block, time, seconds, latest, chain) {
+  for (let step = await blocksIn(seconds + 1, chain); ; step *= 2n) {
+    if (block + step >= latest) return latest;
+    const { timestamp } = await chain.client.getBlock({ blockNumber: block + step });
+    if (Number(timestamp) > time + seconds) return block + step;
+  }
+}
+
+// Launches are searched for over the newest hour, then 6 hours, then a day.
+export const LAUNCH_WINDOWS = [3_600, 21_600, 86_400];
+
+/** `search(from)` over one window after another, each in seconds back from `latest`, until `enough(found)`. */
+export async function searchBack(search, enough, latest, chain, windows = LAUNCH_WINDOWS) {
+  let found = [];
+  for (const seconds of windows) {
+    const blocks = await blocksIn(seconds, chain);
+    found = await search(latest > blocks ? latest - blocks : 0n);
+    if (enough(found)) break;
+  }
+  return found;
+}
+
 let ethCache = null;
 export async function ethUsd() {
   if (ethCache && Date.now() - ethCache.at < 60_000) return ethCache.price;

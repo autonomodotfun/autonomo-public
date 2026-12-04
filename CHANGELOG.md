@@ -3,6 +3,13 @@
 What shipped on [autonomo.fun](https://autonomo.fun), newest first. Development happens in a private repo; this
 repo gets a copy of each release.
 
+## December 4, 2026
+
+- **Holders & Bundles, Gas Now and New Launches on Base: time windows.** Base now makes a block every 0.2 seconds,
+  not every 2, so windows counted in blocks had become ten times too short. Holders & Bundles read 2 of the first 15
+  seconds of a launch and missed the snipers after that. Gas Now based its Clanker launch cost on 2.4 hours instead
+  of a day, and New Launches looked back as little. All three now count in seconds, at the pace the chain has.
+
 ## December 3, 2026
 
 - **Pool Depth, a new official API.** One call says what a buy or a sell of a token would really cost, quoted on
