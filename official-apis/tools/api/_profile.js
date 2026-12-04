@@ -1,6 +1,6 @@
 // What an address is: a wallet, a smart wallet or a contract, and for a contract whether it's verified, a proxy, a
 // Safe or a token, with its age, activity, the roles we know it by and plain warnings. Used by Address Profile
-// (api/address.js); Tx Preview will use it for every address a transaction touches.
+// (api/address.js). Tx Preview uses the short version at the end for the contracts a call touches.
 //
 // What the chain says comes first: the kind of address (its code), proxies (their storage slots), Safes (their
 // singleton and proxy code) and tokens (their own reads). The explorer (Blockscout) adds what the chain can't give
@@ -32,6 +32,7 @@ export const SLOTS = {
   beacon: "0xa3f0ad74e5423aebfd80d3ef4346578335a9a72aeaee59ff6cb3582b35133d50", // EIP-1967
   admin: "0xb53127684a568b3173ae13b9f8a6016e243e63b6e8ee1178d6a717850b5d6103", // EIP-1967
   proxiable: "0xc5f16f0fcc639fa48a6947836d9850f504798523bf8c9a3a87d5876cf622bcf7", // EIP-1822 (UUPS before EIP-1967)
+  zeppelinos: "0x7050c9e0f4ca769c69bd3a8ef740bc37934f8e2c036e5a723fd8ee048ed3f8c3", // before EIP-1967: USDC on Base
   first: "0x0", // a Safe proxy keeps its singleton here
   safeGuard: "0x4a204f620c8c5ccdca3fd54d003badd85ba500436a431f0cbda4f558c93c34c8",
   safeFallback: "0x6c9a6c4a39284e37ed1cf53d337577d14212a4870fb976a4366c693b939918d5",
@@ -240,6 +241,7 @@ export function implementationOf(raw, about) {
   if (s.beacon) return { type: "eip1967_beacon", address: raw.beaconImplementation ?? null, beacon: s.beacon, upgradeable: true, source: "chain" };
   if (s.implementation) return { type: "eip1967", address: s.implementation, upgradeable: true, source: "chain" };
   if (s.proxiable) return { type: "eip1822", address: s.proxiable, upgradeable: true, source: "chain" };
+  if (s.zeppelinos) return { type: "zeppelinos", address: s.zeppelinos, upgradeable: true, source: "chain" };
   if (raw.safe && s.first) return { type: "safe", address: s.first, upgradeable: true, source: "chain" };
   const hint = about && about !== UNKNOWN ? about : null;
   const listed = hint?.implementations?.[0]?.address_hash ?? hint?.implementations?.[0]?.address ?? null;
@@ -451,4 +453,78 @@ export async function profileOf(address, chain = CHAINS.robinhood) {
   if (profiles.size > 5000) profiles.clear();
   profiles.set(key, { at: Date.now(), body });
   return body;
+}
+
+// ---------------------------------------------------------------- the short profile, for Tx Preview
+
+/** The name we know an address by, from our own list or Robinhood's list of Stock Tokens. Null when it's on neither. */
+export function knownName(chainKey, address, stocks = null) {
+  const listed = KNOWN[chainKey]?.[address];
+  if (listed) return listed[0];
+  const stock = chainKey === "robinhood" ? stocks?.byAddress?.get(address) : null;
+  return stock ? `Robinhood Stock Token ${stock.symbol}` : null;
+}
+
+const FACTS_MS = 5 * 60_000;
+const SETTLED_MS = 24 * 3_600_000; // a verified contract with a known creation doesn't change, so it's kept a day
+const facts = new Map(); // chain:address -> { until, value }
+
+/** What the explorer says of a contract in a short profile: its name, whether it's verified, when it was made. Null
+ * without a key; "unknown" fields when it doesn't answer. */
+async function explorerFacts(address, chain) {
+  if (!hasBlockscout()) return null;
+  const key = `${chain.key}:${address}`;
+  const hit = facts.get(key);
+  if (hit && Date.now() < hit.until) return hit.value;
+  const about = await safely(blockscout(`/api/v2/addresses/${address}`, {}, chain));
+  if (about === UNKNOWN) return { verified: UNKNOWN, name: UNKNOWN, created: UNKNOWN };
+  const hash = about?.creation_transaction_hash ?? about?.creation_tx_hash ?? null;
+  const tx = hash ? await safely(blockscout(`/api/v2/transactions/${hash}`, {}, chain)) : null;
+  const created = tx && tx !== UNKNOWN && tx.timestamp ? new Date(tx.timestamp).toISOString() : UNKNOWN;
+  const value = { verified: about ? about.is_verified === true : false, name: about?.name ? String(about.name).slice(0, 80) : null, created };
+  if (facts.size > 20_000) facts.clear();
+  facts.set(key, { until: Date.now() + (value.verified && created !== UNKNOWN ? SETTLED_MS : FACTS_MS), value });
+  return value;
+}
+
+export const unknownProfile = (address) => ({ address, kind: UNKNOWN, delegate: null, verified: UNKNOWN, name: UNKNOWN, created: UNKNOWN, createdRecently: UNKNOWN, proxy: UNKNOWN });
+
+/**
+ * What an address is, in a few reads: its kind, and for a contract whether it's a proxy and whether it had code a day
+ * ago (`dayAgo`, a block), both from the chain, then its verified name and creation from the explorer within `ms`. What
+ * can't be read is "unknown". Never throws.
+ */
+export async function shortProfile(address, chain, { dayAgo = null, ms = EXPLORER_MS } = {}) {
+  const c = codeClient(chain);
+  const code = await c.getCode({ address }).then((x) => (x ?? "0x").toLowerCase(), () => null);
+  if (code === null) return unknownProfile(address);
+  const { kind, delegate } = kindOfCode(code);
+  if (kind !== "contract") return { address, kind, delegate, verified: null, name: null, created: null, createdRecently: null, proxy: null };
+
+  const slot = (s) => c.getStorageAt({ address, slot: s }).then((w) => nonZero(w), () => null);
+  const started = Date.now();
+  const explorer = within(ms, explorerFacts(address, chain).catch(() => UNKNOWN));
+  // `dayAgo` can still be on its way (a promise).
+  const before = Promise.resolve(dayAgo).then((block) => (block === null ? UNKNOWN : within(ms, c.getCode({ address, blockNumber: block }).then((x) => kindOfCode(x).kind !== "contract", () => UNKNOWN))));
+  const [implementation, beacon, proxiable, zeppelinos, first, newSince] = await Promise.all([slot(SLOTS.implementation), slot(SLOTS.beacon), slot(SLOTS.proxiable), slot(SLOTS.zeppelinos), slot(SLOTS.first), before]);
+  const raw = { code, slots: { implementation, beacon, proxiable, zeppelinos, first } };
+  if (beacon) raw.beaconImplementation = await c.readContract({ address: beacon, abi: probeAbi, functionName: "implementation" }).then((a) => a.toLowerCase(), () => null);
+  if (SAFE_PROXY_CODE.has(keccak256(code)) && SAFE_SINGLETONS[first ?? ""]) raw.safe = true;
+  const impl = implementationOf(raw, null);
+  const ex = await explorer;
+  // What the proxy runs is what matters, so that contract is looked up too, in the time that's left.
+  const left = Math.max(0, ms - (Date.now() - started));
+  const inner = impl?.address && ex !== UNKNOWN && ex ? await within(left, explorerFacts(impl.address, chain).catch(() => UNKNOWN)) : null;
+  const known = ex && ex !== UNKNOWN ? ex : { verified: UNKNOWN, name: UNKNOWN, created: UNKNOWN };
+  return {
+    address,
+    kind,
+    verified: known.verified,
+    name: known.name,
+    created: known.created,
+    createdRecently: newSince,
+    proxy: impl
+      ? { type: impl.type, upgradeable: impl.upgradeable, implementation: impl.address, implementationVerified: inner && inner !== UNKNOWN ? inner.verified : UNKNOWN, implementationName: inner && inner !== UNKNOWN ? inner.name : UNKNOWN }
+      : null,
+  };
 }

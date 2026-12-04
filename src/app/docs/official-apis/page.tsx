@@ -25,6 +25,7 @@ const OFFICIAL_APIS: { name: string; slug: string; path: string; about: string }
   { name: "Token Report", slug: "token-report", path: "/report/<token>", about: "Everything on one token in one call: a green, orange or red light with the three facts behind it, the rug-risk score, holders and wallets with a shared funder, what the creator holds, sold and launched before, a check of the website it lists and whether that site shows the token's address, and price, liquidity and 1 h and 24 h change. Add ?since=<unix seconds> for the creator's token moves after that time" },
   { name: "Pool Depth", slug: "pool-depth", path: "/depth/<token>", about: "What a buy or a sell of a token would really cost, quoted on chain at one block in its own pools or launchpad curve: what comes out for each size in dollars, the average price, the price impact and the whole cost with fees, what a round trip loses, the largest buy and sell under 2% and 5% impact, each pool's price, fee and liquidity, and whether a sell goes through at all. Your own sizes with ?sizes=100,500,1000. Robinhood Chain only, one pool per trade" },
   { name: "Stock Token Gap", slug: "stock-token-gap", path: "/gap/<token>", about: "How far a Robinhood Stock Token's pool price is from its reference price (its Chainlink feed, or Robinhood's own bid and ask for tokens without one): the gap in percent, both prices, how old the reference is, what the pool could pay out, the multiplier, and a state that says whether the two can be compared, such as when US trading is closed. By ticker: /gap?symbol=AAPL. Only tokens on Robinhood's own list" },
+  { name: "Tx Preview", slug: "tx-preview", path: "/preview", about: "What unsigned calls would do, before anyone signs. POST 1 to 3 calls as JSON (or GET with ?request= when they are short) and they are simulated in order on the latest block: whether each succeeds or reverts and why, gas and fee, every balance change of the sender, approvals with unlimited ones marked, who else receives funds, and the contracts touched, with their age and whether they are verified. Never a key, a signature or a signed transaction. True for the block it ran at, and not a security audit" },
   { name: "Payment Check", slug: "payment-check", path: "/payment/<hash>", about: "Did an x402 payment settle? Who paid whom, how much in USDG or $AUTONOMO, and who paid the gas. Add ?to=, amount= or asset= for a yes or no match on a receipt" },
   { name: "Gas Now", slug: "gas-now", path: "/gas", about: "The current gas price and what it costs in ETH and USD to send ETH, send USDG, buy on a launchpad curve or launch a token, measured from recent transactions" },
   { name: "Endpoint Health", slug: "endpoint-health", path: "/endpoint?url=<https link>", about: "Is an x402 API up and payable right now? One unpaid call reports the answer time and whether its payment request is complete: scheme, network, asset, amount and payee" },
@@ -49,6 +50,7 @@ const READS_BASE = new Set([
   "wallet-portfolio",
   "address-profile",
   "tx-explainer",
+  "tx-preview",
   "payment-check",
   "gas-now",
 ]);
@@ -89,7 +91,8 @@ export default function OfficialApisPage() {
       <p>
         The ones marked <b>Reads Base</b> also answer for Base: add <code>chain=base</code>, or leave it out and they look on
         Base by themselves when the token, wallet or transaction isn&apos;t on {TOKEN.chainName}. The answer says which
-        chain it came from. <code>chain=robinhood</code> keeps them on {TOKEN.chainName}.
+        chain it came from. <code>chain=robinhood</code> keeps them on {TOKEN.chainName}. Address Profile and Tx Preview
+        never switch by themselves, since every address exists on both chains.
       </p>
       {shelve(OFFICIAL_APIS).map(({ shelf, apis }) => (
         <div key={shelf.id}>

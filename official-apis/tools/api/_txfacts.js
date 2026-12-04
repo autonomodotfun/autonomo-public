@@ -133,7 +133,7 @@ const UNPAUSED = toEventSelector("Unpaused(address)");
 const UPGRADED = toEventSelector("Upgraded(address)");
 const ROLE_GRANTED = toEventSelector("RoleGranted(bytes32,address,address)");
 // Wallets write "any amount" as the largest number, or close to it.
-const UNLIMITED = 2n ** 255n;
+export const UNLIMITED = 2n ** 255n;
 
 /**
  * Changes to who may do what: spending permissions given, ownership moved or given up, a contract paused or

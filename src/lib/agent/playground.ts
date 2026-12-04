@@ -1,5 +1,5 @@
 import "server-only";
-import { formatUnits } from "viem";
+import { encodeFunctionData, erc20Abi, formatUnits, isAddress, parseUnits } from "viem";
 import { TOKEN } from "@/lib/constants";
 import { checkUpstream } from "@/lib/gateway/gateway";
 import { USDG } from "@/lib/payments/payments";
@@ -142,6 +142,40 @@ function stockIn(q: string) {
   return symbol ? { symbol } : null;
 }
 
+// What a transaction would do before it's sent. The question has to carry the transaction (previewIn).
+const PREVIEW_WORDS = /\b(previews?|previewing|simulat(e|es|ing|ion)|dry[- ]run|before (i|we|you) (sign|send)|would (this|it|that) revert)\b/i;
+const TRANSFER_IN_WORDS = /(0x[0-9a-fA-F]{40})\s+(?:sends?|sending|transfers?|transferring|to send)\s+(\d+(?:\.\d{1,18})?)\s*(usdg|usdc|eth)\s+to\s+(0x[0-9a-fA-F]{40})(?![0-9a-fA-F])/i;
+const USDC_BASE = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";
+
+/** Tx Preview's request in a question, as its ?request= value: the JSON it takes, or a transfer in words ("0x… sends 5
+ * USDG to 0x…"). Null when the question doesn't ask for a preview or carries neither. */
+function previewIn(q: string) {
+  if (!PREVIEW_WORDS.test(q)) return null;
+  const encoded = (request: unknown) => Buffer.from(JSON.stringify(request)).toString("base64url");
+  const json = q.slice(q.indexOf("{"), q.lastIndexOf("}") + 1);
+  if (json) {
+    try {
+      const request = JSON.parse(json);
+      return isAddress(String(request.from), { strict: false }) && Array.isArray(request.calls) ? encoded(request) : null;
+    } catch {
+      return null;
+    }
+  }
+  const m = q.match(TRANSFER_IN_WORDS);
+  if (!m) return null;
+  const [, from, amount, symbol, to] = m;
+  const asset = symbol.toUpperCase();
+  const decimals = asset === "ETH" ? 18 : 6;
+  if ((amount.split(".")[1] ?? "").length > decimals) return null;
+  const onBase = asset === "USDC" || (asset === "ETH" && /\bbase\b/i.test(q));
+  const units = parseUnits(amount, decimals);
+  const call =
+    asset === "ETH"
+      ? { to, data: "0x", value: String(units) }
+      : { to: asset === "USDC" ? USDC_BASE : USDG.address.toLowerCase(), data: encodeFunctionData({ abi: erc20Abi, functionName: "transfer", args: [to.toLowerCase() as `0x${string}`, units] }), value: "0" };
+  return encoded({ chain: onBase ? "base" : "robinhood", from: from.toLowerCase(), calls: [call] });
+}
+
 const PAYMENT_WORDS = /\b(paid|pay|payments?|settled?|settlement|receipt|x402)\b/i;
 const ENDPOINT_WORDS = /\b(endpoints?|x402|402|payable|health|healthy|up|down)\b/i;
 const SITE_WORDS = /\b(websites?|site|domains?|phishing|scam|legit|trust|trusted|safe)\b/i;
@@ -174,6 +208,10 @@ const GATEWAY_PATHS: Record<string, (question: string) => string | null> = {
   "pool-depth": (q) => {
     const address = addressIn(q);
     return address && DEPTH_WORDS.test(q) ? `/depth/${address}${sizesIn(q)}` : null;
+  },
+  "tx-preview": (q) => {
+    const request = previewIn(q);
+    return request ? `/preview?request=${request}` : null;
   },
   "payment-check": (q) => {
     const hash = q.match(TX_HASH)?.[0];
@@ -240,6 +278,7 @@ export const GATEWAY_USAGE: Record<string, string> = {
   "address-profile": "/address/<any address> (optional: ?chain=base)",
   "stock-token-gap": "/gap?symbol=<ticker> or /gap/<Stock Token address> (Robinhood Chain only; optional: &explain=1 or ?explain=1)",
   "pool-depth": "/depth/<token contract address> (Robinhood Chain only; optional: ?sizes=<up to 6 dollar sizes, 10 to 50000, separated by commas>)",
+  "tx-preview": '/preview?request=<URL-encoded JSON: {"chain":"robinhood","from":"0x…","calls":[{"to":"0x…","data":"0x…","value":"0"}]}> (1 to 3 unsigned calls, value in wei, chain robinhood or base; or POST the same JSON to /preview)',
   "payment-check": "/payment/<transaction hash> (optional: ?to=<address>&amount=<number>&asset=usdg|autonomo)",
   "gas-now": "/gas",
   "endpoint-health": "/endpoint?url=<url-encoded https:// link> (optional: &method=POST)",
@@ -258,6 +297,7 @@ export const MISSING_INPUT: Record<string, string> = {
   "address-profile": "an address",
   "stock-token-gap": "a ticker such as AAPL or a Stock Token's address, and the word gap",
   "pool-depth": "a token contract address, and the word depth or slippage",
+  "tx-preview": "the word preview and the transaction: its JSON (chain, from, calls), or a transfer such as 0x… sends 5 USDG to 0x…",
   "payment-check": "a transaction hash, and the word payment",
   "gas-now": "the word gas",
   "endpoint-health": "an https:// link, and the word endpoint or x402",
@@ -285,6 +325,7 @@ const EXAMPLE_QUESTIONS: Record<string, string> = {
   "address-profile": "What kind of address is 0x92a99FBD386F87277b6009BFF4C56728Ec5f7354?",
   "stock-token-gap": "What is the price gap on the AAPL stock token?",
   "pool-depth": "What is the pool depth of $AUTONOMO? What would a $100 buy lose to slippage?",
+  "tx-preview": "Preview this before I sign: 0x92a99FBD386F87277b6009BFF4C56728Ec5f7354 sends 0.01 USDG to 0x68aa21699247a5f0b90661c50004e426507fe9f8",
   "payment-check": "Did this payment settle? 0x01295eba2c428270708417f658d9a4a2f0fb08bfecd1d1229e0b0752c7bfd612",
   "gas-now": "What does gas cost on Robinhood Chain right now?",
   "endpoint-health": "Is this x402 endpoint up and payable? https://autonomo.fun/x/token-lookup",
@@ -302,6 +343,8 @@ export function gatewayPath(slug: string, question: string) {
 
 /** Keywords for gateways that need an input the plain keyword search wouldn't see. */
 export function intentKeywords(question: string) {
+  // The transaction to preview holds addresses of its own, which say nothing about which API to pick.
+  if (previewIn(question)) return ["preview", "simulate"];
   const extra: string[] = [];
   const hasAddress = ADDRESS.test(question.replace(TX_HASH, " "));
   const hasLink = HTTPS_URL.test(question);
@@ -372,6 +415,11 @@ export function answerFrom(data: unknown): string {
         d.note,
         d.disclaimer,
       ].filter(Boolean).join("\n");
+    }
+    // Tx Preview: what it would do, then what to look at.
+    if (d.outcome && Array.isArray(d.outcome.calls) && Array.isArray(d.balance_changes)) {
+      const warnings = Array.isArray(d.warnings) ? d.warnings.map((w: Record<string, any>) => `⚠ ${w.text}`) : [];
+      return [d.outcome.result === "revert" ? "It would revert." : "It would succeed.", d.explanation, ...warnings, `True for block ${d.block}; not a security audit. ${d.note}`].filter(Boolean).join("\n");
     }
     // Pool Depth: the cost of each size both ways, the largest sizes, then what stands out.
     if (d.max_size && Array.isArray(d.round_trip) && "transfer_tax_pct" in d) {

@@ -17,6 +17,16 @@ const ADDRESS = { type: "string", pattern: "^0x[0-9a-fA-F]{40}$" };
 const TX_HASH = { type: "string", pattern: "^0x[0-9a-fA-F]{64}$" };
 const HTTPS_URL = { type: "string", pattern: "^https://[^\\s]+$" };
 
+// Tx Preview's example: an unlimited approval and a transfer, from the payment Safe.
+const PREVIEW_REQUEST = JSON.stringify({
+  chain: "robinhood",
+  from: "0x92a99fbd386f87277b6009bff4c56728ec5f7354",
+  calls: [
+    { to: "0x5fc5360d0400a0fd4f2af552add042d716f1d168", data: `0x095ea7b30000000000000000000000006131b5fae19ea4f9d964eac0408e4408b66337b5${"f".repeat(64)}`, value: "0" },
+    { to: "0x5fc5360d0400a0fd4f2af552add042d716f1d168", data: "0xa9059cbb00000000000000000000000068aa21699247a5f0b90661c50004e426507fe9f80000000000000000000000000000000000000000000000000000000000002710", value: "0" },
+  ],
+});
+
 type Listing = {
   /** The paid path with its parameters, as the Bazaar lists it. */
   routeTemplate: string;
@@ -85,6 +95,22 @@ export const BAZAAR_LISTINGS: Record<keyof typeof EXAMPLES, Listing> = {
     pathParamsSchema: { properties: { hash: { ...TX_HASH, description: "The transaction hash on Robinhood Chain or Base" } }, required: ["hash"] },
     query: {},
     querySchema: { properties: { chain: chainInput("the transaction is only there") } },
+  },
+  "tx-preview": {
+    routeTemplate: "/x/tx-preview/preview",
+    description:
+      "What 1 to 3 unsigned calls would do on Robinhood Chain or Base, simulated in order on the latest block: whether each succeeds or reverts and why, gas and fee, every token and ETH balance change of the sender in units and USD, approvals with unlimited ones marked, who else receives funds, the contracts touched with their age and whether they're verified, and fixed warnings. Takes no key, signature or signed transaction. The same JSON can be the body of a POST.",
+    tags: ["transaction", "simulation", "approvals", "base", "robinhood-chain"],
+    query: { request: PREVIEW_REQUEST },
+    querySchema: {
+      properties: {
+        request: {
+          type: "string",
+          description: 'The request as JSON (URL-encoded or base64url): chain (robinhood or base), from (the address that would send the calls) and calls, a list of 1 to 3 of { "to", "data", "value" }, with value in wei',
+        },
+      },
+      required: ["request"],
+    },
   },
   "wallet-portfolio": {
     routeTemplate: "/x/wallet-portfolio/portfolio/:wallet",

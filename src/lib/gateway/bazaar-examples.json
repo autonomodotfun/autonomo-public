@@ -1306,5 +1306,139 @@
     ],
     "note": "Each size is quoted in one of the token's own pools, the best for that size. Routes through several pools aren't searched. A round trip quotes each leg on the pools as they are now, so it counts both sides' impact: what a buy and a later sell would lose if the price came back in between. Selling back in the same moment would lose about fees_pct.",
     "disclaimer": "Data, not financial advice."
+  },
+  "tx-preview": {
+    "chain": "robinhood",
+    "block": 129056203,
+    "as_of": "2026-12-03T14:33:37.000Z",
+    "from": "0x92a99fbd386f87277b6009bff4c56728ec5f7354",
+    "outcome": {
+      "result": "success",
+      "calls": [
+        {
+          "call": 1,
+          "to": "0x5fc5360d0400a0fd4f2af552add042d716f1d168",
+          "to_name": "USDG",
+          "function": "approve(address,uint256)",
+          "value_eth": "0",
+          "status": "success",
+          "gas_used": 74949,
+          "reason": null,
+          "error": null
+        },
+        {
+          "call": 2,
+          "to": "0x5fc5360d0400a0fd4f2af552add042d716f1d168",
+          "to_name": "USDG",
+          "function": "transfer(address,uint256)",
+          "value_eth": "0",
+          "status": "success",
+          "gas_used": 81967,
+          "reason": null,
+          "error": null
+        }
+      ]
+    },
+    "gas": {
+      "used": 156916,
+      "price_gwei": 0.020118,
+      "fee_eth": 0.000003156836088,
+      "fee_usd": 0.005,
+      "enough_eth": null
+    },
+    "balance_changes": [
+      {
+        "token": "0x5fc5360d0400a0fd4f2af552add042d716f1d168",
+        "symbol": "USDG",
+        "standard": "ERC-20",
+        "change": "-0.01",
+        "raw": "-10000",
+        "usd": -0.01,
+        "source": "balance"
+      }
+    ],
+    "approvals": [
+      {
+        "call": 1,
+        "kind": "ERC-20",
+        "token": "0x5fc5360d0400a0fd4f2af552add042d716f1d168",
+        "symbol": "USDG",
+        "spender": "0x6131b5fae19ea4f9d964eac0408e4408b66337b5",
+        "spender_name": "KyberSwap router",
+        "spender_kind": "contract",
+        "spender_verified": true,
+        "amount": "unlimited",
+        "raw": "115792089237316195423570985008687907853269984665640564039457584007913129639935",
+        "unlimited": true,
+        "revokes": false,
+        "left_after": "unlimited"
+      }
+    ],
+    "other_recipients": [
+      {
+        "address": "0x68aa21699247a5f0b90661c50004e426507fe9f8",
+        "name": "Autonomo x402 facilitator",
+        "kind": "wallet",
+        "token": "0x5fc5360d0400a0fd4f2af552add042d716f1d168",
+        "symbol": "USDG",
+        "standard": "ERC-20",
+        "amount": "0.01",
+        "raw": "10000",
+        "usd": 0.01
+      }
+    ],
+    "touched": [
+      {
+        "address": "0x5fc5360d0400a0fd4f2af552add042d716f1d168",
+        "name": "USDG",
+        "role": [
+          "called",
+          "involved"
+        ],
+        "kind": "contract",
+        "verified": true,
+        "created": "2026-05-05T17:59:51.000Z",
+        "age_hours": 5084.6,
+        "created_recently": false,
+        "proxy": {
+          "type": "eip1967",
+          "upgradeable": true,
+          "implementation": "0x68184c449e1a8f34fa18d289737129fd27b66f8f",
+          "implementation_verified": true
+        }
+      },
+      {
+        "address": "0x6131b5fae19ea4f9d964eac0408e4408b66337b5",
+        "name": "KyberSwap router",
+        "role": [
+          "approved"
+        ],
+        "kind": "contract",
+        "verified": true,
+        "created": "2026-07-09T09:58:28.000Z",
+        "age_hours": 3532.6,
+        "created_recently": false,
+        "proxy": null
+      }
+    ],
+    "warnings": [
+      {
+        "code": "nothing_back",
+        "text": "You send 0.01 USDG and receive nothing back."
+      },
+      {
+        "code": "unlimited_approval",
+        "text": "It gives unlimited approval of USDG to KyberSwap router (0x6131…37b5)."
+      }
+    ],
+    "explanation": "A preview of 2 calls from 0x92a9…7354 on Robinhood Chain at block 129,056,203. Call 1 calls approve on USDG (0x5fc5…d168). Call 2 sends 0.01 USDG to Autonomo x402 facilitator (0x68aa…e9f8). Over all of them the sender gives 0.01 USDG ($0.01) and receives nothing. It lets KyberSwap router (0x6131…37b5) spend any amount of USDG. The fee would be about 0.000003157 ETH (under $0.01).",
+    "limits": [
+      "True for block 129056203: the chain can change before the real transaction lands.",
+      "Not a security audit: it shows what these calls do, not what a contract could do later. A contract can also tell a simulation from a real transaction.",
+      "touched lists the contracts called, approved, paid in ETH or that emitted an event; one that did none of these isn't seen.",
+      "Names, symbols and revert reasons come from the contracts themselves.",
+      "from is a contract, so the fee is for the calls alone: what the wallet's owner or bundler sends around them costs more."
+    ],
+    "note": "Data, not financial advice."
   }
 }

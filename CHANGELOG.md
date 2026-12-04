@@ -5,6 +5,11 @@ repo gets a copy of each release.
 
 ## December 4, 2026
 
+- **Tx Preview, a new official API.** One call says what a transaction would do before anyone signs it. Send one to
+  three unsigned calls and they are simulated in order on the latest block of Robinhood Chain or Base: whether each
+  succeeds or reverts and why, the gas and fee, every balance change of the sender, the approvals with unlimited ones
+  marked, who else receives funds, the contracts touched with their age and whether they are verified, and plain
+  warnings. It never takes a key, a signature or a signed transaction. At `autonomo.fun/x/tx-preview/preview`.
 - **Holders & Bundles, Gas Now and New Launches on Base: time windows.** Base now makes a block every 0.2 seconds,
   not every 2, so windows counted in blocks had become ten times too short. Holders & Bundles read 2 of the first 15
   seconds of a launch and missed the snipers after that. Gas Now based its Clanker launch cost on 2.4 hours instead

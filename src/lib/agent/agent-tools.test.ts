@@ -98,6 +98,7 @@ test("each new API's example question routes to that API, with the path it needs
     ["address-profile", "profile", "/address/0x92a99fbd386f87277b6009bff4c56728ec5f7354"],
     ["stock-token-gap", "gap", "/gap?symbol=AAPL"],
     ["pool-depth", "depth", "/depth/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96?sizes=100"],
+    ["tx-preview", "preview", `/preview?request=${Buffer.from(JSON.stringify({ chain: "robinhood", from: "0x92a99fbd386f87277b6009bff4c56728ec5f7354", calls: [{ to: "0x5fc5360d0400a0fd4f2af552add042d716f1d168", data: "0xa9059cbb00000000000000000000000068aa21699247a5f0b90661c50004e426507fe9f80000000000000000000000000000000000000000000000000000000000002710", value: "0" }] })).toString("base64url")}`],
     ["payment-check", "payment", "/payment/0x01295eba2c428270708417f658d9a4a2f0fb08bfecd1d1229e0b0752c7bfd612"],
     ["gas-now", "gas", "/gas"],
     ["endpoint-health", "endpoint", `/endpoint?url=${encodeURIComponent("https://autonomo.fun/x/token-lookup")}`],
@@ -177,6 +178,32 @@ test("what a trade would cost goes to Pool Depth, with the sizes the question na
   const stuck = answerFrom({ ...EXAMPLES["pool-depth"], sell: "unavailable", transfer_tax_pct: null });
   assert.match(stuck, /\nSell: unavailable\n/);
   assert.match(stuck, /Transfer tax: not checked\./);
+});
+
+test("a transaction to preview is taken as its JSON or as a transfer in words, and nothing else is guessed", () => {
+  const A = "0x92a99fbd386f87277b6009bff4c56728ec5f7354";
+  const B = "0x68aa21699247a5f0b90661c50004e426507fe9f8";
+  const asked = (q: string) => {
+    const path = gatewayPath("tx-preview", q);
+    return path ? JSON.parse(Buffer.from(path.replace("/preview?request=", ""), "base64url").toString("utf8")) : null;
+  };
+  const request = { chain: "base", from: A, calls: [{ to: B, data: "0x", value: "1" }] };
+  const json = `Simulate this transaction: ${JSON.stringify(request)} please`;
+  assert.deepEqual(asked(json), request);
+  // Its addresses and words say nothing about which API to pick.
+  for (const q of [json, `Dry run: ${A} sends 1 ETH to ${B}, is it safe?`, `Would it revert if ${A} transfers 2.5 USDC to ${B}`]) assert.deepEqual(intentKeywords(q), ["preview", "simulate"], q);
+  assert.deepEqual(asked(`Preview: ${A} sends 0.5 ETH to ${B}`), { chain: "robinhood", from: A, calls: [{ to: B, data: "0x", value: "500000000000000000" }] });
+  assert.equal(asked(`Preview: ${A} sends 0.5 ETH to ${B} on Base`).chain, "base");
+  assert.equal(asked(`Preview: ${A} sends 2.5 USDC to ${B}`).chain, "base");
+  for (const q of [`Preview ${A}`, `What does ${A} hold? Preview it`, `Preview: ${A} sends 0.1234567 USDG to ${B}`, `Preview: ${A} sends 5 DOGE to ${B}`, 'Preview {"from":"0x1","calls":[]}', "Preview {broken}", `${A} sends 1 ETH to ${B}`, "preview"]) {
+    assert.equal(asked(q), null, q);
+    assert.ok(!intentKeywords(q).includes("simulate"), q);
+  }
+  const answer = answerFrom(EXAMPLES["tx-preview"]);
+  assert.match(answer, /^It would succeed\.\nA preview of 2 calls from /);
+  assert.match(answer, /\n⚠ It gives unlimited approval of USDG to KyberSwap router \(0x6131…37b5\)\.\n/);
+  assert.match(answer, /not a security audit\. Data, not financial advice\.$/);
+  assert.match(answerFrom({ ...EXAMPLES["tx-preview"], outcome: { result: "revert", calls: [] } }), /^It would revert\.\n/);
 });
 
 test("the $AUTONOMO price goes to Token Lookup with its address; the retired Token Price is not used", () => {

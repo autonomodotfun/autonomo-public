@@ -10,6 +10,7 @@ All gateways use the same upstream base, `https://tools.autonomo.fun/v1`, and th
 | `token-risk` | `/v1/risk/<token>?chain=robinhood\|base` | Rug-risk score: holder concentration, creator, launch-block buyers, bot volume. Reads Base too: with `chain=base`, or on its own when the token is only there |
 | `token-lookup` | `/v1/price/<token>?chain=robinhood\|base` | Live price and market cap of any Robinhood Chain launchpad token, from its bonding curve or, once it has graduated, its launchpad Uniswap v4 pool (USDG and WETH too). On Base: its deepest DexScreener pool, with what the pool holds in ETH or USDC; finds a Base token on its own |
 | `tx-explainer` | `/v1/tx/<hash>?chain=robinhood\|base` | A transaction in plain English: launches, curve buys and sells (router and bundled buys grouped), buys and sells in Uniswap v4 pools (who traded, what reached the pool, what a hook kept), tokens created and burned with their share of the supply, spending permissions, ownership changes, pauses and code changes, the function called, transfers, fee. Each action has `details` with the amounts as numbers, and `flags` gives each finding a fixed `code`. On Base: Clanker and Zora launches with where the supply went, swaps as one line, and the fee including the L1 part. Finds a Base transaction on its own |
+| `tx-preview` | `POST /v1/preview` `{chain, from, calls: [{to, data, value}]}`, or `/v1/preview?request=<the same JSON, base64url or URL-encoded>` | What 1 to 3 unsigned calls would do if they were sent now, in order on the latest block, stopping at the first that reverts. `outcome` (each call's status, gas and the decoded reason), `gas` (with the fee in ETH and USD, and whether the sender holds it), `balance_changes` for `from` (measured, not taken from events), `approvals` (ERC-20, NFTs, Permit2; `unlimited`, and what's left after the calls), `other_recipients`, `touched` (contracts with verified or not, age and proxy), `warnings` with fixed codes, and an `explanation`. Never takes a key, a signature or a signed transaction. No fallback between chains |
 | `wallet-portfolio` | `/v1/portfolio/<wallet>?days=2&chain=robinhood\|base` | ETH, USDG, WETH and $AUTONOMO, plus tokens received in the last 1–7 days, valued in USD; copies of known symbols are flagged as likely impostors. On Base: ETH, USDC, WETH and every token Alchemy lists, priced from DexScreener pools of at least $1,000; used when the wallet holds nothing on Robinhood Chain |
 | `address-profile` | `/v1/address/<address>?chain=robinhood\|base` | What an address is: a `wallet`, a `smart_wallet` (EIP-7702, with the contract it delegates to, its name and whether it's verified) or a `contract`; for a contract, verified or not, creator, creation time and age, proxy type and implementation, Safe version, threshold, owners, modules, guard and fallback handler, token standard, symbol, supply and holders; activity (first and last transaction, counts, ETH balance); `labels` from Autonomo's own list; and `flags` with fixed codes. No fallback between chains: every address exists on both |
 | `stock-token-gap` | `/v1/gap/<token>` or `/v1/gap?symbol=AAPL` (`explain=1`) | How far a Robinhood Stock Token's pool price is from its reference: its Chainlink feed, or the middle of Robinhood's token bid and ask for tokens without one (`reference.source` names it). `gap_pct`, both prices, the reference's age, the pool's fee and what it could pay out, the largest buy and sell under 2% impact, up to two more pools, the multiplier now and pending, Robinhood's quote, and a `state`: `live`, `reference_stale`, `oracle_paused`, `trading_halt` or `sequencer_down`. Robinhood Chain only, and only tokens on Robinhood's list |
@@ -238,6 +239,37 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
     Preview's simulator. Launchpad tokens share one contract with neither. Routes through several pools aren't searched.
   - **Flags.** `sell_unavailable` and `no_active_liquidity` (high); `buy_unavailable`, `curve_empty`, `thin_pool` (under
     $1,000), `pools_disagree` (over 2%) and `snipe_tax` (the launchpad's opening tax) are cautions.
+- Tx Preview (`api/preview.js`, the work in `api/_preview.js`, contracts by `shortProfile` in `api/_profile.js`). The
+  calls run with `eth_simulateV1` on our RPC, on the state of one block; nothing is signed, sent or kept. Measured Dec 3,
+  2026 on the public RPCs, with the explorer: 2.3 to 4.6 s on Robinhood Chain, up to 6.2 s on Base, whose explorer is slow.
+  - **What may be asked.** 1 to 3 calls of `{to, data, value}`, sent by `from`. Any other field is a 400, apart from those
+    a transaction object usually carries, which are ignored (`gas`, `nonce`, the fee fields, Safe Swap's `note`); `from`
+    and `chainId` in a call must match. A field that looks like a key, a signature or a signed transaction is a 400
+    `unsigned_only`, and its value is never repeated or logged. No state overrides, no contract creation, 64 KB of data a call.
+  - **POST or GET.** The GET is for clients that only send GETs, and for short calls: the whole request is in the address,
+    which x402 also carries in its payment headers. A Safe Swap build is about 7 KB, so it's better posted.
+  - **Two runs.** The first says which tokens, approvals and contracts are involved. The second reads the sender's balances
+    and allowances before and after, so `balance_changes` is what the tokens report, not what their events claim (`source`
+    says which; NFTs are from events). An allowance a token reports as spent isn't listed as an approval given.
+  - **Amounts.** `raw` is the number the contract uses. The readable amount and its dollar value are null when the token
+    doesn't answer `decimals()`; they're never guessed. At most 20 tokens are measured, 20 approvals read and listed, 40
+    balance changes listed (`..._more` counts the rest) and five warnings of a kind given. Contracts called directly, USDG,
+    USDC and WETH come first, so made-up events can't push out what really moves.
+  - **As real as it gets.** The block's own base fee, fee recipient and time plus a second. With the base fee, Robinhood
+    Chain's gas counts what posting to Ethereum costs: at most 3% over what 14 mined transactions used. Base's L1 fee is
+    its oracle's upper bound. The calls pay no gas, so a wallet with no ETH can be previewed; `enough_eth` says whether it
+    could pay. A contract can still tell a simulation from a real transaction (the gas price is 0).
+  - **Limits.** 10M gas across the calls, by the block's gas limit: over it, 422 `cannot_simulate`. 5 s for the simulator:
+    past it, 503 `cannot_simulate` with `Retry-After`. A call that sends ETH the sender doesn't hold fails the whole
+    simulation on both chains, so the calls before it are run without it and it's answered as a revert.
+  - **Touched.** Without a trace, a contract is seen when it's called directly, given an approval, paid in ETH or emits an
+    event; each answer says so. The eight first are looked up: code and proxy slots, whether there was code a day ago (both
+    from the chain), then name, verification and creation from the explorer within 4 s, `unknown` past that.
+  - **Warnings.** `would_revert`, `unlimited_approval` (over half the number range, Permit2's largest, the whole supply or
+    all NFTs; not when the calls take it back or use it up), `unverified_spender`, `wallet_spender` (an approval to a wallet
+    rather than a contract), `nothing_back`, `new_contract`, `impostor_token`. "Unknown" never warns.
+  - **Text from contracts** (symbols, names, revert reasons) is put on one line and cut, and a name always goes with its
+    address, since the author of a contract chooses it.
 - Token Report (`api/report.js`) calls the Risk Checker, Holders & Bundles and Dev Wallet Tracker (full depth) in
   this process, side by side, and DexScreener's `tokens/v1/<chain>/<token>` at the same time. When the token's pools
   list a website, Website Check runs on it. Beyond the ETH price (Chainlink, cached a minute), nothing new is read

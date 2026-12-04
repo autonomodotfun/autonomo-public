@@ -32,6 +32,7 @@ const SHELF_OF: Record<string, ShelfId> = {
   "address-profile": "wallets",
   "wallet-portfolio": "wallets",
   "dev-wallet": "wallets",
+  "tx-preview": "transactions",
   "tx-explainer": "transactions",
   "payment-check": "transactions",
   "gas-now": "transactions",
