@@ -56,6 +56,12 @@ const INFO: Record<string, Info> = {
     icon: "M10 4a6 6 0 1 0 0 12 6 6 0 1 0 0-12M15 15l5 5M8 10h4",
     show: ["symbol", "priceUsd", "marketCapUsd", "lastTrade.side", "venue"],
   },
+  "token-chart": {
+    job: "token",
+    line: "Price candles from its own trades, with RSI, EMA and other indicators.",
+    icon: "M6 3v18M4 7h4v9H4zM12 4v16M10 8h4v5h-4zM18 5v15M16 9h4v7h-4z",
+    show: ["interval", "candles[2].close", "candles[2].volume_usd", "indicators.rsi"],
+  },
   "tx-preview": {
     job: "sign",
     line: "What a transaction would do, before anyone signs it.",

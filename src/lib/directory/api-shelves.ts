@@ -28,6 +28,7 @@ const SHELF_OF: Record<string, ShelfId> = {
   "token-report": "tokens",
   "safe-swap": "tokens",
   "pool-depth": "tokens",
+  "token-chart": "tokens",
   "stock-token-gap": "tokens",
   "address-profile": "wallets",
   "wallet-portfolio": "wallets",

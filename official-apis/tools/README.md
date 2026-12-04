@@ -15,6 +15,7 @@ All gateways use the same upstream base, `https://tools.autonomo.fun/v1`, and th
 | `address-profile` | `/v1/address/<address>?chain=robinhood\|base` | What an address is: a `wallet`, a `smart_wallet` (EIP-7702, with the contract it delegates to, its name and whether it's verified) or a `contract`; for a contract, verified or not, creator, creation time and age, proxy type and implementation, Safe version, threshold, owners, modules, guard and fallback handler, token standard, symbol, supply and holders; activity (first and last transaction, counts, ETH balance); `labels` from Autonomo's own list; and `flags` with fixed codes. No fallback between chains: every address exists on both |
 | `stock-token-gap` | `/v1/gap/<token>` or `/v1/gap?symbol=AAPL` (`explain=1`) | How far a Robinhood Stock Token's pool price is from its reference: its Chainlink feed, or the middle of Robinhood's token bid and ask for tokens without one (`reference.source` names it). `gap_pct`, both prices, the reference's age, the pool's fee and what it could pay out, the largest buy and sell under 2% impact, up to two more pools, the multiplier now and pending, Robinhood's quote, and a `state`: `live`, `reference_stale`, `oracle_paused`, `trading_halt` or `sequencer_down`. Robinhood Chain only, and only tokens on Robinhood's list |
 | `pool-depth` | `/v1/depth/<token>` (`sizes=100,500,1000`) | What a buy or a sell of each size (dollars) would really cost, quoted on chain at one block in the token's own pools or launchpad curve: what comes out, `avgPrice`, `impact_pct` (the size's effect alone), `cost_pct` (with fees and what a hook takes), `round_trip` losses, `max_size` (the largest buy and sell under 2% and 5% impact), each pool's price, fee, hook and liquidity, and `sell: "unavailable"` when no pool takes one. `transfer_tax_pct` is 0 for launchpad tokens and null, "not checked", for the rest. Robinhood Chain only |
+| `token-chart` | `/v1/chart/<token>?interval=1h&limit=200&indicators=rsi,ema20` | Price candles of a token from its own trades: `open`, `high`, `low`, `close` in dollars, `volume_usd` and `trades` for each `1m`, `5m`, `15m`, `1h`, `4h` or `1d` candle, up to 500, the newest last. Every Uniswap v4 pool and launchpad curve against ETH, WETH or USDG is merged by volume (`pools`, each with its `volume_share`); a candle without trades repeats the last close with no volume. `indicators` from a fixed menu: `sma<n>`, `ema<n>` (n 2 to 200), `rsi`, `macd`, `atr`, `vwap`, null where the history doesn't give them their warm-up. `coverage.complete` is false while older trades are still being read. Robinhood Chain only. Needs `CHART_DATABASE_URL` |
 | `dev-wallet` | `/v1/dev/<token>?chain=robinhood\|base` | What a token's creator did: bought, burned, locked, sold and still holds, creator fees claimed and waiting, where their ETH went and came from (`received`, by sender), who first funded them and who funded that funder (`fundingTrail`, up to four steps back), other launches by the creator and that funder, and how the creator's five most recent earlier launches ended (`otherLaunches.outcomes`). Every flag has a fixed `code` and the transactions behind it (`evidence`). `depth=basic` leaves the three further reads out. Reads Base too: with `chain=base`, or on its own when the token is only there (the launchpad's fee escrow is tracked on Robinhood Chain only; on Base, `received.weth` shows the WETH launchpads pay creators). Needs `BLOCKSCOUT_KEY` |
 | `holders-bundles` | `/v1/holders/<token>?chain=robinhood\|base` | Who really holds a token: top 30 holders with the pool, launch contracts and burns set apart, each with its `kind` (`wallet`, `smart_wallet`, `contract`, `pool`, `launch`, `burn`), wallets linked by a shared first funder, snipers in the first 15 seconds and what they still hold, same-block buyers, and early buyers who sniped other launches. Reads Base too: with `chain=base`, or on its own when the token is only there. Needs `BLOCKSCOUT_KEY` |
 | `token-report` | `/v1/report/<token>?chain=robinhood\|base&since=<unix seconds>` | Everything on one token in one call: the Risk Checker, Holders & Bundles, Dev Wallet Tracker and Website Check run side by side in this process, plus whether the website the token lists shows its address (Page Reader), price, liquidity, 1 h and 24 h change and volume from DexScreener, and a `verdict`: green, orange or red with the three facts behind it in one line. With `since`, `dev.movesSince` lists the creator's token moves after that time. Reads Base too, like the checks it runs. Needs `BLOCKSCOUT_KEY` |
@@ -47,6 +48,10 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
 - `BLOCKSCOUT_KEY` (needed by Dev Wallet Tracker and Holders & Bundles): a Blockscout PRO API key, used by nothing
   else. A wallet's full history can't be read from the RPC, so these two ask Blockscout: about 6 requests for a dev
   check, 60 to 110 for a holders check. Without the key they answer 503 and callers aren't charged.
+- `CHART_DATABASE_URL` and `CRON_SECRET` (Token Chart): its own Neon database, which it sets up on first use, and the
+  secret Vercel's cron sends to the indexer. Without the database Token Chart answers 503 and callers aren't charged.
+  It reads the chain a lot (every swap, all day), so it wants `ROBINHOOD_RPC_URL`: on the public RPC its backfills hit
+  the rate limit.
 - `chain=base` (Dev Wallet Tracker and Holders & Bundles): a Robinhood Chain token gets exactly the answer it got
   before, with the chain left out or `chain=robinhood`. On Base the creator comes from the Clanker (v4, v3.1) or Zora launch event in the transaction that
   minted the token, otherwise from whoever sent it. Base's Blockscout misses many new tokens (Nov 2026: about 93% of
@@ -239,6 +244,33 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
     Preview's simulator. Launchpad tokens share one contract with neither. Routes through several pools aren't searched.
   - **Flags.** `sell_unavailable` and `no_active_liquidity` (high); `buy_unavailable`, `curve_empty`, `thin_pool` (under
     $1,000), `pools_disagree` (over 2%) and `snipe_tax` (the launchpad's opening tax) are cautions.
+- Token Chart (`api/chart.js`; candles and indicators in `api/_chart.js`, the database in `api/_chartstore.js`, reading
+  the chain in `api/_chartindex.js`, the indexer's cron in `api/chart-index.js`). It answers from its own Neon database,
+  `CHART_DATABASE_URL`, apart from the site's. Robinhood Chain made about 630,000 swaps a day (Dec 4, 2026), so the
+  database holds candles per pool, never single trades: 1-minute candles for 8 days, hourly for 35, 4-hour for 140 and
+  daily for good. 5m and 15m are made from the minutes when asked for.
+  - **The index.** Vercel's cron calls `/api/chart-index` every 15 minutes (`CRON_SECRET`; anyone else gets 401). It
+    reads every Uniswap v4 swap of the PoolManager and every launchpad curve trade since its last run, for all pools at
+    once, 3,000 blocks to a page, each page written with the cursor in one transaction. It starts from the hour before
+    its first run. Every pool it sees trading is stored: a v4 pool's key comes from Uniswap's PositionManager or its
+    Initialize event and must hash to its id; a curve must be the one the launch factory lists for its token. A pool
+    whose key isn't found right away is `pending` until the next run finds its Initialize event; the trades it made
+    meanwhile are read back then. Only pools against ETH, WETH or USDG are priced.
+  - **A pool's past.** The first chart that reaches further back than the index reads the pool's older trades for up to
+    8 s (the gateway waits 25 s in all), and the cron carries on from there. Until they are all in,
+    `coverage.complete` is false and indicators are null where their warm-up is missing.
+  - **The newest candle** is current: each chart also reads its pools' trades since the index's last run.
+  - **Prices.** In dollars per token, trade by trade: ETH and WETH at Chainlink's ETH/USD round (on Base) in force at the
+    trade's own time, USDG at $1. Pools are merged weighted by volume. A trade under $1 more than 10 times from the
+    pool's price (the minute's median with 3 trades or more, else its last good price) is dust: its volume counts, its
+    price doesn't.
+  - **Block times.** The public RPC sends a `blockTimestamp` of 0 on every log, so times come from the blocks: each one
+    read when few, else one every 3,000 blocks with the time in between filled in (off by 3 s at most, measured Dec 4,
+    2026; 30,000 apart is off by half a minute). Reads go out 30 to a batch.
+  - **Checked against.** EMA against StockCharts' published EMA(10) table (within a cent); RSI against Wilder's formula
+    worked by hand; Autonomo-token's 1h candles over 24 hours (Dec 3-4, 2026) against a rebuild from its pools' raw swap
+    logs with exact block times: 295 of 295 trades, volume within 0.001% (0.034% in the worst hour), opens and closes
+    equal. A 404 `no_pool` or `not_found` and a 503 aren't charged.
 - Tx Preview (`api/preview.js`, the work in `api/_preview.js`, contracts by `shortProfile` in `api/_profile.js`). The
   calls run with `eth_simulateV1` on our RPC, on the state of one block; nothing is signed, sent or kept. Measured Dec 3,
   2026 on the public RPCs, with the explorer: 2.3 to 4.6 s on Robinhood Chain, up to 6.2 s on Base, whose explorer is slow.

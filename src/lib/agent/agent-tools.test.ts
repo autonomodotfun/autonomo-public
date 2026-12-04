@@ -97,6 +97,7 @@ test("each new API's example question routes to that API, with the path it needs
     ["token-report", "report", "/report/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96"],
     ["address-profile", "profile", "/address/0x92a99fbd386f87277b6009bff4c56728ec5f7354"],
     ["stock-token-gap", "gap", "/gap?symbol=AAPL"],
+    ["token-chart", "chart", "/chart/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96?interval=1h&limit=50&indicators=rsi,ema20"],
     ["pool-depth", "depth", "/depth/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96?sizes=100"],
     ["tx-preview", "preview", `/preview?request=${Buffer.from(JSON.stringify({ chain: "robinhood", from: "0x92a99fbd386f87277b6009bff4c56728ec5f7354", calls: [{ to: "0x5fc5360d0400a0fd4f2af552add042d716f1d168", data: "0xa9059cbb00000000000000000000000068aa21699247a5f0b90661c50004e426507fe9f80000000000000000000000000000000000000000000000000000000000002710", value: "0" }] })).toString("base64url")}`],
     ["payment-check", "payment", "/payment/0x01295eba2c428270708417f658d9a4a2f0fb08bfecd1d1229e0b0752c7bfd612"],
@@ -178,6 +179,27 @@ test("what a trade would cost goes to Pool Depth, with the sizes the question na
   const stuck = answerFrom({ ...EXAMPLES["pool-depth"], sell: "unavailable", transfer_tax_pct: null });
   assert.match(stuck, /\nSell: unavailable\n/);
   assert.match(stuck, /Transfer tax: not checked\./);
+});
+
+test("a chart question goes to Token Chart with the candle length and indicators it names", () => {
+  const path = (q: string) => gatewayPath("token-chart", q);
+  const A = "0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96";
+  assert.equal(path(`Daily candles for ${A} with MACD, sma 50 and vwap`), `/chart/${A}?interval=1d&limit=50&indicators=macd,sma50,vwap`);
+  assert.equal(path(`15 minute chart of ${A}`), `/chart/${A}?interval=15m&limit=50`);
+  assert.equal(path(`4h candlesticks of ${A}, EMA-200 and ema 201`), `/chart/${A}?interval=4h&limit=50&indicators=ema200`);
+  assert.equal(path(`Chart of ${A} on the 1M`), `/chart/${A}?interval=1h&limit=50`); // a month isn't a minute
+  assert.equal(path(`What is the price of ${A}?`), null);
+  assert.equal(path("Show me a chart"), null);
+  for (const q of [`RSI of ${A}`, "Hourly chart of $AUTONOMO"]) assert.ok(intentKeywords(q).includes("chart"), q);
+  // Depth and report words keep their own APIs.
+  assert.ok(!intentKeywords(`Slippage on ${A}, and its chart`).includes("chart"));
+  assert.ok(!intentKeywords(`Full report on ${A} with a chart`).includes("chart"));
+  const answer = answerFrom(EXAMPLES["token-chart"]);
+  assert.match(answer, /^\$AUTONOMO, 3 candles of 1h on Robinhood Chain, block \d+:\nLast \$/);
+  assert.match(answer, /\nRSI \d+\.\d · EMA20 \$/);
+  assert.match(answer, /Data, not financial advice\.$/);
+  const empty = answerFrom({ ...EXAMPLES["token-chart"], candles: [], pools: [], indicators: { rsi: [] }, coverage: { first_trade: null, complete: false } });
+  assert.match(empty, /\nNo trades in this window\.\nRSI needs more history\nOlder trades are still being read/);
 });
 
 test("a transaction to preview is taken as its JSON or as a transfer in words, and nothing else is guessed", () => {

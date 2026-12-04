@@ -119,6 +119,28 @@ const PROFILE_WORDS =
 // What a trade of a given size would cost. "liquidity" alone stays with the price and the checks, which show it.
 const DEPTH_WORDS = /\b(depth|slippage|price impact|round[- ]trips?|how (much|big|large) (can|could) (i|you|we|one|anyone) (buy|sell)|(largest|biggest|max(imum)?) (buy|sell|size|trade))\b/i;
 
+// A token's price over time, as candles. "price" alone stays with Token Lookup; these ask for its history.
+const CHART_WORDS = /\b(charts?|candles?|candlesticks?|ohlcv?|rsi|macd|vwap|atr|[se]ma\s?-?\d{1,3}|moving averages?|price (history|action)|technical analysis)\b/i;
+// The candle length a question names, the most specific first. "1M" is left alone: in many charting tools it is a month.
+const CHART_INTERVALS: [RegExp, string][] = [
+  [/\b(15[- ]?min(ute)?s?|15m)\b/i, "15m"],
+  [/\b(5[- ]?min(ute)?s?|5m)\b/i, "5m"],
+  [/\b(1[- ]?min(ute)?|one[- ]minute|minutes?)\b|\b1m\b/, "1m"],
+  [/\b(4[- ]?hours?|4h|four[- ]hours?)\b/i, "4h"],
+  [/\b(daily|1d|one[- ]day|per day|by day|days)\b/i, "1d"],
+  [/\b(hourly|1h|one[- ]hour|by hour|hours)\b/i, "1h"],
+];
+
+/** Token Chart's query for a question: the candle length and the indicators it names, and 50 candles. */
+function chartQueryIn(q: string) {
+  const interval = CHART_INTERVALS.find(([words]) => words.test(q))?.[1] ?? "1h";
+  const named = [...q.matchAll(/\b(rsi|macd|vwap|atr)\b|\b(sma|ema)\s?-?(\d{1,3})\b/gi)]
+    .map((m) => (m[1] ? m[1].toLowerCase() : `${m[2].toLowerCase()}${Number(m[3])}`))
+    .filter((name) => !/^[se]ma/.test(name) || (Number(name.slice(3)) >= 2 && Number(name.slice(3)) <= 200));
+  const indicators = [...new Set(named)].slice(0, 6);
+  return `?interval=${interval}&limit=50${indicators.length ? `&indicators=${indicators.join(",")}` : ""}`;
+}
+
 /** The dollar sizes a question names ($250, $1,000, $5k), as Pool Depth takes them, or nothing when it names none. */
 function sizesIn(q: string) {
   const sizes = [...q.matchAll(/\$\s?(\d[\d,]*(?:\.\d{1,2})?)(k)?\b/gi)].map((m) => Number(m[1].replace(/,/g, "")) * (m[2] ? 1_000 : 1));
@@ -209,6 +231,10 @@ const GATEWAY_PATHS: Record<string, (question: string) => string | null> = {
     const address = addressIn(q);
     return address && DEPTH_WORDS.test(q) ? `/depth/${address}${sizesIn(q)}` : null;
   },
+  "token-chart": (q) => {
+    const address = addressIn(q);
+    return address && CHART_WORDS.test(q) ? `/chart/${address}${chartQueryIn(q)}` : null;
+  },
   "tx-preview": (q) => {
     const request = previewIn(q);
     return request ? `/preview?request=${request}` : null;
@@ -278,6 +304,7 @@ export const GATEWAY_USAGE: Record<string, string> = {
   "address-profile": "/address/<any address> (optional: ?chain=base)",
   "stock-token-gap": "/gap?symbol=<ticker> or /gap/<Stock Token address> (Robinhood Chain only; optional: &explain=1 or ?explain=1)",
   "pool-depth": "/depth/<token contract address> (Robinhood Chain only; optional: ?sizes=<up to 6 dollar sizes, 10 to 50000, separated by commas>)",
+  "token-chart": "/chart/<token contract address> (Robinhood Chain only; optional: ?interval=1m|5m|15m|1h|4h|1d&limit=<1 to 500>&indicators=<up to 6 of sma<n>, ema<n>, rsi, macd, atr, vwap>)",
   "tx-preview": '/preview?request=<URL-encoded JSON: {"chain":"robinhood","from":"0x…","calls":[{"to":"0x…","data":"0x…","value":"0"}]}> (1 to 3 unsigned calls, value in wei, chain robinhood or base; or POST the same JSON to /preview)',
   "payment-check": "/payment/<transaction hash> (optional: ?to=<address>&amount=<number>&asset=usdg|autonomo)",
   "gas-now": "/gas",
@@ -297,6 +324,7 @@ export const MISSING_INPUT: Record<string, string> = {
   "address-profile": "an address",
   "stock-token-gap": "a ticker such as AAPL or a Stock Token's address, and the word gap",
   "pool-depth": "a token contract address, and the word depth or slippage",
+  "token-chart": "a token contract address, and the word chart or candles",
   "tx-preview": "the word preview and the transaction: its JSON (chain, from, calls), or a transfer such as 0x… sends 5 USDG to 0x…",
   "payment-check": "a transaction hash, and the word payment",
   "gas-now": "the word gas",
@@ -325,6 +353,7 @@ const EXAMPLE_QUESTIONS: Record<string, string> = {
   "address-profile": "What kind of address is 0x92a99FBD386F87277b6009BFF4C56728Ec5f7354?",
   "stock-token-gap": "What is the price gap on the AAPL stock token?",
   "pool-depth": "What is the pool depth of $AUTONOMO? What would a $100 buy lose to slippage?",
+  "token-chart": "Show me the hourly chart of $AUTONOMO with RSI and EMA 20",
   "tx-preview": "Preview this before I sign: 0x92a99FBD386F87277b6009BFF4C56728Ec5f7354 sends 0.01 USDG to 0x68aa21699247a5f0b90661c50004e426507fe9f8",
   "payment-check": "Did this payment settle? 0x01295eba2c428270708417f658d9a4a2f0fb08bfecd1d1229e0b0752c7bfd612",
   "gas-now": "What does gas cost on Robinhood Chain right now?",
@@ -365,6 +394,7 @@ export function intentKeywords(question: string) {
   // Stock Token: no other API reads tickers.
   // Depth words name one API, so they win over every other, a report aside.
   if (aboutToken && DEPTH_WORDS.test(question) && !REPORT_WORDS.test(question)) extra.push("pool", "depth");
+  else if (aboutToken && CHART_WORDS.test(question) && !REPORT_WORDS.test(question)) extra.push("token", "chart", "candles");
   else if (GAP_WORDS.test(question) && stockIn(question) && !(aboutToken && (REPORT_WORDS.test(question) || DEV_WORDS.test(question) || HOLDER_WORDS.test(question)))) extra.push("stock", "gap");
   else if (aboutToken && REPORT_WORDS.test(question)) extra.push("token", "report");
   else if (aboutToken && DEV_WORDS.test(question)) extra.push("dev", "wallet", "tracker", "creator");
@@ -420,6 +450,36 @@ export function answerFrom(data: unknown): string {
     if (d.outcome && Array.isArray(d.outcome.calls) && Array.isArray(d.balance_changes)) {
       const warnings = Array.isArray(d.warnings) ? d.warnings.map((w: Record<string, any>) => `⚠ ${w.text}`) : [];
       return [d.outcome.result === "revert" ? "It would revert." : "It would succeed.", d.explanation, ...warnings, `True for block ${d.block}; not a security audit. ${d.note}`].filter(Boolean).join("\n");
+    }
+    // Token Chart: where the price is and went over the candles, the newest indicator values, the pools.
+    if (Array.isArray(d.candles) && typeof d.interval === "string" && d.coverage && typeof d.coverage.complete === "boolean") {
+      const name = d.token?.symbol ? `$${d.token.symbol}` : "This token";
+      const candles = d.candles as Record<string, number>[];
+      const lines = [`${name}, ${candles.length} candles of ${d.interval} on Robinhood Chain, block ${d.block}:`];
+      if (candles.length) {
+        const [first, last] = [candles[0], candles[candles.length - 1]];
+        const change = first.open > 0 ? ((last.close - first.open) / first.open) * 100 : null;
+        const high = Math.max(...candles.map((c) => c.high));
+        const low = Math.min(...candles.map((c) => c.low));
+        const volume = candles.reduce((sum, c) => sum + (c.volume_usd ?? 0), 0);
+        const since = change === null ? "" : `, ${change >= 0 ? "+" : ""}${change.toFixed(1)}% since ${usd(first.open)}`;
+        lines.push(`Last ${usd(last.close)}${since} · high ${usd(high)} · low ${usd(low)} · volume ${compactUsd(volume)}`);
+      } else lines.push("No trades in this window.");
+      const latest = Object.entries((d.indicators ?? {}) as Record<string, unknown[]>).map(([key, values]) => {
+        const v = Array.isArray(values) ? values[values.length - 1] : null;
+        if (typeof v === "number") return `${key.toUpperCase()} ${key === "rsi" ? v.toFixed(1) : usd(v)}`;
+        const m = v as Record<string, number> | null;
+        if (m && typeof m.macd === "number") return `MACD ${m.macd.toPrecision(3)} (signal ${typeof m.signal === "number" ? m.signal.toPrecision(3) : "n/a"})`;
+        return `${key.toUpperCase()} needs more history`;
+      });
+      if (latest.length) lines.push(latest.join(" · "));
+      if (Array.isArray(d.pools) && d.pools.length > 1) {
+        const share = (p: Record<string, any>) => (typeof p.volume_share === "number" ? ` ${Math.round(p.volume_share * 100)}%` : "");
+        lines.push(`Pools: ${d.pools.map((p: Record<string, any>) => `${p.venue === "curve" ? "launchpad curve" : "Uniswap v4"} vs ${p.paired_with}${share(p)}`).join(" · ")}`);
+      }
+      if (!d.coverage.complete) lines.push("Older trades are still being read: the first candles may miss some.");
+      lines.push("Data, not financial advice.");
+      return lines.join("\n");
     }
     // Pool Depth: the cost of each size both ways, the largest sizes, then what stands out.
     if (d.max_size && Array.isArray(d.round_trip) && "transfer_tax_pct" in d) {

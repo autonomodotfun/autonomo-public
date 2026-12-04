@@ -7,6 +7,9 @@
     "api/report.js": {
       "maxDuration": 60
     },
+    "api/chart-index.js": {
+      "maxDuration": 60
+    },
     "api/*.js": {
       "maxDuration": 30
     }
@@ -35,6 +38,10 @@
     {
       "source": "/v1/depth/:token",
       "destination": "/api/depth?token=:token"
+    },
+    {
+      "source": "/v1/chart/:token",
+      "destination": "/api/chart?token=:token"
     },
     {
       "source": "/v1/gap/:token",
@@ -107,6 +114,12 @@
     {
       "source": "/v1/health",
       "destination": "/api/health"
+    }
+  ],
+  "crons": [
+    {
+      "path": "/api/chart-index",
+      "schedule": "*/15 * * * *"
     }
   ]
 }

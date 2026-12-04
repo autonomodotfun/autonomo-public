@@ -5,6 +5,12 @@ repo gets a copy of each release.
 
 ## December 4, 2026
 
+- **Token Chart, a new official API.** Price candles for any token on Robinhood Chain, built from its own trades:
+  1-minute to daily candles, up to 500, with the volume and the number of trades. Every Uniswap v4 pool and launchpad
+  curve the token trades in against ETH, WETH or USDG is merged by volume, trades against ETH are valued at the ETH
+  price of their own moment, and dust trades that would only draw a false wick are left out. Optional indicators: SMA,
+  EMA, RSI, MACD, ATR and VWAP. The answer says how far back its trades are complete. At
+  `autonomo.fun/x/token-chart/chart/<token>`.
 - **A new homepage.** It starts with the launch: paste an API's address and pick a price, and beside it are the paid
   address it would get, what an agent does with it and where each payment goes. The address and price are kept in the
   browser tab for up to an hour, never in a link, and fill in the launch form after sign-in. Below come the audit, the

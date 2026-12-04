@@ -122,7 +122,7 @@ const multicallAbi = parseAbi([
   "function aggregate3(Call[] calls) payable returns (Result[] returnData)",
 ]);
 const PHASE_CURVE = 0;
-const PHASE_POOL = 2;
+export const PHASE_POOL = 2;
 
 export const poolId = (k) =>
   keccak256(encodeAbiParameters([{ type: "address" }, { type: "address" }, { type: "uint24" }, { type: "int24" }, { type: "address" }], [k.currency0, k.currency1, k.fee, k.tickSpacing, k.hooks]));

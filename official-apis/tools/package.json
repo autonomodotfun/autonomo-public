@@ -5,6 +5,7 @@
   "type": "module",
   "description": "Official Autonomo APIs: token price by contract, transaction explainer, wallet portfolio and page to clean text.",
   "dependencies": {
+    "@neondatabase/serverless": "^1.2.0",
     "viem": "2.57.12"
   }
 }

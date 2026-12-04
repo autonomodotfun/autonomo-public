@@ -157,6 +157,25 @@ export const BAZAAR_LISTINGS: Record<keyof typeof EXAMPLES, Listing> = {
       properties: { sizes: { type: "string", pattern: "^[0-9.,]+$", description: "Optional: up to 6 sizes in dollars, 10 to 50000 each, separated by commas. 100,500,1000,5000 when left out" } },
     },
   },
+  "token-chart": {
+    routeTemplate: "/x/token-chart/chart/:token",
+    description:
+      "Price candles of a token on Robinhood Chain, built from its trades: open, high, low, close in dollars, volume and trade count for each 1m, 5m, 15m, 1h, 4h or 1d candle, up to 500. Every Uniswap v4 pool and launchpad curve against ETH, WETH or USDG is merged by volume, each with its share; ETH trades are valued at the ETH price of their time, and dust trades under $1 far from the price are left out. Optional indicators: SMA, EMA, RSI, MACD, ATR, VWAP. Says how far back the trades are complete.",
+    tags: ["chart", "candles", "ohlc", "indicators", "robinhood-chain"],
+    ...token("The"),
+    query: { interval: "1h", limit: "3", indicators: "rsi,ema20" },
+    querySchema: {
+      properties: {
+        interval: { type: "string", enum: ["1m", "5m", "15m", "1h", "4h", "1d"], description: "Optional: the candle length. 1h when left out" },
+        limit: { type: "string", pattern: "^[0-9]{1,3}$", description: "Optional: how many candles, 1 to 500, the newest last. 200 when left out" },
+        indicators: {
+          type: "string",
+          pattern: "^[a-z0-9,]+$",
+          description: "Optional: up to 6 of sma<n>, ema<n> (n from 2 to 200), rsi, macd, atr, vwap, separated by commas. Values without a full warm-up are null",
+        },
+      },
+    },
+  },
   "dev-wallet": {
     routeTemplate: "/x/dev-wallet/dev/:token",
     description:
