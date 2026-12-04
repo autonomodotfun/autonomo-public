@@ -162,6 +162,17 @@ async function searchProjectsFresh(query: ProjectQuery) {
   return { rows: rows as ProjectListItem[], total: count, page, limit, sort };
 }
 
+// The homepage's list: paid services by how many different wallets paid them, since calls alone can come from one.
+async function topServicesFresh(limit: number) {
+  const db = await getDb();
+  return (await db
+    .select(listColumns)
+    .from(projects)
+    .where(and(eq(projects.status, "approved"), eq(projects.category, "service")))
+    .orderBy(desc(projects.payers30d), desc(projects.calls30d))
+    .limit(limit)) as ProjectListItem[];
+}
+
 // Playground: listed, active Autonomo gateways that accept $AUTONOMO, best match first. Retired ones are skipped.
 async function findAutonomoGatewaysFresh(keywords: string[], limit = 3) {
   const db = await getDb();
@@ -550,6 +561,7 @@ function cachedRead<A extends unknown[], R>(fn: (...args: A) => Promise<R>, key:
 }
 
 export const searchProjects = cachedRead(searchProjectsFresh, "search-projects", DAY, CATALOG_TAGS.directory);
+export const getTopServices = cachedRead(topServicesFresh, "top-services", DAY, CATALOG_TAGS.directory);
 export const getStats = cachedRead(getStatsFresh, "stats", DAY, CATALOG_TAGS.directory);
 export const getDirectoryFacets = cachedRead(directoryFacetsFresh, "directory-facets", DAY, CATALOG_TAGS.directory);
 export const getFeatured = cachedRead(getFeaturedFresh, "featured", DAY, CATALOG_TAGS.directory);

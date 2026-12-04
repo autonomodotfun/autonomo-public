@@ -287,7 +287,7 @@ export function ResearchPanel({
         )}
       </section>
 
-      <aside className="min-w-0 rounded-lg border border-line bg-surface lg:sticky lg:top-6">
+      <aside className="min-w-0 rounded-lg border border-line bg-surface lg:sticky lg:top-24">
         {started ? (
           <div className="px-4 py-4">
             <p className="font-mono text-xs tracking-[0.1em] text-muted uppercase">This report spent</p>

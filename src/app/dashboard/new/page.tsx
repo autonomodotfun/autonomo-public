@@ -6,7 +6,7 @@ import { currentOwner } from "@/lib/auth/session";
 import { VerifiedPanel } from "@/components/verified";
 import { burnPercent } from "@/lib/payments/burn";
 import { dayPriceOrNull } from "@/lib/payments/pool-price";
-import { GatewayForm } from "../gateway-form";
+import { NewGatewayForm } from "./new-gateway-form";
 
 export const metadata: Metadata = { title: "Launch an API", robots: { index: false } };
 
@@ -23,7 +23,7 @@ export default async function NewGatewayPage() {
         <Link href="/docs/launch" className="underline hover:text-ink">Read the launch guide</Link>.
       </p>
       <div className="mt-8">
-        <GatewayForm
+        <NewGatewayForm
           site={process.env.NEXT_PUBLIC_SITE_URL ?? ""}
           secretsEnabled={secretsEnabled()}
           burnPercent={burnPercent()}

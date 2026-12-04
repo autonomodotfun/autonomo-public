@@ -44,6 +44,14 @@
 
 html {
   color-scheme: light dark;
+  /* A link to a section lands below the header, which stays at the top. */
+  scroll-padding-top: 4rem;
+}
+
+@media (min-width: 40rem) {
+  html {
+    scroll-padding-top: 4.5rem;
+  }
 }
 
 body {
@@ -186,19 +194,20 @@ textarea:focus-visible {
   }
 }
 
-/* The homepage's payment demo: its lines appear one after another, once. Still, and all there, with motion turned off. */
+/* The homepage's picture of a paid call: its lines appear one after another when it's played. Still, and all there, with
+   motion turned off. */
 @keyframes pay-step {
   from {
-    opacity: 0;
+    opacity: 0.25;
     transform: translateY(4px);
   }
 }
-.pay-demo > li {
-  animation: pay-step 0.45s ease-out both;
-  animation-delay: calc(0.4s + var(--i) * 0.75s);
+.pay-steps > li {
+  animation: pay-step 0.4s ease-out both;
+  animation-delay: calc(0.15s + var(--i) * 0.5s);
 }
 @media (prefers-reduced-motion: reduce) {
-  .pay-demo > li {
+  .pay-steps > li {
     animation: none;
   }
 }

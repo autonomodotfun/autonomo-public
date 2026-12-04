@@ -206,7 +206,7 @@ export function Split({ items, label = "Step", numbered = false }: { items: Spli
         </List>
       </div>
 
-      <div className="hidden rounded-lg border border-line bg-surface xl:sticky xl:top-6 xl:block xl:max-h-[calc(100vh-3rem)] xl:overflow-y-auto">
+      <div className="hidden rounded-lg border border-line bg-surface xl:sticky xl:top-24 xl:block xl:max-h-[calc(100vh-7.5rem)] xl:overflow-y-auto">
         <div className="flex items-center gap-2 border-b border-line px-3 py-2">
           {switcher}
           <span className="ml-auto font-mono text-xs text-muted">

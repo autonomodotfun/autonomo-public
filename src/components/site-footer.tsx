@@ -5,9 +5,9 @@ import { rewardsEnabled } from "@/lib/rewards/rewards";
 import { TOKEN } from "@/lib/constants";
 import { CopyButton } from "@/components/copy-button";
 import { Logo } from "@/components/logo";
-import { SOCIALS, Socials } from "@/components/socials";
+import { GITHUB, SOCIALS, Socials } from "@/components/socials";
 
-// The footer on every page: the brand with the social icons, three columns of links grouped by what people come
+// The footer on every page: the brand with the social icons, four columns of links grouped by what people come
 // for, and a bottom row with the token's contract address and where the directory's data comes from.
 
 type FooterLink = { label: string; href: string; external?: boolean };
@@ -15,11 +15,21 @@ type FooterLink = { label: string; href: string; external?: boolean };
 function columns(): { title: string; links: FooterLink[] }[] {
   return [
     {
+      title: "APIs",
+      links: [
+        { label: "Explore", href: "/projects" },
+        { label: "Playground", href: "/playground" },
+        { label: "Numbers", href: "/numbers" },
+        { label: "Add a project", href: "/submit" },
+      ],
+    },
+    {
       title: "Build",
       links: [
         { label: "Launch an API", href: "/dashboard" },
-        { label: "API", href: "/api-docs" },
-        { label: "Partners", href: "/partners" },
+        { label: "Connect your agent", href: "/docs/agents" },
+        { label: "Docs", href: "/docs" },
+        { label: "API reference", href: "/api-docs" },
       ],
     },
     {
@@ -28,12 +38,16 @@ function columns(): { title: string; links: FooterLink[] }[] {
         ...(burnFactory() ? [{ label: "Burn", href: "/burn" }] : []),
         ...(bondEnabled() ? [{ label: "Bond", href: "/bond" }] : []),
         ...(rewardsEnabled() ? [{ label: "Rewards", href: "/rewards" }] : []),
-        { label: "Numbers", href: "/numbers" },
+        { label: "How it works", href: "/docs/token" },
       ],
     },
     {
-      title: "Community",
-      links: SOCIALS.map((s) => ({ label: s.label, href: s.href, external: true })),
+      title: "Autonomo",
+      links: [
+        { label: "Partners", href: "/partners" },
+        { label: "Roadmap", href: "/roadmap" },
+        ...[GITHUB, ...SOCIALS].map((s) => ({ label: s.label, href: s.href, external: true })),
+      ],
     },
   ];
 }
@@ -41,7 +55,7 @@ function columns(): { title: string; links: FooterLink[] }[] {
 export function SiteFooter() {
   return (
     <footer className="mt-24 border-t border-line text-sm">
-      <div className="mx-auto grid max-w-6xl gap-8 px-4 pt-10 pb-8 sm:grid-cols-[1.4fr_repeat(3,minmax(0,1fr))] sm:px-6">
+      <div className="mx-auto grid max-w-6xl gap-8 px-4 pt-10 pb-8 sm:grid-cols-[1.4fr_repeat(4,minmax(0,1fr))] sm:px-6">
         <div>
           <Link href="/" aria-label="Autonomo home" className="inline-block">
             <Logo className="h-6 w-auto" />
@@ -49,7 +63,7 @@ export function SiteFooter() {
           <p className="mt-3 max-w-xs text-muted">Paid APIs for AI agents. Launch an API, set a price per call, and agents pay as they go.</p>
           <Socials className="mt-3 -ml-1.5" />
         </div>
-        <div className="grid grid-cols-3 gap-4 sm:contents">
+        <div className="grid grid-cols-2 gap-x-4 gap-y-8 sm:contents">
           {columns().map((c) => (
             <nav key={c.title} aria-label={c.title}>
               <h2 className="font-mono text-xs tracking-wide text-faint uppercase">{c.title}</h2>

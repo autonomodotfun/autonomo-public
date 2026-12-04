@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { BorroLogo } from "@/components/borro-logo";
 import { GloamLogo } from "@/components/gloam-logo";
+import { KannLogo } from "@/components/kann-logo";
 import { NomadLogo } from "@/components/nomad-logo";
 import { OakLogo } from "@/components/oak-logo";
 import { PriorsLogo } from "@/components/priors-logo";
@@ -18,7 +19,7 @@ export type Partner = {
   what: string;
   about: string;
   guides?: { href: string; label: string }[];
-  /** On /partners only. For a team an agent doesn't use, such as an auditor: it stays out of the "Use with" rows. */
+  /** A team an agent doesn't use, such as an auditor: on /partners and the homepage, but not among those on /thanks. */
   pageOnly?: boolean;
 };
 
@@ -117,6 +118,7 @@ export const PARTNERS: Partner[] = [
   },
   {
     name: "Kann Audits",
+    Logo: KannLogo,
     href: "https://kannaudits.com",
     what: "Security audit",
     about:
@@ -129,7 +131,7 @@ export const PARTNERS: Partner[] = [
   },
 ];
 
-/** The partners an agent or a creator uses with Autonomo: the homepage's "Use with" row, and the Thanksgiving page. */
+/** The partners an agent or a creator uses with Autonomo, for the Thanksgiving page. */
 export const USE_WITH: Partner[] = PARTNERS.filter((p) => !p.pageOnly);
 
 /** A partner's logo, or its name when there's no logo. */
@@ -143,20 +145,21 @@ export function PartnerMark({ partner, className }: { partner: Partner; classNam
   );
 }
 
-/** The homepage's "Use with" cards: each partner's two-word label as a tag above its logo, the way /partners shows
- * it, in one joined grid. A card links to our guide for the partner (the partner's own site when there's none). Empty
- * cells fill the last row, so the grid stays whole with any number of partners. */
+/** The homepage's partners: each one's two-word label as a tag above its logo, the way /partners shows it, in one
+ * joined grid. A card links to our guide for the partner (the partner's own site when there's none). Empty cells fill
+ * the last row, so the grid stays whole with any number of partners. */
 export function PartnersGrid() {
-  if (!USE_WITH.length) return null;
-  const card = "block bg-bg p-5 no-underline hover:bg-surface";
-  const fillThree = (3 - (USE_WITH.length % 3)) % 3;
+  if (!PARTNERS.length) return null;
+  const card = "block min-w-0 bg-bg p-5 no-underline hover:bg-surface sm:p-6";
+  const fillThree = (3 - (PARTNERS.length % 3)) % 3;
+  const fillFive = (5 - (PARTNERS.length % 5)) % 5;
   return (
-    <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-line bg-line sm:grid-cols-3">
-      {USE_WITH.map((p) => {
+    <div className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-line bg-line sm:grid-cols-3 lg:grid-cols-5">
+      {PARTNERS.map((p) => {
         const inner = (
           <>
-            <span className="mb-3 block font-mono text-xs tracking-wide text-faint uppercase">{p.what}</span>
-            <PartnerMark partner={p} className="h-6 w-auto" />
+            <span className="mb-3 block font-mono text-[11px] tracking-wide text-faint uppercase">{p.what}</span>
+            <PartnerMark partner={p} className="h-6 w-auto max-sm:text-[15px]" />
           </>
         );
         const guide = p.guides?.[0];
@@ -171,9 +174,12 @@ export function PartnersGrid() {
           </a>
         );
       })}
-      {USE_WITH.length % 2 === 1 && <div aria-hidden className="bg-bg sm:hidden" />}
+      {PARTNERS.length % 2 === 1 && <div aria-hidden className="bg-bg sm:hidden" />}
       {Array.from({ length: fillThree }, (_, i) => (
-        <div key={i} aria-hidden className="hidden bg-bg sm:block" />
+        <div key={`three-${i}`} aria-hidden className="hidden bg-bg sm:block lg:hidden" />
+      ))}
+      {Array.from({ length: fillFive }, (_, i) => (
+        <div key={`five-${i}`} aria-hidden className="hidden bg-bg lg:block" />
       ))}
     </div>
   );

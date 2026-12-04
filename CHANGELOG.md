@@ -5,6 +5,14 @@ repo gets a copy of each release.
 
 ## December 4, 2026
 
+- **A new homepage.** It starts with the launch: paste an API's address and pick a price, and beside it are the paid
+  address it would get, what an agent does with it and where each payment goes. The address and price are kept in the
+  browser tab for up to an hour, never in a link, and fill in the launch form after sign-in. Below come the audit, the
+  paid calls, the typical answer time and the burn as live numbers, every partner with its logo, Autonomo's own APIs
+  sorted by the job they do with an example answer for each, the two ways in for API creators and for agents, and the
+  directory ranked by how many wallets paid each service in the last 30 days.
+- **A new header and footer.** The menus are grouped into APIs, Build and Token, with Partners beside them, a link to
+  the code on GitHub, the token address to copy and a button to launch an API. The footer lists every page by group.
 - **Tx Preview, a new official API.** One call says what a transaction would do before anyone signs it. Send one to
   three unsigned calls and they are simulated in order on the latest block of Robinhood Chain or Base: whether each
   succeeds or reverts and why, the gas and fee, every balance change of the sender, the approvals with unlimited ones

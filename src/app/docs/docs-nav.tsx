@@ -110,7 +110,7 @@ export function DocsNav({ groups }: { groups: NavGroup[] }) {
   );
 
   return (
-    <aside className="docs-menu text-sm lg:sticky lg:top-6 lg:max-h-[calc(100vh-3rem)] lg:self-start lg:overflow-y-auto lg:[scrollbar-color:var(--color-line)_transparent] lg:[scrollbar-width:thin]">
+    <aside className="docs-menu text-sm lg:sticky lg:top-24 lg:max-h-[calc(100vh-7.5rem)] lg:self-start lg:overflow-y-auto lg:[scrollbar-color:var(--color-line)_transparent] lg:[scrollbar-width:thin]">
       <details className="rounded-lg border border-line px-4 py-3 lg:hidden">
         <summary className="cursor-pointer font-medium">Docs menu</summary>
         <div className="mt-4">{list}</div>
@@ -213,7 +213,7 @@ export function DocsToc({ variant }: { variant: "side" | "top" }) {
     );
   }
   return (
-    <aside className="docs-toc-side hidden w-44 text-sm xl:sticky xl:top-6 xl:block xl:max-h-[calc(100vh-3rem)] xl:self-start xl:overflow-y-auto">
+    <aside className="docs-toc-side hidden w-44 text-sm xl:sticky xl:top-24 xl:block xl:max-h-[calc(100vh-7.5rem)] xl:self-start xl:overflow-y-auto">
       <h2 className="mb-2 text-xs font-medium tracking-wide text-faint uppercase">On this page</h2>
       <nav aria-label="On this page">{links}</nav>
     </aside>

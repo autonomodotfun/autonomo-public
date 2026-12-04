@@ -15,6 +15,7 @@ import { rewardsEnabled } from "@/lib/rewards/rewards";
 import { Badge } from "./badge";
 import { BondPanel } from "./bond-panel";
 import { SignOut } from "./connect-wallet";
+import { ResumeLaunch } from "./launch-draft";
 import { PayoutWallet } from "./payout-wallet";
 import { PrivySignOut } from "./privy";
 import { RefCodePanel } from "./ref-code";
@@ -48,6 +49,7 @@ export default async function DashboardPage({
 
   return (
     <div className="mx-auto max-w-5xl px-4 pt-10 sm:px-6">
+      <ResumeLaunch />
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="font-mono text-xs tracking-wide text-accent uppercase">Launch dashboard</p>

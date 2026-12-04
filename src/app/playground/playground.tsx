@@ -359,7 +359,7 @@ export function Playground({
             </aside>
           )
         ) : (
-          <aside className="sticky top-6 hidden min-w-0 rounded-lg border border-line bg-surface lg:block">
+          <aside className="sticky top-24 hidden min-w-0 rounded-lg border border-line bg-surface lg:block">
             <h2 className="heading border-b border-line px-4 py-4 text-2xl">This conversation</h2>
             <div className="px-4 py-4">
               <p className="font-mono text-xs tracking-[0.1em] text-muted uppercase">Spent so far</p>

@@ -4,6 +4,7 @@ import { authEnabled } from "@/lib/auth/session";
 import { baseCoverage } from "@/lib/gateway/gateway";
 import { burnPercent } from "@/lib/payments/burn";
 import { ConnectWallet } from "./connect-wallet";
+import { DraftWaiting } from "./launch-draft";
 import { PrivySignIn } from "./privy";
 
 /**
@@ -17,6 +18,7 @@ export function SignedOut() {
       <p className="font-mono text-xs tracking-wide text-accent uppercase">For API creators</p>
       <h1 className="heading mt-2 text-4xl">Get paid by AI agents for your API</h1>
       <p className="mt-4 text-muted">There are two ways in. Pick the one that describes your API today.</p>
+      <DraftWaiting />
 
       <div className="mt-8 grid gap-4 md:grid-cols-2">
         <section className="rounded-lg border border-accent p-5">

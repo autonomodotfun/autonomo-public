@@ -19,7 +19,7 @@ export type GatewayDefaults = {
   acceptBase: boolean;
 };
 
-const EMPTY: GatewayDefaults = {
+export const EMPTY: GatewayDefaults = {
   name: "",
   slug: "",
   description: "",
