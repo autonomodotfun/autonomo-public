@@ -19,10 +19,10 @@ agent = create_agent("anthropic:claude-sonnet-5-5", toolkit.get_tools())
 agent.invoke({"messages": [("user", "Is this token safe? 0x86b57bcb9d249cf096cf8e21426c9dc9cafdec49")]})
 ```
 
-The agent searches with `autonomo_find_apis`, picks Token Risk, pays 0.01 USDG with `autonomo_call_api` and answers
+The agent searches with `autonomo_find_apis`, picks Token Risk, pays for it with `autonomo_call_api` and answers
 from the report. No code was written for Token Risk; an API listed on Autonomo tomorrow works the same way.
 
-Use a **new wallet just for the agent**, holding only what it may spend. Most APIs cost 0.01 USDG.
+Use a **new wallet just for the agent**, holding only what it may spend. Most APIs cost a few cents.
 
 ## The tools
 

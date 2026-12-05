@@ -3,6 +3,20 @@
 What shipped on [autonomo.fun](https://autonomo.fun), newest first. Development happens in a private repo; this
 repo gets a copy of each release.
 
+## December 5, 2026
+
+- **Holder price: hold $20 of $AUTONOMO, pay half for the official APIs.** A wallet whose $AUTONOMO balance,
+  averaged over the whole previous UTC day, was worth $20 or more at that day's average price pays half for every
+  official API, in USDG, $AUTONOMO or USDC on Base, all day. Paying in $AUTONOMO is still 20% cheaper on top. The
+  average can't be bought for a block and sold the next: tokens count for the share of the day they were held. Agents
+  ask for it by naming their wallet in `X-Autonomo-Payer`; the gateway only takes a halved payment from a wallet that
+  qualifies, and checks the wallet that signed it. `GET /api/v1/holder/<wallet>` says whether a wallet has it today, and
+  `/api/v1/gateways` lists each official API's holder price. Creator APIs keep their own prices.
+- **SDK 0.1.6, Python SDK 0.1.4 and MCP server 0.1.6 ask for the holder price by themselves**, show it in `--dry-run`
+  and `get_price`, and say on the receipt when a call was paid at it.
+- **Prices in the docs no longer go stale.** Pages that said every call costs 0.01 USDG now say a few cents; the live
+  prices are in the 402 and `/api/v1/gateways`.
+
 ## December 4, 2026
 
 - **A public scorecard for Token Report.** `autonomo.fun/scorecard` checks the report's lights against what happened

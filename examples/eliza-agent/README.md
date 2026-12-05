@@ -24,7 +24,7 @@ Copy `.env.example` to `.env` and fill in:
 - `AUTONOMO_WALLET_KEY`: a wallet just for this test, holding a little USDG on Robinhood Chain. Leave it empty to see
   the agent find APIs and prices without paying.
 
-The example limits are 0.02 USDG per call and 0.05 USDG for the day, so a test run can't spend more than that.
+The example limits are 0.05 USDG per call and 0.20 USDG for the day, so a test run can't spend more than that.
 
 ```bash
 npm run chat -- "Is this token safe? 0x86b57bcb9d249cf096cf8e21426c9dc9cafdec49"

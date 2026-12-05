@@ -7,10 +7,11 @@ import { toFacilitatorEvmSigner } from "@x402/evm";
 import { ExactEvmScheme as ExactEvmServer } from "@x402/evm/exact/server";
 import { ExactEvmScheme as ExactEvmFacilitator } from "@x402/evm/exact/facilitator";
 import { bazaarResourceServerExtension } from "@x402/extensions/bazaar";
-import { createPublicClient, createWalletClient, defineChain, getAddress, http, isAddress, parseAbi, parseUnits, publicActions, type Hex } from "viem";
+import { createPublicClient, createWalletClient, defineChain, formatUnits, getAddress, http, isAddress, parseAbi, parseUnits, publicActions, type Hex } from "viem";
 import { base as baseChain } from "viem/chains";
 import { privateKeyToAccount } from "viem/accounts";
 import { TOKEN } from "@/lib/constants";
+import { holderAtomic } from "@/lib/payments/holder-rules";
 
 // x402 payments for hosted gateways.
 //
@@ -71,31 +72,35 @@ export type RailOffer =
   | { kind: "autonomo"; network: Network; amount: string; atomic: string }
   | { kind: "usdc_base"; network: Network; priceUsd: string; atomic: string; payTo: string };
 
+/** Which of a price's options are at the holder price (src/lib/payments/holder-rules.ts): half, rounded up. */
+export type HolderPricing = { robinhood: boolean; base: boolean };
+
+/** An amount in a token's smallest unit, halved when the holder price applies, with the same amount in whole tokens. */
+function priced(value: string, decimals: number, half: boolean) {
+  const full = parseUnits(value, decimals);
+  const atomic = half ? holderAtomic(full) : full;
+  return { atomic: atomic.toString(), whole: half ? formatUnits(atomic, decimals) : value };
+}
+
 /**
  * The payment options a price can actually be settled in on this deployment. `basePayTo` adds USDC on Base at the
  * same dollar price, paid there; the caller decides which APIs get it and checks the Safe and Coinbase first.
+ * `holder` halves the options it names, for a payer the holder price was worked out for.
  */
-export function offers(p: Pricing, opts: { basePayTo?: string | null } = {}): RailOffer[] {
+export function offers(p: Pricing, opts: { basePayTo?: string | null; holder?: HolderPricing | null } = {}): RailOffer[] {
   const out: RailOffer[] = [];
+  const half = { robinhood: Boolean(opts.holder?.robinhood), base: Boolean(opts.holder?.base) };
   if (platform.robinhood && p.acceptUsdg && Number(p.priceUsd) > 0) {
-    out.push({ kind: "usdg", network: TOKEN.network, priceUsd: p.priceUsd, atomic: parseUnits(p.priceUsd, USDG.decimals).toString() });
+    const { atomic, whole } = priced(p.priceUsd, USDG.decimals, half.robinhood);
+    out.push({ kind: "usdg", network: TOKEN.network, priceUsd: whole, atomic });
   }
   if (platform.robinhood && p.autonomoAmount && Number(p.autonomoAmount) > 0) {
-    out.push({
-      kind: "autonomo",
-      network: TOKEN.network,
-      amount: p.autonomoAmount,
-      atomic: parseUnits(p.autonomoAmount, TOKEN.decimals).toString(),
-    });
+    const { atomic, whole } = priced(p.autonomoAmount, TOKEN.decimals, half.robinhood);
+    out.push({ kind: "autonomo", network: TOKEN.network, amount: whole, atomic });
   }
   if (opts.basePayTo && isAddress(opts.basePayTo) && platform.base && Number(p.priceUsd) > 0) {
-    out.push({
-      kind: "usdc_base",
-      network: USDC_BASE.network,
-      priceUsd: p.priceUsd,
-      atomic: parseUnits(p.priceUsd, USDC_BASE.decimals).toString(),
-      payTo: getAddress(opts.basePayTo),
-    });
+    const { atomic, whole } = priced(p.priceUsd, USDC_BASE.decimals, half.base);
+    out.push({ kind: "usdc_base", network: USDC_BASE.network, priceUsd: whole, atomic, payTo: getAddress(opts.basePayTo) });
   }
   return out;
 }

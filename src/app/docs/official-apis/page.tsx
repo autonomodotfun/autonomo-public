@@ -3,6 +3,7 @@ import Link from "next/link";
 import { shelve } from "@/lib/directory/api-shelves";
 import { TOKEN } from "@/lib/constants";
 import { baseCoverage } from "@/lib/gateway/gateway";
+import { holderMinUsd, holderPriceEnabled } from "@/lib/payments/holder-rules";
 import { Page, Section, Table } from "../ui";
 
 export const metadata: Metadata = {
@@ -95,6 +96,13 @@ export default function OfficialApisPage() {
         chain it came from. <code>chain=robinhood</code> keeps them on {TOKEN.chainName}. Address Profile and Tx Preview
         never switch by themselves, since every address exists on both chains.
       </p>
+      {holderPriceEnabled() && (
+        <p>
+          <b>Holder price:</b> a wallet that held ${holderMinUsd()} of {TOKEN.symbol} on average the day before pays half
+          for every official API, in every token they take. The SDK, CLI and MCP server ask for it by themselves. See{" "}
+          <Link href="/docs/token#holder-price">how it works</Link>.
+        </p>
+      )}
       <p>
         Token Report gives each token a green, orange or red light. The <Link href="/scorecard">scorecard</Link> checks
         those lights against what the price did 6, 24 and 72 hours after every report sold.

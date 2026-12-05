@@ -3,7 +3,9 @@ import { GATEWAY_USAGE } from "@/lib/agent/playground";
 import { getGatewayBonds, getTrackRecords, getVerifiedGateways, listAutonomoGateways } from "@/lib/directory/queries";
 import { retrySoon } from "@/lib/prerender";
 import { AUTONOMO_DISCOUNT } from "@/lib/gateway/gateway-rules";
-import { offersBase } from "@/lib/gateway/gateway";
+import { holderEligible, offersBase } from "@/lib/gateway/gateway";
+import { HOLDER_SHARE, holderAtomic, holderMinUsd } from "@/lib/payments/holder-rules";
+import { formatUnits, parseUnits } from "viem";
 
 // Cached whole (see cachedRoute): one stored answer for every caller, whatever query is added to the address. It has
 // no OPTIONS handler of its own, because a route with one is never stored; next.config.ts answers its preflight.
@@ -35,6 +37,17 @@ export const GET = cachedRoute(async () => {
       },
       // The $AUTONOMO amount follows the dollar price, this much lower, at the previous day's average. Set daily.
       autonomoPricing: g.autonomoAmount === null ? null : { followsUsd: Number(g.priceUsd), discount: AUTONOMO_DISCOUNT },
+      // Official APIs: half price for a wallet that held minUsd of the token on average the day before. Ask for it with
+      // X-Autonomo-Payer on the unpaid request; GET /api/v1/holder/<wallet> says whether a wallet has it today.
+      holderPrice: holderEligible(g)
+        ? {
+            share: HOLDER_SHARE,
+            minUsd: holderMinUsd(),
+            usdg: g.acceptUsdg ? half(g.priceUsd, 6) : null,
+            usdcBase: offersBase(g) ? half(g.priceUsd, 6) : null,
+            autonomo: g.autonomoAmount === null ? null : half(g.autonomoAmount, 18),
+          }
+        : null,
       project: `https://autonomo.fun/projects/${g.projectSlug}`,
       verified: slugs.includes(g.slug),
       // The wallet this API pays has locked the provider bond's minimum and wasn't slashed in the last 30 days (/bond).
@@ -43,6 +56,9 @@ export const GET = cachedRoute(async () => {
     })),
   });
 });
+
+/** A price halved the way the gateway halves it: in the token's smallest unit, rounded up. */
+const half = (value: string | number, decimals: number) => Number(formatUnits(holderAtomic(parseUnits(String(Number(value)), decimals)), decimals));
 
 // The public shape: counts from the last windowDays days of paid calls (see src/lib/directory/track-record.ts). null when the
 // numbers can't be read right now. `new` is true until an API has 3 verified customers; `paidCalls` and `successRate`

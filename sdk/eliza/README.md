@@ -21,11 +21,11 @@ Then put the agent's wallet key in its secrets (or in `.env`):
 { "settings": { "secrets": { "AUTONOMO_WALLET_KEY": "0x…" } } }
 ```
 
-Ask the agent "Is this token safe? 0x86b5…ec49". It picks Token Risk, pays 0.01 USDG and answers from the report,
+Ask the agent "Is this token safe? 0x86b5…ec49". It picks Token Risk, pays for it and answers from the report,
 with the payment's transaction link. No code was written for Token Risk; an API listed on Autonomo tomorrow works the
 same way.
 
-Use a **new wallet just for the agent**, holding only what it may spend. Most APIs cost 0.01 USDG.
+Use a **new wallet just for the agent**, holding only what it may spend. Most APIs cost a few cents.
 
 Works on elizaOS 1.x (1.7 or later) and 2.x, from one build.
 

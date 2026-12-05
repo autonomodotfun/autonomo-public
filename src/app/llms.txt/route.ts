@@ -3,6 +3,7 @@ import { shelve } from "@/lib/directory/api-shelves";
 import { bondEnabled } from "@/lib/trust/bond";
 import { BURN_BPS, burnFactory } from "@/lib/payments/burn";
 import { baseCoverage } from "@/lib/gateway/gateway";
+import { holderMinUsd, holderPriceEnabled } from "@/lib/payments/holder-rules";
 import { TOKEN } from "@/lib/constants";
 import { GATEWAY_USAGE } from "@/lib/agent/playground";
 import { listAutonomoGateways } from "@/lib/directory/queries";
@@ -134,6 +135,9 @@ export const GET = cachedRoute(async () => {
   const burnLine = burnFactory()
     ? `- ${BURN_BPS / 100}% of every payment through a hosted gateway buys back and burns ${TOKEN.symbol}. Every burn is listed at ${SITE}/burn.\n`
     : "";
+  const holderLine = holderPriceEnabled()
+    ? `- Holder price: a wallet that held $${holderMinUsd()} of ${TOKEN.symbol} on average the previous UTC day pays half for every official API, in every token they take. Send \`X-Autonomo-Payer: <wallet>\` with the unpaid request and the 402 lists the halved amounts; the gateway checks the wallet that signs. \`GET ${SITE}/api/v1/holder/<wallet>\` says whether a wallet has it today.\n`
+    : "";
   const base = baseCoverage();
   const baseLine =
     base === "all"
@@ -152,7 +156,7 @@ Key facts:
 - ${TOKEN.symbol} contract: \`${TOKEN.address}\` (${TOKEN.decimals} decimals). This is the only official address.
 - Each hosted gateway takes USDG, ${TOKEN.symbol} or both, as its creator chooses; the prices below show which.${baseLine} Self-hosted APIs in the directory use whatever their own facilitator supports, most often USDC on Base.
 - Autonomo's facilitator settles each gateway payment on-chain and pays the gas. Paying in ${TOKEN.symbol} needs a one-time Permit2 approval, which costs a little ETH.
-${burnLine}- The discovery API is free JSON, with no key and open CORS.
+${holderLine}${burnLine}- The discovery API is free JSON, with no key and open CORS.
 
 ## Call an API
 
@@ -188,7 +192,7 @@ ${DOCS.map(link).join("\n")}
 - \`GET ${SITE}/api/v1/projects\`: search the x402 directory. Parameters: \`q\`, \`category\`, \`network\`, \`sort\` (popular, relevance, new, price, name), \`page\`, \`limit\` (max 100).
 - \`GET ${SITE}/api/v1/projects/{slug}\`: one project with up to 500 of its paid endpoints.
 - \`GET ${SITE}/api/v1/stats\`: totals, counts per category and the most common networks.
-
+${holderPriceEnabled() ? `- \`GET ${SITE}/api/v1/holder/{wallet}\`: whether a wallet gets the holder price on the official APIs today, its average ${TOKEN.symbol} balance the day before and the minimum.\n` : ""}
 ## Optional
 
 ${OPTIONAL.map(link).join("\n")}

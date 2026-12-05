@@ -55,7 +55,7 @@ export default function ElizaGuidePage() {
       <Table
         rows={[
           ["Works with", <>elizaOS 1.x (1.7 or later) and 2.x, from one package</>],
-          ["The agent needs", <>A wallet just for it, with a little USDG, or USDC on Base. Most APIs cost 0.01 of either</>],
+          ["The agent needs", <>A wallet just for it, with a little USDG, or USDC on Base. Most APIs cost a few cents of either</>],
           ["Built on", <>The <Link href="/docs/sdk">Autonomo SDK</Link>, so it pays and keeps to limits the same way</>],
         ]}
       />
@@ -70,7 +70,7 @@ export default function ElizaGuidePage() {
         <Step n={3} title="Give the agent a wallet">
           <p>
             Make a <b>new wallet just for the agent</b> and send it only what it may spend: a dollar of USDG on{" "}
-            {TOKEN.chainName} covers about 100 calls, and so does a dollar of USDC on Base, from the same wallet. Paying
+            {TOKEN.chainName} covers dozens of calls, and so does a dollar of USDC on Base, from the same wallet. Paying
             in {TOKEN.symbol} also needs a little ETH once, for a Permit2 approval. Put its key in the character&apos;s
             secrets:
           </p>
@@ -98,7 +98,7 @@ export default function ElizaGuidePage() {
         </Step>
         <Step n={3} title="It pays and answers">
           <p>
-            It pays 0.01 USDG with a signed x402 payment, answers from the report and adds what it paid, with a link to
+            It pays the price in USDG with a signed x402 payment, answers from the report and adds what it paid, with a link to
             the payment on Blockscout, or on Basescan when it paid in USDC on Base. The payment is settled on-chain for
             the agent, which pays no gas. If the API fails, the payment
             doesn&apos;t settle, so the agent isn&apos;t charged.

@@ -35,7 +35,7 @@ import httpx
 from eth_account import Account
 from eth_utils import to_checksum_address
 
-__version__ = "0.1.3"
+__version__ = "0.1.4"
 __all__ = ["Autonomo", "AutonomoError", "Api", "Receipt", "CallResult", "MemoryStore", "FileStore", "rank_apis", "find_transactions", "check_borrow"]
 
 NETWORK = "eip155:4663"
@@ -151,6 +151,8 @@ class Receipt:
     at: str = ""
     spent_today: str = ""
     chain: str = "Robinhood Chain"  # the chain the payment was made on: "Robinhood Chain" or "Base"
+    # Paid at the holder price: half, because the wallet held $20 of Autonomo-token on average the day before.
+    holder_price: bool = False
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -488,10 +490,13 @@ class Autonomo:
         ]
         return rank_apis(apis, query, input) if (query or input is not None) else apis
 
-    def quote(self, query: str = "", input: Optional[str] = None, slug: Optional[str] = None, path: Optional[str] = None) -> dict:
-        """What a call would cost, without paying."""
+    def quote(
+        self, query: str = "", input: Optional[str] = None, slug: Optional[str] = None, path: Optional[str] = None, payer: Optional[str] = None
+    ) -> dict:
+        """What a call would cost, without paying. `payer` is the wallet to price it for when there is no key: a wallet
+        that held $20 of Autonomo-token on average the day before is shown the holder price on official APIs, half."""
         api, url = self._resolve(query, input, slug, path)
-        required = self._price_list(url)
+        required = self._price_list(url, payer)
         offers = []
         for a in required["accepts"]:
             t = _token_by_asset(a["asset"], a.get("network"))
@@ -503,7 +508,7 @@ class Autonomo:
                     "private": a["scheme"] == "gloam-cashout",
                 }
             )
-        return {"api": api, "url": url, "offers": offers}
+        return {"api": api, "url": url, "offers": offers, "holder_price": bool(required.get("_holder_price"))}
 
     def call(
         self,
@@ -519,6 +524,7 @@ class Autonomo:
             _fail("no_wallet", "No wallet set. Pass private_key (a wallet just for this agent).")
         api, url = self._resolve(query, input, slug, path)
         required = self._price_list(url)
+        holder_price = bool(required.get("_holder_price"))
         day = _today()
         spent = self.store.get(day)
 
@@ -573,6 +579,7 @@ class Autonomo:
                 at=datetime.now(timezone.utc).isoformat(),
                 spent_today=f"{_fmt(after, token.decimals)} of {_fmt(self.daily[limit], token.decimals)} {unit}",
                 chain=token.chain,
+                holder_price=holder_price and route != "gloam",
             )
             return CallResult(data=data, receipt=receipt)
 
@@ -667,8 +674,12 @@ class Autonomo:
             api = matches[0]
         return api, self._gateway_url(api.slug, path or _fill(api.path, input))
 
-    def _price_list(self, url: str) -> dict:
-        res = self.http.get(url, timeout=20)
+    def _price_list(self, url: str, payer: Optional[str] = None) -> dict:
+        # The paying wallet is named, so a wallet with the holder price is shown it. The gateway checks the wallet that
+        # signs the payment, so naming one proves nothing on its own.
+        who = payer or self.address
+        headers = {"X-Autonomo-Payer": who} if who and re.fullmatch(r"0x[0-9a-fA-F]{40}", who) else {}
+        res = self.http.get(url, headers=headers, timeout=20)
         required = _unb64(res.headers.get("payment-required"))
         if not required and res.status_code == 402:
             try:
@@ -679,7 +690,9 @@ class Autonomo:
             _fail("updating", "This API is paused or being updated. Try again later.")
         if res.status_code != 402 or not isinstance((required or {}).get("accepts"), list):
             _fail("no_price", f"Expected a 402 price list from {url}, got {res.status_code}.")
-        return required
+        holder = res.headers.get("x-autonomo-holder-price") == "half"
+        # Kept beside the price list, never sent on: Borro gets a copy without it.
+        return {**required, "_holder_price": holder} if holder else required
 
     def _pay_exact(self, url: str, required: dict, offer: dict, chain_id: int = CHAIN_ID) -> tuple[httpx.Response, Optional[str], dict]:
         """Signs an x402 exact payment (EIP-3009 for USDG and USDC on Base, Permit2 for $AUTONOMO) and sends the request
@@ -736,7 +749,7 @@ class Autonomo:
             self.http,
             self.borro_mcp_url,
             "credit_bill",
-            {"wallet": self.address, "account": self.borro_account, "payment_required": _b64(required), "max_usdg": _fmt(self.per_call["usdg"], 6)},
+            {"wallet": self.address, "account": self.borro_account, "payment_required": _b64({k: v for k, v in required.items() if k != "_holder_price"}), "max_usdg": _fmt(self.per_call["usdg"], 6)},
         )
         need = int(offer["amount"])
         # Borro's answer is checked before anything is signed: it may only borrow, on this line, into this wallet, at most the price.

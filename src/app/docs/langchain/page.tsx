@@ -55,7 +55,7 @@ export default function LangChainGuidePage() {
       <Table
         rows={[
           ["Works with", <>LangChain and LangGraph, in Python (3.10 or later) and TypeScript (Node 20 or later)</>],
-          ["The agent needs", <>A wallet just for it, with a little USDG, or USDC on Base. Most APIs cost 0.01 of either</>],
+          ["The agent needs", <>A wallet just for it, with a little USDG, or USDC on Base. Most APIs cost a few cents of either</>],
           ["Built on", <>The <Link href="/docs/sdk">Autonomo SDK</Link>, so it pays and keeps to limits the same way</>],
         ]}
       />
@@ -68,7 +68,7 @@ export default function LangChainGuidePage() {
         <Step n={2} title="Make a wallet for the agent">
           <p>
             Make a <b>new wallet just for the agent</b> and send it only what it may spend: a dollar of USDG on{" "}
-            {TOKEN.chainName} covers about 100 calls, and so does a dollar of USDC on Base, from the same wallet. Paying
+            {TOKEN.chainName} covers dozens of calls, and so does a dollar of USDC on Base, from the same wallet. Paying
             in {TOKEN.symbol} also needs a little ETH once, for a Permit2 approval. Then set its key, and your model
             provider&apos;s key, in the terminal:
           </p>
@@ -99,7 +99,7 @@ export default function LangChainGuidePage() {
         </Step>
         <Step n={3} title="It pays and reads the answer">
           <p>
-            It pays 0.01 USDG with a signed x402 payment and gets the report back with a receipt that links the payment on
+            It pays the price in USDG with a signed x402 payment and gets the report back with a receipt that links the payment on
             Blockscout, or on Basescan when it paid in USDC on Base. The payment is settled on-chain for the agent,
             which pays no gas. If the API fails, the payment doesn&apos;t settle,
             so the agent isn&apos;t charged.

@@ -8,7 +8,9 @@ import { BURN_BPS, noteBaseBurnCall, noteBurnCall, payToFor } from "@/lib/paymen
 import { forward, gatewayOffers, getGateway, isOfficial, recordCall, payeeOf } from "@/lib/gateway/gateway";
 import { finishGloamPayment, gloamEnabledFor, gloamOfferedFor, gloamPaymentOf, issueGloamQuote, redeemGloamPayment } from "@/lib/payments/gloam";
 import { GLOAM_USDG, GLOAM_VAULT } from "@/lib/payments/gloam-check";
-import { acceptsFor, railForAsset, x402Server } from "@/lib/payments/payments";
+import { acceptsFor, railForAsset, x402Server, type HolderPricing } from "@/lib/payments/payments";
+import { holderPricingFor } from "@/lib/gateway/holder-pricing";
+import { HOLDER_HEADER } from "@/lib/payments/holder-rules";
 import { noteRewardsCall, refHeaderOf } from "@/lib/rewards/rewards";
 import { officialPathAllowed, officialPathsText } from "@/lib/gateway/official-paths";
 import { retiredAnswer } from "@/lib/gateway/retired";
@@ -27,6 +29,10 @@ import { recordOutcome, SCORED_SLUG } from "@/lib/scorecard/scorecard-store";
 // monthly rewards (src/lib/rewards/rewards.ts) and never passed on to the API.
 // A Token Report that is sold leaves a row for the public scorecard (src/lib/scorecard): the light it gave and the
 // price then, read from a copy of the answer after it is sent. Who paid isn't kept.
+// Official APIs have a holder price (src/lib/payments/holder-rules.ts): half, for a wallet that held $20 of the token on
+// average the day before. A client asks for it by naming its wallet in X-Autonomo-Payer on the unpaid request, and the
+// 402 then lists the halved amounts. A payment at a halved amount is only taken from a wallet that qualifies: the
+// wallet checked is the one that signed it, never the header.
 
 // Upstream calls may take up to 25 s (see forward()); leave headroom for payment verification and settlement.
 export const maxDuration = 60;
@@ -34,8 +40,8 @@ export const maxDuration = 60;
 const HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
-  "Access-Control-Allow-Headers": "PAYMENT-SIGNATURE, X-PAYMENT, X-Autonomo-Ref, Content-Type, Accept",
-  "Access-Control-Expose-Headers": "PAYMENT-REQUIRED, PAYMENT-RESPONSE, X-PAYMENT-RESPONSE",
+  "Access-Control-Allow-Headers": "PAYMENT-SIGNATURE, X-PAYMENT, X-Autonomo-Ref, X-Autonomo-Payer, Content-Type, Accept",
+  "Access-Control-Expose-Headers": "PAYMENT-REQUIRED, PAYMENT-RESPONSE, X-PAYMENT-RESPONSE, X-Autonomo-Holder-Price",
   "Cache-Control": "private, no-store",
 };
 
@@ -58,8 +64,8 @@ function decodeHeader(value: string | null): Record<string, any> | null {
 // One paid wrapper per gateway version, so edits take effect immediately.
 const wrappers = new Map<string, (req: NextRequest) => Promise<NextResponse>>();
 
-function paidHandler(g: Gateway, payTo: string, basePayTo: string | null) {
-  const key = `${g.id}:${g.updatedAt.getTime()}:${payTo}:${basePayTo}`;
+function paidHandler(g: Gateway, payTo: string, basePayTo: string | null, holder: HolderPricing | null = null) {
+  const key = `${g.id}:${g.updatedAt.getTime()}:${payTo}:${basePayTo}:${holder ? `h${+holder.robinhood}${+holder.base}` : "list"}`;
   let fn = wrappers.get(key);
   if (!fn) {
     const prefix = `/x/${g.slug}`;
@@ -69,7 +75,7 @@ function paidHandler(g: Gateway, payTo: string, basePayTo: string | null) {
         return new NextResponse(res.body, { status: res.status, headers: res.headers });
       },
       {
-        accepts: acceptsFor(payTo, gatewayOffers(g, basePayTo)),
+        accepts: acceptsFor(payTo, gatewayOffers(g, basePayTo, holder)),
         description: g.description || g.name,
         mimeType: "application/json",
         // Official APIs carry their Bazaar listing: description, how to call them and an example answer.
@@ -126,8 +132,10 @@ async function handle(request: NextRequest, ctx: { params: Promise<{ slug: strin
   if (gloam) return withHeaders(await gloamCall(request, g, payTo, path, gloam, started), slug);
 
   const basePayTo = (await baseStatus(g)).payTo;
-  let res = await paidHandler(g, payTo, basePayTo)(request);
+  const holder = await holderPricingFor(request.headers, g, basePayTo);
+  let res = await paidHandler(g, payTo, basePayTo, holder.pricing)(request);
   if (res.status === 402 && gloamOfferedFor(g)) res = await withGloamOption(res, request, g, payTo, path);
+  if (holder.asked) res.headers.set(HOLDER_HEADER, holder.pricing ? "half" : "none");
 
   // Record attempts that carried a payment, after the response is sent.
   const payment = decodeHeader(request.headers.get("payment-signature"));

@@ -16,6 +16,7 @@ import { createInterface } from "node:readline/promises";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { formatUnits } from "viem";
+import { privateKeyToAccount } from "viem/accounts";
 import { startGloam, type GloamSession } from "./gloam.js";
 import { Autonomo, AutonomoError, DEFAULT_LIMITS, TOKENS, VERSION, fileStore, type Api, type CallOptions, type Limits, type SpendStore, type TokenName } from "./index.js";
 
@@ -349,10 +350,14 @@ export async function run(argv: string[], io: Io): Promise<number> {
     }
 
     if (quoteOnly) {
-      const q = await client(false).quote(words, opts);
+      // The price is shown for the agent's wallet when its key is set, so a holder sees the holder price. Nothing is signed.
+      const key = io.env.AUTONOMO_WALLET_KEY?.trim();
+      const payer = key && /^0x[0-9a-fA-F]{64}$/.test(key) ? privateKeyToAccount(key as `0x${string}`).address : undefined;
+      const q = await client(false).quote(words, { ...opts, payer });
       if (json) return print(q), EXIT.ok;
       io.out(`${q.api.name} (${q.api.slug})\n  ${q.url}`);
       for (const o of q.offers) io.out(`  ${o.amount} ${o.token}${o.private ? "  private, through Gloam" : ""}`);
+      if (q.holderPrice) io.out(`  Holder price: half, because ${payer} held $20 of Autonomo-token on average yesterday.`);
       return EXIT.ok;
     }
 
@@ -417,12 +422,12 @@ export async function run(argv: string[], io: Io): Promise<number> {
     if (io.interactive && !values.yes) {
       const q = await autonomo.quote(words, opts);
       const prices = q.offers.filter((o) => !o.private).map((o) => `${o.amount} ${o.token}`).join(" or ");
-      if (!(await io.confirm(`${q.api.name} costs ${prices}. Pay from ${autonomo.address}? [y/N] `))) return io.err("Not paid."), EXIT.ok;
+      if (!(await io.confirm(`${q.api.name} costs ${prices}${q.holderPrice ? " (holder price)" : ""}. Pay from ${autonomo.address}? [y/N] `))) return io.err("Not paid."), EXIT.ok;
     }
     const { data, receipt } = await autonomo.call(words, opts);
     if (json) return print({ data, receipt }), EXIT.ok;
     print(data);
-    io.err(`Paid ${receipt.amount} ${receipt.token} to ${receipt.api.name}${receipt.route === "borro" ? " on Borro credit" : ""}. Today: ${receipt.spentToday}.`);
+    io.err(`Paid ${receipt.amount} ${receipt.token} to ${receipt.api.name}${receipt.holderPrice ? " at the holder price" : ""}${receipt.route === "borro" ? " on Borro credit" : ""}. Today: ${receipt.spentToday}.`);
     if (receipt.explorer) io.err(receipt.explorer);
     return EXIT.ok;
   } catch (e) {

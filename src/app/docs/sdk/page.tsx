@@ -46,7 +46,7 @@ const GLOAM_ENV = `GLOAM_NETWORK=robinhood-mainnet
 GLOAM_AGENT_PRIVATE_KEY=0x…
 GLOAM_LIMIT_NETWORK=robinhood-mainnet
 GLOAM_LIMIT_ASSETS=USDG
-GLOAM_LIMIT_MAX_PER_PAYMENT=0.05
+GLOAM_LIMIT_MAX_PER_PAYMENT=0.25
 GLOAM_LIMIT_MAX_PER_DAY=1
 GLOAM_LIMIT_RECIPIENTS=any`;
 
@@ -75,7 +75,8 @@ export default function SdkGuidePage() {
         <p>
           TypeScript needs Node 20 or later, Python 3.10 or later. The Python SDK is also on PyPI as <code>autonomo</code>;
           either way, you import it from <code>autonomo</code>. Make a <b>new wallet just for your agent</b> and keep only
-          what it may spend in it. Most APIs cost 0.01 USDG, so 1 USDG is about 100 calls. Paying in {TOKEN.symbol} needs a
+          what it may spend in it. Most APIs cost a few cents, so 1 USDG covers dozens of calls, and a wallet that holds{" "}
+          <Link href="/docs/token#holder-price">$20 of {TOKEN.symbol}</Link> pays half on the official APIs. Paying in {TOKEN.symbol} needs a
           little ETH once, for a Permit2 approval. USDC on Base works from the same wallet, at the same dollar price,
           and like USDG it needs no ETH.
         </p>

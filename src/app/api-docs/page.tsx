@@ -42,6 +42,13 @@ const ENDPOINTS = [
     params: [],
     example: "/api/v1/gateways",
   },
+  {
+    path: "/api/v1/holder/{wallet}",
+    summary:
+      "Whether a wallet gets the holder price on the official APIs today (half, for $20 of the token held on average the day before), with its average balance, what it was worth and the minimum in tokens.",
+    params: [],
+    example: "/api/v1/holder/0x92a99FBD386F87277b6009BFF4C56728Ec5f7354",
+  },
 ];
 
 export default function ApiDocs() {

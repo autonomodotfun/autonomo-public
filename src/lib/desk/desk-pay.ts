@@ -20,7 +20,7 @@ import { USDG } from "@/lib/payments/payments";
 //
 // Its address belongs in TRACK_RECORD_EXCLUDE, so its calls never count as an outside customer of any API.
 
-const MAX_PER_PAYMENT = 100_000n; // $0.10 in USDG units: a report is $0.05, a quote $0.01
+const MAX_PER_PAYMENT = 250_000n; // $0.25 in USDG units: room for a report at $0.10 and a quote at $0.02 to go up again
 const EXPLORER = "https://robinhoodchain.blockscout.com";
 const SELL_RESERVE = 0.5; // dollars kept back from the daily budget for sell quotes: selling is never refused
 

@@ -13,7 +13,7 @@ The server runs on your own computer. Your wallet key stays there and is only us
 | `find_apis` | Search Autonomo's APIs (token prices, launches, rug risk, wallets, transactions, page reader). Optionally also the directory of 4K+ x402 projects. | Free |
 | `get_price` | Call an API without paying and show its price. | Free |
 | `wallet_status` | What the wallet holds on both chains, what it has spent today and its limits. Signs nothing. | Free |
-| `call_api` | Pay for one call and return the answer, with the payment link on Blockscout or Basescan. | Usually 0.01 USDG or USDC, or 20% less in $AUTONOMO |
+| `call_api` | Pay for one call and return the answer, with the payment link on Blockscout or Basescan. | A few cents in USDG or USDC, or 20% less in $AUTONOMO; half on official APIs for a wallet that holds $20 of $AUTONOMO |
 
 ## Setup
 

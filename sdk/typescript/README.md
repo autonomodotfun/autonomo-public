@@ -29,7 +29,7 @@ console.log(receipt.route, receipt.amount, receipt.token, receipt.explorer);
 ```
 
 Use a **new wallet just for the agent**, holding only what it may spend. A little USDG covers many calls (most APIs
-cost 0.01 USDG). Paying in $AUTONOMO needs a little ETH once, for a Permit2 approval. Node 20 or later.
+cost a few cents). Paying in $AUTONOMO needs a little ETH once, for a Permit2 approval. Node 20 or later.
 
 ## Finding APIs without paying
 

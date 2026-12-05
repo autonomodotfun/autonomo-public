@@ -29,8 +29,10 @@ const autonomoOffer = (amount = "36000000000000000000") => ({ scheme: "exact", n
  * Starts the stand-in and the server, runs `fn`, and stops both. `balances` are in each token's smallest unit, keyed
  * by token address; `offers` may be a function of the request number, to change the price list between two requests.
  */
-async function withServer({ offers, balances = {}, env = {} }, fn) {
+async function withServer({ offers, balances = {}, env = {}, holders = [] }, fn) {
   const paid = [];
+  const named = []; // the wallet each unpaid request named in X-Autonomo-Payer
+
   const rpcMethods = [];
   let priced = 0;
   const site = createServer(async (req, res) => {
@@ -56,7 +58,13 @@ async function withServer({ offers, balances = {}, env = {} }, fn) {
       res.setHeader("content-type", "application/json");
       return res.end(JSON.stringify({ ok: true }));
     }
-    const accepts = typeof offers === "function" ? offers(priced++) : offers;
+    const who = req.headers["x-autonomo-payer"] ?? null;
+    named.push(who);
+    const holder = who !== null && holders.includes(who.toLowerCase());
+    const listed = typeof offers === "function" ? offers(priced++) : offers;
+    // A holder is listed half, rounded up, as the gateway does.
+    const accepts = holder ? listed.map((o) => ({ ...o, amount: String((BigInt(o.amount) + 1n) / 2n) })) : listed;
+    if (who) res.setHeader("x-autonomo-holder-price", holder ? "half" : "none");
     const required = { x402Version: 2, accepts, resource: { url: `http://localhost${req.url}`, description: "test", mimeType: "application/json" } };
     res.statusCode = 402;
     res.setHeader("payment-required", Buffer.from(JSON.stringify(required)).toString("base64"));
@@ -79,7 +87,7 @@ async function withServer({ offers, balances = {}, env = {} }, fn) {
     return { isError: Boolean(r.isError), text, json: r.isError ? null : JSON.parse(text) };
   };
   try {
-    await fn({ tool, paid, rpcMethods, client });
+    await fn({ tool, paid, rpcMethods, client, named });
   } finally {
     await client.close();
     await new Promise((r) => site.close(r));
@@ -126,7 +134,7 @@ test("pays with USDC on Base when asked: signed for Base, with a Basescan link",
     assert.equal(paid.length, 1);
     assert.equal(paid[0].accepted.network, "eip155:8453");
     assert.equal(await signer(paid[0], "USD Coin", "2", 8453), WALLET);
-    assert.deepEqual(r.json.paid, { amount: "0.01", token: "USDC on Base", chain: "Base", from: WALLET, to: PAY_TO });
+    assert.deepEqual(r.json.paid, { amount: "0.01", token: "USDC on Base", chain: "Base", from: WALLET, to: PAY_TO, holderPrice: false });
     assert.match(r.json.tx, /^https:\/\/basescan\.org\/tx\/0x/);
     assert.equal(r.json.spentToday, "0.01 of 5 dollars (USDG and USDC)");
     assert.deepEqual(r.json.data, { ok: true });
@@ -228,5 +236,30 @@ test("wallet_status reads both chains, shows the limits and signs nothing", asyn
     const none = await tool("wallet_status");
     assert.ok(none.isError);
     assert.match(none.text, /No wallet set/);
+  });
+});
+
+test("the wallet is named on every price check, and a holder is shown and pays the holder price", async () => {
+  await withServer({ offers: [usdgOffer("20000"), autonomoOffer("118000000000000000000")], balances: { [USDG.toLowerCase()]: 50_000n }, holders: [WALLET.toLowerCase()] }, async ({ tool, paid, named }) => {
+    const price = await tool("get_price", call());
+    assert.deepEqual(price.json.offers.map((o) => `${o.amount} ${o.token}`), ["0.01 USDG", "59 AUTONOMO"]);
+    assert.match(price.json.holderPrice, /^Half price/);
+    const r = await tool("call_api", call("usdg"));
+    assert.ok(!r.isError, r.text);
+    assert.equal(paid.length, 1);
+    assert.equal(paid[0].accepted.amount, "10000", "signed for the halved amount");
+    assert.equal(r.json.paid.holderPrice, true);
+    assert.ok(named.length >= 3 && named.every((w) => w === WALLET), "the price check and both requests of the payment named the wallet");
+  });
+});
+
+test("a wallet without the holder price is shown and pays the list price", async () => {
+  await withServer({ offers: [usdgOffer("20000")], balances: { [USDG.toLowerCase()]: 50_000n } }, async ({ tool, paid }) => {
+    const price = await tool("get_price", call());
+    assert.equal(price.json.holderPrice, undefined);
+    const r = await tool("call_api", call("usdg"));
+    assert.ok(!r.isError, r.text);
+    assert.equal(paid[0].accepted.amount, "20000");
+    assert.equal(r.json.paid.holderPrice, false);
   });
 });

@@ -4,6 +4,7 @@ import { CopyButton } from "@/components/copy-button";
 import { BURN_BPS, BURN_DEAD, burnFactory, buybackBurner } from "@/lib/payments/burn";
 import { TOKEN } from "@/lib/constants";
 import { bondEnabled } from "@/lib/trust/bond";
+import { HOLDER_SHARE, holderMinUsd, holderPriceEnabled } from "@/lib/payments/holder-rules";
 import { verifiedAmount, verifiedEnabled } from "@/lib/trust/verified";
 import { Page, Section } from "../ui";
 
@@ -33,10 +34,53 @@ export default function TokenPage() {
             gateway whose owner accepts it, in {TOKEN.symbol} on {TOKEN.chainName}. The Agent Playground and the Telegram
             bot pay in {TOKEN.symbol}.
           </li>
+          {holderPriceEnabled() && (
+            <li>
+              <b>Holder price:</b> hold ${holderMinUsd()} of it on average and pay half for the official APIs. See below.
+            </li>
+          )}
           {burn && <li><b>Burns:</b> {BURN_BPS / 100}% of every paid API call is burned. See below.</li>}
           {verifiedEnabled() && <li><b>Verified:</b> API providers who hold it get a badge on their APIs. See below.</li>}
         </ul>
       </Section>
+
+      {holderPriceEnabled() && (
+        <Section id="holder-price" title="Holder price: half off the official APIs">
+          <p>
+            A wallet whose {TOKEN.symbol} balance, averaged over a whole UTC day, was worth ${holderMinUsd()} or more pays{" "}
+            {HOLDER_SHARE * 100}% of the price for every <Link href="/docs/official-apis">official API</Link> all of the next
+            day. It applies to every token they take: USDG, {TOKEN.symbol} and USDC on Base. Paying in {TOKEN.symbol} is
+            already 20% cheaper, so a holder paying in {TOKEN.symbol} pays 40% of the dollar price.
+          </p>
+          <ul className="list-disc space-y-1 pl-5">
+            <li>
+              <b>What counts:</b> the {TOKEN.symbol} in the wallet that signs the payment, averaged over every block of the
+              previous UTC day and valued at that day&apos;s average pool price, the same price API prices in{" "}
+              {TOKEN.symbol} follow. Tokens bought today count from tomorrow; tokens held for a few minutes count for a few
+              minutes. Tokens in a pool, a locker or another wallet don&apos;t count.
+            </li>
+            <li>
+              <b>Getting it:</b> the SDK and CLI from 0.1.6, the Python SDK from 0.1.4 and the MCP server from 0.1.6 name
+              the wallet by themselves and pay the halved price. Over plain HTTP, send{" "}
+              <code>X-Autonomo-Payer: &lt;your wallet&gt;</code> with the unpaid request: the 402 then lists the halved
+              amounts and says <code>X-Autonomo-Holder-Price: half</code>. The header only asks; the gateway checks the
+              wallet that signs the payment.
+            </li>
+            <li>
+              <b>Checking a wallet:</b> <code>GET /api/v1/holder/&lt;wallet&gt;</code> answers whether it has the holder price
+              today, its average and the minimum in tokens. Free, no key.
+            </li>
+            <li>
+              <b>On Base:</b> a payment in USDC on Base gets it when it comes from a plain wallet, whose key holds the same
+              address on {TOKEN.chainName}. A contract wallet gets it on {TOKEN.chainName} only.
+            </li>
+            <li>
+              <b>Not covered:</b> APIs run by creators, whose price is theirs to set; private payments through Gloam, where
+              the payer can&apos;t be seen; and calls through the Router.
+            </li>
+          </ul>
+        </Section>
+      )}
 
       {burn && (
         <Section id="burn" title="Burn on paid calls">

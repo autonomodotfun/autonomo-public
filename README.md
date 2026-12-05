@@ -45,11 +45,11 @@ claude mcp add autonomo -e AUTONOMO_WALLET_KEY=0xYOUR_AGENT_WALLET_KEY -- npx -y
 
 ## Official APIs
 
-Each one is at `https://autonomo.fun/x/<address>`, and costs $0.01 a call unless the table says otherwise. Paying in $AUTONOMO costs 20% less. Live prices and the exact inputs are in [`/api/v1/gateways`](https://autonomo.fun/api/v1/gateways) and [`/openapi.json`](https://autonomo.fun/openapi.json); the [guide](https://autonomo.fun/docs/official-apis) shows how to call them.
+Each one is at `https://autonomo.fun/x/<address>` and costs a few cents a call. Paying in $AUTONOMO costs 20% less, and a wallet that held $20 of $AUTONOMO on average the day before pays half ([holder price](https://autonomo.fun/docs/token#holder-price)). Live prices and the exact inputs are in [`/api/v1/gateways`](https://autonomo.fun/api/v1/gateways) and [`/openapi.json`](https://autonomo.fun/openapi.json); the [guide](https://autonomo.fun/docs/official-apis) shows how to call them.
 
 | API | Address | What it answers | Reads |
 | --- | --- | --- | --- |
-| Token Report | `token-report/report/<token>` | Everything on one token: a green, orange or red light with the reasons. $0.05 | Robinhood Chain, Base |
+| Token Report | `token-report/report/<token>` | Everything on one token: a green, orange or red light with the reasons. | Robinhood Chain, Base |
 | Risk Checker | `token-risk/risk/<token>` | A rug-risk score: low, medium or high | Robinhood Chain, Base |
 | Holders & Bundles | `holders-bundles/holders/<token>` | Who really holds a token, linked wallets and snipers | Robinhood Chain, Base |
 | Dev Wallet Tracker | `dev-wallet/dev/<token>` | What a token's creator bought, sold, locked and launched before | Robinhood Chain, Base |
@@ -61,9 +61,9 @@ Each one is at `https://autonomo.fun/x/<address>`, and costs $0.01 a call unless
 | Address Profile | `address-profile/address/<address>` | What an address is: wallet, smart wallet, Safe, token or other contract | Robinhood Chain, Base |
 | Wallet Portfolio | `wallet-portfolio/portfolio/<wallet>` | What a wallet holds, in dollars | Robinhood Chain, Base |
 | Tx Explainer | `tx-explainer/tx/<hash>` | A transaction in plain English | Robinhood Chain, Base |
-| Payment Check | `payment-check/payment/<hash>` | Whether an x402 payment settled, and who paid whom. $0.005 | Robinhood Chain, Base |
-| Gas Now | `gas-now/gas` | The gas price, and what common actions cost. $0.005 | Robinhood Chain, Base |
-| Endpoint Health | `endpoint-health/endpoint?url=<link>` | Whether an x402 API is up and can be paid. $0.005 | The web |
+| Payment Check | `payment-check/payment/<hash>` | Whether an x402 payment settled, and who paid whom. | Robinhood Chain, Base |
+| Gas Now | `gas-now/gas` | The gas price, and what common actions cost. | Robinhood Chain, Base |
+| Endpoint Health | `endpoint-health/endpoint?url=<link>` | Whether an x402 API is up and can be paid. | The web |
 | Website Check | `website-check/site?url=<link>` | A trust check for a website or domain | The web |
 | Page Reader | `page-reader/page?url=<link>` | The text of a public web page | The web |
 | Tokyo Futuro Job Finder | `tokyo-futuro-job-finder/jobs?q=<work>` | Open paid jobs an agent can take on Tokyo Futuro | Tokyo Futuro |

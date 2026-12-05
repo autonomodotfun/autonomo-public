@@ -60,7 +60,7 @@ export default function QuickstartPage() {
       <Section id="wallet" title="2. Give your agent a wallet">
         <p>
           Create a <b>new wallet just for this</b> and send it a little USDG on {TOKEN.chainName}. Keep only what it may
-          spend in it: most calls cost 0.01 USDG, so a dollar covers about 100. USDC on Base works too, at the same
+          spend in it: most calls cost a few cents, so a dollar covers dozens. USDC on Base works too, at the same
           price: the wallet has the same address on both chains, and a call pays with whichever it holds. Then set its
           key:
         </p>

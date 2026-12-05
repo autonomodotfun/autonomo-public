@@ -384,3 +384,60 @@ def test_receipts_say_which_chain_was_paid_on():
     a._base_balance = lambda token, owner: 10_000
     assert a.call("newest launches").receipt.chain == "Robinhood Chain"
     assert a.call("newest launches", pay_with="usdc").receipt.chain == "Base"
+
+
+# ---------- The holder price ----------
+
+
+def _holder_fake(holders):
+    """A gateway that lists half when the unpaid request names a wallet it knows as a holder."""
+    named, seen = [], {}
+
+    def handler(request: httpx.Request):
+        if request.url.path == "/api/v1/gateways":
+            data = [{"slug": s, "name": n, "description": d, "usage": p, "verified": True, "trackRecord": {"successRate": 1, "paidCalls": c}} for s, n, d, p, c in APIS]
+            return httpx.Response(200, json={"data": data})
+        if request.headers.get("payment-signature"):
+            seen["env"] = json.loads(base64.b64decode(request.headers["payment-signature"]))
+            settled = base64.b64encode(json.dumps({"transaction": "0x" + "ab" * 32}).encode()).decode()
+            return httpx.Response(200, json={"ok": 1}, headers={"payment-response": settled})
+        who = request.headers.get("x-autonomo-payer")
+        named.append(who)
+        holder = bool(who) and who.lower() in holders
+        required = {"x402Version": 2, "accepts": [_exact(USDG, "15000" if holder else "30000", {"name": "Global Dollar", "version": "1"})], "resource": {"url": str(request.url)}}
+        headers = {"payment-required": base64.b64encode(json.dumps(required).encode()).decode()}
+        if who:
+            headers["x-autonomo-holder-price"] = "half" if holder else "none"
+        return httpx.Response(402, json={}, headers=headers)
+
+    return httpx.Client(transport=httpx.MockTransport(handler)), named, seen
+
+
+def test_a_holder_is_priced_and_pays_half():
+    me = Account.from_key(KEY).address
+    client, named, seen = _holder_fake({me.lower()})
+    a = Autonomo(private_key=KEY, pay_with="usdg", http=client, spend_store=MemoryStore())
+    a._balance = lambda token, owner: 10**9
+    result = a.call("newest launches")
+    assert named[0] == me
+    assert seen["env"]["accepted"]["amount"] == "15000"
+    assert "_holder_price" not in seen["env"]["accepted"]
+    assert result.receipt.amount == "0.015" and result.receipt.holder_price is True
+
+
+def test_a_wallet_without_it_pays_the_list_price():
+    client, _, seen = _holder_fake(set())
+    a = Autonomo(private_key=KEY, pay_with="usdg", http=client, spend_store=MemoryStore())
+    a._balance = lambda token, owner: 10**9
+    result = a.call("newest launches")
+    assert seen["env"]["accepted"]["amount"] == "30000" and result.receipt.holder_price is False
+
+
+def test_a_keyless_quote_can_name_a_wallet():
+    holder = "0x1111111111111111111111111111111111111111"
+    client, named, _ = _holder_fake({holder})
+    a = Autonomo(http=client, spend_store=MemoryStore())
+    q = a.quote("newest launches", payer=holder)
+    assert q["holder_price"] is True and [o["amount"] for o in q["offers"]] == ["0.015"]
+    q = a.quote("newest launches")
+    assert q["holder_price"] is False and named[-1] is None

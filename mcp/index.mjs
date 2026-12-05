@@ -20,7 +20,7 @@ import { ExactEvmScheme } from "@x402/evm/exact/client";
 import { wrapFetchWithPayment } from "@x402/fetch";
 import { z } from "zod";
 
-const VERSION = "0.1.5";
+const VERSION = "0.1.6";
 const BASE = (process.env.AUTONOMO_BASE_URL || "https://autonomo.fun").replace(/\/+$/, "");
 const NETWORK = "eip155:4663";
 const RPC = process.env.AUTONOMO_RPC_URL || "https://rpc.mainnet.chain.robinhood.com";
@@ -153,9 +153,20 @@ function gatewayUrl(slug, path = "/") {
   return url.toString();
 }
 
-/** The 402 price list for a gateway call, without paying. */
+/** The wallet this server pays from, or null when no valid key is set. Naming it doesn't need it to be able to pay. */
+function payerAddress() {
+  const key = process.env.AUTONOMO_WALLET_KEY?.trim();
+  return key && /^0x[0-9a-fA-F]{64}$/.test(key) ? privateKeyToAccount(key).address : null;
+}
+
+/**
+ * The 402 price list for a gateway call, without paying. The wallet is named in X-Autonomo-Payer, so a wallet that
+ * held $20 of Autonomo-token on average the day before is shown the holder price on official APIs: half. The gateway
+ * checks the wallet that signs the payment, so naming one proves nothing on its own.
+ */
 async function quote(url) {
-  const res = await fetch(url, { signal: AbortSignal.timeout(20_000) });
+  const payer = payerAddress();
+  const res = await fetch(url, { headers: payer ? { "X-Autonomo-Payer": payer } : {}, signal: AbortSignal.timeout(20_000) });
   let required = decode(res.headers.get("payment-required"));
   if (!required && res.status === 402) {
     try {
@@ -168,6 +179,7 @@ async function quote(url) {
   }
   if (res.status === 503 && res.headers.get("retry-after")) fail(UPDATING);
   if (res.status !== 402 || !Array.isArray(required?.accepts)) fail(`Expected a 402 price list, got ${res.status}.`);
+  required.holderPrice = res.headers.get("x-autonomo-holder-price") === "half";
   return required;
 }
 
@@ -276,7 +288,8 @@ async function pay(url, payWith) {
           r.payTo.toLowerCase() === choice.payTo.toLowerCase(),
       ) ?? fail("The price or payee changed after it was checked, so nothing was paid. Check the price again."),
   });
-  const res = await wrapFetchWithPayment(fetch, client)(url, { signal: AbortSignal.timeout(60_000) });
+  // The same wallet is named as for the price checked above, so the amounts listed are the same.
+  const res = await wrapFetchWithPayment(fetch, client)(url, { headers: { "X-Autonomo-Payer": account.address }, signal: AbortSignal.timeout(60_000) });
   if (res.status !== 200) {
     const reason = decode(res.headers.get("payment-required"))?.error;
     fail(reason ? `Payment rejected: ${reason}` : `The API answered ${res.status} after payment (you weren't charged if it didn't settle).`);
@@ -293,7 +306,7 @@ async function pay(url, payWith) {
     data = text.slice(0, 20_000);
   }
   return {
-    paid: { amount: formatUnits(amount, token.decimals), token: token.label, chain: token.chain, from: account.address, to: choice.payTo },
+    paid: { amount: formatUnits(amount, token.decimals), token: token.label, chain: token.chain, from: account.address, to: choice.payTo, holderPrice: required.holderPrice },
     tx: tx ? `${token.explorer}/tx/${tx}` : null,
     approveTx: approveTx ? `${EXPLORER}/tx/${approveTx}` : null,
     spentToday: `${formatUnits(spentOnBudget(name), token.decimals)} of ${formatUnits(token.daily, token.decimals)} ${usd ? "dollars (USDG and USDC)" : token.symbol}`,
@@ -404,7 +417,13 @@ server.registerTool(
   wrap(async ({ slug, path }) => {
     const url = gatewayUrl(slug, path);
     const required = await quote(url);
-    return { url, description: required.resource?.description ?? null, offers: offersFrom(required), defaultPayment: PAY_LABEL[DEFAULT_PAY] };
+    return {
+      url,
+      description: required.resource?.description ?? null,
+      offers: offersFrom(required),
+      ...(required.holderPrice ? { holderPrice: "Half price: this wallet held $20 of Autonomo-token on average yesterday." } : {}),
+      defaultPayment: PAY_LABEL[DEFAULT_PAY],
+    };
   }),
 );
 
@@ -414,7 +433,7 @@ server.registerTool(
     title: "Pay for and call an API",
     description:
       "Pay for one call to an Autonomo API with x402 and return the answer. Spends USDG or $AUTONOMO from the configured wallet on " +
-      "Robinhood Chain (usually 0.01 USDG, or 20% less in $AUTONOMO), or USDC on Base at the same dollar price, within a per-call cap " +
+      "Robinhood Chain (a few cents, 20% less in $AUTONOMO, and half on official APIs for a wallet holding $20 of $AUTONOMO), or USDC on Base at the same dollar price, within a per-call cap " +
       "and a daily budget. Returns the data and the payment transaction link.",
     inputSchema: {
       slug: z.string().describe("The API's slug from find_apis, e.g. token-risk."),

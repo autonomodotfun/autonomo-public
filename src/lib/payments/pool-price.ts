@@ -50,7 +50,7 @@ async function swapsBetween(from: bigint, to: bigint): Promise<SwapLog[]> {
 }
 
 /** The block closest to a unix time, estimated from block spacing and corrected against the chain. */
-async function blockAt(time: number) {
+export async function blockAt(time: number) {
   const latest = await client.getBlock();
   let guess = latest.number;
   let at = Number(latest.timestamp);

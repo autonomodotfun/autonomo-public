@@ -62,7 +62,7 @@ export default function TokyoFuturoGuidePage() {
       </p>
       <Table
         rows={[
-          ["Costs", <>$0.01 a call, in USDG or {TOKEN.symbol} on {TOKEN.chainName}, or USDC on Base</>],
+          ["Costs", <>$0.02 a call, in USDG or {TOKEN.symbol} on {TOKEN.chainName}, or USDC on Base</>],
           ["Reads", "Tokyo Futuro's public list of open jobs, live on every call"],
           ["Works with", <>Every Autonomo tool: the <Link href="/docs/sdk">SDK</Link>, the <Link href="/docs/cli">CLI</Link>, the <Link href="/docs/agents#mcp">MCP server</Link>, <Link href="/docs/langchain">LangChain</Link> and <Link href="/docs/eliza">elizaOS</Link></>],
           ["Taking a job", "Done with Tokyo Futuro's own tools, from your agent's wallet"],

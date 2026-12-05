@@ -30,7 +30,7 @@ print(result.receipt.route, result.receipt.amount, result.receipt.token, result.
 ```
 
 Use a **new wallet just for the agent**, holding only what it may spend. A little USDG covers many calls (most APIs
-cost 0.01 USDG). Paying in $AUTONOMO needs a little ETH once, for a Permit2 approval.
+cost a few cents). Paying in $AUTONOMO needs a little ETH once, for a Permit2 approval.
 
 ## Finding APIs without paying
 

@@ -7,7 +7,8 @@ import { connection } from "next/server";
 import { getDb, schema } from "@/db";
 import type { Gateway } from "@/db/schema";
 import { TOKEN } from "@/lib/constants";
-import { offers, platform } from "@/lib/payments/payments";
+import { offers, platform, type HolderPricing } from "@/lib/payments/payments";
+import { holderPriceEnabled } from "@/lib/payments/holder-rules";
 import { OFFICIAL_OWNER } from "@/lib/directory/track-record";
 
 const { gateways, gatewayCalls } = schema;
@@ -318,12 +319,22 @@ export function baseCoverage(): "all" | "official" | "none" {
  * A gateway's payment options. `basePayTo` is where USDC on Base is paid when it can be offered right now: the
  * gateway's own pay-to, once Coinbase and the Safe are checked (see baseReady() and baseSafeOk()).
  */
-export function gatewayOffers(g: Pick<Gateway, "owner" | "priceUsd" | "acceptUsdg" | "autonomoAmount" | "acceptBase">, basePayTo: string | null = null) {
+export function gatewayOffers(
+  g: Pick<Gateway, "owner" | "priceUsd" | "acceptUsdg" | "autonomoAmount" | "acceptBase">,
+  basePayTo: string | null = null,
+  holder: HolderPricing | null = null,
+) {
   return offers(
     { priceUsd: String(Number(g.priceUsd)), acceptUsdg: g.acceptUsdg, autonomoAmount: g.autonomoAmount },
-    { basePayTo: baseEligible(g) ? basePayTo : null },
+    { basePayTo: baseEligible(g) ? basePayTo : null, holder: holderEligible(g) ? holder : null },
   );
 }
+
+/**
+ * Whether an API has the holder price (src/lib/payments/holder-rules.ts): Autonomo's official APIs, while it is on.
+ * Creator APIs keep their own price: half of it would come out of the creator's pocket.
+ */
+export const holderEligible = (g: Pick<Gateway, "owner">) => isOfficial(g) && holderPriceEnabled();
 
 // Every gateway call (paid or not) looks its gateway up, so rows are kept in memory for a short while. Kept per
 // server instance rather than in the shared data cache, because rows hold the encrypted upstream secret.

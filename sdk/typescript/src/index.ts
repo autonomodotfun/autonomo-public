@@ -32,7 +32,7 @@ import {
 } from "viem";
 import { privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
 
-export const VERSION = "0.1.5";
+export const VERSION = "0.1.6";
 
 const NETWORK = "eip155:4663";
 const CHAIN_ID = 4663;
@@ -123,6 +123,11 @@ export type CallOptions = {
   private?: boolean;
   /** Override payWith for this call. */
   payWith?: TokenName | "auto";
+  /**
+   * The wallet to show prices for, when quoting without a key. With a key it is that wallet. A wallet that held $20 of
+   * Autonomo-token on average the day before is shown, and pays, the holder price on Autonomo's official APIs: half.
+   */
+  payer?: string;
 };
 
 export type Route = "usdg" | "autonomo" | "usdc" | "gloam" | "borro";
@@ -143,6 +148,8 @@ export type Receipt = {
   approveTx: string | null;
   at: string;
   spentToday: string;
+  /** Paid at the holder price: half, because the wallet held $20 of Autonomo-token on average the day before. */
+  holderPrice: boolean;
 };
 
 export type CallResult<T = unknown> = { data: T; receipt: Receipt };
@@ -369,10 +376,12 @@ export class Autonomo {
   /** What a call would cost, without paying. */
   async quote(query: string, opts: CallOptions = {}) {
     const { api, url } = await this.resolve(query, opts);
-    const required = await this.priceList(url);
+    const required = await this.priceList(url, opts.payer);
     return {
       api,
       url,
+      /** The prices are the holder price: half (see CallOptions.payer). */
+      holderPrice: this.holder.get(required) === true,
       offers: required.accepts.map((a) => {
         const t = tokenByAsset(a.asset, a.network);
         const label = t ? (t.name === "usdc" ? "USDC on Base" : t.symbol) : a.asset;
@@ -387,6 +396,7 @@ export class Autonomo {
     const account = this.account as PrivateKeyAccount;
     const { api, url } = await this.resolve(query, opts);
     const required = await this.priceList(url);
+    const holderPrice = this.holder.get(required) === true;
     const day = today();
     const spent = await this.store.get(day);
 
@@ -430,6 +440,7 @@ export class Autonomo {
         approveTx: null,
         at: new Date().toISOString(),
         spentToday: `${formatUnits(after, token.decimals)} of ${formatUnits(this.daily[limit], token.decimals)} ${unit}`,
+        holderPrice: holderPrice && route !== "gloam",
         ...extra,
       };
       return { data: data as T, receipt };
@@ -550,8 +561,17 @@ export class Autonomo {
     return { api, url: this.gatewayUrl(api.slug, opts.path ?? fill(api.path, opts.input)) };
   }
 
-  private async priceList(url: string): Promise<PaymentRequired> {
-    const res = await this.fetch(url, { signal: AbortSignal.timeout(20_000) });
+  // Which price lists came at the holder price, as the gateway said in X-Autonomo-Holder-Price.
+  private readonly holder = new WeakMap<PaymentRequired, boolean>();
+
+  /**
+   * The 402 price list for a call. The paying wallet is named in X-Autonomo-Payer, so a wallet that has the holder
+   * price is shown it. The gateway checks the wallet that signs the payment, so naming one proves nothing on its own.
+   */
+  private async priceList(url: string, payer?: string): Promise<PaymentRequired> {
+    const who = payer ?? this.account?.address;
+    const headers: Record<string, string> = who && /^0x[0-9a-fA-F]{40}$/.test(who) ? { "X-Autonomo-Payer": who } : {};
+    const res = await this.fetch(url, { headers, signal: AbortSignal.timeout(20_000) });
     let required = unb64<PaymentRequired>(res.headers.get("payment-required"));
     if (!required && res.status === 402) {
       try {
@@ -564,6 +584,7 @@ export class Autonomo {
     }
     if (res.status === 503) fail("updating", "This API is paused or being updated. Try again later.");
     if (res.status !== 402 || !Array.isArray(required?.accepts)) fail("no_price", `Expected a 402 price list from ${url}, got ${res.status}.`);
+    this.holder.set(required!, res.headers.get("x-autonomo-holder-price") === "half");
     return required!;
   }
 

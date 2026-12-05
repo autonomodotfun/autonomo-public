@@ -308,3 +308,70 @@ test("a quote labels USDC on Base", async () => {
   const q = await client(f).quote("newest launches", { slug: "new-launches" });
   assert.deepEqual(q.offers.map((o) => o.token), ["USDG", "USDC on Base"]);
 });
+
+// A fake gateway with the holder price: it lists half when the unpaid request names a wallet it knows as a holder.
+function holderFetch(holders) {
+  const named = [];
+  const f = async (url, init = {}) => {
+    const u = String(url);
+    if (u === "https://rpc.test/" || u === "https://base.test/") {
+      const body = JSON.parse(init.body);
+      const one = (b) => ({ jsonrpc: "2.0", id: b.id, result: `0x${(1_000_000n).toString(16).padStart(64, "0")}` });
+      return new Response(JSON.stringify(Array.isArray(body) ? body.map(one) : one(body)));
+    }
+    if (u.endsWith("/api/v1/gateways")) {
+      return Response.json({ data: [{ slug: "token-risk", name: "Risk Checker", usage: "/risk/<token>", verified: true, price: {} }] });
+    }
+    const headers = init.headers ?? {};
+    if (headers["PAYMENT-SIGNATURE"]) {
+      f.paid.push(JSON.parse(Buffer.from(headers["PAYMENT-SIGNATURE"], "base64").toString()));
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "payment-response": Buffer.from(JSON.stringify({ success: true, transaction: `0x${"ab".repeat(32)}` })).toString("base64") } });
+    }
+    const who = headers["X-Autonomo-Payer"];
+    named.push(who ?? null);
+    const holder = who && holders.includes(who.toLowerCase());
+    const accepts = [exact(USDG, holder ? "15000" : "30000", { name: "Global Dollar", version: "1" })];
+    return new Response("{}", {
+      status: 402,
+      headers: {
+        "payment-required": Buffer.from(JSON.stringify({ x402Version: 2, accepts, resource: { url: u } })).toString("base64"),
+        ...(who ? { "x-autonomo-holder-price": holder ? "half" : "none" } : {}),
+      },
+    });
+  };
+  f.paid = [];
+  f.named = named;
+  return f;
+}
+
+test("the price list names the paying wallet, and a holder pays half with a receipt that says so", async () => {
+  const me = privateKeyToAccount(KEY).address;
+  const f = holderFetch([me.toLowerCase()]);
+  const { receipt } = await withGlobalFetch(f, () => client(f, { payWith: "usdg" }).call("risk", { slug: "token-risk", path: "/risk/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96" }));
+  assert.equal(f.named[0], me, "X-Autonomo-Payer is the wallet's own address");
+  assert.equal(f.paid[0].accepted.amount, "15000");
+  assert.equal(f.paid[0].payload.authorization.from, me);
+  assert.equal(receipt.amount, "0.015");
+  assert.equal(receipt.holderPrice, true);
+});
+
+test("a wallet without the holder price pays the list price", async () => {
+  const f = holderFetch([]);
+  const { receipt } = await withGlobalFetch(f, () => client(f, { payWith: "usdg" }).call("risk", { slug: "token-risk", path: "/risk/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96" }));
+  assert.equal(f.paid[0].accepted.amount, "30000");
+  assert.equal(receipt.holderPrice, false);
+});
+
+test("a quote without a key can be priced for a named wallet, and names none otherwise", async () => {
+  const holder = "0x1111111111111111111111111111111111111111";
+  const f = holderFetch([holder]);
+  const keyless = new Autonomo({ fetch: f, spendStore: memoryStore(), baseUrl: "https://autonomo.test" });
+  const q = await keyless.quote("risk", { slug: "token-risk", path: "/risk/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96", payer: holder });
+  assert.equal(q.holderPrice, true);
+  assert.deepEqual(q.offers.map((o) => o.amount), ["0.015"]);
+  const plain = await keyless.quote("risk", { slug: "token-risk", path: "/risk/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96" });
+  assert.equal(plain.holderPrice, false);
+  assert.equal(f.named.at(-1), null, "no wallet, no header");
+  await keyless.quote("risk", { slug: "token-risk", path: "/risk/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96", payer: "not-a-wallet" });
+  assert.equal(f.named.at(-1), null, "a malformed wallet isn't sent");
+});

@@ -56,7 +56,7 @@ export default function LaunchGuidePage() {
                 : `A wallet that works on ${TOKEN.chainName}. You sign in with it and it gets paid.`}
               {base && " The same wallet address is paid on Base too, so there's nothing extra to set up for Base."}
             </li>
-            <li>A price in mind. The official Autonomo APIs charge 0.01 USDG per call, for comparison.</li>
+            <li>A price in mind. The official Autonomo APIs charge from 0.01 to 0.10 USDG per call, for comparison.</li>
           </ul>
         </Section>
 
