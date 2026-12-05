@@ -759,3 +759,60 @@ export const reportOutcomes = pgTable(
   },
   (t) => [uniqueIndex("report_outcomes_token_day_idx").on(t.chain, t.token, t.day), index("report_outcomes_at_idx").on(t.at)],
 );
+
+// The Agent Arena (src/lib/arena): one row per wallet that entered. A no-code desk runs the desk engine with the
+// player's settings, under the desk id "arena:<wallet>" in the desk tables; an own agent trades through the API.
+export const arenaEntries = pgTable(
+  "arena_entries",
+  {
+    // Lowercased wallet address: the one that signed the entry, holds the tokens and pays for the trades.
+    wallet: text("wallet").primaryKey(),
+    kind: text("kind").$type<"desk" | "agent">().notNull(),
+    // A no-code desk's style and its three numbers (src/lib/arena/arena.ts); null for an own agent.
+    settings: jsonb("settings").$type<{ style: string; tradeUsd: number; stopLossPercent: number; takeProfitPercent: number }>(),
+    enteredAt: timestamp("entered_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    // Token balances in base units: at entry, and the lowest at any reading since.
+    balanceAtEntry: numeric("balance_at_entry").notNull(),
+    lowestBalance: numeric("lowest_balance").notNull(),
+    lastReadAt: timestamp("last_read_at", { withTimezone: true }),
+    // When a reading found the wallet under the holding: it is out from then on, even if it buys back.
+    outAt: timestamp("out_at", { withTimezone: true }),
+    // Trades left to make, from packs: each buy or sell uses one.
+    credits: integer("credits").notNull().default(0),
+    tradesMade: integer("trades_made").notNull().default(0),
+  },
+  (t) => [index("arena_entries_entered_at_idx").on(t.enteredAt)],
+);
+
+// One row per pack paid for: a settled payment from the entered wallet, keyed by its transaction.
+export const arenaPacks = pgTable(
+  "arena_packs",
+  {
+    tx: text("tx").primaryKey(),
+    wallet: text("wallet").notNull(),
+    trades: integer("trades").notNull(),
+    rail: text("rail"),
+    asset: text("asset"),
+    amount: text("amount"),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("arena_packs_wallet_idx").on(t.wallet)],
+);
+
+// One reading an hour per entered wallet: its token balance (the holding rule), and during the week its desk's value
+// and how much of it is in positions (the exposure rule and the leaderboard).
+export const arenaReadings = pgTable(
+  "arena_readings",
+  {
+    id: serial("id").primaryKey(),
+    wallet: text("wallet").notNull(),
+    hour: timestamp("hour", { withTimezone: true }).notNull(),
+    // Null when the chain couldn't be read this hour.
+    balance: numeric("balance"),
+    valueUsd: doublePrecision("value_usd"),
+    positionsUsd: doublePrecision("positions_usd"),
+    at: timestamp("at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("arena_readings_wallet_hour_idx").on(t.wallet, t.hour), index("arena_readings_hour_idx").on(t.hour)],
+);

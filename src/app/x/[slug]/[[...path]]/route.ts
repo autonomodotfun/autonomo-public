@@ -15,6 +15,7 @@ import { noteRewardsCall, refHeaderOf } from "@/lib/rewards/rewards";
 import { officialPathAllowed, officialPathsText } from "@/lib/gateway/official-paths";
 import { retiredAnswer } from "@/lib/gateway/retired";
 import { recordOutcome, SCORED_SLUG } from "@/lib/scorecard/scorecard-store";
+import { ARENA_GATEWAYS, arenaAnswer, creditPack, isArenaGateway } from "@/lib/arena/arena-paid";
 
 // Hosted x402 gateway: autonomo.fun/x/<slug>/<path> -> <upstream>/<path>, paid per call.
 // Payments go to the owner's wallet, or to its burn splitter when burning is on (src/lib/payments/burn.ts); the upstream is
@@ -33,6 +34,8 @@ import { recordOutcome, SCORED_SLUG } from "@/lib/scorecard/scorecard-store";
 // average the day before. A client asks for it by naming its wallet in X-Autonomo-Payer on the unpaid request, and the
 // 402 then lists the halved amounts. A payment at a halved amount is only taken from a wallet that qualifies: the
 // wallet checked is the one that signed it, never the header.
+// The Agent Arena's two paid calls (arena-pack, arena-trade) are ordinary official gateways answered here, in-process,
+// instead of upstream (src/lib/arena/arena-paid.ts): the payer is the player, and a pack is credited once it settles.
 
 // Upstream calls may take up to 25 s (see forward()); leave headroom for payment verification and settlement.
 export const maxDuration = 60;
@@ -71,6 +74,7 @@ function paidHandler(g: Gateway, payTo: string, basePayTo: string | null, holder
     const prefix = `/x/${g.slug}`;
     fn = withX402(
       async (req: NextRequest) => {
+        if (isArenaGateway(g.slug)) return NextResponse.json(...(await arenaJson(g.slug, req)));
         const res = await forward(g, req, req.nextUrl.pathname.slice(prefix.length) || "/");
         return new NextResponse(res.body, { status: res.status, headers: res.headers });
       },
@@ -106,8 +110,13 @@ async function handle(request: NextRequest, ctx: { params: Promise<{ slug: strin
     return withHeaders(Response.json({ error: "gateway_paused", message: "This API is paused by its owner." }, { status: 503 }), slug);
   }
   const path = request.nextUrl.pathname.slice(`/x/${slug}`.length) || "/";
-  // An official API answers on its own paths only (src/lib/gateway/official-paths.ts). Nobody is charged.
-  if (isOfficial(g) && !officialPathAllowed(g, path)) {
+  // The Arena's calls answer on their one path only. Nobody is charged.
+  if (isArenaGateway(g.slug)) {
+    if (path !== "/" && path !== ARENA_GATEWAYS[g.slug]) {
+      return withHeaders(Response.json({ error: "not_found", message: `${g.name} answers at ${ARENA_GATEWAYS[g.slug]}.` }, { status: 404 }), slug);
+    }
+  } else if (isOfficial(g) && !officialPathAllowed(g, path)) {
+    // An official API answers on its own paths only (src/lib/gateway/official-paths.ts). Nobody is charged.
     const paths = officialPathsText(g.slug);
     return withHeaders(
       Response.json({ error: "not_found", message: paths ? `${g.name} answers at ${paths}.` : "This API has no such path." }, { status: 404 }),
@@ -129,12 +138,17 @@ async function handle(request: NextRequest, ctx: { params: Promise<{ slug: strin
 
   const started = Date.now();
   const gloam = gloamEnabledFor(g) ? gloamPaymentOf(request) : null;
+  // A private payment doesn't say who paid, and the Arena credits the payer: refused before anything is charged.
+  if (gloam && isArenaGateway(g.slug)) {
+    return withHeaders(Response.json({ error: "payer_needed", message: "Pay the Arena from the wallet that entered: a private payment can't be credited." }, { status: 400 }), slug);
+  }
   if (gloam) return withHeaders(await gloamCall(request, g, payTo, path, gloam, started), slug);
 
   const basePayTo = (await baseStatus(g)).payTo;
   const holder = await holderPricingFor(request.headers, g, basePayTo);
   let res = await paidHandler(g, payTo, basePayTo, holder.pricing)(request);
-  if (res.status === 402 && gloamOfferedFor(g)) res = await withGloamOption(res, request, g, payTo, path);
+  // The Arena credits the wallet that paid, which a private payment hides: its 402 never offers one.
+  if (res.status === 402 && gloamOfferedFor(g) && !isArenaGateway(g.slug)) res = await withGloamOption(res, request, g, payTo, path);
   if (holder.asked) res.headers.set(HOLDER_HEADER, holder.pricing ? "half" : "none");
 
   // Record attempts that carried a payment, after the response is sent.
@@ -154,6 +168,12 @@ async function handle(request: NextRequest, ctx: { params: Promise<{ slug: strin
     const scored = scoredCopy(g, res, settled);
     after(async () => {
       if (scored) await noteOutcome(scored, payer);
+      if (settled && g.slug === "arena-pack" && payer) {
+        const key = tx ?? `nonce:${auth.nonce ?? ""}:${payer}`;
+        await creditPack({ wallet: payer, tx: key, rail, asset: typeof accepted.asset === "string" ? accepted.asset : null, amount: typeof accepted.amount === "string" ? accepted.amount : null }).catch((e) =>
+          console.error("arena pack credit failed", key, e instanceof Error ? e.message : e),
+        );
+      }
       await recordCall({
         gatewayId: g.id,
         method: request.method,
@@ -181,6 +201,17 @@ async function handle(request: NextRequest, ctx: { params: Promise<{ slug: strin
 /** A copy of a sold Token Report's answer, for the scorecard to read once the answer is sent. Null for anything else. */
 function scoredCopy(g: Gateway, res: Response, sold: boolean) {
   return sold && res.status === 200 && isOfficial(g) && g.slug === SCORED_SLUG ? res.clone() : null;
+}
+
+/** An Arena call's answer as NextResponse.json arguments: its body and status. */
+async function arenaJson(slug: string, req: NextRequest): Promise<[unknown, { status: number }]> {
+  try {
+    const res = await arenaAnswer(slug, req);
+    return [await res.json(), { status: res.status }];
+  } catch (e) {
+    console.error("arena call failed", e instanceof Error ? e.message : e);
+    return [{ error: "unavailable", message: "The Arena is briefly unavailable. Nothing was charged." }, { status: 503 }];
+  }
 }
 
 /** Leaves the scorecard's row for a sold report. A report that can't be read or stored never fails the call. */

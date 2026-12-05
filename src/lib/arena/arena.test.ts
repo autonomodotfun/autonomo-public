@@ -1,0 +1,109 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { ARENA, cleanSettings, deskIdOf, exposurePercent, HOLDING_RAW, hourOf, mandateFor, phaseAt, prizeBlocks, rankStandings, STYLES, type Standing } from "./arena";
+import { LIMITS } from "@/lib/desk/mandate";
+
+const H = 3_600_000;
+const at = (iso: string) => new Date(iso);
+
+test("the week runs from Monday 00:00 to Sunday 23:59, Brussels time", () => {
+  assert.equal(phaseAt(at("2026-12-06T22:59:59Z")), "registration");
+  assert.equal(phaseAt(at("2026-12-06T23:00:00Z")), "running");
+  assert.equal(phaseAt(at("2026-12-13T22:59:59Z")), "running");
+  assert.equal(phaseAt(at("2026-12-13T23:00:00Z")), "review");
+  assert.equal(phaseAt(at("2026-12-15T23:00:00Z")), "over");
+  assert.equal(HOLDING_RAW, 1_000_000n * 10n ** 18n);
+  assert.deepEqual(hourOf(at("2026-12-07T10:42:13Z")), at("2026-12-07T10:00:00Z"));
+});
+
+test("settings from a player: unknown styles refused, numbers kept within bounds", () => {
+  assert.equal(cleanSettings(null), null);
+  assert.equal(cleanSettings({ style: "yolo" }), null);
+  assert.equal(cleanSettings({ style: "__proto__" }), null);
+  assert.deepEqual(cleanSettings({ style: "bold" }), { style: "bold", tradeUsd: 150, stopLossPercent: -15, takeProfitPercent: 40 });
+  assert.deepEqual(cleanSettings({ style: "careful", tradeUsd: 10_000, stopLossPercent: -90, takeProfitPercent: 2 }), {
+    style: "careful",
+    tradeUsd: LIMITS.maxPositionUsd,
+    stopLossPercent: -30,
+    takeProfitPercent: 10,
+  });
+  assert.deepEqual(cleanSettings({ style: "steady", tradeUsd: "lots", stopLossPercent: Number.NaN }), { style: "steady", tradeUsd: 100, stopLossPercent: -10, takeProfitPercent: 25 });
+});
+
+test("a holder's desk runs its style with the player's numbers, under its own desk id", () => {
+  const m = mandateFor("0xABCDEF0000000000000000000000000000001234", { style: "bold", tradeUsd: 75, stopLossPercent: -20, takeProfitPercent: 60 });
+  assert.equal(m.id, "arena:0xabcdef0000000000000000000000000000001234");
+  assert.equal(m.id, deskIdOf("0xabcdef0000000000000000000000000000001234"));
+  assert.equal(m.tradeUsd, 75);
+  assert.equal(m.stopLossPercent, -20);
+  assert.equal(m.greenOnly, STYLES.bold.base.greenOnly);
+});
+
+test("every style can reach the exposure the prizes need, within the hard limits", () => {
+  for (const [id, s] of Object.entries(STYLES)) {
+    const perPosition = Math.min(s.base.tradeUsd, LIMITS.maxPositionUsd, (ARENA.startingCashUsd * LIMITS.maxPortfolioPercent) / 100);
+    const most = Math.min(s.base.maxOpenPositions * perPosition, ARENA.startingCashUsd * (1 - LIMITS.minCashPercent / 100));
+    assert.ok(most / ARENA.startingCashUsd >= ARENA.minExposurePercent / 100, `${id} tops out at ${most}`);
+  }
+});
+
+test("exposure is the average share in positions over the week's hourly readings", () => {
+  const start = ARENA.startsAt.getTime();
+  const readings = [
+    { hour: new Date(start - H), valueUsd: 1000, positionsUsd: 0 }, // before the week: not counted
+    { hour: new Date(start), valueUsd: 1000, positionsUsd: 0 },
+    { hour: new Date(start + H), valueUsd: 1000, positionsUsd: 600 },
+    { hour: new Date(start + 2 * H), valueUsd: 900, positionsUsd: 810 },
+    { hour: new Date(start + 3 * H), valueUsd: null, positionsUsd: null }, // unread hour: skipped
+  ];
+  assert.equal(exposurePercent(readings), 50);
+  assert.equal(exposurePercent([]), null);
+});
+
+const desk = (over: Partial<Standing>): Standing => ({
+  wallet: "0x1",
+  kind: "desk",
+  valueUsd: 900,
+  trades: 10,
+  tokens: 4,
+  exposurePercent: 60,
+  lowestTokens: 1_500_000,
+  out: false,
+  team: false,
+  ...over,
+});
+
+test("no profit line: the highest value wins even under the starting capital", () => {
+  assert.deepEqual(prizeBlocks(desk({ valueUsd: 640 })), []);
+  const ranked = rankStandings([desk({ wallet: "0xa", valueUsd: 700 }), desk({ wallet: "0xb", valueUsd: 820 }), desk({ wallet: "0xc", valueUsd: 650 })]);
+  assert.deepEqual(
+    ranked.map((r) => [r.wallet, r.prizeRank]),
+    [
+      ["0xb", 1],
+      ["0xa", 2],
+      ["0xc", 3],
+    ],
+  );
+});
+
+test("a desk sitting in cash, a thin trader, a team wallet and one that dropped its holding can't take a prize", () => {
+  const cash = desk({ wallet: "0xcash", valueUsd: 998, exposurePercent: 8 });
+  const thin = desk({ wallet: "0xthin", valueUsd: 990, trades: 4, tokens: 2 });
+  const team = desk({ wallet: "0xteam", valueUsd: 1200, team: true });
+  const sold = desk({ wallet: "0xsold", valueUsd: 1100, lowestTokens: 900_000 });
+  const fair = desk({ wallet: "0xfair", valueUsd: 760 });
+  const ranked = rankStandings([cash, thin, team, sold, fair]);
+  assert.equal(ranked[0].wallet, "0xfair");
+  assert.equal(ranked[0].prizeRank, 1);
+  assert.ok(ranked.slice(1).every((r) => r.prizeRank === null && r.blocks.length > 0));
+  assert.match(prizeBlocks(cash).join(" "), /8% average exposure/);
+  assert.equal(prizeBlocks(thin).length, 2);
+});
+
+test("ties go to the desk with fewer trades", () => {
+  const ranked = rankStandings([desk({ wallet: "0xmany", valueUsd: 900, trades: 30 }), desk({ wallet: "0xfew", valueUsd: 900, trades: 8 })]);
+  assert.deepEqual(
+    ranked.map((r) => r.wallet),
+    ["0xfew", "0xmany"],
+  );
+});

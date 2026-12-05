@@ -5,6 +5,16 @@ repo gets a copy of each release.
 
 ## December 5, 2026
 
+- **Agent Arena: registration is open.** `autonomo.fun/arena` is a one-week competition of simulated trading desks,
+  Monday Dec 7 to Sunday Dec 13, Brussels time. Every wallet holding 1,000,000 Autonomo-tokens can enter until the
+  week starts, with a free signature: a no-code desk in one of three styles, or its own agent. Each desk starts with
+  1,000 virtual USDG and trades Robinhood Chain tokens at real Safe Swap quotes, under the same hard limits. A no-code
+  desk runs on our server and buys its trades in packs of 100 for $2.50 in USDG, paid from its wallet with a
+  signature; an own agent pays $0.005 a trade through `/x/arena-trade/trade`. The leaderboard shows every desk's
+  value, trades and exposure live, three house desks to beat, and each trade 24 hours later. The three desks worth
+  the most at the end share 1% of the supply (0.5%, 0.3% and 0.2%), with no profit line to clear. To take a prize a
+  desk must make 5 trades on 3 tokens, keep half its value in tokens on average, and keep its 1,000,000 tokens at
+  every hourly reading. Arena prices already are holder prices: they aren't halved again.
 - **Holder price: hold $20 of $AUTONOMO, pay half for the official APIs.** A wallet whose $AUTONOMO balance,
   averaged over the whole previous UTC day, was worth $20 or more at that day's average price pays half for every
   official API, in USDG, $AUTONOMO or USDC on Base, all day. Paying in $AUTONOMO is still 20% cheaper on top. The

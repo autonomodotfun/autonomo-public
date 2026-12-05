@@ -108,6 +108,16 @@ test("only the halved amounts count as a holder payment", () => {
   assert.equal(paysHolderAmount(official, SAFE, { x402Version: 1, payload: {} }), false, "an x402 v1 payment names no amount");
 });
 
+test("the Agent Arena's calls keep their price: it already is the holder price", async () => {
+  for (const slug of ["arena-pack", "arena-trade"]) {
+    const arena = { ...official, slug } as unknown as Gateway;
+    asked.length = 0;
+    assert.deepEqual(await holderPricingFor(hinted(), arena, SAFE, holding(status(true))), { pricing: null, asked: false });
+    assert.deepEqual(asked, [], "no holding is looked up");
+    assert.deepEqual(gatewayOffers(arena, SAFE, { robinhood: true, base: true }).map((o) => o.atomic), gatewayOffers(arena, SAFE).map((o) => o.atomic));
+  }
+});
+
 test("HOLDER_PRICE_USD=0 switches it off", async () => {
   process.env.HOLDER_PRICE_USD = "0";
   try {

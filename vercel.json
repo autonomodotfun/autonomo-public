@@ -7,6 +7,7 @@
     { "path": "/api/cron/router", "schedule": "*/5 * * * *" },
     { "path": "/api/cron/payers", "schedule": "*/10 * * * *" },
     { "path": "/api/cron/desk", "schedule": "*/5 * * * *" },
-    { "path": "/api/cron/scorecard", "schedule": "*/15 * * * *" }
+    { "path": "/api/cron/scorecard", "schedule": "*/15 * * * *" },
+    { "path": "/api/cron/arena", "schedule": "*/5 * * * *" }
   ]
 }
