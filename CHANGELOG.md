@@ -5,6 +5,12 @@ repo gets a copy of each release.
 
 ## December 6, 2026
 
+- **A dashboard that opens with what you earned.** Signed in, creators now see today, the last 7 days and all
+  time in dollars and $AUTONOMO, after the burn, then a bar for each of the last 30 days and one suggested next
+  step. Each API gets a light: green earning, orange waiting for calls, red failing, grey paused. The latest
+  paid calls show as receipts you can open on chain. Numbers, Scorecard, Partners, Roadmap, Rewards, Bond,
+  List your project and the creators' sign-in page now open the same way as the rest of the site, at the same
+  width.
 - **Pages that move as you scroll.** Sections, cards and receipts fade up into place as they come into view, on
   the homepage, the API pages, the directory, Proof, Burn, the Arena and more. It runs on the scroll alone, with
   no script, and everything stays still when your device asks for less motion. The homepage proof strip's

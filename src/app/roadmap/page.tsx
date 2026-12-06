@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { bondEnabled } from "@/lib/trust/bond";
+import { PageHead } from "@/components/page-head";
 
 export const metadata: Metadata = {
   title: "Roadmap",
@@ -163,12 +164,12 @@ function Items({ items, status }: { items: Item[]; status: Stage["status"] }) {
 
 export default function RoadmapPage() {
   return (
-    <div className="mx-auto max-w-4xl px-4 pt-12 sm:px-6">
-      <p className="font-mono text-xs tracking-wide text-accent uppercase">Roadmap</p>
-      <h1 className="heading page-title mt-2">Roadmap &amp; status</h1>
-      <p className="mt-4 text-muted">What&apos;s live today, what comes next, and what comes after that. Updated November 21, 2026.</p>
+    <div className="mx-auto max-w-6xl px-4 sm:px-6">
+      <PageHead label="Roadmap" title="Roadmap & status">
+        What&apos;s live today, what comes next, and what comes after that. Updated November 21, 2026.
+      </PageHead>
 
-      <ol className="mt-8 space-y-3">
+      <ol className="space-y-3">
         {ROADMAP.map((stage) => (
           <li key={stage.name} className={`reveal rounded-lg border p-4 ${STATUS_STYLE[stage.status].card}`}>
             <div className="flex items-center gap-3">

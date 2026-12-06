@@ -55,7 +55,7 @@ export default async function GatewayDashboard({
   const successRate = stats.last30.calls ? Math.round((stats.last30.settled / stats.last30.calls) * 100) : null;
 
   return (
-    <div className="mx-auto max-w-5xl px-4 pt-10 sm:px-6">
+    <div className="mx-auto max-w-6xl px-4 pt-10 sm:px-6">
       <Link href="/dashboard" className="text-sm text-muted hover:text-ink">← Your APIs</Link>
       {flags.saved === "1" && (
         <div role="status" className="mt-4 rounded-lg border border-accent bg-accent-soft px-4 py-3 text-sm font-medium text-accent">

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { PageHead } from "@/components/page-head";
 import { privyEnabled } from "@/lib/auth/privy";
 import { authEnabled } from "@/lib/auth/session";
 import { baseCoverage } from "@/lib/gateway/gateway";
@@ -14,13 +15,13 @@ import { PrivySignIn } from "./privy";
  */
 export function SignedOut() {
   return (
-    <div className="mx-auto max-w-4xl px-4 pt-16 sm:px-6">
-      <p className="font-mono text-xs tracking-wide text-accent uppercase">For API creators</p>
-      <h1 className="heading page-title mt-2">Get paid by AI agents for your API</h1>
-      <p className="mt-4 text-muted">There are two ways in. Pick the one that describes your API today.</p>
+    <div className="mx-auto max-w-6xl px-4 sm:px-6">
+      <PageHead label="For API creators" title="Get paid by AI agents for your API">
+        There are two ways in. Pick the one that describes your API today.
+      </PageHead>
       <DraftWaiting />
 
-      <div className="mt-8 grid gap-4 md:grid-cols-2">
+      <div className="reveal-each mt-2 grid gap-4 md:grid-cols-2">
         <section className="rounded-lg border border-accent p-5">
           <p className="font-mono text-xs tracking-wide text-accent uppercase">Most creators start here</p>
           <h2 className="heading mt-2 text-2xl">I have a normal API</h2>
@@ -83,8 +84,8 @@ export function SignedOut() {
         </section>
       </div>
 
-      <h2 className="heading mt-12 text-2xl">The difference, side by side</h2>
-      <div className="mt-4 overflow-x-auto rounded-lg border border-line">
+      <h2 className="heading reveal mt-16 text-2xl">The difference, side by side</h2>
+      <div className="reveal mt-4 overflow-x-auto rounded-lg border border-line">
         <table className="w-full text-left text-sm">
           <thead className="border-b border-line font-mono text-xs tracking-wide text-faint uppercase">
             <tr>

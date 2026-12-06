@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { retrySoon } from "@/lib/prerender";
+import { PageHead } from "@/components/page-head";
 import { CRASH_PERCENT, MARKS, MIN_READINGS, type LightSummary, type MarkSummary, type Scorecard } from "@/lib/scorecard/scorecard";
 import { getScorecard } from "@/lib/scorecard/scorecard-store";
 
@@ -27,14 +28,16 @@ export default async function ScorecardPage() {
   const anyReading = card?.lights.some((l) => MARKS.some((m) => l.marks[m.key].priced >= MIN_READINGS)) ?? false;
 
   return (
-    <div className="mx-auto max-w-6xl px-4 pt-12 sm:px-6">
-      <p className="font-mono text-xs tracking-wide text-accent uppercase">Scorecard</p>
-      <h1 className="heading page-title mt-2">Does the light hold up?</h1>
-      <p className="mt-4 max-w-2xl text-muted">
-        A <Link href="/projects/token-report">Token Report</Link> gives a token a green, orange or red light. This page
-        checks the light against what happened next: the price 6, 24 and 72 hours after every report that was sold. A
-        light is worth something only if a green one is followed by fewer crashes than a red one.
-      </p>
+    <div className="mx-auto max-w-6xl px-4 sm:px-6">
+      <PageHead
+        label="Scorecard"
+        title="Does the light hold up?"
+        link={{ href: "/projects/token-report", label: "About the Token Report" }}
+        live={card && card.reports > 0 ? { kicker: "Checked so far", value: fmt.format(card.reports), note: `Token Reports sold, on ${fmt.format(card.tokens)} ${card.tokens === 1 ? "token" : "tokens"}.` } : undefined}
+      >
+        Every <Link href="/projects/token-report">Token Report</Link>&apos;s green, orange or red light, checked against the price 6, 24 and 72 hours later.
+      </PageHead>
+      <p className="max-w-2xl text-muted">A light is worth something only if a green one is followed by fewer crashes than a red one.</p>
 
       {card === null ? (
         <p className="mt-8 text-muted">The scorecard can&apos;t be loaded right now. Try again in a few minutes.</p>

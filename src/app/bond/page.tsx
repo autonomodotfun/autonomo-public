@@ -5,6 +5,7 @@ import { BondedBadge, fmtBond, SlashList } from "@/components/bonded";
 import { bondContract, bondEnabled, bondRefundWallet, bondUsd, getBondRequirement, getBondSettings, slashesOrNull } from "@/lib/trust/bond";
 import { BURN_DEAD } from "@/lib/payments/burn";
 import { TOKEN } from "@/lib/constants";
+import { PageHead } from "@/components/page-head";
 import { getGatewayBonds } from "@/lib/directory/queries";
 
 export const metadata: Metadata = {
@@ -38,16 +39,20 @@ export default async function BondPage() {
   ];
 
   return (
-    <div className="mx-auto max-w-4xl px-4 pt-12 sm:px-6">
-      <p className="font-mono text-xs tracking-wide text-accent uppercase">Something to lose</p>
-      <h1 className="heading page-title mt-2">Provider bond</h1>
-      <p className="mt-4 text-muted">
-        An API creator can lock {TOKEN.symbol} as a bond, and their APIs show as <BondedBadge />. If a bonded API takes
-        payments and doesn&apos;t deliver, part of the bond is slashed: {refund}% of the slash refunds the payer and the rest is
-        burned. Verified shows the wallet an API pays holds the token. Bonded shows it has something to lose.
+    <div className="mx-auto max-w-6xl px-4 sm:px-6 [&>ol]:max-w-3xl [&>p]:max-w-3xl [&>ul]:max-w-3xl">
+      <PageHead label="Provider bond" title="Creators with something to lose" link={{ href: "/dashboard#bond", label: "Add a bond" }}>
+        A creator can lock {TOKEN.symbol} as a bond, and their APIs show as{" "}
+        <span className="inline-block whitespace-nowrap">
+          <BondedBadge />.
+        </span>{" "}
+        If one doesn&apos;t deliver, part is slashed.
+      </PageHead>
+      <p className="text-muted">
+        Of a slash, {refund}% refunds the payer and the rest is burned. Verified shows the wallet an API pays holds the
+        token. Bonded shows it has something to lose.
       </p>
 
-      <div className="mt-8 grid gap-px overflow-hidden rounded-lg border border-line bg-line sm:grid-cols-3">
+      <div className="reveal mt-8 grid gap-px overflow-hidden rounded-lg border border-line bg-line sm:grid-cols-3">
         <Stat label="Locked in bonds" value={`${fmtBond(settings.totalBonded)} ${TOKEN.symbol}`} note="Read from the contract" />
         <Stat
           label="Amount to show as Bonded"

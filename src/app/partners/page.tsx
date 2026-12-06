@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { PageHead } from "@/components/page-head";
 import { PARTNERS, PartnerMark } from "@/components/partners";
 
 export const metadata: Metadata = {
@@ -9,12 +10,12 @@ export const metadata: Metadata = {
 
 export default function PartnersPage() {
   return (
-    <div className="mx-auto max-w-4xl px-4 pt-12 sm:px-6">
-      <p className="font-mono text-xs tracking-wide text-accent uppercase">Partners</p>
-      <h1 className="heading page-title mt-2">Who we work with</h1>
-      <p className="mt-4 text-muted">Teams building with Autonomo, and what each one adds for API creators and agents.</p>
+    <div className="mx-auto max-w-6xl px-4 sm:px-6">
+      <PageHead label="Partners" title="Who we work with">
+        Teams building with Autonomo, and what each one adds for API creators and agents.
+      </PageHead>
 
-      <div className="reveal-each mt-8 grid gap-4 sm:grid-cols-2">
+      <div className="reveal-each grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
         {PARTNERS.map((p) => (
           <div key={p.name} className="rounded-lg border border-line p-5">
             <p className="font-mono text-xs tracking-wide text-faint uppercase">{p.what}</p>

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { TOKEN } from "@/lib/constants";
+import { PageHead } from "@/components/page-head";
 import { REWARDS_REPORTS } from "@/data/rewards-reports";
 import { REWARDS } from "@/lib/rewards/rewards-rules";
 import { REWARDS_SAFE, REWARDS_VESTING, minimumsOrNull, rewardsEnabled, vestingOrNull } from "@/lib/rewards/rewards";
@@ -30,17 +31,17 @@ export default async function RewardsPage() {
   const integratorLine = mins ? `${whole(mins.integratorTokens)} ${TOKEN.symbol} this week` : "this week's amount couldn't be read just now";
 
   return (
-    <div className="mx-auto max-w-4xl px-4 pt-10 sm:px-6">
-      <p className="font-mono text-xs tracking-wide text-accent uppercase">Paid for real usage</p>
-      <h1 className="heading page-title mt-2">Rewards</h1>
-      <p className="mt-4 text-muted">
-        Each month Autonomo hands out {TOKEN.symbol} to the people who make it useful: creators whose APIs agents pay for,
-        integrators who bring paid calls, and agents that hold the Agent Pass. The tokens come from a vesting contract that
-        releases 1% of the supply over 180 days, plus a share of what Autonomo&apos;s own APIs earn. Calls count from{" "}
-        {countingStarts}, and the first payout is on {firstPayout}.
+    <div className="mx-auto max-w-6xl px-4 sm:px-6 [&>ol]:max-w-3xl [&>p]:max-w-3xl [&>ul]:max-w-3xl">
+      <PageHead label="Rewards" title="Paid for real usage" link={{ href: "#check", label: "Check a wallet" }}>
+        Each month, {TOKEN.symbol} goes to the creators, integrators and agents that make Autonomo useful.
+      </PageHead>
+      <p className="text-muted">
+        Creators whose APIs agents pay for, integrators who bring paid calls, and agents that hold the Agent Pass. The tokens
+        come from a vesting contract that releases 1% of the supply over 180 days, plus a share of what Autonomo&apos;s own
+        APIs earn. Calls count from {countingStarts}, and the first payout is on {firstPayout}.
       </p>
 
-      <div className="mt-8 grid gap-px overflow-hidden rounded-lg border border-line bg-line sm:grid-cols-3">
+      <div className="reveal mt-8 grid gap-px overflow-hidden rounded-lg border border-line bg-line sm:grid-cols-3">
         <Stat
           label="Set aside for rewards"
           value={setAside === null ? "—" : `${whole(setAside)} ${TOKEN.symbol}`}

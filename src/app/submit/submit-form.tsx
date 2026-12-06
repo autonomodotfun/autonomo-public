@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useActionState, useSyncExternalStore } from "react";
 import { CATEGORIES } from "@/lib/constants";
+import { PageHead } from "@/components/page-head";
 import { CATEGORY_INFO } from "@/lib/directory/categories";
 import { submitProject, type SubmitState } from "./actions";
 
@@ -18,19 +19,22 @@ const noClaim = () => undefined;
 export function SubmitBody() {
   const claim = useSyncExternalStore(never, claimInAddress, noClaim);
   return (
-    <div className="mx-auto max-w-xl px-4 pt-12 sm:px-6">
-      <h1 className="heading page-title">{claim ? "Suggest an edit" : "List your project"}</h1>
+    <div className="mx-auto max-w-6xl px-4 sm:px-6">
       {claim ? (
-        <p className="mt-3 text-muted">
+        <PageHead label="Directory" title="Suggest an edit">
           Send the corrected details for <span className="font-mono text-ink">{claim}</span> and we&apos;ll update the listing.
-        </p>
+        </PageHead>
       ) : (
-        <>
-          <p className="mt-3 text-muted">
-            For an API that already takes x402 payments, and for tools, SDKs, wallets and agents. We review each one by
-            hand and add it to the directory, where agents look for APIs to pay for.
-          </p>
-          <ul className="mt-4 space-y-2 text-sm text-muted">
+        <PageHead label="Directory" title="List your project">
+          For APIs that already take x402 payments, and for tools, SDKs, wallets and agents. Each is reviewed by hand.
+        </PageHead>
+      )}
+      <div className="grid items-start gap-10 lg:grid-cols-[minmax(0,36rem)_minmax(0,1fr)] lg:gap-16">
+        {!claim && (
+          <ul className="space-y-4 text-sm text-muted lg:col-start-2 lg:row-start-1 lg:border-l lg:border-line lg:pl-8">
+            <li>
+              <span className="font-medium text-ink">Listed projects show in the directory,</span> where agents look for APIs to pay for.
+            </li>
             <li>
               <span className="font-medium text-ink">Your API doesn&apos;t take x402 payments yet?</span>{" "}
               <Link href="/dashboard" className="underline hover:text-ink">Launch it through us</Link> instead. No code needed.
@@ -40,10 +44,10 @@ export function SubmitBody() {
               both every 3 days, so you&apos;re added automatically and don&apos;t need this form.
             </li>
           </ul>
-        </>
-      )}
-      <div className="mt-8">
-        <SubmitForm claim={claim} />
+        )}
+        <div className="min-w-0 lg:col-start-1 lg:row-start-1">
+          <SubmitForm claim={claim} />
+        </div>
       </div>
     </div>
   );

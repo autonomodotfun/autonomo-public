@@ -401,6 +401,56 @@ export async function listOwnerGateways(owner: string) {
   return rows.map((g) => ({ gateway: g, last30: byId.get(g.id) ?? null }));
 }
 
+/**
+ * What an owner's APIs earned, for the dashboard: each UTC day of the last 30, all time, each API's last 7 days and
+ * last paid call, and the latest paid calls. Amounts are the owner's share after the burn; dollars are USDG and USDC
+ * on Base together (both 6 decimals).
+ */
+export async function ownerEarnings(owner: string, latest = 4) {
+  await connection();
+  const db = await getDb();
+  const mine = eq(gateways.owner, owner);
+  const usd = sql<string>`coalesce(sum(${earned}) filter (where ${gatewayCalls.settled} and ${gatewayCalls.rail} in ('usdg', 'usdc_base')), 0)::text`;
+  const tokens = sql<string>`coalesce(sum(${earned}) filter (where ${gatewayCalls.settled} and ${gatewayCalls.rail} = 'autonomo'), 0)::text`;
+  const paid = sql<number>`count(*) filter (where ${gatewayCalls.settled})::int`;
+  // In SQL, as the track record does: a date passed in raw SQL isn't sent the same way by every driver.
+  const week = sql`now() - interval '7 days'`;
+  const [daily, allTime, apis, calls] = await Promise.all([
+    db
+      .select({ day: sql<string>`to_char(${gatewayCalls.createdAt} at time zone 'UTC', 'YYYY-MM-DD')`, usd, tokens, paid })
+      .from(gatewayCalls)
+      .innerJoin(gateways, eq(gatewayCalls.gatewayId, gateways.id))
+      .where(and(mine, gte(gatewayCalls.createdAt, since(31))))
+      .groupBy(sql`1`),
+    db.select({ usd, tokens, paid }).from(gatewayCalls).innerJoin(gateways, eq(gatewayCalls.gatewayId, gateways.id)).where(mine),
+    db
+      .select({
+        gatewayId: gatewayCalls.gatewayId,
+        paid: sql<number>`count(*) filter (where ${gatewayCalls.settled} and ${gatewayCalls.createdAt} >= ${week})::int`,
+        attempts: sql<number>`count(*) filter (where ${gatewayCalls.status} <> 402 and ${gatewayCalls.createdAt} >= ${week})::int`,
+        failed: sql<number>`count(*) filter (where ${gatewayCalls.status} >= 500 and ${gatewayCalls.createdAt} >= ${week})::int`,
+        lastPaidAt: sql<string | null>`max(${gatewayCalls.createdAt}) filter (where ${gatewayCalls.settled})`,
+      })
+      .from(gatewayCalls)
+      .innerJoin(gateways, eq(gatewayCalls.gatewayId, gateways.id))
+      .where(mine)
+      .groupBy(gatewayCalls.gatewayId),
+    db
+      .select({ call: gatewayCalls, name: gateways.name, slug: gateways.slug })
+      .from(gatewayCalls)
+      .innerJoin(gateways, eq(gatewayCalls.gatewayId, gateways.id))
+      .where(and(mine, eq(gatewayCalls.settled, true)))
+      .orderBy(desc(gatewayCalls.createdAt))
+      .limit(latest),
+  ]);
+  return {
+    daily,
+    allTime: allTime[0] ?? { usd: "0", tokens: "0", paid: 0 },
+    apis: new Map(apis.map((a) => [a.gatewayId, { ...a, lastPaidAt: a.lastPaidAt ? new Date(a.lastPaidAt) : null }])),
+    latest: calls,
+  };
+}
+
 export async function gatewayStats(gatewayId: number) {
   const db = await getDb();
   const [allTime, last30, daily, recent] = await Promise.all([

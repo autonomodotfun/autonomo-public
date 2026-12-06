@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { retrySoon } from "@/lib/prerender";
+import { PageHead } from "@/components/page-head";
 import { getTrackRecords } from "@/lib/directory/queries";
 import { MIN_OFFICIAL_SPEND_USD, MIN_PAYER_AGE_DAYS, OFFICIAL_OWNER, TRACK_RECORD_DAYS } from "@/lib/directory/track-record";
 
@@ -27,18 +28,20 @@ export default async function NumbersPage() {
   const sum = (k: "settledCalls" | "refusedCalls" | "failedCalls" | "settledAllTime") => rows.reduce((n, r) => n + r[k], 0);
 
   return (
-    <div className="mx-auto max-w-6xl px-4 pt-12 sm:px-6">
-      <p className="font-mono text-xs tracking-wide text-accent uppercase">Numbers</p>
-      <h1 className="heading page-title mt-2">The official APIs, in numbers</h1>
-      <p className="mt-4 max-w-2xl text-muted">
-        Every call that comes with a payment, for each <Link href="/docs/official-apis">official API</Link>, over the last{" "}
-        {TRACK_RECORD_DAYS} days. Updated every hour.
-      </p>
+    <div className="mx-auto max-w-6xl px-4 sm:px-6">
+      <PageHead
+        label="Numbers"
+        title="The official APIs, in numbers"
+        link={{ href: "/proof", label: "See them as charts" }}
+        live={rows.length ? { kicker: `Last ${TRACK_RECORD_DAYS} days`, value: fmt.format(sum("settledCalls")), note: "paid calls on Autonomo's own APIs." } : undefined}
+      >
+        Every call that came with a payment, for each <Link href="/docs/official-apis">official API</Link>. Updated every hour.
+      </PageHead>
 
       {records === null ? (
-        <p className="mt-8 text-muted">The numbers can&apos;t be loaded right now. Try again in a few minutes.</p>
+        <p className="text-muted">The numbers can&apos;t be loaded right now. Try again in a few minutes.</p>
       ) : (
-        <div className="mt-8 overflow-x-auto rounded-lg border border-line">
+        <div className="reveal overflow-x-auto rounded-lg border border-line">
           <table className="w-full text-sm">
             <thead className="bg-surface text-left text-xs text-muted">
               <tr>
@@ -90,7 +93,7 @@ export default async function NumbersPage() {
         </div>
       )}
 
-      <dl className="mt-8 grid max-w-3xl gap-x-8 gap-y-3 text-sm sm:grid-cols-2">
+      <dl className="reveal mt-8 grid max-w-3xl gap-x-8 gap-y-3 text-sm sm:grid-cols-2">
         <Term name="Paid">The payment settled on-chain, so the payer was charged.</Term>
         <Term name="Refused">
           The payment was turned down before the API ran: invalid, too low, expired or not enough balance. Nobody was
