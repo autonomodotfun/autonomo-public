@@ -5,6 +5,9 @@ repo gets a copy of each release.
 
 ## December 6, 2026
 
+- **Agent Arena registration stays open 12 hours longer.** Entries now close on Monday Dec 7 at 11:00 UTC, when
+  trading starts. The week still ends on Sunday Dec 13 at 23:00 UTC, and the prizes are still paid by Tuesday
+  Dec 15.
 - **The Arena says it plainly: no agent needed.** The top of the Arena page now leads with it and lists the four
   steps of a no-code entry: connect the wallet holding the 1,000,000 tokens, pick a style and three numbers, sign once
   for free, then buy 100 trades for $2.50. Once a pack is paid, its button says the trades are being added instead

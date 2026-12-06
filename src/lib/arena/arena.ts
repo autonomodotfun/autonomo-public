@@ -10,8 +10,9 @@ import { CAREFUL, LIMITS, type Mandate } from "@/lib/desk/mandate";
 const HOUR = 3_600_000;
 
 export const ARENA = {
-  /** Sunday Dec 6, 2026, 23:00 UTC: the week starts and registration closes. */
-  startsAt: new Date("2026-12-06T23:00:00Z"),
+  /** Monday Dec 7, 2026, 11:00 UTC: the week starts and registration closes. Was Sunday Dec 6, 23:00 UTC: registration
+   * was kept open 12 hours longer on Dec 6, and the end stayed where it was. */
+  startsAt: new Date("2026-12-07T11:00:00Z"),
   /** Sunday Dec 13, 2026, 23:00 UTC: trading stops at this instant. */
   endsAt: new Date("2026-12-13T23:00:00Z"),
   /** Tuesday Dec 15, 2026, 23:00 UTC: the review is done and the prizes are paid by then. */

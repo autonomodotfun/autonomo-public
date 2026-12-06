@@ -6,9 +6,10 @@ import { LIMITS } from "@/lib/desk/mandate";
 const H = 3_600_000;
 const at = (iso: string) => new Date(iso);
 
-test("the week runs from Sun Dec 6, 23:00 UTC to Sun Dec 13, 23:00 UTC", () => {
-  assert.equal(phaseAt(at("2026-12-06T22:59:59Z")), "registration");
-  assert.equal(phaseAt(at("2026-12-06T23:00:00Z")), "running");
+test("the week runs from Mon Dec 7, 11:00 UTC to Sun Dec 13, 23:00 UTC", () => {
+  assert.equal(phaseAt(at("2026-12-06T23:00:00Z")), "registration");
+  assert.equal(phaseAt(at("2026-12-07T10:59:59Z")), "registration");
+  assert.equal(phaseAt(at("2026-12-07T11:00:00Z")), "running");
   assert.equal(phaseAt(at("2026-12-13T22:59:59Z")), "running");
   assert.equal(phaseAt(at("2026-12-13T23:00:00Z")), "review");
   assert.equal(phaseAt(at("2026-12-15T23:00:00Z")), "over");
