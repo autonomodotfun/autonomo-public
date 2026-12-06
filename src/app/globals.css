@@ -25,6 +25,11 @@
   --color-warn: #b42318;
   /* Lightness of the letter on directory avatars: dark on the light theme, bright on the dark one. */
   --avatar-text-l: 36%;
+  /* Receipt paper: the same cream in both themes, like a real receipt. */
+  --color-paper: #f7f4ea;
+  --color-paper-ink: #1a1a1a;
+  --color-paper-muted: #6d685c;
+  --color-paper-line: #d9d3c2;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -106,6 +111,50 @@ textarea:focus-visible {
   .docs-body :not(pre) > code {
     @apply rounded-sm bg-surface px-1 py-0.5 font-mono text-[0.85em];
   }
+
+  /* <Term>: a word with a dotted underline, and the one-line meaning that opens from it. */
+  .term {
+    @apply inline cursor-help border-b-[1.5px] border-dotted border-current p-0 text-inherit;
+    font: inherit;
+    text-align: inherit;
+  }
+  .term:hover,
+  .term:focus-visible {
+    @apply border-solid border-brand;
+  }
+  .term-tip {
+    @apply pointer-events-none fixed z-50 max-w-72 rounded-lg bg-ink px-3.5 py-3 text-sm leading-snug text-bg opacity-0 shadow-lg transition-opacity duration-100;
+  }
+  .term-tip[data-on] {
+    @apply opacity-100;
+  }
+  .term-tip b {
+    @apply mb-0.5 block font-semibold;
+  }
+}
+
+/*
+ * <Receipt>: proof drawn as a paper receipt, cream in both themes, with a torn bottom edge cut by a mask. The shadow sits
+ * on a wrapper, because the mask would cut it off the paper itself.
+ */
+.receipt-shadow {
+  filter: drop-shadow(0 1px 1px rgb(0 0 0 / 0.14)) drop-shadow(0 6px 14px rgb(0 0 0 / 0.08));
+}
+.receipt {
+  --tooth: 12px;
+  background: var(--color-paper);
+  color: var(--color-paper-ink);
+  padding: 18px 18px 28px;
+  -webkit-mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / var(--tooth) 100%;
+  mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / var(--tooth) 100%;
+}
+.receipt hr {
+  margin: 11px 0;
+  border: 0;
+  border-top: 1.5px dashed var(--color-paper-line);
+}
+.receipt a:focus-visible {
+  outline-color: var(--color-paper-ink);
 }
 
 /*

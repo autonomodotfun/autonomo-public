@@ -5,6 +5,10 @@ repo gets a copy of each release.
 
 ## December 6, 2026
 
+- **A clearer Burn page.** `autonomo.fun/burn` opens with one plain sentence and the total burned, then shows the
+  latest burns as paper receipts, each with a link to its transaction on chain. The full table is one click away,
+  and the batch rules moved into a "How this works" fold. Words a newcomer may not know, like $AUTONOMO, receipt
+  and Base, have a dotted underline: hover or tap one for its meaning. The page is as wide as the header now.
 - **A new Agent Arena page.** `autonomo.fun/arena` opens with a live countdown to the next step of the week and
   a timeline from registration to payout, then the prizes, the two ways to play side by side (a no-code desk or
   your own agent), how a desk trades, who wins and the fair-play rules. Developers get the endpoints laid out one
