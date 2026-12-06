@@ -103,7 +103,7 @@ export function EnterArena({ open, packs }: { open: boolean; packs: boolean }) {
   if (!open && !packs) return <p className="text-sm text-muted">Registration is closed: it ran until the week started.</p>;
 
   return (
-    <div className="rounded-xl border border-line bg-surface p-5 sm:p-6">
+    <div className="rounded-lg border border-line bg-surface p-5 sm:p-6">
       {!account ? (
         <>
           <p className="text-sm text-muted">

@@ -10,11 +10,11 @@ import { CAREFUL, LIMITS, type Mandate } from "@/lib/desk/mandate";
 const HOUR = 3_600_000;
 
 export const ARENA = {
-  /** Monday Dec 7, 2026, 00:00 Brussels time. Registration closes then. */
+  /** Sunday Dec 6, 2026, 23:00 UTC: the week starts and registration closes. */
   startsAt: new Date("2026-12-06T23:00:00Z"),
-  /** Sunday Dec 13, 2026, 23:59:59 Brussels time: trading stops at this instant. */
+  /** Sunday Dec 13, 2026, 23:00 UTC: trading stops at this instant. */
   endsAt: new Date("2026-12-13T23:00:00Z"),
-  /** Tuesday Dec 15, 2026, 23:59 Brussels time: the review is done and the prizes are paid by then. */
+  /** Tuesday Dec 15, 2026, 23:00 UTC: the review is done and the prizes are paid by then. */
   payoutBy: new Date("2026-12-15T23:00:00Z"),
   /** Whole tokens a wallet must hold at every reading, from entry to payout. */
   holdingTokens: 1_000_000,
