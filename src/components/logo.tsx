@@ -1,9 +1,9 @@
 // Autonomo brand: an A-shaped chevron lifting off a launch pad, plus the AUTONOMO wordmark (Barlow Bold).
-// The mark is always yellow with black ink; the wordmark uses currentColor.
+// The mark is always the logo yellow with black ink; the wordmark uses currentColor.
 export function Mark({ className, size }: { className?: string; size?: number }) {
   return (
     <svg viewBox="0 0 64 64" width={size} height={size} className={className} aria-hidden>
-      <rect width="64" height="64" rx="10" fill="var(--color-brand)" />
+      <rect width="64" height="64" rx="10" fill="var(--color-logo)" />
       <g fill="var(--color-on-brand)">
         <path d="M32 9 49 41h-10L32 27.5 25 41H15Z" />
         <rect x="27.5" y="33" width="9" height="8" rx="1.5" />

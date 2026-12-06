@@ -21,7 +21,7 @@ export default function ErrorPage({ error }: { error: Error & { digest?: string 
         Updating
       </span>
 
-      <h1 className="heading mt-5 text-5xl leading-none sm:text-6xl">
+      <h1 className="heading page-title mt-5">
         We&apos;re upgrading <span className="bg-brand px-2 text-on-brand">Autonomo</span>
       </h1>
       <p className="mt-5 text-lg text-muted">This part of the site is being updated right now. Please check back later.</p>

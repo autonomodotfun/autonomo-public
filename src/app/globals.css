@@ -1,54 +1,45 @@
 @import "tailwindcss";
 
-/* Autonomo design system: launch-pad signage. Black, white and signal yellow; Barlow type; near-square corners. */
+/* Autonomo design system: launch-pad signage, dark. Near-black, off-white and gold; Geist type; near-square corners. */
 @theme {
-  --font-sans: var(--font-barlow), ui-sans-serif, system-ui, sans-serif;
-  --font-display: var(--font-barlow-condensed), var(--font-barlow), ui-sans-serif, sans-serif;
+  --font-sans: var(--font-geist), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-geist), ui-sans-serif, system-ui, sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, monospace;
 
   --radius-sm: 2px;
   --radius-md: 3px;
   --radius-lg: 4px;
 
-  --color-bg: #fafaf7;
-  --color-surface: #ffffff;
-  --color-ink: #111111;
-  --color-muted: #5f5f5a;
-  --color-faint: #9a9a93;
-  --color-line: #e3e3dc;
-  /* Accent for text and small marks; yellow fails contrast on white, so light mode uses a dark amber. */
-  --color-accent: #8a6800;
-  --color-accent-soft: #fff4c2;
-  /* Brand fill: buttons, the mark, highlights. Always paired with on-brand text. */
-  --color-brand: #ffce00;
-  --color-on-brand: #111111;
-  --color-warn: #b42318;
-  /* Lightness of the letter on directory avatars: dark on the light theme, bright on the dark one. */
-  --avatar-text-l: 36%;
-  /* Receipt paper: the same cream in both themes, like a real receipt. */
-  --color-paper: #f7f4ea;
+  /* One dark theme for everyone: a deep background, soft off-white text and a muted gold, so nothing glares. */
+  --color-bg: #0d0d0e;
+  --color-surface: #161618;
+  --color-ink: #e8e6e1;
+  --color-muted: #a09e98;
+  --color-faint: #6b6a66;
+  --color-line: #26262a;
+  /* Accent for text and small marks. */
+  --color-accent: #d9b23f;
+  --color-accent-soft: #262110;
+  /* Brand fill: buttons and highlights, a deeper gold than the logo. Always paired with on-brand text. */
+  --color-brand: #e2b42b;
+  --color-on-brand: #121212;
+  /* The logo's own yellow, which never changes. */
+  --color-logo: #ffce00;
+  --color-warn: #f0897a;
+  /* Lightness of the letter on directory avatars. */
+  --avatar-text-l: 64%;
+  /* Receipt paper: cream, dimmed a little so it doesn't glare on the dark page. */
+  --color-paper: #e9e4d6;
   --color-paper-ink: #1a1a1a;
-  --color-paper-muted: #6d685c;
-  --color-paper-line: #d9d3c2;
+  --color-paper-muted: #5e594d;
+  --color-paper-line: #c9c2b0;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --color-bg: #111111;
-    --color-surface: #1c1c1c;
-    --color-ink: #ffffff;
-    --color-muted: #a8a8a8;
-    --color-faint: #6e6e6e;
-    --color-line: #2e2e2e;
-    --color-accent: #ffce00;
-    --color-accent-soft: #2b2508;
-    --color-warn: #ff8a7a;
-    --avatar-text-l: 64%;
-  }
-}
+/* The site is always dark, so dark: styles always apply. <html> carries the class. */
+@custom-variant dark (&:where(.dark, .dark *));
 
 html {
-  color-scheme: light dark;
+  color-scheme: dark;
   /* A link to a section lands below the header, which stays at the top. */
   scroll-padding-top: 4rem;
 }
@@ -95,9 +86,25 @@ textarea:focus-visible {
     @apply font-medium underline decoration-brand decoration-2 underline-offset-[6px];
   }
 
-  /* Signage headings: condensed, bold, uppercase. */
+  /* Headings: semibold, in sentence case, a little tighter than the text. */
   .heading {
-    @apply font-display font-bold tracking-wide uppercase;
+    @apply font-display font-semibold tracking-[-0.02em];
+  }
+
+  /* Every page's title, the same size everywhere: 34px on a phone up to 52px on a wide screen. */
+  .page-title {
+    font-size: clamp(2.125rem, 1.35rem + 2.4vw, 3.25rem);
+    line-height: 1.06;
+    letter-spacing: -0.03em;
+    text-wrap: balance;
+  }
+
+  /* A section's title under it: 26px up to 36px. */
+  .section-title {
+    font-size: clamp(1.625rem, 1.2rem + 1.3vw, 2.25rem);
+    line-height: 1.1;
+    letter-spacing: -0.025em;
+    text-wrap: balance;
   }
 
   .btn-brand {

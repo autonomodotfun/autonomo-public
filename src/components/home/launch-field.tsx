@@ -37,9 +37,9 @@ function useLaunch(priceUsd: string) {
   };
 }
 
-type FieldProps = { launch: ReturnType<typeof useLaunch>; onYellow?: boolean };
+type FieldProps = { launch: ReturnType<typeof useLaunch> };
 
-function Field({ launch, onYellow }: FieldProps) {
+function Field({ launch }: FieldProps) {
   const id = useId();
   return (
     // The action is for a browser without scripts: it still gets to the launch page, with nothing in the address.
@@ -50,11 +50,7 @@ function Field({ launch, onYellow }: FieldProps) {
         if (!launch.launch()) document.getElementById(id)?.focus();
       }}
     >
-      <div
-        className={`flex overflow-hidden rounded-lg border-2 max-sm:flex-col ${
-          onYellow ? "border-on-brand bg-white text-on-brand focus-within:ring-3 focus-within:ring-on-brand/30" : "border-ink bg-surface focus-within:ring-3 focus-within:ring-brand"
-        }`}
-      >
+      <div className="flex overflow-hidden rounded-lg border-2 border-faint bg-surface focus-within:border-ink focus-within:ring-3 focus-within:ring-brand/40 max-sm:flex-col">
         <input
           id={id}
           type="text"
@@ -68,12 +64,12 @@ function Field({ launch, onYellow }: FieldProps) {
           placeholder={PLACEHOLDER}
           value={launch.raw}
           onChange={(e) => launch.type(e.target.value)}
-          className={`h-14 min-w-0 flex-1 bg-transparent px-4 font-mono text-[15px] outline-none! max-sm:flex-none max-sm:text-base ${onYellow ? "placeholder:text-[#77776f]" : "placeholder:text-faint"}`}
+          className={`h-14 min-w-0 flex-1 bg-transparent px-4 font-mono text-[15px] outline-none! max-sm:flex-none max-sm:text-base placeholder:text-faint`}
         />
-        <button className={onYellow ? "h-14 bg-on-brand px-6 font-semibold tracking-wide text-white uppercase hover:bg-black" : "btn-brand h-14 rounded-none! px-6"}>Launch it</button>
+        <button className="btn-brand h-14 rounded-none! px-6">Launch it</button>
       </div>
       {launch.error && (
-        <p id={`${id}-error`} role="alert" className={`mt-2 text-sm ${onYellow ? "text-[#8c1a10]" : "text-warn"}`}>
+        <p id={`${id}-error`} role="alert" className="mt-2 text-sm text-warn">
           {launch.error}
         </p>
       )}
@@ -83,7 +79,7 @@ function Field({ launch, onYellow }: FieldProps) {
 
 /** The field on its own, at the bottom of the page. */
 export function LaunchField() {
-  return <Field launch={useLaunch(DEFAULT_PRICE)} onYellow />;
+  return <Field launch={useLaunch(DEFAULT_PRICE)} />;
 }
 
 type HeroProps = {
@@ -163,7 +159,7 @@ export function LaunchHero({ burn, paidIn, host, children }: HeroProps) {
         </p>
       </div>
 
-      <figure aria-label="What your paid address does" className="w-full max-w-xl overflow-hidden rounded-xl border border-[#333] bg-[#111] text-white dark:border-[#383838] dark:bg-surface">
+      <figure aria-label="What your paid address does" className="w-full max-w-xl overflow-hidden rounded-xl border border-line bg-surface text-ink">
         <div className="flex items-end justify-between gap-3 bg-brand px-5 pt-5 pb-4 text-on-brand sm:px-6">
           <span className={`heading leading-[0.85] whitespace-nowrap ${shown.length > 6 ? "text-5xl" : "text-[4.5rem]"}`}>{shown}</span>
           <span className="heading text-right text-xl leading-none">
@@ -172,8 +168,8 @@ export function LaunchHero({ burn, paidIn, host, children }: HeroProps) {
             set by you
           </span>
         </div>
-        <div className="border-b border-[#333] px-5 py-5 sm:px-6 dark:border-[#383838]">
-          <p className="flex justify-between font-mono text-[11px] tracking-wide text-[#a8a8a8] uppercase">
+        <div className="border-b border-line px-5 py-5 sm:px-6">
+          <p className="flex justify-between font-mono text-[11px] tracking-wide text-muted uppercase">
             <span>Your paid address</span>
             <span>{slug ? "Yours" : "Example"}</span>
           </p>
@@ -181,8 +177,8 @@ export function LaunchHero({ burn, paidIn, host, children }: HeroProps) {
             {host}/x/<span className="text-brand">{slug ?? "weather"}</span>
           </p>
         </div>
-        <div className="border-b border-[#333] px-5 py-5 sm:px-6 dark:border-[#383838]">
-          <p className="flex justify-between font-mono text-[11px] tracking-wide text-[#a8a8a8] uppercase">
+        <div className="border-b border-line px-5 py-5 sm:px-6">
+          <p className="flex justify-between font-mono text-[11px] tracking-wide text-muted uppercase">
             <span>What an agent does</span>
             <button type="button" onClick={() => setPlayed((n) => n + 1)} className="cursor-pointer text-brand uppercase hover:underline">
               Play it
@@ -193,16 +189,16 @@ export function LaunchHero({ burn, paidIn, host, children }: HeroProps) {
               <li key={i} style={{ "--i": i } as React.CSSProperties} className="grid grid-cols-[0.5rem_1fr_auto] items-center gap-3 py-1.5">
                 <span className="h-2 w-2 rounded-full bg-brand" />
                 <span>{text}</span>
-                <span className="text-[#a8a8a8]">{code}</span>
+                <span className="text-muted">{code}</span>
               </li>
             ))}
           </ol>
         </div>
         <div className="px-5 py-5 sm:px-6">
-          <p className="font-mono text-[11px] tracking-wide text-[#a8a8a8] uppercase">Where the money goes</p>
+          <p className="font-mono text-[11px] tracking-wide text-muted uppercase">Where the money goes</p>
           <div className="mt-2.5 flex h-3.5 gap-0.5 overflow-hidden rounded-sm" aria-hidden>
             <span className="bg-brand" style={{ flexGrow: keep }} />
-            {burn ? <span className="bg-white/85" style={{ flexGrow: burn }} /> : null}
+            {burn ? <span className="bg-ink/80" style={{ flexGrow: burn }} /> : null}
           </div>
           <p className="mt-2 flex flex-wrap justify-between gap-x-4 text-sm">
             <span>
@@ -214,7 +210,7 @@ export function LaunchHero({ burn, paidIn, host, children }: HeroProps) {
               </span>
             ) : null}
           </p>
-          <p className="mt-2 text-[13px] text-[#a8a8a8]">{paidIn}</p>
+          <p className="mt-2 text-[13px] text-muted">{paidIn}</p>
         </div>
       </figure>
     </div>

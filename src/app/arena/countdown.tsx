@@ -22,9 +22,9 @@ export function Countdown({ to, from }: { to: string; from: number }) {
   return (
     <div role="timer" aria-live="off" className="grid grid-cols-4 gap-2">
       {UNITS.map(([label, ms, mod]) => (
-        <div key={label} className="rounded-md border border-[#333] px-1 py-3 text-center">
+        <div key={label} className="rounded-md border border-line px-1 py-3 text-center">
           <span className="heading block text-4xl leading-none tabular-nums sm:text-5xl">{String(Math.floor(left / ms) % mod).padStart(2, "0")}</span>
-          <span className="mt-1.5 block font-mono text-[11px] tracking-wide text-[#b4b4ae] uppercase">{label}</span>
+          <span className="mt-1.5 block font-mono text-[11px] tracking-wide text-muted uppercase">{label}</span>
         </div>
       ))}
     </div>

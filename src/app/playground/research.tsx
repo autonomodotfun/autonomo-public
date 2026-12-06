@@ -201,7 +201,7 @@ export function ResearchPanel({
       <section className="min-w-0">
         {!started && (
           <>
-            <h1 className="heading text-5xl leading-[0.95] sm:text-8xl lg:text-7xl xl:text-8xl">
+            <h1 className="heading page-title">
               Paste a token.
               <br />
               The agent digs.

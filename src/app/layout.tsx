@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Barlow, Barlow_Condensed, Geist_Mono } from "next/font/google";
+import { Barlow, Geist, Geist_Mono } from "next/font/google";
 import Link from "next/link";
 import { bondEnabled } from "@/lib/trust/bond";
 import { burnFactory } from "@/lib/payments/burn";
@@ -13,9 +13,10 @@ import { GITHUB } from "@/components/socials";
 import { TokenChip } from "@/components/token-chip";
 import "./globals.css";
 
-const barlow = Barlow({ subsets: ["latin"], weight: ["400", "500", "600", "700"], variable: "--font-barlow" });
-const barlowCondensed = Barlow_Condensed({ subsets: ["latin"], weight: ["600", "700"], variable: "--font-barlow-condensed" });
+// Geist for the whole site, Geist Mono for code and labels. Barlow Bold is only the logo's wordmark.
+const geist = Geist({ subsets: ["latin"], variable: "--font-geist" });
 const geistMono = Geist_Mono({ subsets: ["latin"], variable: "--font-geist-mono" });
+const barlow = Barlow({ subsets: ["latin"], weight: ["700"], variable: "--font-barlow" });
 
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000"),
@@ -67,7 +68,7 @@ const LINKS: NavItem[] = [{ href: "/partners", label: "Partners" }];
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   const groups = menus();
   return (
-    <html lang="en" className={`${barlow.variable} ${barlowCondensed.variable} ${geistMono.variable}`}>
+    <html lang="en" className={`dark ${geist.variable} ${geistMono.variable} ${barlow.variable}`}>
       <body className="min-h-dvh font-sans">
         {/* 4.5rem tall from sm, 4rem on a phone: what sticks to the top of a page starts below it (top-24), and so do
             links to a section (globals.css). */}

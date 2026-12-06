@@ -11,7 +11,7 @@ export default function PartnersPage() {
   return (
     <div className="mx-auto max-w-4xl px-4 pt-12 sm:px-6">
       <p className="font-mono text-xs tracking-wide text-accent uppercase">Partners</p>
-      <h1 className="heading mt-2 text-4xl sm:text-5xl">Who we work with</h1>
+      <h1 className="heading page-title mt-2">Who we work with</h1>
       <p className="mt-4 text-muted">Teams building with Autonomo, and what each one adds for API creators and agents.</p>
 
       <div className="mt-8 grid gap-4 sm:grid-cols-2">

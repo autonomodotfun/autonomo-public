@@ -165,7 +165,7 @@ export default function RoadmapPage() {
   return (
     <div className="mx-auto max-w-4xl px-4 pt-12 sm:px-6">
       <p className="font-mono text-xs tracking-wide text-accent uppercase">Roadmap</p>
-      <h1 className="heading mt-2 text-4xl sm:text-5xl">Roadmap &amp; status</h1>
+      <h1 className="heading page-title mt-2">Roadmap &amp; status</h1>
       <p className="mt-4 text-muted">What&apos;s live today, what comes next, and what comes after that. Updated November 21, 2026.</p>
 
       <ol className="mt-8 space-y-3">

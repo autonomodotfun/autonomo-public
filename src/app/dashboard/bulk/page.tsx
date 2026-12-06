@@ -14,7 +14,7 @@ export default async function BulkLaunchPage() {
   return (
     <div className="mx-auto max-w-2xl px-4 pt-10 sm:px-6">
       <Link href="/dashboard" className="text-sm text-muted hover:text-ink">← Your APIs</Link>
-      <h1 className="heading mt-3 text-4xl">Launch several at once</h1>
+      <h1 className="heading page-title mt-3">Launch several at once</h1>
       <p className="mt-2 text-muted">
         For APIs that live at one address. Enter the address and key once, list the APIs, and we check and launch them
         together. Each one gets its own paid address and price.{" "}

@@ -34,7 +34,7 @@ export function Receipt({
           <span className="font-medium text-paper-muted">{date}</span>
         </p>
         <hr />
-        <p className="font-display text-[1.65rem] leading-none font-bold break-words">{amount}</p>
+        <p className="font-display text-[1.375rem] leading-tight font-semibold tracking-[-0.02em] break-words">{amount}</p>
         {note && (
           <p className="mt-1 flex justify-between gap-3">
             <span className="text-paper-muted">{note[0]}</span>

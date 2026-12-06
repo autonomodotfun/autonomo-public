@@ -28,7 +28,7 @@ export function PageHead({
     <header className="grid gap-10 pt-14 pb-12 sm:pt-20 sm:pb-16 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end lg:gap-16 lg:pt-24">
       <div className="min-w-0">
         <p className="font-mono text-xs tracking-wide text-accent uppercase">{label}</p>
-        <h1 className="heading mt-4 text-[clamp(2.7rem,6.4vw,5rem)] leading-[0.93] tracking-[0.01em] text-balance">{title}</h1>
+        <h1 className="heading page-title mt-4">{title}</h1>
         <p className="mt-6 max-w-xl text-lg leading-relaxed text-muted">{children}</p>
         {(action || link) && (
           <div className="mt-8 flex flex-wrap items-center gap-x-5 gap-y-3">
@@ -51,7 +51,7 @@ export function PageHead({
             <span aria-hidden className="size-2 rounded-full bg-green-600 dark:bg-green-400" />
             {live.kicker}
           </p>
-          <p className="heading mt-3 text-6xl leading-none">{live.value}</p>
+          <p className="heading mt-3 text-5xl leading-none">{live.value}</p>
           <p className="mt-3 text-[15px] leading-snug text-muted">{live.note}</p>
         </div>
       )}
@@ -64,7 +64,7 @@ export function SectionHead({ title, children, link }: { title: ReactNode; child
   return (
     <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-3">
       <div className="min-w-0">
-        <h2 className="heading text-3xl leading-none text-balance sm:text-4xl">{title}</h2>
+        <h2 className="heading section-title">{title}</h2>
         {children && <p className="mt-3 max-w-2xl text-muted">{children}</p>}
       </div>
       {link && (

@@ -17,7 +17,7 @@ export function Page({ eyebrow, title, wide = false, children }: { eyebrow?: str
   return (
     <article data-full={wide || undefined} className={`min-w-0 ${wide ? "" : "max-w-3xl"}`}>
       <p className="font-mono text-xs tracking-wide text-accent uppercase">{eyebrow ?? <GroupLabel groups={NAV} fallback="Guide" />}</p>
-      <h1 className="heading mt-2 text-4xl sm:text-5xl">{title}</h1>
+      <h1 className="heading page-title mt-2">{title}</h1>
       <div className={`docs-body mt-6 space-y-4 ${wide ? "[&>*]:max-w-3xl" : ""}`}>{children}</div>
     </article>
   );

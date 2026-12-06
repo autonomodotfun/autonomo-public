@@ -19,7 +19,7 @@ export function SubmitBody() {
   const claim = useSyncExternalStore(never, claimInAddress, noClaim);
   return (
     <div className="mx-auto max-w-xl px-4 pt-12 sm:px-6">
-      <h1 className="heading text-4xl">{claim ? "Suggest an edit" : "List your project"}</h1>
+      <h1 className="heading page-title">{claim ? "Suggest an edit" : "List your project"}</h1>
       {claim ? (
         <p className="mt-3 text-muted">
           Send the corrected details for <span className="font-mono text-ink">{claim}</span> and we&apos;ll update the listing.

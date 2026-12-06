@@ -152,7 +152,7 @@ export async function Directory({ params }: { params: Params }) {
     <div className="mx-auto max-w-6xl px-4 pt-10 sm:px-6">
       <header>
         <p className="font-mono text-xs tracking-wide text-accent uppercase">Directory</p>
-        <h1 className="heading mt-2 text-4xl sm:text-5xl">{title}</h1>
+        <h1 className="heading page-title mt-2">{title}</h1>
         {s.view === "autonomo" ? (
           <p className="mt-3 max-w-2xl text-muted">
             Autonomo&apos;s gateways: pay per call in USDG or {TOKEN.symbol} on {TOKEN.chainName}

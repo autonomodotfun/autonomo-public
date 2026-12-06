@@ -16,7 +16,7 @@ export default async function NewGatewayPage() {
   return (
     <div className="mx-auto max-w-2xl px-4 pt-10 sm:px-6">
       <Link href="/dashboard" className="text-sm text-muted hover:text-ink">← Your APIs</Link>
-      <h1 className="heading mt-3 text-4xl">Launch an API</h1>
+      <h1 className="heading page-title mt-3">Launch an API</h1>
       <p className="mt-2 text-muted">
         Three short steps. We give your API a paid address: an agent pays for a call there, and we pass the call on to
         your API. Nothing changes on your side.{" "}

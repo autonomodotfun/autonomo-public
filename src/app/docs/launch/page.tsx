@@ -29,7 +29,7 @@ export default function LaunchGuidePage() {
       <p className="font-mono text-xs tracking-wide text-accent uppercase">
         <GroupLabel groups={NAV} fallback="Guide" />
       </p>
-      <h1 className="heading mt-2 text-4xl sm:text-5xl">Launch an API from the dashboard</h1>
+      <h1 className="heading page-title mt-2">Launch an API from the dashboard</h1>
 
       <div className="docs-body mt-6 space-y-4">
         <p>

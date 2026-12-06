@@ -76,7 +76,7 @@ export default async function Home() {
             </Link>
           )}
           <p className="font-mono text-xs tracking-wide text-accent uppercase">The agentic x402 launchpad and directory</p>
-          <h1 className="heading mt-4 text-[clamp(2.9rem,7vw,5.4rem)] leading-[0.93] tracking-[0.01em] text-balance">
+          <h1 className="heading page-title mt-4">
             Paste your API. Let <span className="underline decoration-brand decoration-[0.13em] underline-offset-[0.09em]">agents</span> pay.
           </h1>
           <p className="mt-6 max-w-xl text-lg leading-relaxed text-muted">
@@ -86,12 +86,12 @@ export default async function Home() {
         </LaunchHero>
       </section>
 
-      <section aria-label="Proof" className="border-t-4 border-brand bg-[#111] text-white dark:bg-surface">
+      <section aria-label="Proof" className="border-t-4 border-brand bg-surface">
         <ul className="mx-auto grid max-w-6xl grid-cols-2 px-4 max-lg:gap-x-6 max-lg:py-5 sm:px-6 md:grid-cols-3 lg:auto-cols-fr lg:grid-flow-col lg:grid-cols-none">
           {proof.map((p) => (
-            <li key={p.title} className="py-5 max-md:last:odd:col-span-2 lg:border-l lg:border-[#333] lg:px-6 lg:py-10 lg:first:border-l-0 lg:first:pl-0 lg:last:pr-0">
+            <li key={p.title} className="py-5 max-md:last:odd:col-span-2 lg:border-l lg:border-line lg:px-6 lg:py-10 lg:first:border-l-0 lg:first:pl-0 lg:last:pr-0">
               <h2 className="heading text-[1.75rem] leading-none whitespace-nowrap xl:text-3xl">{p.title}</h2>
-              <p className="mt-3 text-sm leading-snug text-[#b4b4ae]">{p.body}</p>
+              <p className="mt-3 text-sm leading-snug text-muted">{p.body}</p>
               <ProofLink href={p.href}>{p.link}</ProofLink>
             </li>
           ))}
@@ -146,7 +146,7 @@ export default async function Home() {
 
         <section id="directory" className="grid gap-10 pt-20 sm:pt-28 lg:grid-cols-[minmax(0,25rem)_minmax(0,1fr)] lg:gap-16">
           <div>
-            <h2 className="heading text-4xl leading-none text-balance sm:text-5xl">Every x402 API we can find</h2>
+            <h2 className="heading section-title">Every x402 API we can find</h2>
             <p className="mt-3 text-muted">Live prices and real usage, far beyond our own APIs.</p>
             <form action="/projects" role="search" className="mt-5 flex">
               <input name="q" type="search" placeholder="Weather, images, Solana data…" aria-label="Search the directory" className="field h-12 flex-1 rounded-r-none border-r-0 text-base" />
@@ -201,17 +201,17 @@ export default async function Home() {
         </section>
       </div>
 
-      <section className="mt-24 -mb-24 bg-brand text-on-brand sm:mt-32">
+      <section className="mt-24 -mb-24 border-t-4 border-brand bg-surface sm:mt-32">
         <div className="mx-auto grid max-w-6xl items-center gap-x-16 gap-y-8 px-4 py-16 sm:px-6 sm:py-24 lg:grid-cols-2">
           <div>
-            <h2 className="heading text-[clamp(2.5rem,5.4vw,4rem)] leading-[0.95] text-balance">Already have an API? It can earn by the call.</h2>
-            <p className="mt-4 text-[17px]">Paste the address. The rest is three short steps.</p>
+            <h2 className="heading section-title">Already have an API? It can earn by the call.</h2>
+            <p className="mt-4 text-[17px] text-muted">Paste the address. The rest is three short steps.</p>
           </div>
           <div>
             <LaunchField />
-            <p className="mt-4 text-[15px]">
+            <p className="mt-4 text-[15px] text-muted">
               Already taking x402 payments?{" "}
-              <Link href="/submit" className="border-b-2 border-on-brand font-medium">
+              <Link href="/submit" className="border-b-2 border-brand font-medium text-ink">
                 Add your project to the directory
               </Link>
             </p>
@@ -300,7 +300,7 @@ function Head({ title, more, children }: { title: string; more?: React.ReactNode
   return (
     <div className="mb-8 flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
       <div>
-        <h2 className="heading text-4xl leading-none text-balance sm:text-5xl">{title}</h2>
+        <h2 className="heading section-title">{title}</h2>
         {children && <p className="mt-3 max-w-2xl text-muted">{children}</p>}
       </div>
       {more}

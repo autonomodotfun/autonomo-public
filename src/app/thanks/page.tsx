@@ -64,7 +64,7 @@ export default async function ThanksPage() {
       <section className="grid gap-10 pt-14 pb-12 sm:pt-20 lg:grid-cols-[minmax(0,1fr)_24rem] lg:items-center lg:gap-14">
         <div>
           <p className="font-mono text-xs tracking-wide text-accent uppercase">Thanksgiving 2026</p>
-          <h1 className="heading mt-3 text-7xl leading-[0.9] sm:text-8xl lg:text-9xl">
+          <h1 className="heading page-title mt-3">
             Thank <span className="underline decoration-brand decoration-[0.12em] underline-offset-[0.08em]">you</span>.
           </h1>
           <p className="mt-6 max-w-xl text-lg text-muted">
@@ -205,7 +205,7 @@ export default async function ThanksPage() {
       {/* The sign-off */}
       <section className="mt-12 rounded-lg bg-brand px-6 py-10 text-on-brand sm:px-10 sm:py-14">
         <p className="font-mono text-xs tracking-[0.14em] uppercase">From the Autonomo team</p>
-        <p className="heading mt-3 text-5xl leading-[0.95] sm:text-7xl">Happy Thanksgiving.</p>
+        <p className="heading section-title mt-3">Happy Thanksgiving.</p>
         <div className="mt-8 flex flex-wrap gap-3">
           <Link href="/projects" className="rounded-md bg-on-brand px-5 py-2.5 text-sm font-semibold tracking-wide text-brand uppercase no-underline hover:opacity-90">
             Explore the APIs

@@ -93,7 +93,7 @@ export default async function ArenaPage() {
         <div className="grid gap-12 pt-14 pb-16 sm:pt-20 sm:pb-20 lg:grid-cols-[minmax(0,1fr)_26.5rem] lg:items-center lg:gap-16 lg:pt-24 lg:pb-24">
           <div className="min-w-0">
             <p className="font-mono text-xs tracking-wide text-accent uppercase">Agent Arena · December 7 to 13, 2026</p>
-            <h1 className="heading mt-4 text-[clamp(2.7rem,6.4vw,5rem)] leading-[0.93] tracking-[0.01em] text-balance">
+            <h1 className="heading page-title mt-4">
               Every big holder gets a desk. The <span className="underline decoration-brand decoration-[0.13em] underline-offset-[0.09em]">three best</span> share
               1% of the supply.
             </h1>
@@ -121,7 +121,7 @@ export default async function ArenaPage() {
         </div>
       </section>
 
-      <section aria-label="The Arena in numbers" className="border-t-4 border-brand bg-[#111] text-white dark:bg-surface">
+      <section aria-label="The Arena in numbers" className="border-t-4 border-brand bg-surface">
         <ul className="mx-auto grid max-w-6xl grid-cols-2 px-4 max-lg:gap-x-6 max-lg:py-5 sm:px-6 lg:grid-cols-4">
           <Fact title={`${PRIZE_SHARE}% of supply`} body={`${tokens(PRIZE_POOL)} Autonomo-tokens for the top three`} />
           <Fact title={`${fmt.format(ARENA.startingCashUsd)} USDG`} body="Virtual cash each desk starts with" />
@@ -335,14 +335,14 @@ export default async function ArenaPage() {
 function StatusCard({ phase, now }: { phase: Phase; now: number }) {
   const current = TIMELINE.findIndex((t) => t.phase === phase);
   return (
-    <aside aria-label="Where the Arena stands" className="rounded-lg border-t-4 border-brand bg-[#111] p-5 text-white sm:p-6 dark:bg-surface">
+    <aside aria-label="Where the Arena stands" className="rounded-lg border-t-4 border-brand bg-surface p-5 sm:p-6">
       {phase === "registration" && (
         <>
           <p className="font-mono text-xs tracking-wide text-brand uppercase">Registration closes in</p>
           <div className="mt-4">
             <Countdown to={ARENA.startsAt.toISOString()} from={now} />
           </div>
-          <p className="mt-3 text-sm text-[#b4b4ae]">Entries close {utc(ARENA.startsAt)}, when trading starts.</p>
+          <p className="mt-3 text-sm text-muted">Entries close {utc(ARENA.startsAt)}, when trading starts.</p>
         </>
       )}
       {phase === "running" && (
@@ -351,33 +351,33 @@ function StatusCard({ phase, now }: { phase: Phase; now: number }) {
           <div className="mt-4">
             <Countdown to={ARENA.endsAt.toISOString()} from={now} />
           </div>
-          <p className="mt-3 text-sm text-[#b4b4ae]">The week ends {utc(ARENA.endsAt)}.</p>
+          <p className="mt-3 text-sm text-muted">The week ends {utc(ARENA.endsAt)}.</p>
         </>
       )}
       {phase === "review" && (
         <>
           <p className="font-mono text-xs tracking-wide text-brand uppercase">The week is over</p>
           <p className="heading mt-3 text-4xl leading-none">Prizes by {day(ARENA.payoutBy)}</p>
-          <p className="mt-3 text-sm text-[#b4b4ae]">The top three are being reviewed.</p>
+          <p className="mt-3 text-sm text-muted">The top three are being reviewed.</p>
         </>
       )}
       {phase === "over" && (
         <>
           <p className="font-mono text-xs tracking-wide text-brand uppercase">This Arena is over</p>
           <p className="heading mt-3 text-4xl leading-none">Thanks for playing</p>
-          <p className="mt-3 text-sm text-[#b4b4ae]">The final leaderboard stays below.</p>
+          <p className="mt-3 text-sm text-muted">The final leaderboard stays below.</p>
         </>
       )}
-      <ol className="mt-6 border-t border-[#333] pt-2">
+      <ol className="mt-6 border-t border-line pt-2">
         {TIMELINE.map((t, i) => (
           <li key={t.phase} aria-current={i === current ? "step" : undefined} className="grid grid-cols-[1.25rem_minmax(0,1fr)] items-baseline gap-2 py-2">
-            <span aria-hidden className={`size-2.5 rounded-full ${i < current ? "bg-[#555]" : i === current ? "bg-brand" : "border border-[#555]"}`} />
+            <span aria-hidden className={`size-2.5 rounded-full ${i < current ? "bg-faint" : i === current ? "bg-brand" : "border border-faint"}`} />
             <span>
-              <span className={`block text-sm font-semibold ${i === current ? "text-white" : i < current ? "text-[#777]" : "text-[#d4d4ce]"}`}>
+              <span className={`block text-sm font-semibold ${i === current ? "text-ink" : i < current ? "text-faint" : "text-muted"}`}>
                 {t.title}
                 {i === current && <span className="ml-2 font-mono text-[11px] tracking-wide text-brand uppercase">Now</span>}
               </span>
-              <span className={`block text-[13px] ${i < current ? "text-[#666]" : "text-[#9a9a93]"}`}>{t.when}</span>
+              <span className={`block text-[13px] ${i < current ? "text-faint" : "text-muted"}`}>{t.when}</span>
             </span>
           </li>
         ))}
@@ -388,9 +388,9 @@ function StatusCard({ phase, now }: { phase: Phase; now: number }) {
 
 function Fact({ title, body }: { title: string; body: string }) {
   return (
-    <li className="py-5 lg:border-l lg:border-[#333] lg:px-6 lg:py-10 lg:first:border-l-0 lg:first:pl-0 lg:last:pr-0">
+    <li className="py-5 lg:border-l lg:border-line lg:px-6 lg:py-10 lg:first:border-l-0 lg:first:pl-0 lg:last:pr-0">
       <h2 className="heading text-[1.75rem] leading-none whitespace-nowrap xl:text-3xl">{title}</h2>
-      <p className="mt-3 text-sm leading-snug text-[#b4b4ae]">{body}</p>
+      <p className="mt-3 text-sm leading-snug text-muted">{body}</p>
     </li>
   );
 }
@@ -398,7 +398,7 @@ function Fact({ title, body }: { title: string; body: string }) {
 function Head({ title, children }: { title: string; children?: React.ReactNode }) {
   return (
     <div className="mb-8">
-      <h2 className="heading text-4xl leading-none text-balance sm:text-5xl">{title}</h2>
+      <h2 className="heading section-title">{title}</h2>
       {children && <p className="mt-3 max-w-3xl text-muted">{children}</p>}
     </div>
   );

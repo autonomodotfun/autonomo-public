@@ -26,7 +26,7 @@ export default async function DocsPage() {
   return (
     <article data-wide className="min-w-0">
       <p className="font-mono text-xs tracking-wide text-accent uppercase">Docs</p>
-      <h1 className="heading mt-2 text-4xl sm:text-5xl">Two ways in. Pick yours.</h1>
+      <h1 className="heading page-title mt-2">Two ways in. Pick yours.</h1>
       <div className="docs-body mt-6 space-y-6">
         <div className="max-w-3xl space-y-3">
           <p>

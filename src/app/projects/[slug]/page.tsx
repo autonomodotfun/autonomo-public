@@ -67,7 +67,7 @@ export default async function ProjectPage({ params }: Props) {
         <div className="min-w-0">
           <div className="flex items-center gap-4">
             <Avatar name={p.name} src={p.logoUrl} size="lg" />
-            <h1 className="heading min-w-0 text-4xl normal-case break-words sm:text-5xl">{p.name}</h1>
+            <h1 className="heading page-title min-w-0 break-words">{p.name}</h1>
           </div>
           {(verified || bonded) && (
             <p className="mt-2 flex flex-wrap items-center gap-2">

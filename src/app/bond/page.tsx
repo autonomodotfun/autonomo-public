@@ -40,7 +40,7 @@ export default async function BondPage() {
   return (
     <div className="mx-auto max-w-4xl px-4 pt-12 sm:px-6">
       <p className="font-mono text-xs tracking-wide text-accent uppercase">Something to lose</p>
-      <h1 className="heading mt-2 text-4xl sm:text-5xl">Provider bond</h1>
+      <h1 className="heading page-title mt-2">Provider bond</h1>
       <p className="mt-4 text-muted">
         An API creator can lock {TOKEN.symbol} as a bond, and their APIs show as <BondedBadge />. If a bonded API takes
         payments and doesn&apos;t deliver, part of the bond is slashed: {refund}% of the slash refunds the payer and the rest is

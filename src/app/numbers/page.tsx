@@ -29,7 +29,7 @@ export default async function NumbersPage() {
   return (
     <div className="mx-auto max-w-6xl px-4 pt-12 sm:px-6">
       <p className="font-mono text-xs tracking-wide text-accent uppercase">Numbers</p>
-      <h1 className="heading mt-2 text-4xl sm:text-5xl">The official APIs, in numbers</h1>
+      <h1 className="heading page-title mt-2">The official APIs, in numbers</h1>
       <p className="mt-4 max-w-2xl text-muted">
         Every call that comes with a payment, for each <Link href="/docs/official-apis">official API</Link>, over the last{" "}
         {TRACK_RECORD_DAYS} days. Updated every hour.

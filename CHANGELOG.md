@@ -5,6 +5,10 @@ repo gets a copy of each release.
 
 ## December 6, 2026
 
+- **A calmer, darker look.** The whole site now uses one dark theme, whatever your device is set to: a deeper
+  background, soft off-white text and a muted gold in place of the bright yellow. Text is set in Geist, titles are
+  written in normal sentence case instead of capitals, and every page title is the same, smaller size. The logo
+  keeps its own yellow.
 - **A clearer Burn page.** `autonomo.fun/burn` opens with one plain sentence and the total burned, then shows the
   latest burns as paper receipts, each with a link to its transaction on chain. The full table is one click away,
   and the batch rules moved into a "How this works" fold. Words a newcomer may not know, like $AUTONOMO, receipt

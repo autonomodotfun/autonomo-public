@@ -53,7 +53,7 @@ export default async function DashboardPage({
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="font-mono text-xs tracking-wide text-accent uppercase">Launch dashboard</p>
-          <h1 className="heading mt-1 text-4xl">Your APIs</h1>
+          <h1 className="heading page-title mt-1">Your APIs</h1>
           <p className="mt-1 font-mono text-xs text-muted">
             {shortAddr(owner)} · {privyEnabled() ? <PrivySignOut /> : <SignOut />}
           </p>

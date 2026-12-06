@@ -29,7 +29,7 @@ export default async function ScorecardPage() {
   return (
     <div className="mx-auto max-w-6xl px-4 pt-12 sm:px-6">
       <p className="font-mono text-xs tracking-wide text-accent uppercase">Scorecard</p>
-      <h1 className="heading mt-2 text-4xl sm:text-5xl">Does the light hold up?</h1>
+      <h1 className="heading page-title mt-2">Does the light hold up?</h1>
       <p className="mt-4 max-w-2xl text-muted">
         A <Link href="/projects/token-report">Token Report</Link> gives a token a green, orange or red light. This page
         checks the light against what happened next: the price 6, 24 and 72 hours after every report that was sold. A

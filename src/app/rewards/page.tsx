@@ -32,7 +32,7 @@ export default async function RewardsPage() {
   return (
     <div className="mx-auto max-w-4xl px-4 pt-10 sm:px-6">
       <p className="font-mono text-xs tracking-wide text-accent uppercase">Paid for real usage</p>
-      <h1 className="heading mt-2 text-4xl sm:text-5xl">Rewards</h1>
+      <h1 className="heading page-title mt-2">Rewards</h1>
       <p className="mt-4 text-muted">
         Each month Autonomo hands out {TOKEN.symbol} to the people who make it useful: creators whose APIs agents pay for,
         integrators who bring paid calls, and agents that hold the Agent Pass. The tokens come from a vesting contract that
