@@ -4,10 +4,10 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { PRICE_BANDS, priceBand, topic, TOPICS, topicTsQuery } from "@/lib/directory/topics";
 
-test("every topic has its own id, a label, words and tags", () => {
+test("every topic has its own id, a label, words, tags and a tile", () => {
   assert.equal(new Set(TOPICS.map((t) => t.id)).size, TOPICS.length);
   for (const t of TOPICS) {
-    assert.ok(t.label && t.words.length && t.tags.length, t.id);
+    assert.ok(t.label && t.words.length && t.tags.length && t.example && t.icon, t.id);
     assert.match(t.id, /^[a-z]+$/);
   }
 });
@@ -20,7 +20,7 @@ test("words and tags are lowercase and safe to put in a text-search query", () =
 });
 
 test("a topic's query is its words joined by or", () => {
-  assert.equal(topicTsQuery({ id: "x", label: "X", words: ["llm", "gpt"], tags: [] }), "llm | gpt");
+  assert.equal(topicTsQuery({ id: "x", label: "X", words: ["llm", "gpt"], tags: [], example: "", icon: "" }), "llm | gpt");
 });
 
 test("an unknown topic or price band is ignored", () => {

@@ -5,6 +5,21 @@ repo gets a copy of each release.
 
 ## December 6, 2026
 
+- **A page for every API on Autonomo.** Each API that runs on an Autonomo gateway now opens with what it does and
+  what a call costs, in dollars or in $AUTONOMO, with half price for holders on the official APIs. Four numbers
+  show its last 30 days: the wallets that paid for it, how many paid calls it answered, its typical answer time
+  and the day it went live. Then a real answer it gave, the same answer in plain words for the Token Report,
+  how to call it from Claude Code, the SDK or plain HTTP, and its latest paid calls as receipts you can open on
+  chain. Payments from the API's own wallets and Autonomo's test wallets aren't shown, and neither is what was
+  asked or who paid.
+- **Explore by topic.** The directory opens with a search box and eight topic tiles, from crypto to AI models, each
+  with how many APIs it holds. The APIs show as cards, ranked by how many different wallets paid them in the last
+  30 days, so one wallet calling a million times can't come first. The API takes the same order with
+  `sort=payers`.
+- **One Proof page.** `autonomo.fun/proof` puts in one place what can be checked: paid calls on each official API,
+  that a refused payment or a failed answer is never charged, how fast each API answers, every token burned with
+  its receipts, how the Token Report's lights are doing, and where each payment goes. The full tables stay on
+  Numbers, Scorecard and Burn.
 - **A calmer, darker look.** The whole site now uses one dark theme, whatever your device is set to: a deeper
   background, soft off-white text and a muted gold in place of the bright yellow. Text is set in Geist, titles are
   written in normal sentence case instead of capitals, and every page title is the same, smaller size. The logo

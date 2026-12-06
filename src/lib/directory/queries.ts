@@ -10,6 +10,7 @@ import { RETIRED_SLUGS } from "@/lib/gateway/retired";
 import { bondEnabled, readWalletBonds, type WalletBond } from "@/lib/trust/bond";
 import { carriedSlashesOf, type CarriedSlashes } from "@/lib/trust/bond-carry";
 import { holdsMinimum } from "@/lib/trust/verified";
+import { GLOAM_VAULT } from "@/lib/payments/gloam-check";
 import { fundersOnFile } from "@/lib/directory/payer-funding";
 import { payerHistory, pastPayees } from "@/lib/directory/customers";
 import { internalWallets, summarize, TRACK_RECORD_DAYS, type PayerFacts, type TrackRecord } from "@/lib/directory/track-record";
@@ -18,7 +19,7 @@ import { PRICE_BANDS, priceBand, topic, TOPICS, topicTsQuery, type PriceBand, ty
 
 const { projects, endpoints } = schema;
 
-export const SORTS = ["popular", "relevance", "new", "name", "price"] as const;
+export const SORTS = ["popular", "payers", "relevance", "new", "name", "price"] as const;
 export type Sort = (typeof SORTS)[number];
 
 export type ProjectQuery = {
@@ -144,6 +145,8 @@ async function searchProjectsFresh(query: ProjectQuery) {
     popular: category
       ? [desc(projects.featured), desc(projects.calls30d), desc(projects.endpointCount)]
       : [desc(projects.calls30d), desc(projects.endpointCount)],
+    // Different wallets that paid, so one wallet calling a million times can't come first.
+    payers: [desc(projects.payers30d), desc(projects.calls30d)],
     new: [desc(projects.createdAt), desc(projects.id)],
     name: [asc(sql`lower(${projects.name})`)],
     price: [sql`${projects.minPriceUsd} asc nulls last`, desc(projects.calls30d)],
@@ -540,6 +543,29 @@ async function thanksFresh() {
   );
 }
 
+/** One settled paid call, as its receipt shows it. What was asked and who paid aren't kept here. */
+export type PaidCall = { tx: string; rail: string | null; amount: string | null; latencyMs: number; at: string; private: boolean };
+
+// An API's latest settled paid calls, newest first, for the receipts on its page. Like its track record, calls paid
+// from the API's own wallets (now or before) or Autonomo's test wallets are left out.
+async function latestPaidCallsFresh(slug: string, limit: number): Promise<PaidCall[]> {
+  const db = await getDb();
+  const { gateways, gatewayCalls } = schema;
+  const [g] = await db.select({ id: gateways.id, owner: gateways.owner, payTo: gateways.payTo }).from(gateways).where(eq(gateways.slug, slug)).limit(1);
+  if (!g) return [];
+  const own = new Set([...internalWallets(), g.owner, g.payTo ?? "", ...((await pastPayees(slug)).get(slug) ?? [])].map((w) => w.toLowerCase()));
+  const rows = await db
+    .select({ tx: gatewayCalls.tx, rail: gatewayCalls.rail, amount: gatewayCalls.amount, latencyMs: gatewayCalls.latencyMs, at: gatewayCalls.createdAt, payer: gatewayCalls.payer })
+    .from(gatewayCalls)
+    .where(and(eq(gatewayCalls.gatewayId, g.id), eq(gatewayCalls.settled, true), sql`${gatewayCalls.tx} is not null`))
+    .orderBy(desc(gatewayCalls.createdAt))
+    .limit(limit * 10);
+  return rows
+    .filter((r) => !r.payer || !own.has(r.payer.toLowerCase()))
+    .slice(0, limit)
+    .map((r) => ({ tx: r.tx!, rail: r.rail, amount: r.amount, latencyMs: r.latencyMs, at: r.at.toISOString(), private: r.payer?.toLowerCase() === GLOAM_VAULT.toLowerCase() }));
+}
+
 // ---------- cached reads ----------
 // Every page view and API call used to query the database, which kept it awake around the clock. These reads are
 // cached (shared across server instances), so most requests never reach it. Admin changes and the directory refresh
@@ -571,6 +597,8 @@ export const listAutonomoGateways = cachedRead(listAutonomoGatewaysFresh, "auton
 /** Track records keyed by gateway slug, refreshed hourly so page views don't keep the database awake. */
 export const getTrackRecords = cachedRead(trackRecordsFresh, "track-records", 3600, CATALOG_TAGS.gateways);
 export const getThanks = cachedRead(thanksFresh, "thanks", 3600, CATALOG_TAGS.gateways);
+/** An API's latest paid calls for the receipts on its page, refreshed every 5 minutes. */
+export const getLatestPaidCalls = cachedRead(latestPaidCallsFresh, "latest-paid-calls", 300, CATALOG_TAGS.gateways);
 const verifiedGatewaysCached = cachedRead(verifiedGatewaysFresh, "verified-gateways", 300, CATALOG_TAGS.gateways);
 
 /** Slugs of Verified gateways and their projects; empty while balances can't be read, so a badge never blocks a page. */

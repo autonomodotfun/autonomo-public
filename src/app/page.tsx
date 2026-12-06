@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { TOKEN } from "@/lib/constants";
+import { AUDIT_REPORT, TOKEN } from "@/lib/constants";
 import { GATEWAY_USAGE } from "@/lib/agent/playground";
 import { apiInfo, byJob, exampleOf, MORE_ICON } from "@/lib/directory/api-jobs";
 import { getStats, getTopServices, getTrackRecords, listAutonomoGateways } from "@/lib/directory/queries";
@@ -18,7 +18,6 @@ import { compact } from "@/components/project-row";
 import { GITHUB } from "@/components/socials";
 
 const AUTONOMO_APIS = "/projects?view=autonomo";
-const AUDIT_REPORT = "https://kannaudits.com/audits/autonomo-x402-launchpad-december-2026";
 const SERVICES_SHOWN = 7;
 /** How long an API is marked New. */
 const NEW_DAYS = 14;
@@ -273,10 +272,10 @@ function proofItems(records: Records | null, burn: number | undefined): Proof[] 
   return [
     { title: "Audited", body: "Kann Audits found 5 contract issues: 2 low, 3 informational. 3 are fixed, 2 acknowledged.", href: AUDIT_REPORT, link: "Read the report" },
     ...(paid > 0
-      ? [{ title: `${paid.toLocaleString("en")} paid calls`, body: `On Autonomo's own APIs in the last ${TRACK_RECORD_DAYS} days.`, href: "/numbers", link: "See the numbers" }]
+      ? [{ title: `${paid.toLocaleString("en")} paid calls`, body: `On Autonomo's own APIs in the last ${TRACK_RECORD_DAYS} days.`, href: "/proof", link: "See the proof" }]
       : []),
     ...(speeds.length >= 3
-      ? [{ title: `${(typical / 1000).toFixed(1)} s answers`, body: `The typical time across the ${speeds.length} of our APIs with enough paid calls to measure.`, href: "/numbers", link: "Compare them" }]
+      ? [{ title: `${(typical / 1000).toFixed(1)} s answers`, body: `The typical time across the ${speeds.length} of our APIs with enough paid calls to measure.`, href: "/proof", link: "Compare them" }]
       : []),
     ...(burn ? [{ title: `${burn}% burned`, body: "Of every paid call. The rate is fixed in the contract.", href: "/burn", link: "Check the receipts" }] : []),
     { title: "Code in public", body: "The site, the contracts and the SDK are on GitHub.", href: GITHUB.href, link: "autonomo-public" },

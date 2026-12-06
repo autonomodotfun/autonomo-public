@@ -17,7 +17,7 @@ const ENDPOINTS = [
       ["active", "1 for projects with a paid call in the last 30 days"],
       ["topic", "crypto · web · research · compliance · ai · agents · utilities"],
       ["price", "price per call: 1c (up to $0.01) · 5c (to $0.05) · 25c (to $0.25) · more"],
-      ["sort", "popular (default) · relevance · new · price · name"],
+      ["sort", "popular (default) · payers · relevance · new · price · name"],
       ["page", "1-based page number"],
       ["limit", "Results per page, max 100 (default 30)"],
     ],

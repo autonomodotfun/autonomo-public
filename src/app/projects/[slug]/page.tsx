@@ -6,7 +6,9 @@ import { TOKEN } from "@/lib/constants";
 import { formatUsd, isTestnet, networkLabel } from "@/lib/payments/networks";
 import { retrySoon } from "@/lib/prerender";
 import { bondRefundWallet, slashesOrNull } from "@/lib/trust/bond";
-import { getGatewayBonds, getProject, getTrackRecords, getVerifiedGateways } from "@/lib/directory/queries";
+import { getGatewayBonds, getLatestPaidCalls, getProject, getTrackRecords, getVerifiedGateways, listAutonomoGateways } from "@/lib/directory/queries";
+import type { AutonomoApi } from "@/components/api-card";
+import { ApiProduct } from "@/components/api-product";
 import { BondBlock, BondedBadge } from "@/components/bonded";
 import { VerifiedBadge } from "@/components/verified";
 import { Avatar, compact, NetworkChips } from "@/components/project-row";
@@ -38,13 +40,27 @@ export default async function ProjectPage({ params }: Props) {
   const data = await getProject((await params).slug);
   if (!data) notFound();
   const { project: p, endpoints } = data;
-  const [{ projectSlugs }, records, bonds] = await Promise.all([getVerifiedGateways(), trackRecordsOrNone(), getGatewayBonds()]);
+  const [{ projectSlugs }, records, bonds, apis] = await Promise.all([
+    getVerifiedGateways(),
+    trackRecordsOrNone(),
+    getGatewayBonds(),
+    // A failed read only falls back to the plain listing page.
+    listAutonomoGateways().catch(() => [] as AutonomoApi[]),
+  ]);
   const record = Object.values(records).find((r) => r.projectSlug === p.slug);
   const verified = projectSlugs.includes(p.slug);
   const bonded = bonds.projectSlugs.includes(p.slug);
   // Only an API whose paid wallet has a bond, or had one slashed, reads the slash list.
   const bond = bonds.byProject[p.slug];
   const slashes = bond ? await slashesOrNull() : null;
+  const bondBlock = bond && <BondBlock bond={bond} slashes={slashes} now={Math.floor(Date.now() / 1000)} refundWallet={bondRefundWallet()} carried={bonds.carried[p.slug]} />;
+
+  // An API on an Autonomo gateway gets its product page: its price, numbers and receipts come from the gateway itself.
+  const api = apis.find((a) => a.projectSlug === p.slug);
+  if (api) {
+    const calls = await getLatestPaidCalls(api.slug, 4).catch((e) => (console.error("latest paid calls failed", e), []));
+    return <ApiProduct project={p} api={api} record={record} apis={apis} calls={calls} verified={verified} bonded={bonded} bond={bondBlock} />;
+  }
 
   const links = [
     { label: "Website", url: p.website },
@@ -115,7 +131,7 @@ export default async function ProjectPage({ params }: Props) {
 
       {record && <TrackRecordBlock record={record} />}
 
-      {bond && <BondBlock bond={bond} slashes={slashes} now={Math.floor(Date.now() / 1000)} refundWallet={bondRefundWallet()} carried={bonds.carried[p.slug]} />}
+      {bondBlock}
 
       {endpoints.length > 0 && <HowToPay onAutonomo={!!record} networks={p.networks} />}
 

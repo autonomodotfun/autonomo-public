@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { CopyButton } from "@/components/copy-button";
+import { JsonView } from "@/components/json-view";
 
 // The homepage's shop window: the APIs by job, and for the one picked, its example answer and price. Every card is in
 // the page from the start. /#job-<id> opens that job, which the header's menu links to. The picked one opens under its
@@ -33,16 +34,6 @@ function Icon({ d, className }: { d: string; className?: string }) {
   );
 }
 
-/** Keys quiet, text in the accent, everything else plain. */
-function Json({ text }: { text: string }) {
-  const parts = text.split(/("(?:[^"\\]|\\.)*"(?::)?)/);
-  return (
-    <pre className="max-h-100 overflow-auto px-5 pt-3 pb-5 font-mono text-[13px] leading-relaxed">
-      {parts.map((p, i) => (i % 2 === 0 ? p : <span key={i} className={p.endsWith(":") ? "text-muted" : "text-accent"}>{p}</span>))}
-    </pre>
-  );
-}
-
 function Detail({ api, host, className = "" }: { api: ShopApi; host: string; className?: string }) {
   const address = `${host}/x/${api.slug}${api.usage}`;
   return (
@@ -61,7 +52,7 @@ function Detail({ api, host, className = "" }: { api: ShopApi; host: string; cla
       {api.example ? (
         <>
           <p className="px-5 pt-4 font-mono text-[11px] tracking-wide text-faint uppercase">Example answer, shortened</p>
-          <Json text={api.example} />
+          <JsonView text={api.example} className="max-h-100 px-5 pt-3 pb-5" />
         </>
       ) : (
         <p className="px-5 py-5 text-sm text-muted">Built and run by another team. Its page says what comes back.</p>

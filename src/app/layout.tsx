@@ -34,8 +34,7 @@ function menus(): NavGroup[] {
       items: [
         { href: "/projects", label: "Explore", about: "The whole x402 directory" },
         { href: "/playground", label: "Playground", about: "Ask an agent that pays for its answers" },
-        { href: "/numbers", label: "Numbers", about: "Paid calls, payers and speed" },
-        { href: "/scorecard", label: "Scorecard", about: "What prices did after each light" },
+        { href: "/proof", label: "Proof", about: "Paid calls, speed, burns and lights" },
         { href: "/arena", label: "Agent Arena", about: "Dec 7 to 13: holders' desks compete" },
       ],
       side: { title: "On Autonomo, by job", items: JOBS.map((j) => ({ href: `/#job-${j.id}`, label: j.title, plain: true })) },

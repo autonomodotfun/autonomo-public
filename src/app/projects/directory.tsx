@@ -19,7 +19,8 @@ import {
 import { PRICE_BANDS, priceBand, topic, TOPICS } from "@/lib/directory/topics";
 import { ApiCard, mostPaid, type AutonomoApi } from "@/components/api-card";
 import { FilterSheet } from "@/components/filter-sheet";
-import { compact, ProjectList } from "@/components/project-row";
+import { compact, ProjectList, ServiceGrid } from "@/components/project-row";
+import { PageHead } from "@/components/page-head";
 import { baseCoverage } from "@/lib/gateway/gateway";
 
 // The directory, drawn for one address. Two pages use it: /projects reads the address's search options and renders per
@@ -92,7 +93,8 @@ function searchFor(s: State): ProjectQuery {
   const shared = { q: s.q, sort: s.sort, page: s.page };
   return s.view === "ecosystem"
     ? { ...shared, category: s.category, ecosystem: true }
-    : { ...shared, category: "service", network: s.network, topic: s.topic, price: s.price, active: !s.all };
+    : // Without a search, paid APIs are ranked by how many different wallets paid them.
+      { ...shared, sort: s.sort ?? (s.q ? undefined : "payers"), category: "service", network: s.network, topic: s.topic, price: s.price, active: !s.all };
 }
 
 export function directoryMetadata(params: Params): Metadata {
@@ -111,7 +113,8 @@ export function directoryMetadata(params: Params): Metadata {
 
 const SORT_LABELS: Record<Sort, string> = {
   relevance: "Relevance",
-  popular: "Most used",
+  payers: "Wallets that paid",
+  popular: "Most calls",
   new: "Newest",
   price: "Cheapest",
   name: "A–Z",
@@ -148,53 +151,66 @@ export async function Directory({ params }: { params: Params }) {
             ? about.label
             : "Explore x402 APIs";
 
+  // The plain list, with no search or topic: the directory's front door.
+  const front = s.view === "apis" && !s.q && !about;
+  const services = stats.categories.service ?? 0;
+  const search =
+    s.view !== "autonomo" ? (
+      <form action="/projects" role="search" className="flex max-w-2xl gap-2">
+        {s.view === "ecosystem" && !s.category && <input type="hidden" name="view" value="ecosystem" />}
+        {s.category && <input type="hidden" name="category" value={s.category} />}
+        {s.network && <input type="hidden" name="network" value={s.network} />}
+        {s.topic && <input type="hidden" name="topic" value={s.topic} />}
+        {s.price && <input type="hidden" name="price" value={s.price} />}
+        {s.all && <input type="hidden" name="all" value="1" />}
+        <input
+          name="q"
+          type="search"
+          defaultValue={s.q}
+          placeholder={s.view === "ecosystem" ? "Search facilitators, SDKs and tools" : "Weather, images, token prices…"}
+          aria-label="Search the directory"
+          className="field h-12 min-w-0 flex-1 text-base"
+        />
+        <button type="submit" className="btn-brand h-12 px-5 text-sm">
+          Search
+        </button>
+      </form>
+    ) : null;
+
   return (
-    <div className="mx-auto max-w-6xl px-4 pt-10 sm:px-6">
-      <header>
-        <p className="font-mono text-xs tracking-wide text-accent uppercase">Directory</p>
-        <h1 className="heading page-title mt-2">{title}</h1>
+    <div className="mx-auto max-w-6xl px-4 sm:px-6">
+      <PageHead
+        label="Directory"
+        title={front ? "Find an API your agent can pay" : title}
+        below={search}
+        live={
+          s.view === "apis"
+            ? { kicker: "Last 30 days", value: compact(stats.calls30d), note: `paid calls, across ${compact(stats.endpoints)} paid addresses we follow.` }
+            : undefined
+        }
+      >
         {s.view === "autonomo" ? (
-          <p className="mt-3 max-w-2xl text-muted">
+          <>
             Autonomo&apos;s gateways: pay per call in USDG or {TOKEN.symbol} on {TOKEN.chainName}
             {baseCoverage() !== "none" ? ", or USDC on Base" : ""}, no account or key. The ones marked On-chain read{" "}
             {TOKEN.chainName} directly{baseCoverage() !== "none" ? ", and most read Base too" : ""}.
-          </p>
+          </>
         ) : s.view === "ecosystem" ? (
-          <p className="mt-3 max-w-2xl text-muted">
-            What x402 runs on and what is built around it: the facilitators that settle payments, the SDKs for adding
-            x402 to an app, and the extensions, tools and explorers.
-          </p>
+          <>
+            What x402 runs on and what is built around it: the facilitators that settle payments, the SDKs for adding x402 to
+            an app, and the extensions, tools and explorers.
+          </>
+        ) : front ? (
+          <>{compact(services)} services that take payment per call. No sign-up and no keys. Pick a topic or search.</>
         ) : (
-          <p className="mt-3 max-w-2xl text-muted">
-            {compact(stats.projects)} projects and {compact(stats.endpoints)} paid endpoints across {stats.networks.length}{" "}
-            chains, with {compact(stats.calls30d)} paid calls in the last 30 days. From the Coinbase CDP and PayAI
-            catalogs, plus every API launched on Autonomo.
-          </p>
+          <>
+            {compact(stats.projects)} projects and {compact(stats.endpoints)} paid endpoints across {stats.networks.length} chains.
+            From the Coinbase CDP and PayAI catalogs, plus every API launched on Autonomo.
+          </>
         )}
+      </PageHead>
 
-        {s.view !== "autonomo" && (
-          <form action="/projects" role="search" className="mt-6 flex max-w-2xl gap-2">
-            {s.view === "ecosystem" && !s.category && <input type="hidden" name="view" value="ecosystem" />}
-            {s.category && <input type="hidden" name="category" value={s.category} />}
-            {s.network && <input type="hidden" name="network" value={s.network} />}
-            {s.topic && <input type="hidden" name="topic" value={s.topic} />}
-            {s.price && <input type="hidden" name="price" value={s.price} />}
-            {s.all && <input type="hidden" name="all" value="1" />}
-            <input
-              name="q"
-              type="search"
-              defaultValue={s.q}
-              placeholder={s.view === "ecosystem" ? "Search facilitators, SDKs and tools" : "Search APIs, hosts or tags"}
-              aria-label="Search the directory"
-              className="field flex-1 py-2.5 text-base"
-            />
-            <button type="submit" className="btn-brand px-4 text-sm">
-              Search
-            </button>
-          </form>
-        )}
-
-        <nav aria-label="Directory" className="-mx-4 mt-6 overflow-x-auto px-4 sm:mx-0 sm:px-0">
+      <nav aria-label="Directory" className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
           <ul className="flex gap-1 border-b border-line text-sm whitespace-nowrap">
             <Tab active={s.view === "apis"} href={href({ view: "apis", all: s.all })} label="All APIs" count={facets.total} />
             {autonomoApis.length > 0 && (
@@ -205,7 +221,8 @@ export async function Directory({ params }: { params: Params }) {
             )}
           </ul>
         </nav>
-      </header>
+
+      {s.view === "apis" && <TopicTiles s={s} facets={facets} />}
 
       {s.view === "autonomo" && <AutonomoShelves apis={autonomoApis} />}
 
@@ -269,9 +286,10 @@ export async function Directory({ params }: { params: Params }) {
               <Results
                 s={s}
                 result={result}
-                sorts={s.q ? ["relevance", "popular", "new", "price", "name"] : ["popular", "new", "price", "name"]}
+                sorts={s.q ? ["relevance", "payers", "popular", "new", "price", "name"] : ["payers", "popular", "new", "price", "name"]}
+                cards
                 before={
-                  <FilterSheet count={[!s.all, s.topic, s.network, s.price].filter(Boolean).length}>
+                  <FilterSheet count={[!s.all, s.network, s.price].filter(Boolean).length}>
                     <Filters s={s} facets={facets} liveTotal={liveFacets.total} />
                   </FilterSheet>
                 }
@@ -287,7 +305,11 @@ export async function Directory({ params }: { params: Params }) {
                 }
                 clear={s.q || s.topic || s.network || s.price || s.all ? "/projects" : undefined}
                 after={
-                  s.q &&
+                  result.sort === "payers" && result.rows.length > 1 && !s.q ? (
+                    <p className="mt-4 text-sm text-faint">
+                      Ranked by wallets that paid in the last 30 days, so one wallet calling a million times can&apos;t come first.
+                    </p>
+                  ) : s.q &&
                   !s.all && (
                     <p className="mt-4 text-sm text-muted">
                       Not here? Search <Link href={href({ ...s, page: undefined, all: true })} className="underline hover:text-ink">all {(stats.categories.service ?? 0).toLocaleString("en")} paid services</Link>
@@ -310,6 +332,43 @@ export async function Directory({ params }: { params: Params }) {
   );
 }
 
+const ALL_TOPICS_ICON = "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z";
+
+/** The topics as tiles, the biggest first, each with how many APIs it holds. Picking one keeps the other filters. */
+function TopicTiles({ s, facets }: { s: State; facets: DirectoryFacets }) {
+  const tiles = [
+    { id: undefined, label: "Everything", example: "Every paid API, ranked by wallets that paid", icon: ALL_TOPICS_ICON, count: facets.total },
+    ...[...TOPICS].sort((a, b) => (facets.topics[b.id] ?? 0) - (facets.topics[a.id] ?? 0)).map((t) => ({ ...t, count: facets.topics[t.id] ?? 0 })),
+  ];
+  return (
+    <section aria-label="Topics" className="mt-8">
+      <ul className="-mx-4 grid auto-cols-[44%] grid-flow-col gap-3 overflow-x-auto px-4 pb-2 [scrollbar-width:none] sm:mx-0 sm:grid-flow-row sm:grid-cols-4 sm:overflow-visible sm:px-0 sm:pb-0">
+        {tiles.map((t) => (
+          <li key={t.id ?? "all"} className="min-w-0">
+            <Link
+              href={href({ ...s, topic: t.id, page: undefined })}
+              aria-current={s.topic === t.id ? "true" : undefined}
+              className="group flex h-full flex-col rounded-lg border border-line bg-surface p-4 hover:border-faint aria-[current]:border-brand aria-[current]:ring-1 aria-[current]:ring-brand"
+            >
+              <span className="flex items-center justify-between gap-2">
+                <span className="grid size-9 place-items-center rounded-md bg-accent-soft text-accent group-aria-[current]:bg-brand group-aria-[current]:text-on-brand">
+                  <svg viewBox="0 0 24 24" className="size-5" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d={t.icon} />
+                  </svg>
+                </span>
+                <span className="font-mono text-xs text-faint">{t.count.toLocaleString("en")}</span>
+              </span>
+              <b className="mt-3 leading-snug font-semibold">{t.label}</b>
+              <span className="mt-1 text-sm leading-snug text-muted">{t.example}</span>
+            </Link>
+          </li>
+        ))}
+      </ul>
+      <p className="mt-3 text-xs text-faint">An API can be in several topics, so the counts overlap.</p>
+    </section>
+  );
+}
+
 /** The Autonomo tab: every Autonomo API on its shelf. */
 function AutonomoShelves({ apis }: { apis: AutonomoApi[] }) {
   if (!apis.length) {
@@ -318,7 +377,7 @@ function AutonomoShelves({ apis }: { apis: AutonomoApi[] }) {
   return (
     <section className="mt-8 rounded-lg border border-line bg-surface p-5">
       <div className="flex justify-end">
-        <Link href="/numbers" className="text-sm text-muted hover:text-ink">
+        <Link href="/proof" className="text-sm text-muted hover:text-ink">
           See how they perform →
         </Link>
       </div>
@@ -344,7 +403,6 @@ function AutonomoShelves({ apis }: { apis: AutonomoApi[] }) {
 function Filters({ s, facets, liveTotal }: { s: State; facets: DirectoryFacets; liveTotal: number }) {
   // Picking a filter that's already on turns it off.
   const to = (patch: Partial<State>) => href({ ...s, page: undefined, ...patch });
-  const topics = [...TOPICS].sort((a, b) => (facets.topics[b.id] ?? 0) - (facets.topics[a.id] ?? 0));
   const top = facets.networks.filter((n, i) => i < TOP_NETWORKS || n.network === TOKEN.network);
   const more = facets.networks.filter((n) => !top.includes(n));
 
@@ -352,11 +410,6 @@ function Filters({ s, facets, liveTotal }: { s: State; facets: DirectoryFacets; 
     <div className="space-y-6">
       <FilterGroup title="Activity">
         <Option active={!s.all} href={to({ all: s.all ? undefined : true })} label="Paid calls in the last 30 days" count={liveTotal} />
-      </FilterGroup>
-      <FilterGroup title="Topic">
-        {topics.map((t) => (
-          <Option key={t.id} active={s.topic === t.id} href={to({ topic: s.topic === t.id ? undefined : t.id })} label={t.label} count={facets.topics[t.id] ?? 0} />
-        ))}
       </FilterGroup>
       <div>
         <FilterGroup title="Chain">
@@ -380,7 +433,7 @@ function Filters({ s, facets, liveTotal }: { s: State; facets: DirectoryFacets; 
           <Option key={b.id} active={s.price === b.id} href={to({ price: s.price === b.id ? undefined : b.id })} label={b.label} count={facets.prices[b.id] ?? 0} />
         ))}
       </FilterGroup>
-      <p className="text-xs text-faint">An API can be in several topics and take payment on several chains, so the counts overlap.</p>
+      <p className="text-xs text-faint">An API can take payment on several chains, so the counts overlap.</p>
     </div>
   );
 }
@@ -426,10 +479,13 @@ function Results({
   clear,
   before,
   after,
+  cards = false,
 }: {
   s: State;
   result: SearchResult;
   sorts: Sort[];
+  /** Paid APIs as cards with how many wallets paid, instead of rows. */
+  cards?: boolean;
   summary: React.ReactNode;
   /** Where "Clear filters" goes, when there is something to clear. */
   clear?: string;
@@ -469,7 +525,7 @@ function Results({
       </div>
 
       {result.rows.length ? (
-        <ProjectList rows={result.rows} />
+        cards ? <ServiceGrid rows={result.rows} /> : <ProjectList rows={result.rows} />
       ) : (
         <div className="rounded-lg border border-dashed border-line p-10 text-center text-muted">
           <p>Nothing matches these filters.</p>

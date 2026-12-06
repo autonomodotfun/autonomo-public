@@ -35,6 +35,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${base}/docs/qhooks`, changeFrequency: "monthly", priority: 0.5 },
     { url: `${base}/roadmap`, changeFrequency: "weekly", priority: 0.6 },
     { url: `${base}/partners`, changeFrequency: "monthly", priority: 0.4 },
+    { url: `${base}/proof`, changeFrequency: "daily", priority: 0.6 },
     { url: `${base}/numbers`, changeFrequency: "daily", priority: 0.5 },
     { url: `${base}/scorecard`, changeFrequency: "daily", priority: 0.5 },
     { url: `${base}/arena`, changeFrequency: "hourly", priority: 0.7 },

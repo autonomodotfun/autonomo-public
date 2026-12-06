@@ -19,6 +19,7 @@ function columns(): { title: string; links: FooterLink[] }[] {
       links: [
         { label: "Explore", href: "/projects" },
         { label: "Playground", href: "/playground" },
+        { label: "Proof", href: "/proof" },
         { label: "Numbers", href: "/numbers" },
         { label: "Scorecard", href: "/scorecard" },
         { label: "Agent Arena", href: "/arena" },

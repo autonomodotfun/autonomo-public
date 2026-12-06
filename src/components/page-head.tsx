@@ -13,6 +13,7 @@ export function PageHead({
   action,
   link,
   live,
+  below,
 }: {
   /** Where the visitor is, in a few words. */
   label: string;
@@ -23,6 +24,8 @@ export function PageHead({
   link?: Go;
   /** One number that shows the place is real and busy, with what it counts in a few words. */
   live?: { kicker: string; value: string; note: ReactNode };
+  /** Something to use right away, under the sentence: a search box. */
+  below?: ReactNode;
 }) {
   return (
     <header className="grid gap-10 pt-14 pb-12 sm:pt-20 sm:pb-16 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-end lg:gap-16 lg:pt-24">
@@ -44,6 +47,7 @@ export function PageHead({
             )}
           </div>
         )}
+        {below && <div className="mt-8">{below}</div>}
       </div>
       {live && (
         <div className="border-l-4 border-brand py-1.5 pl-5 lg:w-72">

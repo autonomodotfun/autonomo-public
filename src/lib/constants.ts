@@ -12,6 +12,9 @@ export const CATEGORIES = [
 ] as const;
 export type Category = (typeof CATEGORIES)[number];
 
+/** Kann Audits' public report on the contracts (Dec 2026). */
+export const AUDIT_REPORT = "https://kannaudits.com/audits/autonomo-x402-launchpad-december-2026";
+
 export const TOKEN = {
   symbol: "$AUTONOMO",
   address: "0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96",

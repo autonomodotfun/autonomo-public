@@ -2,7 +2,8 @@
 
 import { useState } from "react";
 
-export function CopyButton({ text, label, className }: { text: string; label: string; className?: string }) {
+/** `label` is what a screen reader hears; `caption` is the button's own text, "Copy" unless given. */
+export function CopyButton({ text, label, caption = "Copy", className }: { text: string; label: string; caption?: string; className?: string }) {
   const [copied, setCopied] = useState(false);
 
   async function copy() {
@@ -17,7 +18,7 @@ export function CopyButton({ text, label, className }: { text: string; label: st
 
   return (
     <button type="button" onClick={copy} aria-label={label} className={className}>
-      {copied ? "Copied" : "Copy"}
+      {copied ? "Copied" : caption}
     </button>
   );
 }

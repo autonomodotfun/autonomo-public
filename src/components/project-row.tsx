@@ -117,3 +117,62 @@ export async function ProjectList({ rows }: { rows: ProjectListItem[] }) {
     </ul>
   );
 }
+
+/** A paid API as a card: what it does, its cheapest price, and how many different wallets paid it. */
+function ServiceCard({ p, most, verified, bonded }: { p: ProjectListItem; most: number; verified: boolean; bonded: boolean }) {
+  return (
+    <li className="min-w-0">
+      <Link href={`/projects/${p.slug}`} className="flex h-full flex-col rounded-lg border border-line bg-surface p-4 hover:border-faint">
+        <span className="flex items-start gap-3">
+          <Avatar name={p.name} src={p.logoUrl} />
+          <span className="min-w-0 flex-1">
+            <span className="flex items-center gap-2">
+              <b className="truncate font-semibold">{p.name}</b>
+              {verified && <VerifiedBadge />}
+              {bonded && <BondedBadge />}
+              {p.autonomo && <span className="shrink-0 rounded border border-accent px-1.5 py-px text-[11px] font-medium text-accent">Autonomo</span>}
+            </span>
+            {p.host && p.host !== p.name && <span className="block truncate font-mono text-[11px] text-faint">{p.host}</span>}
+          </span>
+        </span>
+        {p.description && <span className="mt-3 line-clamp-2 text-sm leading-snug text-muted">{p.description}</span>}
+        {p.networks.length > 0 && (
+          <span className="mt-3">
+            <NetworkChips networks={p.networks} />
+          </span>
+        )}
+        <span className="mt-auto flex items-end justify-between gap-4 pt-4">
+          <span className="font-mono text-sm whitespace-nowrap">
+            {p.minPriceUsd ? (
+              <>
+                from {formatUsd(p.minPriceUsd)}
+                <span className="block font-sans text-xs text-faint">a call</span>
+              </>
+            ) : (
+              <span className="font-sans text-xs text-faint">Price not listed</span>
+            )}
+          </span>
+          <span className="w-36 text-right text-xs text-muted">
+            <b className="font-mono text-sm font-medium text-ink">{compact(p.payers30d)}</b> {p.payers30d === 1 ? "wallet" : "wallets"} paid
+            <span aria-hidden className="mt-1.5 block h-1.5 overflow-hidden rounded-full bg-line">
+              <span className="block h-full rounded-full bg-accent" style={{ width: `${p.payers30d ? Math.max(3, (p.payers30d / most) * 100) : 0}%` }} />
+            </span>
+          </span>
+        </span>
+      </Link>
+    </li>
+  );
+}
+
+/** Paid APIs as cards. Each meter is against the most-paid API in the list shown. */
+export async function ServiceGrid({ rows }: { rows: ProjectListItem[] }) {
+  const [{ projectSlugs }, bonds] = await Promise.all([getVerifiedGateways(), getGatewayBonds()]);
+  const most = Math.max(1, ...rows.map((p) => p.payers30d));
+  return (
+    <ul className="grid gap-3 sm:grid-cols-2">
+      {rows.map((p) => (
+        <ServiceCard key={p.id} p={p} most={most} verified={projectSlugs.includes(p.slug)} bonded={bonds.projectSlugs.includes(p.slug)} />
+      ))}
+    </ul>
+  );
+}
