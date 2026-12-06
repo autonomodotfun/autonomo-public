@@ -5,6 +5,10 @@ repo gets a copy of each release.
 
 ## December 6, 2026
 
+- **Pages that move as you scroll.** Sections, cards and receipts fade up into place as they come into view, on
+  the homepage, the API pages, the directory, Proof, Burn, the Arena and more. It runs on the scroll alone, with
+  no script, and everything stays still when your device asks for less motion. The homepage proof strip's
+  links now line up along one row.
 - **A page for every API on Autonomo.** Each API that runs on an Autonomo gateway now opens with what it does and
   what a call costs, in dollars or in $AUTONOMO, with half price for holders on the official APIs. Four numbers
   show its last 30 days: the wallets that paid for it, how many paid calls it answered, its typical answer time

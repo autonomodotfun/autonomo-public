@@ -144,7 +144,7 @@ export default async function ProofPage() {
 
 function Card({ title, sub, children }: { title: string; sub: React.ReactNode; children: React.ReactNode }) {
   return (
-    <section className="min-w-0 rounded-lg border border-line bg-surface p-5 sm:p-6">
+    <section className="reveal min-w-0 rounded-lg border border-line bg-surface p-5 sm:p-6">
       <h2 className="heading text-xl">{title}</h2>
       <p className="mt-1.5 text-sm text-muted">{sub}</p>
       {children}
@@ -327,7 +327,7 @@ function Burns({ totals, receipts, burn }: { totals: { burned: string; count: nu
           </TipLayer>
         </Card>
       </div>
-      <div className="-mx-4 mt-8 grid snap-x snap-mandatory auto-cols-[82%] grid-flow-col gap-5 overflow-x-auto px-4 pt-1 pb-5 sm:mx-0 sm:auto-cols-auto sm:grid-flow-row sm:grid-cols-2 sm:overflow-visible sm:px-0 lg:grid-cols-4">
+      <div className="reveal -mx-4 mt-8 grid snap-x snap-mandatory auto-cols-[82%] grid-flow-col gap-5 overflow-x-auto px-4 pt-1 pb-5 sm:mx-0 sm:auto-cols-auto sm:grid-flow-row sm:grid-cols-2 sm:overflow-visible sm:px-0 lg:grid-cols-4">
         {receipts.slice(0, 4).map((r) => (
           <Receipt
             key={`${r.tx}-${r.logIndex}`}

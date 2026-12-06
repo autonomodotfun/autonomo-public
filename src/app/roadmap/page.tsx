@@ -170,7 +170,7 @@ export default function RoadmapPage() {
 
       <ol className="mt-8 space-y-3">
         {ROADMAP.map((stage) => (
-          <li key={stage.name} className={`rounded-lg border p-4 ${STATUS_STYLE[stage.status].card}`}>
+          <li key={stage.name} className={`reveal rounded-lg border p-4 ${STATUS_STYLE[stage.status].card}`}>
             <div className="flex items-center gap-3">
               <h2 className="font-medium text-ink">{stage.name}</h2>
               <span className={`rounded-md px-2 py-0.5 font-mono text-[11px] tracking-wide uppercase ${STATUS_STYLE[stage.status].className}`}>

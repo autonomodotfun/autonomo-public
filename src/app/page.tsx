@@ -86,12 +86,15 @@ export default async function Home() {
       </section>
 
       <section aria-label="Proof" className="border-t-4 border-brand bg-surface">
-        <ul className="mx-auto grid max-w-6xl grid-cols-2 px-4 max-lg:gap-x-6 max-lg:py-5 sm:px-6 md:grid-cols-3 lg:auto-cols-fr lg:grid-flow-col lg:grid-cols-none">
+        <ul className="reveal-each mx-auto grid max-w-6xl grid-cols-2 px-4 max-lg:gap-x-6 max-lg:py-5 sm:px-6 md:grid-cols-3 lg:auto-cols-fr lg:grid-flow-col lg:grid-cols-none">
           {proof.map((p) => (
-            <li key={p.title} className="py-5 max-md:last:odd:col-span-2 lg:border-l lg:border-line lg:px-6 lg:py-10 lg:first:border-l-0 lg:first:pl-0 lg:last:pr-0">
+            <li key={p.title} className="flex flex-col py-5 max-md:last:odd:col-span-2 lg:border-l lg:border-line lg:px-6 lg:py-10 lg:first:border-l-0 lg:first:pl-0 lg:last:pr-0">
               <h2 className="heading text-[1.375rem] leading-tight xl:text-2xl">{p.title}</h2>
               <p className="mt-3 text-sm leading-snug text-muted">{p.body}</p>
-              <ProofLink href={p.href}>{p.link}</ProofLink>
+              {/* At the bottom of the item, so the links in a row sit on one line whatever the text above them. */}
+              <p className="mt-auto pt-3">
+                <ProofLink href={p.href}>{p.link}</ProofLink>
+              </p>
             </li>
           ))}
         </ul>
@@ -99,11 +102,13 @@ export default async function Home() {
 
       <div className="mx-auto max-w-6xl px-4 sm:px-6">
         <section className="pt-20 sm:pt-28">
-          <div className="mb-8 flex items-baseline justify-between gap-4">
+          <div className="reveal mb-8 flex items-baseline justify-between gap-4">
             <h2 className="heading text-3xl">Partners</h2>
             <More href="/partners">All partners</More>
           </div>
-          <PartnersGrid />
+          <div className="reveal">
+            <PartnersGrid />
+          </div>
         </section>
 
         {count > 0 && (
@@ -111,13 +116,15 @@ export default async function Home() {
             <Head title="What does your agent need to know?" more={<More href={AUTONOMO_APIS}>{`All ${count} in the directory`}</More>}>
               {count} APIs ready to pay for, sorted by the job. Pick one to see what comes back.
             </Head>
-            <ApiShop jobs={jobs} host={site} />
+            <div className="reveal">
+              <ApiShop jobs={jobs} host={site} />
+            </div>
           </section>
         )}
 
         <section id="agents" className="scroll-mt-6 pt-20 sm:pt-28">
           <Head title="Two ways in" />
-          <div className="grid gap-6 lg:grid-cols-2">
+          <div className="reveal-each grid gap-6 lg:grid-cols-2">
             <Way who="You have an API" title="Get paid for it" steps={CREATOR_STEPS}>
               <p className="px-5 text-sm text-muted sm:px-6">
                 {burn ? `You keep ${100 - burn}% of every payment. The other ${burn}% is burned, and Autonomo keeps none of it.` : "Payments go straight to your wallet. Autonomo takes no cut."}
@@ -144,7 +151,7 @@ export default async function Home() {
         </section>
 
         <section id="directory" className="grid gap-10 pt-20 sm:pt-28 lg:grid-cols-[minmax(0,25rem)_minmax(0,1fr)] lg:gap-16">
-          <div>
+          <div className="reveal">
             <h2 className="heading section-title">Every x402 API we can find</h2>
             <p className="mt-3 text-muted">Live prices and real usage, far beyond our own APIs.</p>
             <form action="/projects" role="search" className="mt-5 flex">
@@ -166,7 +173,7 @@ export default async function Home() {
               <Stat value={compact(stats.calls30d)} label="paid calls in 30 days" />
             </dl>
           </div>
-          <div className="min-w-0">
+          <div className="reveal min-w-0">
             <div className="flex flex-wrap justify-between gap-x-4 border-t-2 border-b border-t-ink border-b-line py-2.5 text-[13px] text-muted">
               <span>Services, by how many wallets paid them</span>
               <span>Last 30 days</span>
@@ -201,7 +208,7 @@ export default async function Home() {
       </div>
 
       <section className="mt-24 -mb-24 border-t-4 border-brand bg-surface sm:mt-32">
-        <div className="mx-auto grid max-w-6xl items-center gap-x-16 gap-y-8 px-4 py-16 sm:px-6 sm:py-24 lg:grid-cols-2">
+        <div className="reveal-each mx-auto grid max-w-6xl items-center gap-x-16 gap-y-8 px-4 py-16 sm:px-6 sm:py-24 lg:grid-cols-2">
           <div>
             <h2 className="heading section-title">Already have an API? It can earn by the call.</h2>
             <p className="mt-4 text-[17px] text-muted">Paste the address. The rest is three short steps.</p>
@@ -283,7 +290,7 @@ function proofItems(records: Records | null, burn: number | undefined): Proof[] 
 }
 
 function ProofLink({ href, children }: { href: string; children: React.ReactNode }) {
-  const look = "mt-3 inline-block border-b border-brand text-sm font-medium";
+  const look = "inline-block border-b border-brand text-sm font-medium";
   return href.startsWith("/") ? (
     <Link href={href} className={look}>
       {children}
@@ -297,7 +304,7 @@ function ProofLink({ href, children }: { href: string; children: React.ReactNode
 
 function Head({ title, more, children }: { title: string; more?: React.ReactNode; children?: React.ReactNode }) {
   return (
-    <div className="mb-8 flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
+    <div className="reveal mb-8 flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
       <div>
         <h2 className="heading section-title">{title}</h2>
         {children && <p className="mt-3 max-w-2xl text-muted">{children}</p>}

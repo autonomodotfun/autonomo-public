@@ -203,7 +203,7 @@ export default async function ThanksPage() {
       </div>
 
       {/* The sign-off */}
-      <section className="mt-12 rounded-lg bg-brand px-6 py-10 text-on-brand sm:px-10 sm:py-14">
+      <section className="reveal mt-12 rounded-lg bg-brand px-6 py-10 text-on-brand sm:px-10 sm:py-14">
         <p className="font-mono text-xs tracking-[0.14em] uppercase">From the Autonomo team</p>
         <p className="heading section-title mt-3">Happy Thanksgiving.</p>
         <div className="mt-8 flex flex-wrap gap-3">
@@ -227,7 +227,7 @@ export default async function ThanksPage() {
 /** One thank-you: its number and who it is to on the left, the words on the right. */
 function Letter({ n, to, children }: { n: number; to: string; children: React.ReactNode }) {
   return (
-    <section className="grid gap-x-10 gap-y-4 border-b border-line py-10 lg:grid-cols-[20rem_minmax(0,1fr)] lg:py-12">
+    <section className="reveal grid gap-x-10 gap-y-4 border-b border-line py-10 lg:grid-cols-[20rem_minmax(0,1fr)] lg:py-12">
       <div>
         <p className="font-mono text-xs text-accent">0{n} / To</p>
         <h2 className="heading mt-2 text-3xl leading-none sm:text-4xl">{to}</h2>

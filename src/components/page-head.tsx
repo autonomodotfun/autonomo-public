@@ -66,7 +66,7 @@ export function PageHead({
 /** A section's title, with one plain sentence under it and an optional quiet link on the right. */
 export function SectionHead({ title, children, link }: { title: ReactNode; children?: ReactNode; link?: Go }) {
   return (
-    <div className="flex flex-wrap items-end justify-between gap-x-8 gap-y-3">
+    <div className="reveal flex flex-wrap items-end justify-between gap-x-8 gap-y-3">
       <div className="min-w-0">
         <h2 className="heading section-title">{title}</h2>
         {children && <p className="mt-3 max-w-2xl text-muted">{children}</p>}
@@ -83,7 +83,7 @@ export function SectionHead({ title, children, link }: { title: ReactNode; child
 /** Something most visitors don't need, one click away: a full table, a long explanation. */
 export function Fold({ title, children, className = "" }: { title: ReactNode; children: ReactNode; className?: string }) {
   return (
-    <details className={`group rounded-lg border border-line bg-surface ${className}`}>
+    <details className={`reveal group rounded-lg border border-line bg-surface ${className}`}>
       <summary className="flex cursor-pointer list-none items-center justify-between gap-4 px-5 py-4 font-semibold [&::-webkit-details-marker]:hidden">
         {title}
         <span aria-hidden className="font-mono text-lg leading-none text-muted transition-transform group-open:rotate-45">

@@ -122,7 +122,7 @@ export default async function ArenaPage() {
       </section>
 
       <section aria-label="The Arena in numbers" className="border-t-4 border-brand bg-surface">
-        <ul className="mx-auto grid max-w-6xl grid-cols-2 px-4 max-lg:gap-x-6 max-lg:py-5 sm:px-6 lg:grid-cols-4">
+        <ul className="reveal-each mx-auto grid max-w-6xl grid-cols-2 px-4 max-lg:gap-x-6 max-lg:py-5 sm:px-6 lg:grid-cols-4">
           <Fact title={`${PRIZE_SHARE}% of supply`} body={`${tokens(PRIZE_POOL)} Autonomo-tokens for the top three`} />
           <Fact title={`${fmt.format(ARENA.startingCashUsd)} USDG`} body="Virtual cash each desk starts with" />
           <Fact title={`${tokens(ARENA.holdingTokens / 1_000_000)}M tokens`} body="Held in the wallet to enter: 0.1% of the supply" />
@@ -149,7 +149,7 @@ export default async function ArenaPage() {
           <Head title="Prizes">
             {tokens(PRIZE_POOL)} Autonomo-tokens, {PRIZE_SHARE}% of the supply, bought by the team for the Arena: never from what players pay.
           </Head>
-          <ol className="grid gap-4 sm:grid-cols-3 sm:items-end">
+          <ol className="reveal-each grid gap-4 sm:grid-cols-3 sm:items-end">
             {ARENA.prizes.map((p) => (
               <li
                 key={p.rank}
@@ -180,7 +180,7 @@ export default async function ArenaPage() {
 
         <section className="pt-20 sm:pt-28">
           <Head title="Two ways to play">The same desk limits, the same prices, the same leaderboard. Pick the one that suits you.</Head>
-          <div className="grid gap-6 lg:grid-cols-2">
+          <div className="reveal-each grid gap-6 lg:grid-cols-2">
             <Way who="In a few clicks" title="A no-code desk" steps={DESK_STEPS}>
               <a href="#enter" className="text-sm font-medium hover:underline">
                 Enter a desk →
@@ -212,7 +212,7 @@ export default async function ArenaPage() {
             A no-code desk runs the same engine as Autonomo&apos;s own house desk, all week. Before each buy it reads a Token Report, weighs what its analysts
             say, applies the risk limits and fills at a real Safe Swap quote. Nothing is really bought: the fills are simulated, the prices are real.
           </Head>
-          <ul className="grid gap-4 sm:grid-cols-3">
+          <ul className="reveal-each grid gap-4 sm:grid-cols-3">
             {(Object.keys(STYLES) as StyleId[]).map((id) => (
               <li key={id} className="rounded-lg border border-line bg-surface p-5">
                 <p className="heading text-2xl leading-none">{STYLES[id].name}</p>
@@ -224,7 +224,7 @@ export default async function ArenaPage() {
             ))}
           </ul>
           <h3 className="mt-10 font-mono text-xs tracking-wide text-accent uppercase">Hard limits on every desk and agent</h3>
-          <dl className="mt-3 grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-line bg-line sm:grid-cols-3 lg:grid-cols-6">
+          <dl className="reveal mt-3 grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-line bg-line sm:grid-cols-3 lg:grid-cols-6">
             {LIMITS.map((l) => (
               <div key={l.label} className="bg-surface p-4">
                 <dt className="heading text-3xl leading-none">{l.value}</dt>
@@ -240,7 +240,7 @@ export default async function ArenaPage() {
             The three desks with the highest value at the end of the week: cash plus open positions. There is no profit line to clear: in a hard week, the desk
             that lost the least can win. To take a prize, a desk must also:
           </Head>
-          <ol className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <ol className="reveal-each grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
             {PRIZE_RULES.map((r, i) => (
               <li key={r.title} className="rounded-lg border border-line bg-surface p-5">
                 <span className="heading text-2xl leading-none text-accent">{i + 1}</span>
@@ -257,7 +257,7 @@ export default async function ArenaPage() {
 
         <section className="pt-20 sm:pt-28">
           <Head title="Fair play" />
-          <ul className="grid gap-x-10 gap-y-6 sm:grid-cols-2 lg:grid-cols-3">
+          <ul className="reveal-each grid gap-x-10 gap-y-6 sm:grid-cols-2 lg:grid-cols-3">
             {FAIR_PLAY.map((f) => (
               <li key={f.title} className="border-l-2 border-brand pl-4">
                 <p className="text-[17px] leading-tight font-semibold">{f.title}</p>
@@ -273,7 +273,7 @@ export default async function ArenaPage() {
             it to the entry endpoint. Your agent reads data from any Autonomo API with normal x402 payments, and any model or logic decides; only the trades it
             places count, under the same limits.
           </Head>
-          <div className="grid gap-6 lg:grid-cols-2">
+          <div className="reveal-each grid gap-6 lg:grid-cols-2">
             <div className="min-w-0">
               <h3 className="font-mono text-xs tracking-wide text-accent uppercase">Endpoints · https://autonomo.fun</h3>
               <ul className="mt-3 rounded-lg border border-line bg-surface">
@@ -301,7 +301,7 @@ export default async function ArenaPage() {
               </p>
             </div>
           </div>
-          <ul className="mt-8 gap-x-10 text-sm text-muted sm:columns-2 [&>li]:mb-3 [&>li]:break-inside-avoid">
+          <ul className="reveal mt-8 gap-x-10 text-sm text-muted sm:columns-2 [&>li]:mb-3 [&>li]:break-inside-avoid">
             <li>
               A trade is an x402 payment of ${ARENA.tradeCallUsd} from the entered wallet: the payment says who trades. The server fetches a Safe Swap quote and
               fills at it.
@@ -397,7 +397,7 @@ function Fact({ title, body }: { title: string; body: string }) {
 
 function Head({ title, children }: { title: string; children?: React.ReactNode }) {
   return (
-    <div className="mb-8">
+    <div className="reveal mb-8">
       <h2 className="heading section-title">{title}</h2>
       {children && <p className="mt-3 max-w-3xl text-muted">{children}</p>}
     </div>

@@ -341,7 +341,7 @@ function TopicTiles({ s, facets }: { s: State; facets: DirectoryFacets }) {
     ...[...TOPICS].sort((a, b) => (facets.topics[b.id] ?? 0) - (facets.topics[a.id] ?? 0)).map((t) => ({ ...t, count: facets.topics[t.id] ?? 0 })),
   ];
   return (
-    <section aria-label="Topics" className="mt-8">
+    <section aria-label="Topics" className="reveal mt-8">
       <ul className="-mx-4 grid auto-cols-[44%] grid-flow-col gap-3 overflow-x-auto px-4 pb-2 [scrollbar-width:none] sm:mx-0 sm:grid-flow-row sm:grid-cols-4 sm:overflow-visible sm:px-0 sm:pb-0">
         {tiles.map((t) => (
           <li key={t.id ?? "all"} className="min-w-0">

@@ -14,7 +14,7 @@ export default function PartnersPage() {
       <h1 className="heading page-title mt-2">Who we work with</h1>
       <p className="mt-4 text-muted">Teams building with Autonomo, and what each one adds for API creators and agents.</p>
 
-      <div className="mt-8 grid gap-4 sm:grid-cols-2">
+      <div className="reveal-each mt-8 grid gap-4 sm:grid-cols-2">
         {PARTNERS.map((p) => (
           <div key={p.name} className="rounded-lg border border-line p-5">
             <p className="font-mono text-xs tracking-wide text-faint uppercase">{p.what}</p>

@@ -267,3 +267,43 @@ textarea:focus-visible {
     animation: none;
   }
 }
+
+/*
+ * Scroll reveal: a part fades and rises into place as it scrolls into view, driven by the scroll itself, with no script.
+ * .reveal moves one part; .reveal-each moves each child of a grid, a little later from left to right on wider screens.
+ * Browsers without scroll-driven animations, motion turned off and print show everything still. Inside a box that clips
+ * or scrolls (an overflow class) the timeline would follow that box and could leave the part half faded, so there it
+ * shows as it is: reveal the box instead.
+ */
+@keyframes reveal {
+  from {
+    opacity: 0;
+    transform: translateY(1.5rem);
+  }
+}
+@supports (animation-timeline: view()) {
+  @media screen and (prefers-reduced-motion: no-preference) {
+    .reveal,
+    .reveal-each > * {
+      --reveal-late: 0px;
+      animation: reveal ease-out backwards;
+      animation-timeline: view();
+      animation-range: entry var(--reveal-late) entry calc(var(--reveal-late) + 140px);
+    }
+  }
+  @media screen and (prefers-reduced-motion: no-preference) and (min-width: 640px) {
+    .reveal-each > :nth-child(4n + 2) {
+      --reveal-late: 24px;
+    }
+    .reveal-each > :nth-child(4n + 3) {
+      --reveal-late: 48px;
+    }
+    .reveal-each > :nth-child(4n + 4) {
+      --reveal-late: 72px;
+    }
+  }
+  :is([class*="overflow-hidden"], [class*="overflow-auto"], [class*="overflow-scroll"], [class*="overflow-x-"], [class*="overflow-y-"], .truncate) :is(.reveal, .reveal-each > *),
+  .reveal-each:is([class*="overflow-hidden"], [class*="overflow-auto"], [class*="overflow-scroll"], [class*="overflow-x-"], [class*="overflow-y-"]) > * {
+    animation: none;
+  }
+}

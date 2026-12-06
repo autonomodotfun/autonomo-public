@@ -169,7 +169,7 @@ export async function ServiceGrid({ rows }: { rows: ProjectListItem[] }) {
   const [{ projectSlugs }, bonds] = await Promise.all([getVerifiedGateways(), getGatewayBonds()]);
   const most = Math.max(1, ...rows.map((p) => p.payers30d));
   return (
-    <ul className="grid gap-3 sm:grid-cols-2">
+    <ul className="reveal-each grid gap-3 sm:grid-cols-2">
       {rows.map((p) => (
         <ServiceCard key={p.id} p={p} most={most} verified={projectSlugs.includes(p.slug)} bonded={bonds.projectSlugs.includes(p.slug)} />
       ))}

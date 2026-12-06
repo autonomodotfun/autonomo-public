@@ -68,7 +68,7 @@ export default async function BurnPage() {
           </p>
         ) : (
           <>
-            <div className="-mx-4 mt-8 grid snap-x snap-mandatory auto-cols-[82%] grid-flow-col gap-5 overflow-x-auto px-4 pt-1 pb-5 sm:mx-0 sm:auto-cols-auto sm:grid-flow-row sm:grid-cols-2 sm:overflow-visible sm:px-0 lg:grid-cols-4">
+            <div className="reveal -mx-4 mt-8 grid snap-x snap-mandatory auto-cols-[82%] grid-flow-col gap-5 overflow-x-auto px-4 pt-1 pb-5 sm:mx-0 sm:auto-cols-auto sm:grid-flow-row sm:grid-cols-2 sm:overflow-visible sm:px-0 lg:grid-cols-4">
               {receipts.slice(0, RECEIPTS_ON_PAPER).map((r) => (
                 <Receipt
                   key={`${r.tx}-${r.logIndex}`}
@@ -123,7 +123,7 @@ export default async function BurnPage() {
 
       <section className="mt-20 sm:mt-24">
         <SectionHead title="Where it came from">Paid in USDG, the share buys {TOKEN.symbol} first. Paid in {TOKEN.symbol}, it&apos;s burned as it is.</SectionHead>
-        <div className="mt-8 grid gap-px overflow-hidden rounded-lg border border-line bg-line sm:grid-cols-2">
+        <div className="reveal mt-8 grid gap-px overflow-hidden rounded-lg border border-line bg-line sm:grid-cols-2">
           <Tile label="From USDG buybacks" value={tokens(total("buyback")?.burned)} unit="AUTONOMO" note={`${fmtUsdg(total("buyback")?.usdgIn)} of USDG spent buying ${TOKEN.symbol}`} />
           <Tile label={`From ${TOKEN.symbol} payments`} value={tokens(total("payment")?.burned)} unit="AUTONOMO" note="Burned directly, with no market buy" />
         </div>
@@ -135,7 +135,7 @@ export default async function BurnPage() {
 
       <section className="mt-20 sm:mt-24">
         <SectionHead title="Where each paid call goes">Every paid call is split the same way.</SectionHead>
-        <div className="mt-8 overflow-x-auto rounded-lg border border-line">
+        <div className="reveal mt-8 overflow-x-auto rounded-lg border border-line">
           <table className="w-full text-sm">
             <thead className="text-left text-muted">
               <tr>
@@ -161,7 +161,7 @@ export default async function BurnPage() {
             {baseCoverage() === "all" ? "APIs" : "Official APIs"} also take USDC on <Term t="base">Base</Term>, where there&apos;s no {TOKEN.symbol} pool, so the
             same {burn}% is burned through a pot.
           </SectionHead>
-          <div className="mt-8 grid gap-px overflow-hidden rounded-lg border border-line bg-line sm:grid-cols-3">
+          <div className="reveal mt-8 grid gap-px overflow-hidden rounded-lg border border-line bg-line sm:grid-cols-3">
             <Tile label="Paid in USDC on Base" value={fmtUsdg(mirror.paidOnBase)} note={`${burn}% of it is burned`} />
             <Tile label="Sent to the buyback" value={fmtUsdg(mirror.mirrored)} note={`Still owed: ${fmtUsdg(mirror.owed)}`} />
             <Tile label="Left in the pot" value={fmtUsdg(mirror.held)} note="Refilled by Autonomo from its fees" />
@@ -191,7 +191,7 @@ export default async function BurnPage() {
 
       <section id="contracts" className="mt-20 scroll-mt-24 sm:mt-24">
         <SectionHead title="Check it yourself">Every contract involved, on the explorer.</SectionHead>
-        <ul className="mt-6 space-y-2 text-sm">
+        <ul className="reveal mt-6 space-y-2 text-sm">
           {contracts.map(
             (c) =>
               c.address && (

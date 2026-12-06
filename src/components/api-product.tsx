@@ -180,7 +180,7 @@ export function ApiProduct({
       </header>
 
       {record && (
-        <ul aria-label={`Track record, last ${record.windowDays} days`} className="grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-line bg-line lg:grid-cols-4">
+        <ul aria-label={`Track record, last ${record.windowDays} days`} className="reveal grid grid-cols-2 gap-px overflow-hidden rounded-lg border border-line bg-line lg:grid-cols-4">
           <Tile value={record.outsidePayers.toLocaleString("en")}>
             {record.outsidePayers === 1 ? "wallet" : "wallets"} paid for it in the last {record.windowDays} days. <Term t="payer">Who counts?</Term>
           </Tile>
@@ -220,7 +220,7 @@ export function ApiProduct({
           <SectionHead title="What comes back">
             A real answer, shortened: data your agent can use{plain.length ? ", and the same thing in plain words for you" : ""}.
           </SectionHead>
-          <div className={`mt-8 grid items-start gap-5 ${plain.length ? "lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]" : ""}`}>
+          <div className={`reveal-each mt-8 grid items-start gap-5 ${plain.length ? "lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]" : ""}`}>
             <div className="min-w-0 overflow-hidden rounded-lg border border-line bg-surface">
               <p className="overflow-x-auto border-b border-line px-5 py-3 font-mono text-[13px] whitespace-nowrap [scrollbar-width:none]">
                 <span className="font-medium text-accent">GET</span> /x/{g.slug}
@@ -249,7 +249,7 @@ export function ApiProduct({
         <SectionHead title="Use it from anywhere" link={{ href: "/docs/agents", label: "Connect your agent" }}>
           Your agent needs a small wallet of its own. No sign-up, no API key.
         </SectionHead>
-        <div className="mt-8">
+        <div className="reveal mt-8">
           <CodeTabs label={`Ways to call ${name}`} tabs={callWays({ slug: g.slug, name, usage, site })} />
         </div>
       </section>
@@ -260,7 +260,7 @@ export function ApiProduct({
             Every paid call leaves a <Term t="receipt">receipt</Term> on the chain. Open any of them. What was asked and who paid
             aren&apos;t shown here.
           </SectionHead>
-          <div className="-mx-4 mt-8 grid snap-x snap-mandatory auto-cols-[82%] grid-flow-col gap-5 overflow-x-auto px-4 pt-1 pb-5 sm:mx-0 sm:auto-cols-auto sm:grid-flow-row sm:grid-cols-2 sm:overflow-visible sm:px-0 lg:grid-cols-4">
+          <div className="reveal -mx-4 mt-8 grid snap-x snap-mandatory auto-cols-[82%] grid-flow-col gap-5 overflow-x-auto px-4 pt-1 pb-5 sm:mx-0 sm:auto-cols-auto sm:grid-flow-row sm:grid-cols-2 sm:overflow-visible sm:px-0 lg:grid-cols-4">
             {calls.map((c) => (
               <Receipt
                 key={c.tx}
@@ -312,7 +312,7 @@ export function ApiProduct({
       {nextTo.length > 0 && job && (
         <section className="mt-20 sm:mt-24">
           <SectionHead title={<>More in &ldquo;{job.title}&rdquo;</>} />
-          <ul className="mt-8 grid gap-4 sm:grid-cols-3">
+          <ul className="reveal-each mt-8 grid gap-4 sm:grid-cols-3">
             {nextTo.map((a) => (
               <li key={a.slug} className="min-w-0">
                 <Link href={`/projects/${a.projectSlug}`} className="flex h-full flex-col rounded-lg border border-line bg-surface p-5 hover:border-faint">
