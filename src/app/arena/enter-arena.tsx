@@ -53,9 +53,10 @@ export function EnterArena({ open, packs }: { open: boolean; packs: boolean }) {
   }
 
   async function refresh() {
-    if (!account) return;
+    if (!account) return null;
     const r = await readEntry(account);
     if (r) setEntry(r);
+    return r?.trades.left ?? null;
   }
 
   async function sign() {

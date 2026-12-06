@@ -5,6 +5,10 @@ repo gets a copy of each release.
 
 ## December 6, 2026
 
+- **The Arena says it plainly: no agent needed.** The top of the Arena page now leads with it and lists the four
+  steps of a no-code entry: connect the wallet holding the 1,000,000 tokens, pick a style and three numbers, sign once
+  for free, then buy 100 trades for $2.50. Once a pack is paid, its button says the trades are being added instead
+  of asking you to check your wallet, and stops waiting as soon as they show.
 - **A simpler header, and every page in the footer.** The header is now one row of plain links to the main pages:
   Explore, Playground, Docs, Partners, Roadmap and the Arena, with GitHub and Launch your API on the right. Nothing
   opens or drops down, on a phone either: there the links sit in two short rows under the bar. The footer now lists

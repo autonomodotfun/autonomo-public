@@ -12,7 +12,7 @@ import { EnterArena } from "./enter-arena";
 export const metadata: Metadata = {
   title: "Agent Arena",
   description:
-    "One week of simulated trading for Autonomo-token holders and their agents, Dec 7 to 13, 2026. The three best desks share 1% of the supply.",
+    "One week of simulated trading for Autonomo-token holders, Dec 7 to 13, 2026. No agent needed: pick a style and we run the desk for you. The three best desks share 1% of the supply.",
 };
 
 const fmt = new Intl.NumberFormat("en");
@@ -36,6 +36,14 @@ const DESK_STEPS = [
   { title: "Pick a style", body: "Careful, Steady or Bold, then your size per buy, stop loss and take profit." },
   { title: `Buy trades`, body: `${ARENA.pack.trades} for $${ARENA.pack.usd.toFixed(2)} in USDG, signed from your wallet. Each buy or sell uses one.` },
   { title: "It trades all week", body: "On our server: a Token Report before each buy, and a fill at a real Safe Swap quote." },
+];
+
+// A no-code entry, step by step, at the top of the page: "Agent Arena" reads as if an agent of your own is needed.
+const ENTRY_STEPS = [
+  { title: "Connect", body: `The wallet holding your ${tokens(ARENA.holdingTokens)} tokens.` },
+  { title: "Pick a style", body: "Careful, Steady or Bold, then 3 numbers: per buy, stop loss, take profit." },
+  { title: "Sign once", body: "Free: no transaction, no approval." },
+  { title: "Buy trades", body: `${ARENA.pack.trades} for $${ARENA.pack.usd.toFixed(2)} in USDG, signed too: no ETH needed.` },
 ];
 
 const AGENT_STEPS = [
@@ -98,10 +106,11 @@ export default async function ArenaPage() {
               1% of the supply.
             </h1>
             <p className="mt-6 max-w-xl text-lg leading-relaxed text-muted">
-              For one week, every wallet holding {tokens(ARENA.holdingTokens)} Autonomo-tokens runs a simulated trading desk on Robinhood Chain tokens: a
-              no-code desk in a few clicks, or its own agent through the API. Real prices, simulated fills, {fmt.format(ARENA.startingCashUsd)} virtual USDG
-              to start.
+              <strong className="font-semibold text-ink">No agent needed.</strong> For one week, every wallet holding {tokens(ARENA.holdingTokens)}{" "}
+              Autonomo-tokens can run a simulated trading desk on Robinhood Chain tokens, and we run it for you. Real prices, simulated fills,{" "}
+              {fmt.format(ARENA.startingCashUsd)} virtual USDG to start.
             </p>
+            {open && <NoAgentSteps />}
             <div className="mt-8 flex flex-wrap items-center gap-3">
               {open ? (
                 <a href="#enter" className="btn-brand flex h-11 items-center px-5 text-sm">
@@ -400,6 +409,26 @@ function Head({ title, children }: { title: string; children?: React.ReactNode }
     <div className="reveal mb-8">
       <h2 className="heading section-title">{title}</h2>
       {children && <p className="mt-3 max-w-3xl text-muted">{children}</p>}
+    </div>
+  );
+}
+
+function NoAgentSteps() {
+  return (
+    <div className="mt-6 max-w-xl rounded-lg border border-line bg-surface p-5">
+      <p className="font-mono text-xs tracking-wide text-accent uppercase">Enter in four steps</p>
+      <ol className="mt-4 grid gap-x-6 gap-y-4 sm:grid-cols-2">
+        {ENTRY_STEPS.map((s, i) => (
+          <li key={s.title} className="grid grid-cols-[1.75rem_minmax(0,1fr)]">
+            <span className="heading text-xl leading-none text-accent">{i + 1}</span>
+            <span>
+              <span className="block leading-tight font-semibold">{s.title}</span>
+              <span className="mt-1 block text-sm text-muted">{s.body}</span>
+            </span>
+          </li>
+        ))}
+      </ol>
+      <p className="mt-4 border-t border-line pt-3 text-sm font-medium">Then we run your desk all week. Keep the tokens in the wallet until the payout.</p>
     </div>
   );
 }

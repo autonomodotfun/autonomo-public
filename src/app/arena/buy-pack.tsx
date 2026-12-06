@@ -40,14 +40,18 @@ async function onRobinhood(eth: Eip1193) {
  * wallet. USDG pays by signature (EIP-3009), so the wallet sends no transaction and needs no ETH. The trades are
  * added once the payment settles.
  */
-export function BuyPack({ account, tradesLeft, onBought }: { account: string; tradesLeft: number; onBought: () => Promise<void> }) {
+/** `onBought` reads the entry again and gives its trades left, or null when it couldn't be read. */
+export function BuyPack({ account, tradesLeft, onBought }: { account: string; tradesLeft: number; onBought: () => Promise<number | null> }) {
   const [busy, setBusy] = useState(false);
+  // Paid, and waiting for the trades to show: the wallet has nothing left to ask.
+  const [adding, setAdding] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   async function buy() {
     const eth = (globalThis as { ethereum?: Eip1193 }).ethereum;
     if (!eth) return setError("No browser wallet found.");
+    const before = tradesLeft;
     setBusy(true);
     setError(null);
     setNote(null);
@@ -72,16 +76,22 @@ export function BuyPack({ account, tradesLeft, onBought }: { account: string; tr
       const r = await res.json().catch(() => null);
       if (!res.ok) throw new Error(r?.message ?? `The pack didn't go through (${res.status}). Nothing was charged.`);
       setNote(`Paid. ${ARENA.pack.trades} trades are on their way to this desk.`);
+      setAdding(true);
       // The trades are credited right after the payment settles, a moment after this answer.
       for (let i = 0; i < 6; i++) {
         await new Promise((ok) => setTimeout(ok, 2000));
-        await onBought();
+        const now = await onBought();
+        if (now !== null && now > before) {
+          setNote(`Paid. ${ARENA.pack.trades} trades added to this desk.`);
+          break;
+        }
       }
     } catch (e) {
       const code = (e as { code?: number }).code;
       setError(code === 4001 ? "The payment was rejected in the wallet. Nothing was charged." : e instanceof Error ? e.message : "The pack didn't go through.");
     } finally {
       setBusy(false);
+      setAdding(false);
     }
   }
 
@@ -92,7 +102,7 @@ export function BuyPack({ account, tradesLeft, onBought }: { account: string; tr
         trading until it gets more.
       </p>
       <button onClick={buy} disabled={busy} className="btn-brand mt-3 px-4 py-2 text-sm">
-        {busy ? "Check your wallet…" : `Buy ${ARENA.pack.trades} trades for ${PRICE} in USDG`}
+        {adding ? "Adding your trades…" : busy ? "Check your wallet…" : `Buy ${ARENA.pack.trades} trades for ${PRICE} in USDG`}
       </button>
       <p className="mt-2 text-xs text-muted">Paid from this wallet on {TOKEN.chainName} with a signature: it needs {PRICE} in USDG, no ETH. Packs aren&apos;t refunded.</p>
       {note && <p className="mt-2 text-sm">{note}</p>}
