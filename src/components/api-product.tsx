@@ -4,7 +4,7 @@ import { TOKEN } from "@/lib/constants";
 import { GATEWAY_USAGE } from "@/lib/agent/playground";
 import { apiInfo, byJob, exampleOf, JOBS } from "@/lib/directory/api-jobs";
 import { callWays, examplePath, plainWords } from "@/lib/directory/api-page";
-import { OFFICIAL_OWNER, type TrackRecord } from "@/lib/directory/track-record";
+import { MIN_CALLS, OFFICIAL_OWNER, type TrackRecord } from "@/lib/directory/track-record";
 import type { getProject, PaidCall } from "@/lib/directory/queries";
 import { offersBase } from "@/lib/gateway/gateway";
 import { fmtAutonomo, shortAddr, txUrl } from "@/lib/gateway/gateway-format";
@@ -186,7 +186,7 @@ export function ApiProduct({
           </Tile>
           {record.successRate === null ? (
             <Tile value="—">
-              <Term t="answered">Answered</Term>: not enough paid calls from verified customers yet.
+              <Term t="answered">Answered</Term>: shown once verified customers have made {MIN_CALLS} paid calls.
             </Tile>
           ) : (
             <Tile value={`${Math.floor(record.successRate * 1000) / 10}%`}>
@@ -195,7 +195,7 @@ export function ApiProduct({
           )}
           {record.medianMs === null ? (
             <Tile value="—">
-              <Term t="typical">Typical answer</Term>: not enough paid calls yet.
+              <Term t="typical">Typical answer</Term>: shown once verified customers have made {MIN_CALLS} paid calls.
             </Tile>
           ) : (
             <Tile value={speed(record.medianMs)}>

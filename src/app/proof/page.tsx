@@ -222,7 +222,8 @@ function Speeds({ rows }: { rows: Row[] }) {
       title="How fast they answer"
       sub={
         <>
-          The <Term t="typical">typical answer</Term> of the {timed.length} APIs with enough paid calls to measure. The middle one is {speed(middle)}.
+          The <Term t="typical">typical answer</Term> of the {timed.length} APIs whose verified customers made enough paid calls to measure it. The
+          middle one is {speed(middle)}.
         </>
       }
     >
