@@ -5,6 +5,11 @@ repo gets a copy of each release.
 
 ## December 6, 2026
 
+- **A simpler header, and every page in the footer.** The header is now one row of plain links to the main pages:
+  Explore, Playground, Docs, Partners, Roadmap and the Arena, with GitHub and Launch your API on the right. Nothing
+  opens or drops down, on a phone either: there the links sit in two short rows under the bar. The footer now lists
+  every page, from Proof and the guides to each integration, and keeps the token's contract address with a copy
+  button.
 - **A dashboard that opens with what you earned.** Signed in, creators now see today, the last 7 days and all
   time in dollars and $AUTONOMO, after the burn, then a bar for each of the last 30 days and one suggested next
   step. Each API gets a light: green earning, orange waiting for calls, red failing, grey paused. The latest
