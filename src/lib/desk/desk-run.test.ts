@@ -6,7 +6,7 @@ import { test } from "node:test";
 import type { Market, TokenReport } from "@/lib/desk/analysts";
 import { cleanReport, healthyMarket, TOKEN_A, TOKEN_B } from "@/lib/desk/desk-fixtures";
 import type { PoolToken } from "@/lib/desk/decide";
-import { DEFAULT_RUN, runDesk, USDG_TOKEN, type Cost, type Decision, type DeskIO, type Paid, type Quote, type StoredPosition } from "@/lib/desk/desk-run";
+import { DEFAULT_RUN, reportFailedKey, runDesk, USDG_TOKEN, type Cost, type Decision, type DeskIO, type Paid, type Quote, type StoredPosition } from "@/lib/desk/desk-run";
 import { CAREFUL, CAREFUL_V2, LIMITS } from "@/lib/desk/mandate";
 import type { MarketRow } from "@/lib/desk/market";
 
@@ -547,4 +547,36 @@ test("Careful v2's own limits: four open positions, and no new buys from 5% down
   const v1 = v2Desk(TOKEN_A);
   v1.state.set("day_start:careful:2026-12-01", "1060");
   assert.deepEqual((await runDesk(v1, CAREFUL)).bought, ["CLEAN"]);
+});
+
+test("a token whose report failed waits six hours, so the next one in line gets the report slot", async () => {
+  const io = new FakeDesk();
+  io.markets.set(TOKEN_A, healthyMarket({ volume24hUsd: 30_000 })); // the busiest pool: first in line
+  io.markets.set(TOKEN_B, healthyMarket());
+  io.reports.set(TOKEN_B, cleanReport({}, TOKEN_B)); // TOKEN_A has none: its report answers 503
+  io.candidateList = [TOKEN_A, TOKEN_B];
+  const oneReport = { ...DEFAULT_RUN, reportsPerCycle: 1 };
+
+  const first = await runDesk(io, CAREFUL, oneReport);
+  assert.deepEqual(first.bought, []);
+  assert.match(first.notes.join(" "), /Report on 0x0{38}aa failed: checks_failed/);
+  const failedAt = io.now().getTime();
+  assert.equal(io.state.get(reportFailedKey(TOKEN_A)), String(failedAt));
+
+  io.later(31);
+  assert.deepEqual((await runDesk(io, CAREFUL, oneReport)).bought, ["CLEAN"], "the slot goes to the next token");
+  assert.deepEqual(io.paidCalls, ["token-report", "safe-swap"], "the failed one wasn't asked again");
+
+  io.later(6 * 60);
+  io.reports.set(TOKEN_A, cleanReport({ token: { address: TOKEN_A, symbol: "BACK", ageHours: 200, creator: "0x1111111111111111111111111111111111111111" } }));
+  assert.deepEqual((await runDesk(io, CAREFUL, oneReport)).bought, ["BACK"], "six hours on, it is asked again");
+});
+
+test("a spent budget isn't the token's fault: no token waits for it", async () => {
+  const io = deskWithTwoCandidates();
+  io.budgetLeft = 0;
+  const run = await runDesk(io, CAREFUL);
+  assert.match(run.notes.join(" "), /budget is spent/);
+  assert.equal(io.state.get(reportFailedKey(TOKEN_A)), undefined);
+  assert.equal(io.state.get(reportFailedKey(TOKEN_B)), undefined);
 });

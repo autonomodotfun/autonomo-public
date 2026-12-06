@@ -150,3 +150,9 @@ export function excludedTokens(): string[] {
 export const RECHECK_HOURS = 6;
 /** A measured trading cost is used again for this long before it's measured anew. */
 export const COST_FRESH_HOURS = 6;
+/**
+ * A token whose Token Report failed with a server error waits this long before any desk asks for its report again. A
+ * report that times out on a token tends to time out again, and without the wait the token stays first in line and
+ * takes every report slot of every run.
+ */
+export const REPORT_RETRY_HOURS = 6;

@@ -2,7 +2,7 @@ import { formatUnits } from "viem";
 import { analyze, type Market, type Signals, type TokenReport } from "@/lib/desk/analysts";
 import { bookValue, buyLimits, coolOff, decideBuy, priceExit, rank, reportExit, score, screen, STOP_LOSS, type PoolToken, type Position } from "@/lib/desk/decide";
 import { LAUNCHPAD_START, type Graduation } from "@/lib/desk/universe";
-import { boundsOf, COST_FRESH_HOURS, excludedTokens, RECHECK_HOURS, type Mandate } from "@/lib/desk/mandate";
+import { boundsOf, COST_FRESH_HOURS, excludedTokens, RECHECK_HOURS, REPORT_RETRY_HOURS, type Mandate } from "@/lib/desk/mandate";
 import type { MarketRow } from "@/lib/desk/market";
 
 // One run of the desk (spec section 2), every 5 minutes from /api/cron/desk:
@@ -118,6 +118,9 @@ export type RunSummary = {
 
 const MINUTE = 60_000;
 const round = (v: number) => Math.round(v * 100) / 100;
+
+/** The state row noting when a token's report last failed with a server error. Shared by every desk: it is the token's. */
+export const reportFailedKey = (token: string) => `report_failed:${token}`;
 
 export async function runDesk(io: DeskIO, mandate: Mandate, options: RunOptions = DEFAULT_RUN): Promise<RunSummary> {
   const now = io.now();
@@ -261,6 +264,9 @@ export async function runDesk(io: DeskIO, mandate: Mandate, options: RunOptions 
         summary.notes.push(`No reports on new tokens: ${noRoom}`);
         break;
       }
+      // A token whose report failed lately waits, so the next tokens in line get the report slots.
+      const failedAt = Number((await io.getState(reportFailedKey(c.token))) ?? 0);
+      if (now.getTime() - failedAt < REPORT_RETRY_HOURS * 3_600_000) continue;
       if (costLimit !== null) {
         // The cost at the size the desk would trade, so this free check and the paid quote's own measure agree.
         const known = c.cost && c.cost.usd === mandate.tradeUsd && now.getTime() - c.cost.at.getTime() < COST_FRESH_HOURS * 3_600_000 ? c.cost.percent : null;
@@ -294,6 +300,8 @@ export async function runDesk(io: DeskIO, mandate: Mandate, options: RunOptions 
       if (!r) break;
       if (!r.ok) {
         summary.notes.push(`Report on ${c.symbol ?? c.token} failed: ${r.error}`);
+        // The API failed on this token (a timeout answers 503 too): it waits. Budget and payment problems aren't the token's.
+        if (!r.budget && r.status >= 500) await io.setState(reportFailedKey(c.token), String(now.getTime()));
         continue;
       }
       await io.saveReport(c.token, r.data, now);

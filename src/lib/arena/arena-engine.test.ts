@@ -15,7 +15,7 @@ import { desksToRun, readValues, releaseArenaLock, runEngine, takeArenaLock, typ
 import { arenaAnswer, creditPack, payerOf } from "@/lib/arena/arena-paid";
 import { agentTrade, portfolioOf } from "@/lib/arena/arena-trade";
 import { cleanReport } from "@/lib/desk/desk-fixtures";
-import { USDG_TOKEN } from "@/lib/desk/desk-run";
+import { reportFailedKey, USDG_TOKEN } from "@/lib/desk/desk-run";
 import { deskIO } from "@/lib/desk/desk-store";
 
 // getDb() hands out whatever sits here: an in-memory database for this file, never ./.pglite or DATABASE_URL.
@@ -37,11 +37,16 @@ const HOLDING = (2_000_000n * 10n ** 18n).toString();
 
 // The upstream: clean reports, and quotes at PRICE both ways (tokens have 18 decimals here, USDG 6).
 const calls: string[] = [];
+const reportsAsked: string[] = [];
+/** Tokens whose report answers 503, as a report that times out does. */
+const failing = new Set<string>();
 const up: Upstream = {
   async call(slug, path) {
     calls.push(slug);
     if (slug === "token-report") {
       const token = path.split("/")[2].split("?")[0];
+      reportsAsked.push(token);
+      if (failing.has(token)) return { status: 503, data: { error: "checks_failed" } };
       return { status: 200, data: cleanReport({ token: { address: token, symbol: `T${token.slice(-1)}`, ageHours: 240, creator: "0x1111111111111111111111111111111111111111" } }, token) };
     }
     const q = new URLSearchParams(path.split("?")[1]);
@@ -209,4 +214,27 @@ test("hourly values, exposure and the leaderboard, with trades shown a day later
   assert.ok(dayLater.delayed.some((t) => t.wallet === DESK && t.side === "buy"));
   assert.ok(dayLater.delayed.some((t) => t.wallet === AGENT && t.side === "sell"));
   assert.ok(dayLater.delayed.some((t) => t.wallet === "house-steady"));
+});
+
+test("a token whose report fails is asked once per run for every desk, then waits six hours", async () => {
+  const d = await getDb();
+  const token = `0x${"c".repeat(38)}05`;
+  const at = new Date(NOW.getTime() + 2 * HOUR);
+  // The deepest and busiest pool, so every style puts it first.
+  await d.insert(schema.deskTokens).values({
+    token, poolId: "test-5", graduatedBlock: 1, symbol: "SLOW", priceUsd: PRICE, liquidityUsd: 90_000, exitUsd: 40_000, volume24hUsd: 60_000,
+    change1h: 1, change24h: 6, pairCreatedAt: new Date(at.getTime() - 10 * 24 * HOUR), marketAt: new Date(at.getTime() - 10 * 60_000),
+    roundTripPct: 1.2, roundTripUsd: 100, roundTripAt: new Date(at.getTime() - 10 * 60_000),
+  });
+  failing.add(token);
+  const asked = () => reportsAsked.filter((t) => t === token).length;
+
+  const run = await engine(at);
+  assert.equal(run.failed, 0, run.notes.join(" | "));
+  assert.equal(asked(), 1, "one upstream call, shared by every desk that wanted it");
+  assert.ok(await (await d.select().from(schema.deskState).where(eq(schema.deskState.name, reportFailedKey(token)))).length);
+
+  await engine(new Date(at.getTime() + 40 * 60_000));
+  assert.equal(asked(), 1, "the next run leaves it alone");
+  failing.delete(token);
 });
