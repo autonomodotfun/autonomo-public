@@ -52,6 +52,10 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
   secret Vercel's cron sends to the indexer. Without the database Token Chart answers 503 and callers aren't charged.
   It reads the chain a lot (every swap, all day), so it wants `ROBINHOOD_RPC_URL`: on the public RPC its backfills hit
   the rate limit.
+- `SM_DATABASE_URL` (the Smart Money index): its own Neon database, which the index sets up on first use. Without it
+  the index does nothing. `SM_RPC_URL` is optional: a Robinhood Chain RPC for the index alone, which otherwise reads the
+  public one, never `ROBINHOOD_RPC_URL` (following every block all day would use up that provider's monthly allowance).
+  It also reads `CHART_DATABASE_URL` for ETH's price at each trade's time, and runs with the same `CRON_SECRET`.
 - `chain=base` (Dev Wallet Tracker and Holders & Bundles): a Robinhood Chain token gets exactly the answer it got
   before, with the chain left out or `chain=robinhood`. On Base the creator comes from the Clanker (v4, v3.1) or Zora launch event in the transaction that
   minted the token, otherwise from whoever sent it. Base's Blockscout misses many new tokens (Nov 2026: about 93% of
@@ -290,6 +294,34 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
     worked by hand; Autonomo-token's 1h candles over 24 hours (Dec 3-4, 2026) against a rebuild from its pools' raw swap
     logs with exact block times: 295 of 295 trades, volume within 0.001% (0.034% in the worst hour), opens and closes
     equal. A 404 `no_pool` or `not_found` and a 503 aren't charged.
+- The Smart Money index (`api/sm-index.js`, run in `api/_smindex.js`, who traded in `api/_smtrades.js`, the database in
+  `api/_smstore.js`). No API answers from it yet: Wallet Profile, Token Flows and the Smart Money Feed will. It keeps every
+  trade on Robinhood Chain attached to the wallet that really made it, in its own Neon database, `SM_DATABASE_URL`.
+  - **The run.** Vercel's cron calls `/api/sm-index` every minute (`CRON_SECRET`; anyone else gets 401). It reads 300
+    blocks to a page (about 34 seconds): the PoolManager's Swap events, the launchpad curves' Buy and Sell events, every
+    Transfer event (kept for transactions holding a trade) and the three EntryPoints' UserOperationEvents. Each page is
+    written with the cursor in one guarded transaction, so a page is never counted twice. It starts from the minute
+    before its first run and never reads further back (`indexed_since` in `sm_state`). Measured Dec 6, 2026: 7 to 10 s a
+    run on the public RPC once the addresses it meets are known, 21 s for the first.
+  - **Who traded.** One ERC-4337 user operation in the transaction: its account, when it takes part in the transfers;
+    with several, the account that received or paid the token. Otherwise whoever ended the transaction with the token
+    (a buy) or without it (a sell), as the Tx Explainer reads it, passing over the PoolManager, the launchpad's router and
+    any contract that answers `token0` and `token1` (a pool on a multi-step route). That address must hold 90% of what
+    the pool paid out or took in, or the trade has no trader and counts in the token's volume only. A curve's buy goes
+    to the recipient its event names when that address got the tokens. Paid in ETH, WETH or USDG only; a pool with two
+    of them is no token trade.
+  - **What a trader is.** `wallet`, `smart_wallet` (EIP-7702), `account` (an ERC-4337 account) or `contract`. A
+    contract's trades are stored and count in volume, with no positions: a bot or a vault, never smart money.
+  - **Gains.** Per wallet and token at average cost, in dollars and in ETH side by side, each trade at the ETH price of
+    its own time. A gain counts only on tokens the index saw the wallet buy: anything sold beyond them (a transfer in, or
+    bought before the index started) is `sold_unbought_tokens` and counts for nothing.
+  - **What is kept.** Trades 7 days; per wallet, token and UTC day 35 days (the 30-day stats and labels come from
+    these); positions for good; volume per token and hour 8 days, split into wallets, contracts and nobody.
+  - **Measured on the chain** (Dec 6, 2026, 4,000 blocks, 3,859 transactions with a v4 swap or curve trade): 82% give a
+    token trade; the rest are ETH-USDG swaps (11%), token-to-token pools with no ETH or USDG side (3%), the same pool
+    swapped twice in a transaction (2%, arbitrage) and 3% not read yet (routes settled inside the PoolManager, a side
+    that matches no transfer). 98.6% of trades have a trader: 79% wallets, 16% contracts (one contract made 12% of all
+    trades), 2% smart wallets and ERC-4337 accounts, 3% whose code that test couldn't read.
 - Tx Preview (`api/preview.js`, the work in `api/_preview.js`, contracts by `shortProfile` in `api/_profile.js`). The
   calls run with `eth_simulateV1` on our RPC, on the state of one block; nothing is signed, sent or kept. Measured Dec 3,
   2026 on the public RPCs, with the explorer: 2.3 to 4.6 s on Robinhood Chain, up to 6.2 s on Base, whose explorer is slow.

@@ -26,8 +26,13 @@ const erc20Transfers = (logs) =>
  * Returns one row per pool: { pool, kind: "buy" | "sell" | "swap", gave, got, trader, kept }, amounts in base units,
  * an asset being a token address or "eth". `kept` lists others who ended up with part of what was bought (a pool
  * hook taking its cut).
+ *
+ * Options, for the Smart Money index (the Tx Explainer uses neither):
+ * - `quotes`: more assets that count as paying, like ETH (USDG). A pool with a paying asset on both sides is a "swap".
+ * - `skip`: addresses never taken as the trader: other pools and routers a multi-step route passes through, which end
+ *   the transaction holding the token on their way to someone else. The next address in line is taken instead.
  */
-export function v4Trades(logs, poolManager, wrappedNative = null) {
+export function v4Trades(logs, poolManager, wrappedNative = null, { quotes = null, skip = null } = {}) {
   const pm = poolManager.toLowerCase();
   const pools = new Map();
   for (const l of logs) {
@@ -69,7 +74,7 @@ export function v4Trades(logs, poolManager, wrappedNative = null) {
   };
   const holders = (token, sign) =>
     [...(net.get(token) ?? [])]
-      .filter(([a, v]) => a !== pm && !isBurnAddress(a) && (sign > 0 ? v > 0n : v < 0n))
+      .filter(([a, v]) => a !== pm && !isBurnAddress(a) && !skip?.has(a) && (sign > 0 ? v > 0n : v < 0n))
       .map(([address, v]) => ({ address, amount: v < 0n ? -v : v }))
       .sort((a, b) => (b.amount > a.amount ? 1 : b.amount < a.amount ? -1 : 0));
 
@@ -85,8 +90,8 @@ export function v4Trades(logs, poolManager, wrappedNative = null) {
     const gave = p.a0 < 0n ? s0 : s1;
     const got = p.a0 < 0n ? s1 : s0;
     // A pool against the wrapped coin (WETH) is a pool against ETH to the person trading.
-    const isEth = (s) => s.asset === "eth" || (wrappedNative && s.asset === wrappedNative.toLowerCase());
-    const kind = isEth(gave) ? "buy" : isEth(got) ? "sell" : "swap";
+    const isEth = (s) => s.asset === "eth" || (wrappedNative && s.asset === wrappedNative.toLowerCase()) || Boolean(quotes?.has(s.asset));
+    const kind = quotes && isEth(gave) && isEth(got) ? "swap" : isEth(gave) ? "buy" : isEth(got) ? "sell" : "swap";
     const token = kind === "buy" ? got.asset : gave.asset;
     const ranked = token === "unknown" ? [] : holders(token, kind === "buy" ? 1 : -1);
     // `traderAmount` is what the trader ended up with (a buy) or parted with (a sell). It differs from the pool's
