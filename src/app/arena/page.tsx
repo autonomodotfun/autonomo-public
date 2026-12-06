@@ -389,7 +389,7 @@ function StatusCard({ phase, now }: { phase: Phase; now: number }) {
 function Fact({ title, body }: { title: string; body: string }) {
   return (
     <li className="py-5 lg:border-l lg:border-line lg:px-6 lg:py-10 lg:first:border-l-0 lg:first:pl-0 lg:last:pr-0">
-      <h2 className="heading text-[1.75rem] leading-none whitespace-nowrap xl:text-3xl">{title}</h2>
+      <h2 className="heading text-[1.375rem] leading-tight xl:text-2xl">{title}</h2>
       <p className="mt-3 text-sm leading-snug text-muted">{body}</p>
     </li>
   );

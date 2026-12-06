@@ -90,7 +90,7 @@ export default async function Home() {
         <ul className="mx-auto grid max-w-6xl grid-cols-2 px-4 max-lg:gap-x-6 max-lg:py-5 sm:px-6 md:grid-cols-3 lg:auto-cols-fr lg:grid-flow-col lg:grid-cols-none">
           {proof.map((p) => (
             <li key={p.title} className="py-5 max-md:last:odd:col-span-2 lg:border-l lg:border-line lg:px-6 lg:py-10 lg:first:border-l-0 lg:first:pl-0 lg:last:pr-0">
-              <h2 className="heading text-[1.75rem] leading-none whitespace-nowrap xl:text-3xl">{p.title}</h2>
+              <h2 className="heading text-[1.375rem] leading-tight xl:text-2xl">{p.title}</h2>
               <p className="mt-3 text-sm leading-snug text-muted">{p.body}</p>
               <ProofLink href={p.href}>{p.link}</ProofLink>
             </li>
