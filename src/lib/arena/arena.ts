@@ -10,9 +10,8 @@ import { CAREFUL, LIMITS, type Mandate } from "@/lib/desk/mandate";
 const HOUR = 3_600_000;
 
 export const ARENA = {
-  /** Monday Dec 7, 2026, 11:00 UTC: the week starts and registration closes. Was Sunday Dec 6, 23:00 UTC: registration
-   * was kept open 12 hours longer on Dec 6, and the end stayed where it was. */
-  startsAt: new Date("2026-12-07T11:00:00Z"),
+  /** Monday Dec 7, 2026, 23:00 UTC: the week starts and registration closes. */
+  startsAt: new Date("2026-12-07T23:00:00Z"),
   /** Sunday Dec 13, 2026, 23:00 UTC: trading stops at this instant. */
   endsAt: new Date("2026-12-13T23:00:00Z"),
   /** Tuesday Dec 15, 2026, 23:00 UTC: the review is done and the prizes are paid by then. */
@@ -59,6 +58,15 @@ export const USDG_ADDRESS = "0x5fc5360d0400a0fd4f2af552add042d716f1d168";
 
 /** The holding in base units (the token has 18 decimals). */
 export const HOLDING_RAW = BigInt(ARENA.holdingTokens) * 10n ** 18n;
+
+const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** A date the way the Arena shows it, always in UTC: "Sun Dec 13". */
+export const arenaDay = (d: Date) => `${DAYS[d.getUTCDay()]} ${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`;
+
+/** A date and time the way the Arena shows it: "Sun Dec 13, 23:00 UTC". */
+export const arenaTime = (d: Date) => `${arenaDay(d)}, ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")} UTC`;
 
 export type Phase = "registration" | "running" | "review" | "over";
 

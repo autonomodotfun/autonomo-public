@@ -1,20 +1,26 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ARENA, cleanSettings, deskIdOf, exposurePercent, HOLDING_RAW, hourOf, mandateFor, phaseAt, prizeBlocks, rankStandings, STYLES, type Standing } from "./arena";
+import { ARENA, arenaDay, arenaTime, cleanSettings, deskIdOf, exposurePercent, HOLDING_RAW, hourOf, mandateFor, phaseAt, prizeBlocks, rankStandings, STYLES, type Standing } from "./arena";
 import { LIMITS } from "@/lib/desk/mandate";
 
 const H = 3_600_000;
 const at = (iso: string) => new Date(iso);
 
-test("the week runs from Mon Dec 7, 11:00 UTC to Sun Dec 13, 23:00 UTC", () => {
-  assert.equal(phaseAt(at("2026-12-06T23:00:00Z")), "registration");
-  assert.equal(phaseAt(at("2026-12-07T10:59:59Z")), "registration");
-  assert.equal(phaseAt(at("2026-12-07T11:00:00Z")), "running");
+test("the week runs from Mon Dec 7, 23:00 UTC to Sun Dec 13, 23:00 UTC", () => {
+  assert.equal(phaseAt(at("2026-12-07T11:00:00Z")), "registration");
+  assert.equal(phaseAt(at("2026-12-07T22:59:59Z")), "registration");
+  assert.equal(phaseAt(at("2026-12-07T23:00:00Z")), "running");
   assert.equal(phaseAt(at("2026-12-13T22:59:59Z")), "running");
   assert.equal(phaseAt(at("2026-12-13T23:00:00Z")), "review");
   assert.equal(phaseAt(at("2026-12-15T23:00:00Z")), "over");
   assert.equal(HOLDING_RAW, 1_000_000n * 10n ** 18n);
   assert.deepEqual(hourOf(at("2026-12-07T10:42:13Z")), at("2026-12-07T10:00:00Z"));
+});
+
+test("dates show the same way everywhere, in UTC", () => {
+  assert.equal(arenaTime(ARENA.endsAt), "Sun Dec 13, 23:00 UTC");
+  assert.equal(arenaTime(at("2026-12-08T09:05:00Z")), "Tue Dec 8, 09:05 UTC");
+  assert.equal(arenaDay(ARENA.payoutBy), "Tue Dec 15");
 });
 
 test("settings from a player: unknown styles refused, numbers kept within bounds", () => {

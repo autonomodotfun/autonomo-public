@@ -2,7 +2,7 @@ import "server-only";
 import { and, eq, gte, isNull, sql } from "drizzle-orm";
 import { formatUnits, isAddress } from "viem";
 import { getDb, schema } from "@/db";
-import { deskIdOf, phaseAt } from "@/lib/arena/arena";
+import { ARENA, arenaTime, deskIdOf, phaseAt } from "@/lib/arena/arena";
 import { countTrade, internalCall, type Upstream } from "@/lib/arena/arena-engine";
 import { entryOf } from "@/lib/arena/arena-store";
 import type { Market } from "@/lib/desk/analysts";
@@ -28,7 +28,7 @@ function agentMandate(desk: string, usd: number): Mandate {
 
 export async function agentTrade(wallet: string | null, input: unknown, now = new Date(), up: Upstream = { call: internalCall }, io: DeskIO = deskIO()): Promise<TradeAnswer> {
   if (!wallet) return refuse(403, "no_wallet", "Pay from the wallet that entered: its payment says who is trading.");
-  if (phaseAt(now) !== "running") return refuse(409, "closed", "Trades are taken during the week only: from Mon Dec 7, 11:00 UTC to Sun Dec 13, 23:00 UTC.");
+  if (phaseAt(now) !== "running") return refuse(409, "closed", `Trades are taken during the week only: from ${arenaTime(ARENA.startsAt)} to ${arenaTime(ARENA.endsAt)}.`);
   const entry = await entryOf(wallet);
   if (!entry) return refuse(403, "not_entered", "This wallet didn't enter the Arena.");
   if (entry.outAt) return refuse(403, "out", "A reading found this wallet under the holding, so it is out of this Arena.");

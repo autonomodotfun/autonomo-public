@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { connection } from "next/server";
-import { ARENA, phaseAt, RESERVE_ADDRESS, short, STYLES, type Phase, type StyleId } from "@/lib/arena/arena";
+import { ARENA, arenaDay, arenaTime, phaseAt, RESERVE_ADDRESS, short, STYLES, type Phase, type StyleId } from "@/lib/arena/arena";
 import { getBoard, styleName, type Board, type BoardRow } from "@/lib/arena/arena-board";
 import { getArenaCounts, type ArenaCounts } from "@/lib/arena/arena-store";
 import { TOKEN } from "@/lib/constants";
@@ -17,19 +17,15 @@ export const metadata: Metadata = {
 
 const fmt = new Intl.NumberFormat("en");
 const tokens = (n: number) => fmt.format(n);
-const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-const day = (d: Date) => `${DAYS[d.getUTCDay()]} ${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}`;
-const utc = (d: Date) => `${day(d)}, ${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")} UTC`;
 const PRIZE_POOL = ARENA.prizes.reduce((s, p) => s + p.tokens, 0);
 const PRIZE_SHARE = ARENA.prizes.reduce((s, p) => s + p.sharePercent, 0);
 const PLACES = ["First", "Second", "Third"];
 
 const TIMELINE: { phase: Phase; title: string; when: string }[] = [
-  { phase: "registration", title: "Registration", when: `Until ${utc(ARENA.startsAt)}` },
-  { phase: "running", title: "Trading week", when: `Ends ${utc(ARENA.endsAt)}` },
+  { phase: "registration", title: "Registration", when: `Until ${arenaTime(ARENA.startsAt)}` },
+  { phase: "running", title: "Trading week", when: `Ends ${arenaTime(ARENA.endsAt)}` },
   { phase: "review", title: "Review", when: "The top three, within 48 hours" },
-  { phase: "over", title: "Payout", when: `By ${day(ARENA.payoutBy)}, one transfer per prize` },
+  { phase: "over", title: "Payout", when: `By ${arenaDay(ARENA.payoutBy)}, one transfer per prize` },
 ];
 
 const DESK_STEPS = [
@@ -182,7 +178,7 @@ export default async function ArenaPage() {
             ) : (
               `The address holding the prizes is published here ${phase === "registration" ? "before the week starts" : "before the payout"}.`
             )}{" "}
-            Each prize is paid in one transfer once the review is done, by {day(ARENA.payoutBy)}. A prize nobody qualifies for stays in the reserve for the
+            Each prize is paid in one transfer once the review is done, by {arenaDay(ARENA.payoutBy)}. A prize nobody qualifies for stays in the reserve for the
             next Arena.
           </p>
         </section>
@@ -351,7 +347,7 @@ function StatusCard({ phase, now }: { phase: Phase; now: number }) {
           <div className="mt-4">
             <Countdown to={ARENA.startsAt.toISOString()} from={now} />
           </div>
-          <p className="mt-3 text-sm text-muted">Entries close {utc(ARENA.startsAt)}, when trading starts.</p>
+          <p className="mt-3 text-sm text-muted">Entries close {arenaTime(ARENA.startsAt)}, when trading starts.</p>
         </>
       )}
       {phase === "running" && (
@@ -360,13 +356,13 @@ function StatusCard({ phase, now }: { phase: Phase; now: number }) {
           <div className="mt-4">
             <Countdown to={ARENA.endsAt.toISOString()} from={now} />
           </div>
-          <p className="mt-3 text-sm text-muted">The week ends {utc(ARENA.endsAt)}.</p>
+          <p className="mt-3 text-sm text-muted">The week ends {arenaTime(ARENA.endsAt)}.</p>
         </>
       )}
       {phase === "review" && (
         <>
           <p className="font-mono text-xs tracking-wide text-brand uppercase">The week is over</p>
-          <p className="heading mt-3 text-4xl leading-none">Prizes by {day(ARENA.payoutBy)}</p>
+          <p className="heading mt-3 text-4xl leading-none">Prizes by {arenaDay(ARENA.payoutBy)}</p>
           <p className="mt-3 text-sm text-muted">The top three are being reviewed.</p>
         </>
       )}
