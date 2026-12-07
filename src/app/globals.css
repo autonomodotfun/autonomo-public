@@ -270,14 +270,16 @@ textarea:focus-visible {
 /*
  * Scroll reveal: a part fades and rises into place as it scrolls into view, driven by the scroll itself, with no script.
  * .reveal moves one part; .reveal-each moves each child of a grid, a little later from left to right on wider screens.
- * Browsers without scroll-driven animations, motion turned off and print show everything still. Inside a box that clips
- * or scrolls (an overflow class) the timeline would follow that box and could leave the part half faded, so there it
- * shows as it is: reveal the box instead.
+ * The fade runs over the part's first 30% of a screen (at most 260px) into view, so it plays where the eye is, not
+ * only at the bottom edge. Browsers without scroll-driven animations (Firefox, older Safari) get the same fade from a
+ * small script (src/components/reveal-fallback.tsx, the .reveal-wait and .reveal-in classes below). Motion turned off
+ * and print show everything still. Inside a box that clips or scrolls (an overflow class) the timeline would follow
+ * that box and could leave the part half faded, so there it shows as it is: reveal the box instead.
  */
 @keyframes reveal {
   from {
     opacity: 0;
-    transform: translateY(1.5rem);
+    transform: translateY(2.5rem);
   }
 }
 @supports (animation-timeline: view()) {
@@ -285,24 +287,42 @@ textarea:focus-visible {
     .reveal,
     .reveal-each > * {
       --reveal-late: 0px;
-      animation: reveal ease-out backwards;
+      animation: reveal linear backwards;
       animation-timeline: view();
-      animation-range: entry var(--reveal-late) entry calc(var(--reveal-late) + 140px);
+      animation-range: entry var(--reveal-late) entry calc(var(--reveal-late) + min(30vh, 260px));
     }
   }
   @media screen and (prefers-reduced-motion: no-preference) and (min-width: 640px) {
     .reveal-each > :nth-child(4n + 2) {
-      --reveal-late: 24px;
+      --reveal-late: 30px;
     }
     .reveal-each > :nth-child(4n + 3) {
-      --reveal-late: 48px;
+      --reveal-late: 60px;
     }
     .reveal-each > :nth-child(4n + 4) {
-      --reveal-late: 72px;
+      --reveal-late: 90px;
     }
   }
   :is([class*="overflow-hidden"], [class*="overflow-auto"], [class*="overflow-scroll"], [class*="overflow-x-"], [class*="overflow-y-"], .truncate) :is(.reveal, .reveal-each > *),
   .reveal-each:is([class*="overflow-hidden"], [class*="overflow-auto"], [class*="overflow-scroll"], [class*="overflow-x-"], [class*="overflow-y-"]) > * {
     animation: none;
+  }
+}
+/* The script's fade: a part below the fold waits hidden, then plays once when it comes into view. */
+@media screen and (prefers-reduced-motion: no-preference) {
+  .reveal-wait {
+    opacity: 0;
+  }
+  .reveal-in {
+    animation: reveal 0.7s ease-out backwards;
+  }
+  .reveal-each > .reveal-in:nth-child(4n + 2) {
+    animation-delay: 0.08s;
+  }
+  .reveal-each > .reveal-in:nth-child(4n + 3) {
+    animation-delay: 0.16s;
+  }
+  .reveal-each > .reveal-in:nth-child(4n + 4) {
+    animation-delay: 0.24s;
   }
 }

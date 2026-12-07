@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { Barlow, Geist, Geist_Mono } from "next/font/google";
 import Link from "next/link";
 import { Logo } from "@/components/logo";
+import { RevealFallback } from "@/components/reveal-fallback";
 import { SiteFooter } from "@/components/site-footer";
 import { type NavItem, SiteNav } from "@/components/site-nav";
 import { GITHUB } from "@/components/socials";
@@ -73,6 +74,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         />
         <main>{children}</main>
         <SiteFooter />
+        <RevealFallback />
       </body>
     </html>
   );

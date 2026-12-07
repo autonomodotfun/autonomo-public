@@ -3,6 +3,13 @@
 What shipped on [autonomo.fun](https://autonomo.fun), newest first. Development happens in a private repo; this
 repo gets a copy of each release.
 
+## December 7, 2026
+
+- **The scroll fade you can see.** Parts of a page now fade and rise over their first 30% of a screen into view
+  instead of the last few pixels at the bottom edge, so the motion plays where you are looking. Browsers without
+  scroll-driven animations, such as Firefox, get the same fade from a small script. With motion turned off in your
+  system settings, everything still shows at once.
+
 ## December 6, 2026
 
 - **Agent Arena registration stays open 12 hours longer.** Entries now close on Monday Dec 7 at 11:00 UTC, when
