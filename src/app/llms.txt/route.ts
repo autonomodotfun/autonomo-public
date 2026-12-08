@@ -38,6 +38,7 @@ import { metadata as burn } from "../burn/page";
 import { metadata as numbers } from "../numbers/page";
 import { metadata as scorecard } from "../scorecard/page";
 import { metadata as arena } from "../arena/page";
+import { metadata as tokenPage } from "../token/page";
 import { metadata as rewards } from "../rewards/page";
 import { rewardsEnabled } from "@/lib/rewards/rewards";
 import { metadata as partners } from "../partners/page";
@@ -86,6 +87,7 @@ const OPTIONAL: Page[] = [
   { path: "/numbers", meta: numbers },
   { path: "/scorecard", meta: scorecard },
   { path: "/arena", meta: arena },
+  { path: "/token", meta: tokenPage },
   ...(burnFactory() ? [{ path: "/burn", meta: burn }] : []),
   ...(bondEnabled() ? [{ path: "/bond", meta: bond }] : []),
   ...(rewardsEnabled() ? [{ path: "/rewards", meta: rewards }] : []),

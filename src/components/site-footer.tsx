@@ -67,6 +67,7 @@ function columns(): { title: string; links: FooterLink[] }[] {
     {
       title: "Token",
       links: [
+        { label: "Uses and buybacks", href: "/token" },
         { label: "How it works", href: "/docs/token" },
         ...(holderPriceEnabled() ? [{ label: "Holder price", href: "/docs/token#holder-price" }] : []),
         ...(burnFactory() ? [{ label: "Burn", href: "/burn" }] : []),

@@ -710,3 +710,20 @@ export async function getBurns() {
   await untilLocalDbIsFree();
   return readBurns();
 }
+
+const readBuybacks = unstable_cache(
+  async () => {
+    const db = await getDb();
+    const { burnReceipts: t } = schema;
+    const rows = await db.select().from(t).where(eq(t.kind, "buyback")).orderBy(desc(t.blockNumber), desc(t.logIndex));
+    return rows.map((r): BurnReceipt => ({ tx: r.tx, logIndex: r.logIndex, kind: r.kind, burned: r.burned, usdgIn: r.usdgIn, burnedAt: r.burnedAt.toISOString() }));
+  },
+  ["burn-buybacks"],
+  { revalidate: 300, tags: [BURNS_TAG] },
+);
+
+/** Every USDG buyback the BuybackBurner has run, newest first, for the /token page. */
+export async function getBuybacks() {
+  await untilLocalDbIsFree();
+  return readBuybacks();
+}

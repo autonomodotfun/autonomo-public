@@ -39,6 +39,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${base}/numbers`, changeFrequency: "daily", priority: 0.5 },
     { url: `${base}/scorecard`, changeFrequency: "daily", priority: 0.5 },
     { url: `${base}/arena`, changeFrequency: "hourly", priority: 0.7 },
+    { url: `${base}/token`, changeFrequency: "daily", priority: 0.7 },
     { url: `${base}/thanks`, changeFrequency: "daily", priority: 0.4 },
     { url: `${base}/api-docs`, changeFrequency: "monthly", priority: 0.6 },
     ...(burnEnabled() ? [{ url: `${base}/burn`, changeFrequency: "daily" as const, priority: 0.7 }] : []),

@@ -31,6 +31,7 @@ const NAV: NavItem[] = [
   { href: "/docs", label: "Docs" },
   { href: "/partners", label: "Partners" },
   { href: "/roadmap", label: "Roadmap" },
+  { href: "/token", label: "Token" },
   { href: "/arena", label: "Arena" },
 ];
 
@@ -70,7 +71,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <SiteNav
           links={NAV}
           className="mx-auto flex max-w-6xl flex-wrap justify-center border-b border-line px-2 py-1 text-[13px] sm:flex-nowrap sm:justify-start sm:gap-1 sm:px-4 sm:py-0 sm:text-sm lg:hidden"
-          itemClassName="h-10 w-1/3 justify-center px-1 sm:h-11 sm:w-auto sm:shrink-0 sm:px-3"
+          itemClassName="h-10 w-1/4 justify-center px-1 sm:h-11 sm:w-auto sm:shrink-0 sm:px-3"
         />
         <main>{children}</main>
         <SiteFooter />

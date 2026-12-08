@@ -3,6 +3,14 @@
 What shipped on [autonomo.fun](https://autonomo.fun), newest first. Development happens in a private repo; this
 repo gets a copy of each release.
 
+## December 8, 2026
+
+- **A token page: everything $AUTONOMO does, and every buyback.** The new [Token](https://autonomo.fun/token) page lists
+  the ten uses the token has today, each with a link to its rules. Under them is every buyback so far: the team's two
+  buybacks of 1% of the supply, on November 15 and 30, every automatic buyback the burn contract has made with the
+  USDG share of paid calls, and the team's first buys and burns, each with its transaction. The team wallets'
+  balances are read live from the chain. Token is in the header and the footer.
+
 ## December 7, 2026
 
 - **The scroll fade you can see.** Parts of a page now fade and rise over their first 30% of a screen into view
