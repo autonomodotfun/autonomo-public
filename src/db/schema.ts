@@ -816,3 +816,67 @@ export const arenaReadings = pgTable(
   },
   (t) => [uniqueIndex("arena_readings_wallet_hour_idx").on(t.wallet, t.hour), index("arena_readings_hour_idx").on(t.hour)],
 );
+
+// The holder quota (src/lib/quota): one row per call served from a holder's daily quota. A call that fails upstream
+// leaves no row. Kept apart from gateway_calls and rewards_calls, whose rows are calls someone paid for.
+export const quotaCalls = pgTable(
+  "quota_calls",
+  {
+    id: serial("id").primaryKey(),
+    gatewayId: integer("gateway_id")
+      .notNull()
+      .references(() => gateways.id, { onDelete: "cascade" }),
+    // The wallet whose holding gives the quota, and the wallet that made the call: the holder, or an agent it linked.
+    holder: text("holder").notNull(),
+    caller: text("caller").notNull(),
+    // The UTC day the call counts for.
+    day: date("day", { mode: "string" }).notNull(),
+    // The API's holder price at the time, in 6-decimal dollar units.
+    priceAtomic: bigint("price_atomic", { mode: "bigint" }).notNull(),
+    // How many of the day's calls it counts for: one per two full cents of that price, at least one (quota-rules.ts).
+    weight: integer("weight").notNull().default(1),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [index("quota_calls_day_holder_idx").on(t.day, t.holder), index("quota_calls_day_gateway_idx").on(t.day, t.gatewayId)],
+);
+
+// Agent wallets a holder linked, to share its quota (src/lib/quota). One row per holder and agent: unlinking keeps the
+// row and sets unlinked_at, linking again clears it. Times are those the holder signed, so an old signature sent again
+// can't undo a newer one.
+export const agentLinks = pgTable(
+  "agent_links",
+  {
+    id: serial("id").primaryKey(),
+    holder: text("holder").notNull(),
+    agent: text("agent").notNull(),
+    linkedAt: timestamp("linked_at", { withTimezone: true }).notNull(),
+    unlinkedAt: timestamp("unlinked_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("agent_links_holder_agent_idx").on(t.holder, t.agent), index("agent_links_agent_idx").on(t.agent)],
+);
+
+// What the project paid each official API for a day's quota calls (src/lib/quota/quota-settle.ts): one row per API and
+// day, so a run sent again pays nothing twice. The transaction is signed and kept before it is sent, so a run that
+// stops halfway sends the very same one again instead of a second payment.
+export const quotaSettlements = pgTable(
+  "quota_settlements",
+  {
+    id: serial("id").primaryKey(),
+    day: date("day", { mode: "string" }).notNull(),
+    gatewayId: integer("gateway_id")
+      .notNull()
+      .references(() => gateways.id),
+    calls: integer("calls").notNull(),
+    amountAtomic: bigint("amount_atomic", { mode: "bigint" }).notNull(),
+    payTo: text("pay_to").notNull(),
+    // pending: not signed yet. sent: signed (raw_tx) and sent, not seen in a block yet. paid. failed: needs a person.
+    status: text("status").notNull().default("pending"),
+    tx: text("tx"),
+    rawTx: text("raw_tx"),
+    error: text("error"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [uniqueIndex("quota_settlements_day_gateway_idx").on(t.day, t.gatewayId), index("quota_settlements_status_idx").on(t.status)],
+);

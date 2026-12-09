@@ -17,6 +17,11 @@ import { platform } from "@/lib/payments/payments";
 import { privyEnabled } from "@/lib/auth/privy";
 import { currentOwner } from "@/lib/auth/session";
 import { rewardsEnabled } from "@/lib/rewards/rewards";
+import { getDb } from "@/db";
+import { OFFICIAL_OWNER } from "@/lib/directory/track-record";
+import { dayName, dayOf } from "@/lib/payments/holder-rules";
+import { quotaEnabled } from "@/lib/quota/quota-rules";
+import { quotaSummary } from "@/lib/quota/quota-store";
 import { Badge } from "./badge";
 import { BondPanel } from "./bond-panel";
 import { SignOut } from "./connect-wallet";
@@ -69,6 +74,11 @@ export default async function DashboardPage({
     ? await Promise.all([carriedSlashesOf(paidAt, Math.floor(Date.now() / 1000)), earlierPayeesOf(paidAt)]).catch((e): BondHistory => (console.error("bond history read failed", e), [{}, {}]))
     : [{}, {}];
   const earlierWallets = [...new Set(Object.values(earlier).flat().map((e) => e.wallet))];
+  // The holder quota's calls, for the official APIs' owner only, and never added to the paid calls above.
+  const quota =
+    owner === OFFICIAL_OWNER && quotaEnabled()
+      ? await quotaSummary(await getDb(), dayName(dayOf(Date.now() / 1000))).catch((e) => (console.error("quota summary failed", e), null))
+      : null;
 
   const now = Date.now();
   const burn = burnPercent();
@@ -135,6 +145,37 @@ export default async function DashboardPage({
           </ul>
           {burn && (
             <p className="mt-3 text-xs text-faint">New payments reach your wallet through your splitter contract, usually within a day.</p>
+          )}
+          {quota && (
+            <section aria-label="Holder quota" className="reveal mt-5 rounded-lg border border-line p-5 sm:p-6">
+              <p className="font-mono text-xs tracking-wide text-faint uppercase">Holder quota · paid by the project</p>
+              <p className="mt-2 text-sm text-muted">
+                Calls holders made without paying, which the project pays for once a day. Not part of the paid calls above.
+              </p>
+              <dl className="mt-4 grid gap-4 font-mono text-sm sm:grid-cols-4">
+                <div>
+                  <dt className="text-xs text-faint">Today</dt>
+                  <dd className="mt-1">{quota.todayCalls.toLocaleString("en")} calls</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-faint">Last 30 days</dt>
+                  <dd className="mt-1">
+                    {quota.calls30.toLocaleString("en")} calls · {quota.holders30.toLocaleString("en")} {quota.holders30 === 1 ? "holder" : "holders"}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-faint">Worth, at holder prices</dt>
+                  <dd className="mt-1">${formatUnits(quota.value30, 6)}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-faint">Paid by the project</dt>
+                  <dd className="mt-1">
+                    ${formatUnits(quota.paid30, 6)}
+                    {quota.open > 0 && <span className="text-faint"> · {quota.open} API-days open</span>}
+                  </dd>
+                </div>
+              </dl>
+            </section>
           )}
 
           <div className="mt-8 grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]">

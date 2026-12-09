@@ -190,6 +190,13 @@
       "when": 1796475727344,
       "tag": "0026_arena",
       "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1796745205691,
+      "tag": "0027_quota_calls",
+      "breakpoints": true
     }
   ]
 }

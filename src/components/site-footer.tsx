@@ -3,6 +3,7 @@ import { bondEnabled } from "@/lib/trust/bond";
 import { burnFactory } from "@/lib/payments/burn";
 import { holderPriceEnabled } from "@/lib/payments/holder-rules";
 import { rewardsEnabled } from "@/lib/rewards/rewards";
+import { quotaEnabled } from "@/lib/quota/quota-rules";
 import { TOKEN } from "@/lib/constants";
 import { CopyButton } from "@/components/copy-button";
 import { Logo } from "@/components/logo";
@@ -70,6 +71,7 @@ function columns(): { title: string; links: FooterLink[] }[] {
         { label: "Uses and buybacks", href: "/token" },
         { label: "How it works", href: "/docs/token" },
         ...(holderPriceEnabled() ? [{ label: "Holder price", href: "/docs/token#holder-price" }] : []),
+        ...(quotaEnabled() ? [{ label: "Holder calls", href: "/quota" }] : []),
         ...(burnFactory() ? [{ label: "Burn", href: "/burn" }] : []),
         ...(bondEnabled() ? [{ label: "Bond", href: "/bond" }] : []),
         ...(rewardsEnabled() ? [{ label: "Rewards", href: "/rewards" }] : []),

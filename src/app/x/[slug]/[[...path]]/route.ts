@@ -1,5 +1,6 @@
 import { after, NextResponse, type NextRequest } from "next/server";
 import { withX402 } from "@x402/next";
+import { getDb } from "@/db";
 import type { Gateway } from "@/db/schema";
 import { updating } from "@/lib/api";
 import { bazaarRouteFields } from "@/lib/gateway/bazaar";
@@ -10,12 +11,16 @@ import { finishGloamPayment, gloamEnabledFor, gloamOfferedFor, gloamPaymentOf, i
 import { GLOAM_USDG, GLOAM_VAULT } from "@/lib/payments/gloam-check";
 import { acceptsFor, railForAsset, x402Server, type HolderPricing } from "@/lib/payments/payments";
 import { holderPricingFor } from "@/lib/gateway/holder-pricing";
-import { HOLDER_HEADER } from "@/lib/payments/holder-rules";
+import { HOLDER_HEADER, PAYER_HEADER } from "@/lib/payments/holder-rules";
 import { noteRewardsCall, refHeaderOf } from "@/lib/rewards/rewards";
 import { officialPathAllowed, officialPathsText } from "@/lib/gateway/official-paths";
 import { retiredAnswer } from "@/lib/gateway/retired";
 import { recordOutcome, SCORED_SLUG } from "@/lib/scorecard/scorecard-store";
 import { ARENA_GATEWAYS, arenaAnswer, creditPack, isArenaGateway } from "@/lib/arena/arena-paid";
+import { teamWallets } from "@/lib/arena/team-wallets";
+import { QUOTA_HEADER, QUOTA_LEFT_HEADER, QUOTA_REASON_HEADER, quotaEnabled } from "@/lib/quota/quota-rules";
+import { tryQuotaCall } from "@/lib/quota/quota-gateway";
+import { quotaFloat } from "@/lib/quota/quota-chain";
 
 // Hosted x402 gateway: autonomo.fun/x/<slug>/<path> -> <upstream>/<path>, paid per call.
 // Payments go to the owner's wallet, or to its burn splitter when burning is on (src/lib/payments/burn.ts); the upstream is
@@ -36,6 +41,8 @@ import { ARENA_GATEWAYS, arenaAnswer, creditPack, isArenaGateway } from "@/lib/a
 // wallet checked is the one that signed it, never the header.
 // The Agent Arena's two paid calls (arena-pack, arena-trade) are ordinary official gateways answered here, in-process,
 // instead of upstream (src/lib/arena/arena-paid.ts): the payer is the player, and a pack is credited once it settles.
+// A holder with a quota (src/lib/quota) sends a day pass in X-Autonomo-Quota instead of a payment. A call the quota can
+// serve is answered with no payment; any other goes on exactly as it would without the pass, its 402 at the holder price.
 
 // Upstream calls may take up to 25 s (see forward()); leave headroom for payment verification and settlement.
 export const maxDuration = 60;
@@ -48,9 +55,16 @@ const HEADERS = {
   "Cache-Control": "private, no-store",
 };
 
+// The quota's two headers, listed for browsers only while it is on.
+const QUOTA_CORS = {
+  "Access-Control-Allow-Headers": `${HEADERS["Access-Control-Allow-Headers"]}, X-Autonomo-Quota`,
+  "Access-Control-Expose-Headers": `${HEADERS["Access-Control-Expose-Headers"]}, X-Autonomo-Quota-Left, X-Autonomo-Quota-Reason`,
+};
+
 function withHeaders(res: Response, slug?: string) {
   const out = new NextResponse(res.body, { status: res.status, headers: res.headers });
   for (const [k, v] of Object.entries(HEADERS)) out.headers.set(k, v);
+  if (quotaEnabled()) for (const [k, v] of Object.entries(QUOTA_CORS)) out.headers.set(k, v);
   if (slug) out.headers.set("X-Autonomo-Gateway", slug);
   return out;
 }
@@ -123,6 +137,12 @@ async function handle(request: NextRequest, ctx: { params: Promise<{ slug: strin
       slug,
     );
   }
+  // A call with a day pass and no payment: served from the holder's quota when it can be (src/lib/quota).
+  const quota = request.headers.has(QUOTA_HEADER)
+    ? await tryQuotaCall(request, g, path, { db: getDb, forward, official: isOfficial, team: teamWallets, float: quotaFloat })
+    : ({ kind: "none" } as const);
+  if (quota.kind === "served") return withHeaders(quota.response, slug);
+
   if (!x402Server() || gatewayOffers(g).length === 0) {
     return withHeaders(Response.json({ error: "payments_unavailable", message: "Payments are not available for this API right now." }, { status: 503 }), slug);
   }
@@ -145,11 +165,17 @@ async function handle(request: NextRequest, ctx: { params: Promise<{ slug: strin
   if (gloam) return withHeaders(await gloamCall(request, g, payTo, path, gloam, started), slug);
 
   const basePayTo = (await baseStatus(g)).payTo;
-  const holder = await holderPricingFor(request.headers, g, basePayTo);
+  // A pass the quota couldn't serve names its wallet: the 402 lists that wallet's prices, as if it had sent X-Autonomo-Payer.
+  const asked = quota.kind === "refused" && !request.headers.has(PAYER_HEADER) ? withPayer(request.headers, quota.wallet) : request.headers;
+  const holder = await holderPricingFor(asked, g, basePayTo);
   let res = await paidHandler(g, payTo, basePayTo, holder.pricing)(request);
   // The Arena credits the wallet that paid, which a private payment hides: its 402 never offers one.
   if (res.status === 402 && gloamOfferedFor(g) && !isArenaGateway(g.slug)) res = await withGloamOption(res, request, g, payTo, path);
   if (holder.asked) res.headers.set(HOLDER_HEADER, holder.pricing ? "half" : "none");
+  if (quota.kind === "refused") {
+    res.headers.set(QUOTA_LEFT_HEADER, quota.left);
+    res.headers.set(QUOTA_REASON_HEADER, quota.reason);
+  }
 
   // Record attempts that carried a payment, after the response is sent.
   const payment = decodeHeader(request.headers.get("payment-signature"));
@@ -196,6 +222,13 @@ async function handle(request: NextRequest, ctx: { params: Promise<{ slug: strin
     });
   }
   return withHeaders(res, slug);
+}
+
+/** The request's headers with X-Autonomo-Payer set to a wallet. */
+function withPayer(headers: Headers, wallet: string) {
+  const out = new Headers(headers);
+  out.set(PAYER_HEADER, wallet);
+  return out;
 }
 
 /** A copy of a sold Token Report's answer, for the scorecard to read once the answer is sent. Null for anything else. */

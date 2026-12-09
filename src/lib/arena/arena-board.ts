@@ -5,9 +5,8 @@ import { getDb, schema } from "@/db";
 import { ARENA, deskIdOf, exposurePercent, rankStandings, STYLES, type Kind, type Settings, type Standing, type StyleId } from "@/lib/arena/arena";
 import { HOUSE_DESKS } from "@/lib/arena/arena-engine";
 import { ARENA_TAG } from "@/lib/arena/arena-store";
+import { teamWallets } from "@/lib/arena/team-wallets";
 import { markValue } from "@/lib/desk/decide";
-import { deskWallet } from "@/lib/desk/desk-pay";
-import { internalWallets } from "@/lib/directory/track-record";
 import { untilLocalDbIsFree } from "@/lib/prerender";
 
 // The Arena's leaderboard: every desk's value now (cash plus open positions at their free market value), its trades
@@ -27,13 +26,6 @@ export type DelayedTrade = { wallet: string; side: "buy" | "sell"; token: string
 export type Board = { at: string; rows: BoardRow[]; house: BoardRow[]; delayed: DelayedTrade[] };
 
 const DELAYED_SHOWN = 40;
-
-/** Team wallets run, but are never ranked: ARENA_TEAM_WALLETS, the track record's own wallets and the desk wallet. */
-export function teamWallets() {
-  const listed = (process.env.ARENA_TEAM_WALLETS ?? "").split(",").map((a) => a.trim().toLowerCase());
-  const desk = deskWallet();
-  return new Set([...listed.filter((a) => /^0x[0-9a-f]{40}$/.test(a)), ...internalWallets(), ...(desk ? [desk] : [])]);
-}
 
 const round = (v: number) => Math.round(v * 100) / 100;
 
