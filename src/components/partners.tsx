@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { BorroLogo } from "@/components/borro-logo";
 import { GloamLogo } from "@/components/gloam-logo";
+import { HeyLogo } from "@/components/hey-logo";
 import { KannLogo } from "@/components/kann-logo";
 import { NomadLogo } from "@/components/nomad-logo";
 import { OakLogo } from "@/components/oak-logo";
@@ -19,7 +20,8 @@ export type Partner = {
   what: string;
   about: string;
   guides?: { href: string; label: string }[];
-  /** A team an agent doesn't use, such as an auditor: on /partners and the homepage, but not among those on /thanks. */
+  /** A team an agent doesn't use directly, such as an auditor or a source inside our own APIs: on /partners and the
+   * homepage, but not among those on /thanks. */
   pageOnly?: boolean;
 };
 
@@ -117,6 +119,20 @@ export const PARTNERS: Partner[] = [
     guides: [{ href: "/docs/nomad", label: "Move your agent with Nomad" }],
   },
   {
+    // HEY's rules: their name in full, and only next to the builder card, never the risk or holder checks.
+    name: "HEY Research Lab",
+    Logo: HeyLogo,
+    href: "https://heyresearch.xyz",
+    what: "Builder record",
+    about:
+      "HEY Research Lab keeps the public record of building onchain, every ship with its source. Every Token Report on a Robinhood Chain or Base token carries their builder card: whether the team behind it is shipping, its latest meaningful ship and how many in the last 30 days, each with a link to the evidence. The card sits beside our checks and never changes the report's light.",
+    guides: [
+      { href: "/projects/token-report", label: "Get a Token Report" },
+      { href: "https://heyresearch.xyz/project/autonomopad", label: "See Autonomo's own builder card" },
+    ],
+    pageOnly: true,
+  },
+  {
     name: "Kann Audits",
     Logo: KannLogo,
     href: "https://kannaudits.com",
@@ -150,7 +166,8 @@ export function PartnerMark({ partner, className }: { partner: Partner; classNam
  * the last row, so the grid stays whole with any number of partners. */
 export function PartnersGrid() {
   if (!PARTNERS.length) return null;
-  const card = "block min-w-0 bg-bg p-5 no-underline hover:bg-surface sm:p-6";
+  // Each card is a container, so a long name (HEY Research Lab) can size itself to the card it is in.
+  const card = "@container block min-w-0 bg-bg p-5 no-underline hover:bg-surface sm:p-6";
   const fillThree = (3 - (PARTNERS.length % 3)) % 3;
   const fillFive = (5 - (PARTNERS.length % 5)) % 5;
   return (

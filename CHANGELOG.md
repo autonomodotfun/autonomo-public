@@ -9,6 +9,8 @@ repo gets a copy of each release.
   is building the project behind the token, its latest meaningful ship and how many in the last 30 days, in HEY's
   own words and with links to HEY's pages for the evidence. It sits beside the checks and never changes the light.
   When HEY has no page for the token, the report says so.
+- **HEY Research Lab is a partner.** They're on the [Partners](https://autonomo.fun/partners) page and the
+  homepage. HEY keeps the public record of building onchain, and its builder card is in every Token Report.
 
 ## December 8, 2026
 
