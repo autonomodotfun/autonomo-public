@@ -1020,6 +1020,31 @@
         }
       ]
     },
+    "builder": {
+      "source": "HEY Research Lab",
+      "project": "Autonomopad",
+      "status": "Shipping",
+      "statusHelp": "Shipped something meaningful in the last 7 days.",
+      "measured": true,
+      "verifiedBuilder": true,
+      "appliesToToken": true,
+      "tokenCheck": "Project names this contract",
+      "latestShip": {
+        "title": "Code changes, week starting 2026-12-07 (to 2026-12-09)",
+        "at": "2026-12-08T09:16:13.000Z",
+        "evidence": "https://heyresearch.xyz/evidence/ship:b75e6796-e4fd-46ad-9491-758fe5c81d27?utm_source=autonomo-token-report&utm_medium=partner_api&utm_campaign=builder_card"
+      },
+      "ships30d": 2,
+      "latestChange": {
+        "summary": "Code changes, week starting 2026-12-07 (to 2026-12-09)",
+        "at": "2026-12-08T09:16:13.000Z",
+        "observed": false,
+        "evidence": "https://heyresearch.xyz/evidence/ship:b75e6796-e4fd-46ad-9491-758fe5c81d27?utm_source=autonomo-token-report&utm_medium=partner_api&utm_campaign=builder_card"
+      },
+      "scoredAt": "2026-12-08T23:23:30.555Z",
+      "link": "https://heyresearch.xyz/project/autonomopad?utm_source=autonomo-token-report&utm_medium=partner_api&utm_campaign=builder_card",
+      "disclaimer": "HEY reports what a team shipped and how it knows. It is not a rating, not a verdict, and says nothing about what a token will do."
+    },
     "links": {
       "explorer": "https://robinhoodchain.blockscout.com/token/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96",
       "chart": "https://dexscreener.com/robinhood/0x0785dca2d20352f173f88dd63a0d052ce017a7ba729f5d2a78fdb77a535f7195"

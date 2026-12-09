@@ -412,6 +412,18 @@ const usd = (n: number) => (n >= 0.01 ? `$${n.toFixed(4)}` : `$${n.toPrecision(3
 const compactUsd = (n: number) =>
   n >= 1e6 ? `$${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `$${(n / 1e3).toFixed(1)}K` : n >= 10 ? `$${n.toFixed(0)}` : `$${n.toFixed(2)}`;
 
+/**
+ * A Token Report's builder card from HEY Research Lab, in one line: HEY's own status words and always its link, which is
+ * HEY's one condition of use. A count HEY didn't measure is left out, never shown as 0. When the project names another
+ * contract, the line says the research is about the project and gives none of its activity as this token's.
+ */
+function builderLine(b: Record<string, any> | null | undefined): string {
+  if (!b || typeof b.link !== "string" || typeof b.status !== "string") return "";
+  if (b.appliesToToken === false) return `Builder, from HEY Research Lab: ${b.project ?? "the project"} names another contract, so its research is about the project, not this token · ${b.link}`;
+  const ships = typeof b.ships30d === "number" ? ` · ${b.ships30d} meaningful ship${b.ships30d === 1 ? "" : "s"} in 30 days` : "";
+  return `Builder, from HEY Research Lab: ${b.status}${b.verifiedBuilder ? " · Verified Builder" : ""}${ships} · ${b.link}`;
+}
+
 /** A short answer from the data an API returned: a list for launch feeds, a sentence for prices. */
 export function answerFrom(data: unknown): string {
   if (data && typeof data === "object") {
@@ -427,7 +439,9 @@ export function answerFrom(data: unknown): string {
         typeof d.holders?.count === "number" ? `${d.holders.count.toLocaleString("en-US")} holders` : "",
         typeof d.risk?.level === "string" ? `risk ${d.risk.level}` : "",
       ].filter(Boolean).join(" · ");
-      return [`${name}: ${d.verdict.light.toUpperCase()}`, ...facts, numbers, d.disclaimer ?? "Data, not financial advice."].filter(Boolean).join("\n");
+      return [`${name}: ${d.verdict.light.toUpperCase()}`, ...facts, numbers, builderLine(d.builder), d.disclaimer ?? "Data, not financial advice."]
+        .filter(Boolean)
+        .join("\n");
     }
     // Address Profile: its own sentence, which already carries any high warning, then the cautions.
     if (typeof d.kind === "string" && d.activity && typeof d.summary === "string" && Array.isArray(d.flags)) {

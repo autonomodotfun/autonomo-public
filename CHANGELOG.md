@@ -3,6 +3,13 @@
 What shipped on [autonomo.fun](https://autonomo.fun), newest first. Development happens in a private repo; this
 repo gets a copy of each release.
 
+## December 9, 2026
+
+- **Token Report shows who is building.** Each report now carries HEY Research Lab's builder card: whether anyone
+  is building the project behind the token, its latest meaningful ship and how many in the last 30 days, in HEY's
+  own words and with links to HEY's pages for the evidence. It sits beside the checks and never changes the light.
+  When HEY has no page for the token, the report says so.
+
 ## December 8, 2026
 
 - **A token page: everything $AUTONOMO does, and every buyback.** The new [Token](https://autonomo.fun/token) page lists

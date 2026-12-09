@@ -48,6 +48,9 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
 - `BLOCKSCOUT_KEY` (needed by Dev Wallet Tracker and Holders & Bundles): a Blockscout PRO API key, used by nothing
   else. A wallet's full history can't be read from the RPC, so these two ask Blockscout: about 6 requests for a dev
   check, 60 to 110 for a holders check. Without the key they answer 503 and callers aren't charged.
+- `HEY_PARTNER_KEY` (optional, Token Report): HEY Research Lab's partner key (`heyp_…`), sent as `authorization: Bearer`.
+  Without it the builder card is read on HEY's free allowance (120 requests a minute per address), which Vercel's
+  shared addresses can use up. Never put it anywhere a browser can read it; if it leaks, ask HEY to rotate it.
 - `CHART_DATABASE_URL` and `CRON_SECRET` (Token Chart): its own Neon database, which it sets up on first use, and the
   secret Vercel's cron sends to the indexer. Without the database Token Chart answers 503 and callers aren't charged.
   It reads the chain a lot (every swap, all day), so it wants `ROBINHOOD_RPC_URL`: on the public RPC its backfills hit
@@ -388,6 +391,20 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
     code), false when it doesn't, and null when the page couldn't be read in time or needed JavaScript that couldn't
     run (it may show the address once rendered). False adds the caution `site_does_not_show_token`: some honest
     projects don't print their address, so it never blocks.
+  - **Builder.** HEY Research Lab's builder card (`GET https://heyresearch.xyz/api/v1/builder?chain=4663|8453&token=…`,
+    `heyCard` and `builderOf`): whether anyone is building the project behind the token. It is asked beside the
+    checks, gets 4 s, and is kept a minute per token (HEY's limit: never longer), a 404 included; a failure isn't
+    kept. Every call sends `x-hey-integration: autonomo-token-report/1.0`, and `HEY_PARTNER_KEY` when set. HEY's rules,
+    which are the conditions of the partner key: the block always carries `link` (HEY's `project_link`); `status`
+    is HEY's own words (`hey_status_label`), never ours; a count HEY didn't measure stays null, never 0;
+    `verifiedBuilder` only when HEY's page draws the badge (`shows_verified_builder`); when the project names another
+    contract (`appliesToToken: false`) the block gives none of its activity, only a `note` and the link. It is never a
+    verdict: it adds no flag and never moves the light. On a 404 `builder` is null and `builderNote` says HEY has no
+    page for the token; on a failure it says HEY couldn't be read. HEY's text is cut to one line of at most 300
+    characters, and only links on heyresearch.xyz are passed on. Evidence links (`latestShip.evidence`,
+    `latestChange.evidence`) open HEY's page for the evidence (`heyresearch.xyz/evidence/ship:…`), never the JSON
+    under `/api/evidence`. HEY's name goes on this block only: HEY doesn't label wallets or judge risk, so the
+    holder, risk and other sections never cite it.
   - **`since`.** Unix seconds. `dev.movesSince` lists the creator's token moves after it, with what went out (sold,
     sent, pooled, burned, locked) and what came in. It reads the Dev Wallet Tracker's list, which keeps the newest 50
     moves; `complete: false` says the list doesn't reach back to `since`.

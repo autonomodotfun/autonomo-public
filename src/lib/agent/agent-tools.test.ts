@@ -123,6 +123,21 @@ test("a Token Report is answered with its light and facts, not as a Risk Checker
   assert.ok(!intentKeywords(q).includes("dev"), intentKeywords(q).join(", "));
 });
 
+test("a Token Report's builder card is one line in HEY's words, always with HEY's link, and never a 0 HEY didn't measure", () => {
+  const link = "https://heyresearch.xyz/project/test?utm_medium=partner_api";
+  const base = EXAMPLES["token-report"];
+  const shipping = answerFrom({ ...base, builder: { status: "Shipping", verifiedBuilder: true, appliesToToken: true, ships30d: 7, link } });
+  assert.match(shipping, new RegExp(`\\nBuilder, from HEY Research Lab: Shipping · Verified Builder · 7 meaningful ships in 30 days · ${link.replace(/[?.]/g, "\\$&")}\\n`));
+  const unmeasured = answerFrom({ ...base, builder: { status: "Not measured — no builder source linked", verifiedBuilder: false, appliesToToken: true, ships30d: null, link } });
+  assert.match(unmeasured, /Builder, from HEY Research Lab: Not measured — no builder source linked · https:/);
+  assert.doesNotMatch(unmeasured, /0 meaningful/);
+  const other = answerFrom({ ...base, builder: { project: "Test", status: "Shipping", appliesToToken: false, link } });
+  assert.match(other, /Test names another contract, so its research is about the project, not this token · https:/);
+  assert.doesNotMatch(other, /Shipping/);
+  assert.doesNotMatch(answerFrom({ ...base, builder: null }), /HEY Research Lab/);
+  assert.doesNotMatch(answerFrom({ ...base, builder: { status: "Shipping" } }), /HEY Research Lab/); // no link, no line
+});
+
 test("asking what an address is goes to Address Profile; asking whether a token is safe still goes to the Risk Checker", () => {
   const SAFE = "0x92a99fbd386f87277b6009bff4c56728ec5f7354";
   for (const q of [`Is ${SAFE} a Safe?`, `Is ${SAFE} a contract or a wallet?`, `Profile this address ${SAFE}`, `Is ${SAFE} a proxy?`]) {

@@ -199,7 +199,7 @@ export const BAZAAR_LISTINGS: Record<keyof typeof EXAMPLES, Listing> = {
   "token-report": {
     routeTemplate: "/x/token-report/report/:token",
     description:
-      "One report on a token, on Robinhood Chain or Base: a green, orange or red light with the three facts behind it, the rug-risk score, who holds it and which wallets share a funder, what the creator holds, sold and launched before, the website's age and certificate, price, liquidity and 1 hour and 24 hour change, and what buying $100 of it and selling straight back would lose. With since, the creator's token moves after that time.",
+      "One report on a token, on Robinhood Chain or Base: a green, orange or red light with the three facts behind it, the rug-risk score, who holds it and which wallets share a funder, what the creator holds, sold and launched before, the website's age and certificate, price, liquidity and 1 hour and 24 hour change, what buying $100 of it and selling straight back would lose, and whether anyone is building the project (HEY Research Lab). With since, the creator's token moves after that time.",
     tags: ["token-report", "token-safety", "holders", "base", "robinhood-chain"],
     ...token("The", "on Robinhood Chain or Base"),
     query: {},

@@ -15,18 +15,20 @@
 // plus price, liquidity, 1 h and 24 h change and volume from the token's deepest DexScreener pool (for a Robinhood
 // Chain token still on its bonding curve, the ETH in the curve), the trading cost (what buying $100 of the token and
 // selling it straight back would lose, from two KyberSwap routes) and a verdict: green, orange or red, with the
-// three facts that matter most in one line.
+// three facts that matter most in one line. Beside them, HEY Research Lab's builder card: whether anyone is building the
+// project behind the token, in HEY's own words and with its link (heyCard, builderOf). It never moves the light.
 //
 // The verdict starts from Safe Swap's thresholds (swap.js assessToken), so a token Safe Swap would block is red here.
 // It is stricter than Safe Swap on what already happened: a price down 30% in a day, or a listed website that warns
 // or doesn't show the token, turns the light orange on its own (lightOf).
 // Like Safe Swap, it fails closed: when the risk, holders or dev check can't run, it answers 503 (the caller isn't
-// charged) rather than a report with holes in it. The site, price and cost blocks are best effort: null, with the reason.
+// charged) rather than a report with holes in it. The site, price, cost and builder blocks are best effort: null, with
+// the reason.
 //
 // A report states facts and a light. It never says buy or sell.
 
 import { isAddress } from "viem";
-import { authorized, badChain, chainNotReady, chainReady, chainRequest, ethUsd, sendJson, USDG, WETH } from "./_lib.js";
+import { authorized, badChain, CHAINS, chainNotReady, chainReady, chainRequest, ethUsd, sendJson, USDG, WETH } from "./_lib.js";
 import devHandler from "./dev.js";
 import holdersHandler from "./holders.js";
 import pageHandler from "./page.js";
@@ -201,6 +203,144 @@ export function priceBlock({ pairs, risk, ethPrice }) {
   };
 }
 
+// ---------------------------------------------------------------- HEY Research Lab's builder card
+
+// HEY Research Lab says whether anyone is building the project behind a token: its status, its latest meaningful ship and
+// how many in 30 days, each with a link to the evidence. Their rules, kept here (heyresearch.xyz/developers/partners):
+// always link `project_link`, print their status words and never a word of our own, a null count is "not measured"
+// and never 0, a project that names another contract is the project's activity and not this token's, keep an answer
+// 60 s at most, and print nothing on a failure. It is never a verdict: the block sits beside the checks and moves
+// neither the light nor any flag, and HEY's name goes on this block only: HEY doesn't label wallets or judge risk.
+export const HEY_NAME = "HEY Research Lab";
+export const HEY_URL = "https://heyresearch.xyz/api/v1/builder";
+export const HEY_INTEGRATION = "autonomo-token-report/1.0";
+export const HEY_TIMEOUT_MS = 4_000;
+const HEY_CACHE_MS = 60_000;
+const HEY_HOST = "heyresearch.xyz";
+const HEY_TEXT_MAX = 300;
+const heyCards = new Map(); // chain:token -> { at, value }
+
+/** One line of HEY's text: no control or direction characters, at most 300 characters (a longer one ends in "…"). Null
+ * when it's empty. */
+const heyText = (v) => {
+  if (typeof v !== "string") return null;
+  const s = v.replace(/[\u0000-\u001f\u007f-\u009f‎‏‪-‮⁦-⁩]+/g, " ").replace(/\s+/g, " ").trim();
+  if (!s) return null;
+  return s.length > HEY_TEXT_MAX ? `${s.slice(0, HEY_TEXT_MAX - 1).trimEnd()}…` : s;
+};
+
+/** A link HEY gives, kept only when it is an https address on heyresearch.xyz. */
+const heyLink = (v) => {
+  try {
+    const url = new URL(String(v ?? ""));
+    return url.protocol === "https:" && (url.hostname === HEY_HOST || url.hostname.endsWith(`.${HEY_HOST}`)) ? url.href : null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * The page for a piece of HEY's evidence (heyresearch.xyz/evidence/ship:…), never the JSON under /api/evidence: from
+ * its evidence_id, else from the /api/evidence link. It carries the project link's utm tags, as HEY's own evidence
+ * links do. Null when neither gives an id.
+ */
+const heyEvidencePage = (item, projectLink) => {
+  let id = typeof item?.evidence_id === "string" ? item.evidence_id : null;
+  if (!id) {
+    const api = heyLink(item?.url);
+    const m = api && new URL(api).pathname.match(/^\/api\/evidence\/([^/]+)$/);
+    try {
+      id = m ? decodeURIComponent(m[1]) : null;
+    } catch {
+      id = null;
+    }
+  }
+  if (!id || !/^[a-z_]+:[A-Za-z0-9-]+$/.test(id)) return null;
+  const page = new URL(`/evidence/${id}`, `https://${HEY_HOST}`);
+  page.search = new URL(projectLink).search;
+  return page.href;
+};
+
+/** A HEY link meant for people: on heyresearch.xyz and not under /api (that answers JSON). */
+const heyPage = (v) => {
+  const link = heyLink(v);
+  return link && !new URL(link).pathname.startsWith("/api/") ? link : null;
+};
+
+const heyTime = (v) => (typeof v === "string" && Number.isFinite(Date.parse(v)) ? new Date(Date.parse(v)).toISOString() : null);
+
+/**
+ * HEY's card for a token: { card } on a 200, { notFound: true } when HEY has published no project for it, null when it
+ * didn't answer in time or answered with an error. Kept a minute per token; a failure isn't kept.
+ */
+export async function heyCard(chainKey, token, fetcher = fetch, now = Date.now()) {
+  const chainId = CHAINS[chainKey]?.id;
+  if (!chainId) return null;
+  const key = `${chainKey}:${token}`;
+  const hit = heyCards.get(key);
+  if (hit && now - hit.at < HEY_CACHE_MS) return hit.value;
+  const headers = { accept: "application/json", "x-hey-integration": HEY_INTEGRATION };
+  const partnerKey = process.env.HEY_PARTNER_KEY?.trim();
+  if (partnerKey) headers.authorization = `Bearer ${partnerKey}`;
+  let value = null;
+  try {
+    const res = await fetcher(`${HEY_URL}?chain=${chainId}&token=${token}`, { headers, signal: AbortSignal.timeout(HEY_TIMEOUT_MS) });
+    if (res.status === 404) value = { notFound: true };
+    else if (res.ok) {
+      const card = await res.json();
+      if (card && typeof card === "object" && heyLink(card.project_link)) value = { card };
+    } else console.error("hey", res.status);
+  } catch (e) {
+    console.error("hey", e?.message);
+  }
+  if (value) {
+    if (heyCards.size > 2000) heyCards.clear();
+    heyCards.set(key, { at: now, value });
+  }
+  return value;
+}
+
+/** The report's builder block from HEY's answer, or null and the reason. HEY's words, never ours. */
+export function builderOf(hey) {
+  if (hey?.notFound) return { builder: null, builderNote: `${HEY_NAME} has no project page for this token.` };
+  const c = hey?.card;
+  const link = heyLink(c?.project_link);
+  if (!c || !link) return { builder: null, builderNote: `${HEY_NAME} couldn't be read this time.` };
+  // The project's own site names another contract: its building is the project's, never this token's.
+  const own = c.activity_applies_to_token !== false;
+  const ship = c.latest_meaningful_ship;
+  const change = c.latest_change;
+  const changeAt = heyTime(change?.occurred_at) ?? heyTime(change?.detected_at);
+  return {
+    builder: {
+      source: HEY_NAME,
+      project: heyText(c.hey_project_name),
+      status: heyText(c.hey_status_label),
+      statusHelp: heyText(c.hey_status_help),
+      // False: HEY didn't measure the building, so the status is unknown, not a finding.
+      measured: c.activity_measured === true && !c.hey_status_withheld,
+      verifiedBuilder: c.shows_verified_builder === true,
+      appliesToToken: own,
+      tokenCheck: heyText(c.token_verification_label),
+      ...(own
+        ? {
+            latestShip: ship && heyText(ship.title) ? { title: heyText(ship.title), at: heyTime(ship.timestamp), evidence: heyPage(ship.evidence_link) ?? heyEvidencePage(ship, link) } : null,
+            // Null: not measured. Never 0.
+            ships30d: typeof c.meaningful_ships_30d === "number" ? c.meaningful_ships_30d : null,
+            latestChange:
+              change && heyText(change.summary) && changeAt
+                ? { summary: heyText(change.summary), at: changeAt, observed: !heyTime(change.occurred_at), evidence: heyEvidencePage(change, link) }
+                : null,
+          }
+        : { note: "The project names another contract, so this research is about the project, not this token." }),
+      scoredAt: heyTime(c.as_of),
+      link,
+      disclaimer: heyText(c.disclaimer) ?? "HEY reports what a team shipped. It is not a rating and says nothing about what a token will do.",
+    },
+    builderNote: null,
+  };
+}
+
 // ---------------------------------------------------------------- the report
 
 const usd = (v) =>
@@ -277,10 +417,10 @@ export function costOf(cost, price = null) {
 
 /**
  * The report from the four checks' answers ({ status, body } each, site may be null), the DexScreener pools, the
- * ETH price and the measured round trip (null when it couldn't be measured). Returns { status, body }, or
+ * ETH price, the measured round trip (null when it couldn't be measured) and HEY Research Lab's card (heyCard's answer). Returns { status, body }, or
  * { status: 503, retry } when a check couldn't run.
  */
-export function buildReport({ token, risk, holders, dev, site, siteUrl, page = null, pairs, ethPrice, cost = null, since = null, now = Date.now() }) {
+export function buildReport({ token, risk, holders, dev, site, siteUrl, page = null, pairs, ethPrice, cost = null, hey = null, since = null, now = Date.now() }) {
   const assessed = assessToken({ holders, dev, risk }, now);
   if (assessed.notFound) return { status: 404, body: { error: "not_found", message: holders.body?.message ?? "No token found at this address." } };
   if (assessed.failed) {
@@ -349,6 +489,8 @@ export function buildReport({ token, risk, holders, dev, site, siteUrl, page = n
   if (costLevel) {
     flags.push({ level: costLevel, code: "round_trip", message: `Buying ${usd(COST_USD)} of it and selling right away would lose about ${pct(costBlock.roundTripLossPercent)} (tax, fees, price impact).` });
   }
+  // HEY's builder card goes beside the checks: it adds no flag and never moves the light.
+  const { builder, builderNote } = builderOf(hey);
   const light = lightOf(flags);
   // The line leads with what weighs most: blocks, then the cautions that turn the light on their own, then the rest.
   const cautions = flags.filter((f) => f.level === "caution");
@@ -380,6 +522,8 @@ export function buildReport({ token, risk, holders, dev, site, siteUrl, page = n
       dev: devBlock,
       site: siteBlock,
       ...(siteNote ? { siteNote } : {}),
+      builder,
+      ...(builderNote ? { builderNote } : {}),
       links: { explorer: h.explorer ?? null, chart: price?.url ?? null },
       disclaimer: DISCLAIMER,
       updatedAt: new Date(now).toISOString(),
@@ -445,6 +589,7 @@ export default async function handler(req, res) {
     const checks = Promise.all([run(riskHandler, query), run(holdersHandler, query), run(devHandler, query), ethUsd().catch(() => null)]);
     const first = market(asked.chain.key);
     const firstCost = measureCost(asked.chain.key, token);
+    const firstHey = heyCard(asked.chain.key, token);
     // Past the deadline nobody awaits these any more; a late failure mustn't become an unhandled rejection.
     checks.catch(() => {});
     first.catch(() => {});
@@ -458,12 +603,13 @@ export default async function handler(req, res) {
     const chainKey = holders.status === 200 ? holders.body.chain ?? "robinhood" : asked.chain.key;
     const left = Math.max(0, REPORT_DEADLINE_MS - (Date.now() - started));
     const same = chainKey === asked.chain.key;
-    const [found, cost] = await Promise.all([
+    const [found, cost, hey] = await Promise.all([
       Promise.race([same ? first : market(chainKey), late(left)]),
       Promise.race([same ? firstCost : measureCost(chainKey, token), late(left)]),
+      Promise.race([same ? firstHey : heyCard(chainKey, token), late(left)]),
     ]);
     const m = found ?? { pairs: null, siteUrl: null, site: null, page: null };
-    const result = buildReport({ token, risk, holders, dev, site: m.site, siteUrl: m.siteUrl, page: m.page, pairs: m.pairs, ethPrice, cost, since: since.since });
+    const result = buildReport({ token, risk, holders, dev, site: m.site, siteUrl: m.siteUrl, page: m.page, pairs: m.pairs, ethPrice, cost, hey, since: since.since });
     if (result.retry) res.setHeader("Retry-After", String(RETRY_SEC));
     return sendJson(res, result.status, result.body);
   } catch (e) {

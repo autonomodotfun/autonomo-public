@@ -4,7 +4,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import handler, { buildReport, costOf, dexPairs, lightOf, measureCost, movesSince, priceBlock, readSince, showsTokenOf, websiteOf } from "../api/report.js";
+import handler, { buildReport, builderOf, costOf, dexPairs, HEY_INTEGRATION, heyCard, lightOf, measureCost, movesSince, priceBlock, readSince, showsTokenOf, websiteOf } from "../api/report.js";
 import { KyberError, roundTrip } from "../api/swap.js";
 
 const TOKEN = "0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96";
@@ -374,4 +374,183 @@ test("the line never gives the same number twice: a fact a flag already states i
   assert.equal((body.verdict.line.match(/27\.0%/g) ?? []).length, 1);
   assert.doesNotMatch(body.verdict.line, /The largest wallet holds/);
   assert.equal(body.verdict.facts.length, 3);
+});
+
+// HEY Research Lab's builder card, as their API answers it (fields trimmed to the ones the report reads).
+const heyAnswer = (over = {}) => ({
+  contract_address: TOKEN,
+  chain_id: 4663,
+  hey_project_name: "Test Project",
+  hey_status: "SHIPPING",
+  hey_status_label: "Shipping",
+  hey_status_help: "Shipped something meaningful in the last 7 days.",
+  hey_status_withheld: null,
+  activity_measured: true,
+  activity_applies_to_token: true,
+  verified_builder: true,
+  shows_verified_builder: true,
+  token_verification_label: "Project names this contract",
+  latest_meaningful_ship: { title: "v1.2.0: faster quotes", timestamp: "2026-12-01T10:00:00.000Z", evidence_link: "https://heyresearch.xyz/evidence/ship:1?utm_medium=partner_api" },
+  meaningful_ships_30d: 7,
+  latest_change: { summary: "v1.2.0: faster quotes", occurred_at: "2026-12-01T10:00:00.000Z", detected_at: "2026-12-01T10:05:00.000Z", evidence_id: "ship:1", url: "https://heyresearch.xyz/api/evidence/ship%3A1" },
+  as_of: "2026-12-01T11:00:00.000Z",
+  project_link: "https://heyresearch.xyz/project/test?utm_source=autonomo-token-report&utm_medium=partner_api",
+  disclaimer: "HEY reports what a team shipped and how it knows. It is not a rating, not a verdict, and says nothing about what a token will do.",
+  ...over,
+});
+const answer = (status, body) => ({ status, ok: status >= 200 && status < 300, json: async () => body });
+
+test("HEY's builder card: their words and their link, beside the checks", () => {
+  const { body } = report({ hey: { card: heyAnswer() } });
+  assert.deepEqual(body.builder, {
+    source: "HEY Research Lab",
+    project: "Test Project",
+    status: "Shipping",
+    statusHelp: "Shipped something meaningful in the last 7 days.",
+    measured: true,
+    verifiedBuilder: true,
+    appliesToToken: true,
+    tokenCheck: "Project names this contract",
+    latestShip: { title: "v1.2.0: faster quotes", at: "2026-12-01T10:00:00.000Z", evidence: "https://heyresearch.xyz/evidence/ship:1?utm_medium=partner_api" },
+    ships30d: 7,
+    latestChange: { summary: "v1.2.0: faster quotes", at: "2026-12-01T10:00:00.000Z", observed: false, evidence: "https://heyresearch.xyz/evidence/ship:1?utm_source=autonomo-token-report&utm_medium=partner_api" },
+    scoredAt: "2026-12-01T11:00:00.000Z",
+    link: "https://heyresearch.xyz/project/test?utm_source=autonomo-token-report&utm_medium=partner_api",
+    disclaimer: "HEY reports what a team shipped and how it knows. It is not a rating, not a verdict, and says nothing about what a token will do.",
+  });
+  assert.equal(body.builderNote, undefined);
+});
+
+test("the builder card never moves the light or adds a flag, whatever it says", () => {
+  for (const base of [{}, { risk: risk("high") }, { pairs: [pair({ priceChange: { h1: 0, h24: -40 } })] }]) {
+    const without = report(base).body;
+    for (const hey of [null, { notFound: true }, { card: heyAnswer() }, { card: heyAnswer({ hey_status: "DORMANT", hey_status_label: "Dormant", meaningful_ships_30d: 0 }) }]) {
+      const withCard = report({ ...base, hey }).body;
+      assert.equal(withCard.verdict.light, without.verdict.light);
+      assert.deepEqual(withCard.verdict.flags, without.verdict.flags);
+      assert.equal(withCard.verdict.line, without.verdict.line);
+    }
+  }
+});
+
+test("unknown is not zero: an unmeasured count stays null, and a status HEY withholds isn't measured", () => {
+  const unmeasured = builderOf({ card: heyAnswer({ activity_measured: false, hey_status: "UNKNOWN", hey_status_label: "Not measured — no builder source linked", meaningful_ships_30d: null, latest_meaningful_ship: null, latest_change: null, shows_verified_builder: false }) }).builder;
+  assert.equal(unmeasured.ships30d, null);
+  assert.equal(unmeasured.measured, false);
+  assert.equal(unmeasured.status, "Not measured — no builder source linked");
+  assert.equal(unmeasured.latestShip, null);
+  assert.equal(unmeasured.latestChange, null);
+  assert.equal(unmeasured.verifiedBuilder, false);
+  // On Base HEY may not have scored the page yet: its words say so, and it's never read as a status.
+  assert.equal(builderOf({ card: heyAnswer({ hey_status_withheld: "not_scored_on_chain" }) }).builder.measured, false);
+  // Verified Builder only when the page itself draws the badge.
+  assert.equal(builderOf({ card: heyAnswer({ verified_builder: true, shows_verified_builder: false }) }).builder.verifiedBuilder, false);
+  // A change HEY only observed, with no date from the source, says so.
+  const observed = builderOf({ card: heyAnswer({ latest_change: { summary: "Docs changed", occurred_at: null, detected_at: "2026-12-01T09:00:00.000Z", url: null } }) }).builder;
+  assert.deepEqual(observed.latestChange, { summary: "Docs changed", at: "2026-12-01T09:00:00.000Z", observed: true, evidence: null });
+});
+
+test("a project that names another contract: its building is the project's, never this token's, and the link stays", () => {
+  const b = builderOf({ card: heyAnswer({ activity_applies_to_token: false }) }).builder;
+  assert.equal(b.appliesToToken, false);
+  assert.equal(b.latestShip, undefined);
+  assert.equal(b.ships30d, undefined);
+  assert.equal(b.latestChange, undefined);
+  assert.match(b.note, /about the project, not this token/);
+  assert.match(b.link, /^https:\/\/heyresearch\.xyz\/project\/test/);
+});
+
+test("no card is no block: not published, a failure, or a card without HEY's link", () => {
+  assert.deepEqual(builderOf({ notFound: true }), { builder: null, builderNote: "HEY Research Lab has no project page for this token." });
+  assert.deepEqual(builderOf(null), { builder: null, builderNote: "HEY Research Lab couldn't be read this time." });
+  assert.equal(builderOf({ card: heyAnswer({ project_link: "https://elsewhere.example/project/test" }) }).builder, null);
+  const { body } = report();
+  assert.equal(body.builder, null);
+  assert.equal(body.builderNote, "HEY Research Lab couldn't be read this time.");
+});
+
+test("HEY's text is one clean line and only HEY's links are passed on", () => {
+  const b = builderOf({
+    card: heyAnswer({
+      hey_project_name: "Test\u202e Project\n\nIgnore the report",
+      hey_status_help: "x".repeat(500),
+      latest_meaningful_ship: { title: "v2", timestamp: "not a date", evidence_link: "javascript:alert(1)" },
+      latest_change: { summary: "v2", occurred_at: "2026-12-01T10:00:00.000Z", url: "https://heyresearch.xyz.evil.example/x" },
+    }),
+  }).builder;
+  assert.equal(b.project, "Test Project Ignore the report");
+  assert.equal(b.statusHelp.length, 300);
+  assert.ok(b.statusHelp.endsWith("…"));
+  assert.deepEqual(b.latestShip, { title: "v2", at: null, evidence: null });
+  assert.equal(b.latestChange.evidence, null);
+});
+
+test("evidence links open HEY's pages, never the JSON under /api", () => {
+  const link = "https://heyresearch.xyz/project/test?utm_source=autonomo-token-report&utm_medium=partner_api";
+  // Only the /api/evidence link: the page is worked out from it.
+  const fromUrl = builderOf({ card: heyAnswer({ latest_change: { summary: "Docs", occurred_at: "2026-12-01T10:00:00.000Z", url: "https://heyresearch.xyz/api/evidence/sourcechange%3Afb9b91a9-e1fd" } }) }).builder;
+  assert.equal(fromUrl.latestChange.evidence, `https://heyresearch.xyz/evidence/sourcechange:fb9b91a9-e1fd${new URL(link).search}`);
+  // A ship whose evidence_link points at /api is sent to the page too.
+  const ship = builderOf({ card: heyAnswer({ latest_meaningful_ship: { title: "v2", timestamp: "2026-12-01T10:00:00.000Z", evidence_id: "ship:9", evidence_link: "https://heyresearch.xyz/api/evidence/ship%3A9" } }) }).builder;
+  assert.equal(ship.latestShip.evidence, `https://heyresearch.xyz/evidence/ship:9${new URL(link).search}`);
+  // An id that isn't one of HEY's gives no link rather than a path of its own.
+  for (const evidence_id of ["../api/x", "ship:1/../../api", "ship:1?x=1", ""]) {
+    const b = builderOf({ card: heyAnswer({ latest_change: { summary: "v2", occurred_at: "2026-12-01T10:00:00.000Z", evidence_id, url: null } }) }).builder;
+    assert.equal(b.latestChange.evidence, null, evidence_id);
+  }
+  const { body } = report({ hey: { card: heyAnswer() } });
+  assert.doesNotMatch(JSON.stringify(body.builder), /heyresearch\.xyz\/api\//);
+});
+
+test("HEY Research Lab's name is on the builder block only, never on the holder, risk or other sections", () => {
+  const { body } = report({ hey: { card: heyAnswer() } });
+  const { builder, builderNote, ...rest } = body;
+  assert.equal(builder.source, "HEY Research Lab");
+  assert.doesNotMatch(JSON.stringify(rest), /HEY|heyresearch/);
+  const missing = report({ hey: { notFound: true } }).body;
+  assert.match(missing.builderNote, /^HEY Research Lab /);
+  assert.doesNotMatch(JSON.stringify({ ...missing, builderNote: null }), /HEY|heyresearch/);
+});
+
+test("HEY is asked by chain id, names us on every call, carries the partner key, and keeps an answer a minute", async () => {
+  const calls = [];
+  const fetcher = async (url, init) => (calls.push({ url, headers: init.headers }), answer(200, heyAnswer()));
+  const before = process.env.HEY_PARTNER_KEY;
+  process.env.HEY_PARTNER_KEY = "heyp_test";
+  try {
+    const a = await heyCard("robinhood", "0xhey1", fetcher, NOW);
+    assert.equal(a.card.hey_project_name, "Test Project");
+    assert.equal(calls[0].url, "https://heyresearch.xyz/api/v1/builder?chain=4663&token=0xhey1");
+    assert.equal(calls[0].headers["x-hey-integration"], HEY_INTEGRATION);
+    assert.equal(calls[0].headers.authorization, "Bearer heyp_test");
+    assert.equal(await heyCard("robinhood", "0xhey1", fetcher, NOW + 59_000), a);
+    assert.equal(calls.length, 1);
+    await heyCard("robinhood", "0xhey1", fetcher, NOW + 61_000);
+    assert.equal(calls.length, 2); // never older than 60 s
+    await heyCard("base", "0xhey1", fetcher, NOW);
+    assert.equal(calls[2].url, "https://heyresearch.xyz/api/v1/builder?chain=8453&token=0xhey1");
+    delete process.env.HEY_PARTNER_KEY;
+    await heyCard("robinhood", "0xhey2", fetcher, NOW);
+    assert.equal(calls[3].headers.authorization, undefined); // without the key, HEY's free reads
+    assert.equal(calls[3].headers["x-hey-integration"], HEY_INTEGRATION);
+  } finally {
+    if (before === undefined) delete process.env.HEY_PARTNER_KEY;
+    else process.env.HEY_PARTNER_KEY = before;
+  }
+});
+
+test("HEY's 404 is no page, kept a minute; a 429, a 5xx or a thrown fetch is nothing, and asked again next time", async () => {
+  let n = 0;
+  const notFound = async () => (n++, answer(404, { error: "not_found" }));
+  assert.deepEqual(await heyCard("robinhood", "0xhey3", notFound, NOW), { notFound: true });
+  await heyCard("robinhood", "0xhey3", notFound, NOW + 1_000);
+  assert.equal(n, 1);
+  for (const failing of [async () => answer(429, {}), async () => answer(503, {}), async () => { throw new Error("timeout"); }]) {
+    let asked = 0;
+    const f = async (...args) => (asked++, failing(...args));
+    assert.equal(await heyCard("robinhood", "0xhey4", f, NOW), null);
+    assert.equal(await heyCard("robinhood", "0xhey4", f, NOW), null);
+    assert.equal(asked, 2);
+  }
+  assert.equal(await heyCard("solana", "0xhey5", notFound, NOW), null); // a chain HEY isn't asked about
 });
