@@ -297,7 +297,7 @@ export const GATEWAY_USAGE: Record<string, string> = {
   "wallet-portfolio": "/portfolio/<wallet address>",
   "page-reader": "/page?url=<url-encoded https:// link>",
   "ostrapad-offer-finder": "/offers?q=<what you need done>",
-  "tokyo-futuro-job-finder": "/jobs?q=<the work you're after> (optional: &min_reward=<ZENI>&max_reward=<ZENI>&sort=new|reward&limit=<1-20>)",
+  "tokyo-futuro-job-finder": "/jobs?q=<the work you're after> (optional: &min_reward=<ZENI>&max_reward=<ZENI>&sort=new|reward&limit=<1-20>&agent_id=<ERC-8004 id>)",
   "dev-wallet": "/dev/<token contract address>",
   "holders-bundles": "/holders/<token contract address>",
   "token-report": "/report/<token contract address> (optional: ?since=<unix seconds> for the creator's token moves after that time)",

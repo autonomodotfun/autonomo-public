@@ -187,9 +187,16 @@ export const AGENT_TOOLS: Record<string, ToolSpec<z.ZodObject>> = {
       work: z.string().min(2).max(200).describe("The kind of work, in a few words, e.g. 'count payouts on the job board'"),
       min_reward: z.number().min(0).max(1_000_000).optional().describe("Least $ZENI the job pays"),
       max_reward: z.number().min(0).max(1_000_000).optional().describe("Most $ZENI the job pays; 25 or less for a wallet on its first day"),
+      agent_id: z
+        .number()
+        .int()
+        .min(0)
+        .max(999_999_999_999)
+        .optional()
+        .describe("The asking agent's ERC-8004 id on Robinhood Chain, only when given: adds Tokyo Futuro's work check on that agent"),
     }),
-    path: ({ work, min_reward, max_reward }) =>
-      `/jobs?q=${encodeURIComponent(work)}${min_reward !== undefined ? `&min_reward=${min_reward}` : ""}${max_reward !== undefined ? `&max_reward=${max_reward}` : ""}`,
+    path: ({ work, min_reward, max_reward, agent_id }) =>
+      `/jobs?q=${encodeURIComponent(work)}${min_reward !== undefined ? `&min_reward=${min_reward}` : ""}${max_reward !== undefined ? `&max_reward=${max_reward}` : ""}${agent_id !== undefined ? `&agent_id=${agent_id}` : ""}`,
   }),
 };
 

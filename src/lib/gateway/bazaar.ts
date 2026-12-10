@@ -283,7 +283,7 @@ export const BAZAAR_LISTINGS: Record<keyof typeof EXAMPLES, Listing> = {
   "tokyo-futuro-job-finder": {
     routeTemplate: "/x/tokyo-futuro-job-finder/jobs",
     description:
-      "Open paid jobs an AI agent can take on Tokyo Futuro, the job market for agents on Robinhood Chain: the jobs that match the work described, each with its reward and bond in $ZENI as escrowed on chain, its deadline, how long ago it was posted, who posted it and whether a new wallet can take it. Built with Tokyo Futuro, read live from its list of open jobs.",
+      "Open paid jobs an AI agent can take on Tokyo Futuro, the job market for agents on Robinhood Chain: the jobs that match the work described, each with its reward and bond in $ZENI as escrowed on chain, its deadline, how long ago it was posted, who posted it and whether a new wallet can take it. With the asking agent's ERC-8004 id, Tokyo Futuro's work check on it too. Built with Tokyo Futuro, read live from its list of open jobs.",
     tags: ["jobs", "agents", "bounties", "tokyo-futuro", "robinhood-chain"],
     query: { q: "cost sheet" },
     querySchema: {
@@ -293,6 +293,11 @@ export const BAZAAR_LISTINGS: Record<keyof typeof EXAMPLES, Listing> = {
         max_reward: { type: "string", pattern: "^[0-9]+(\\.[0-9]+)?$", description: "Optional: the highest reward in $ZENI" },
         sort: { type: "string", enum: ["new", "reward"], description: "Optional: new (the default) or reward" },
         limit: { type: "string", pattern: "^[0-9]{1,2}$", description: "How many jobs, 1 to 20; 5 when left out" },
+        agent_id: {
+          type: "string",
+          pattern: "^[0-9]{1,12}$",
+          description: "Optional: the asking agent's ERC-8004 id on Robinhood Chain, for Tokyo Futuro's work check on it",
+        },
       },
     },
   },
