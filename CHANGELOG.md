@@ -12,6 +12,11 @@ repo gets a copy of each release.
   wallet before publishing it. The real figures are in the guide.
 - **Orbio is a partner.** They're on the [Partners](https://autonomo.fun/partners) page and the homepage, and the
   guide is in the docs menu and the footer.
+- **Keep going in the Playground with Orbio.** Once the day's free questions or token reports are used, you can sign
+  in with Orbio and keep going: the model runs on your own Orbio CREDIT balance, and the Playground's wallet still
+  pays for every API call. It shows your balance and what's left today, and you can disconnect at any time.
+- **Playground token reports are summarized on Orbio.** The written summary under a report's checks now comes from
+  Claude through Orbio, with Anthropic as the fallback.
 
 ## December 9, 2026
 

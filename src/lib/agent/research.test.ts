@@ -342,3 +342,11 @@ test("sample mode never runs in production, and needs asking for when the Playgr
     else env.PLAYGROUND_AGENT_PRIVATE_KEY = before.key;
   }
 });
+
+test("a summary written on Orbio says so in its step", async () => {
+  const { deps } = fakeDeps({ "/risk/": ok(riskBody(), "0x01") });
+  deps.summarize = async () => ({ text: "Written on Orbio.", via: "orbio" });
+  const { events, steps } = await run(deps);
+  assert.ok(events.some((e) => e.type === "summary" && e.text === "Written on Orbio."));
+  assert.equal(steps.find((s) => s.step === "summary" && s.state === "done")?.detail, "Written from the checks above, on Orbio");
+});

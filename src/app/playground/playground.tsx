@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { MAX_PAID_CALLS, plainAnswer, type AgentEvent, type AgentReceipt } from "@/lib/agent/agent-events";
+import { OrbioBox, useOrbio } from "./orbio";
 import { ResearchPanel, type ResearchPrice } from "./research";
 
 /** A listed Autonomo gateway the agent can pay in $AUTONOMO, with a question that uses it. */
@@ -80,6 +81,7 @@ export function Playground({
   examples,
   freeDaily,
   paymentsOn,
+  orbioOn,
   research,
 }: {
   shelves: ApiShelf[];
@@ -87,6 +89,8 @@ export function Playground({
   examples: string[];
   freeDaily: number;
   paymentsOn: boolean;
+  /** Sign in with Orbio is set up, so questions and reports can go on past the free ones (see orbio.tsx). */
+  orbioOn: boolean;
   research: ResearchSetup;
 }) {
   const [mode, setMode] = useState<PlaygroundMode>("ask");
@@ -103,6 +107,10 @@ export function Playground({
   const [turns, setTurns] = useState<Turn[]>([]);
   const [busy, setBusy] = useState(false);
   const [freeLeft, setFreeLeft] = useState<number | null>(null);
+  const orbio = useOrbio(orbioOn);
+  /** Today's free questions are used, so the page offers Sign in with Orbio in full. */
+  const [needOrbio, setNeedOrbio] = useState(false);
+  const [orbioLeft, setOrbioLeft] = useState<number | null>(null);
   const conversationId = useRef<string | null>(null);
   const threadEnd = useRef<HTMLDivElement>(null);
 
@@ -148,7 +156,15 @@ export function Playground({
           if (e.type === "conversation") {
             conversationId.current = e.id;
             setFreeLeft(e.freeLeft);
+            if (e.orbioLeft !== undefined) {
+              setOrbioLeft(e.orbioLeft);
+              setNeedOrbio(true);
+            }
           } else {
+            if (e.type === "fail" && e.outOfFree) {
+              setFreeLeft(0);
+              setNeedOrbio(true);
+            }
             updateLast((t) => applyEvent(t, e));
           }
         }
@@ -158,6 +174,8 @@ export function Playground({
       stop(connected ? "The connection dropped before the agent finished. Any payment it made is still on-chain." : "Couldn't reach the agent. Try again.");
     } finally {
       setBusy(false);
+      // The balance changed, or the connection ended.
+      if (orbio.status?.connected) orbio.refresh();
     }
   }
 
@@ -196,8 +214,9 @@ export function Playground({
     <div className="mt-6 space-y-2 text-sm text-muted">
       {!paymentsOn && <p>In this preview the agent reads live prices but doesn&apos;t pay yet, so it can&apos;t answer with a receipt.</p>}
       <p>
-        Questions and answers are kept for about 24 hours for follow-ups and go to our AI provider, so don&apos;t include anything
-        private. Answers can be wrong and aren&apos;t financial advice.
+        Questions and answers are kept for about 24 hours for follow-ups and go to our AI provider
+        {orbioOn ? ", or to Orbio once you sign in with it" : ""}, so don&apos;t include anything private. Answers can be wrong and
+        aren&apos;t financial advice.
       </p>
     </div>
   );
@@ -230,6 +249,7 @@ export function Playground({
       {tabs}
       <div hidden={mode !== "research"}>
         <ResearchPanel
+          orbio={orbio}
           freeDaily={research.freeDaily}
           live={sample || research.live}
           sample={sample}
@@ -244,7 +264,9 @@ export function Playground({
           <span>
             <span className="font-medium text-accent">{spent.toLocaleString("en-US")}</span> $AUTONOMO spent
           </span>
-          <span className="text-muted">{freeLeft === null ? `${freeDaily} free a day` : `${freeLeft} of ${freeDaily} free left`}</span>
+          <span className="text-muted">
+            {orbioLeft !== null ? `${orbioLeft} left on Orbio` : freeLeft === null ? `${freeDaily} free a day` : `${freeLeft} of ${freeDaily} free left`}
+          </span>
         </div>
       )}
 
@@ -295,10 +317,12 @@ export function Playground({
               {busy ? "Working" : "Ask"}
             </button>
           </form>
+          {started && orbioOn && <OrbioBox orbio={orbio} need={needOrbio} left={orbioLeft} back="/playground" what="questions" />}
 
           {!started && (
             <>
               <p className="mt-2.5 font-mono text-xs text-muted">{freeDaily} free questions a day, paid for by the agent&apos;s wallet</p>
+              {orbioOn && <OrbioBox orbio={orbio} need={false} left={null} back="/playground" what="questions" />}
               {examples.length > 0 && (
                 <>
                   <p className="mt-9 font-mono text-xs tracking-[0.14em] text-muted uppercase">Try one</p>
@@ -380,6 +404,12 @@ export function Playground({
               <span className="text-sm text-muted">Free questions left today</span>
               <span className="font-mono text-xs">{freeLabel}</span>
             </div>
+            {orbioLeft !== null && (
+              <div className="flex justify-between gap-3 border-t border-line px-4 py-3.5">
+                <span className="text-sm text-muted">Left today on your Orbio balance</span>
+                <span className="font-mono text-xs">{orbioLeft}</span>
+              </div>
+            )}
             <div className="border-t border-line px-4 py-3.5">
               <button
                 type="button"

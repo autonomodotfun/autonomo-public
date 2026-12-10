@@ -1,13 +1,17 @@
+import { cookies } from "next/headers";
+import { NextResponse } from "next/server";
 import { askAgentWithLimits } from "@/lib/agent/agent-ai";
 import type { AgentEvent } from "@/lib/agent/agent-events";
 import { webVisitorId } from "@/lib/agent/agent-limits";
+import { CONNECTION_COOKIE, requestConnection } from "@/lib/agent/orbio-connect";
 
 // One question can take several model turns and on-chain payments, and the first run may also send the one-time
 // Permit2 approval.
 export const maxDuration = 120;
 
 // Agent Playground: streams the agent's progress (src/lib/agent/agent-ai.ts) to the page as NDJSON. Spending and daily
-// limits live in the agent.
+// limits live in the agent. A visitor signed in with Orbio keeps going on their Orbio balance once the free questions
+// are used; their connection is refreshed here, before the stream starts, since cookies can't be set after that.
 //
 // Questions per minute: the real limit is a Vercel Firewall rate limit rule on /api/playground. The in-memory count
 // below is per server instance, so it only covers local dev and anything the rule lets through.
@@ -34,6 +38,8 @@ export async function POST(request: Request) {
   const question = typeof body?.question === "string" ? body.question.trim().slice(0, MAX_QUESTION_CHARS) : "";
   if (question.length < 3) return Response.json({ error: "Ask a question first." }, { status: 400 });
   const conversationId = typeof body?.conversationId === "string" ? body.conversationId : null;
+  const { connection, cookie } = await requestConnection((await cookies()).get(CONNECTION_COOKIE)?.value);
+  const orbio = connection ? { token: connection.at, sub: connection.sub } : null;
 
   const encoder = new TextEncoder();
   let open = true;
@@ -45,7 +51,7 @@ export async function POST(request: Request) {
       };
       const keepAlive = setInterval(() => send({ type: "ping" }), PING_MS);
       try {
-        await askAgentWithLimits("web", visitor, question, send, { conversationId });
+        await askAgentWithLimits("web", visitor, question, send, { conversationId, orbio });
       } finally {
         clearInterval(keepAlive);
       }
@@ -56,7 +62,9 @@ export async function POST(request: Request) {
     },
   });
 
-  return new Response(stream, {
+  const res = new NextResponse(stream, {
     headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" },
   });
+  if (cookie) res.cookies.set(cookie);
+  return res;
 }

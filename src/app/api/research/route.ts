@@ -1,14 +1,19 @@
+import { cookies } from "next/headers";
+import { NextResponse } from "next/server";
 import { isAddress } from "viem";
-import { researchFreeDaily, reserveReport, returnReport, webVisitorId } from "@/lib/agent/agent-limits";
+import { researchFreeDaily, reserveOnOrbio, reserveReport, returnOrbio, returnReport, webVisitorId, type Allowance } from "@/lib/agent/agent-limits";
+import { CONNECTION_COOKIE, requestConnection } from "@/lib/agent/orbio-connect";
 import { playgroundPaymentsEnabled } from "@/lib/agent/playground-pay";
-import { researchToken, type ResearchEvent } from "@/lib/agent/research";
+import { orbioReportDeps, researchToken, type ResearchEvent } from "@/lib/agent/research";
 import { researchSampleMode, sampleDeps } from "@/lib/agent/research-sample";
 
 // Up to four payments one after another, a first-time Permit2 approval at most, and the written summary.
 export const maxDuration = 120;
 
 // The research agent behind the Playground's Research mode: one free token report per request, paid by the
-// Playground's wallet, streamed to the page as NDJSON (see ResearchEvent in src/lib/agent/research.ts).
+// Playground's wallet, streamed to the page as NDJSON (see ResearchEvent in src/lib/agent/research.ts). Once the free
+// reports are used, a visitor signed in with Orbio keeps going: the summary is written on their Orbio balance, and the
+// Playground's wallet still pays the checks.
 // Like /api/playground, the real per-minute limit is a Vercel Firewall rule; this in-memory count covers local dev.
 
 const MINUTE = 60_000;
@@ -37,11 +42,24 @@ export async function POST(request: Request) {
   const sample = researchSampleMode(body?.sample === true);
   if (!sample && !playgroundPaymentsEnabled()) return Response.json({ error: "Reports aren't live yet." }, { status: 503 });
 
-  const allowance = sample
-    ? { ok: true as const, subject: "", left: researchFreeDaily() }
-    : await reserveReport(visitor).catch(() => null);
-  if (!allowance) return Response.json({ error: "Reports are unavailable right now. Try again in a moment." }, { status: 503 });
-  if (!allowance.ok) return Response.json({ error: allowance.detail, freeLeft: 0 }, { status: 429 });
+  const { connection, cookie } = sample ? { connection: null, cookie: null } : await requestConnection((await cookies()).get(CONNECTION_COOKIE)?.value);
+  // Responses that aren't the stream still carry a refreshed or ended connection.
+  const json = (body: object, status: number) => {
+    const res = NextResponse.json(body, { status });
+    if (cookie) res.cookies.set(cookie);
+    return res;
+  };
+
+  let allowance: Allowance | null = sample ? { ok: true, subject: "", left: researchFreeDaily() } : await reserveReport(visitor).catch(() => null);
+  let onOrbio = false;
+  if (allowance && !allowance.ok && connection) {
+    allowance = await reserveOnOrbio({ token: connection.at, sub: connection.sub }).catch(() => null);
+    onOrbio = true;
+  }
+  if (!allowance) return json({ error: "Reports are unavailable right now. Try again in a moment." }, 503);
+  // `outOfFree`: the page can offer Sign in with Orbio.
+  if (!allowance.ok) return json({ error: allowance.detail, freeLeft: 0, ...(onOrbio ? {} : { outOfFree: true }) }, 429);
+  const { subject, left } = allowance;
 
   const encoder = new TextEncoder();
   let open = true;
@@ -52,12 +70,19 @@ export async function POST(request: Request) {
         if (open) controller.enqueue(encoder.encode(JSON.stringify(e) + "\n"));
       };
       const keepAlive = setInterval(() => send({ type: "ping" }), PING_MS);
-      send({ type: "allowance", freeLeft: allowance.left });
+      send(onOrbio ? { type: "allowance", freeLeft: 0, orbioLeft: left } : { type: "allowance", freeLeft: left });
       try {
-        const outcome = sample ? await researchToken(token, send, sampleDeps(token)) : await researchToken(token, send);
+        const outcome = sample
+          ? await researchToken(token, send, sampleDeps(token))
+          : await researchToken(token, send, onOrbio && connection ? orbioReportDeps(connection.at) : undefined);
         if (!sample && !outcome.ok && outcome.refund) {
-          await returnReport(allowance.subject).catch(() => {});
-          send({ type: "allowance", freeLeft: allowance.left + 1 });
+          if (onOrbio) {
+            await returnOrbio(subject).catch(() => {});
+            send({ type: "allowance", freeLeft: 0, orbioLeft: left + 1 });
+          } else {
+            await returnReport(subject).catch(() => {});
+            send({ type: "allowance", freeLeft: left + 1 });
+          }
         }
       } catch (e) {
         console.error("research report failed", e);
@@ -73,7 +98,9 @@ export async function POST(request: Request) {
     },
   });
 
-  return new Response(stream, {
+  const res = new NextResponse(stream, {
     headers: { "content-type": "application/x-ndjson; charset=utf-8", "cache-control": "no-store" },
   });
+  if (cookie) res.cookies.set(cookie);
+  return res;
 }

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { researchFreeDaily, webFreeDaily } from "@/lib/agent/agent-limits";
 import { shelve } from "@/lib/directory/api-shelves";
+import { orbioConnectEnabled } from "@/lib/agent/orbio-connect";
 import { exampleQuestion } from "@/lib/agent/playground";
 import { playgroundPaymentsEnabled } from "@/lib/agent/playground-pay";
 import { listAutonomoGateways } from "@/lib/directory/queries";
@@ -74,6 +75,7 @@ export default async function PlaygroundPage() {
       examples={examples}
       freeDaily={webFreeDaily()}
       paymentsOn={playgroundPaymentsEnabled()}
+      orbioOn={orbioConnectEnabled() && playgroundPaymentsEnabled()}
       research={{
         freeDaily: researchFreeDaily(),
         live: playgroundPaymentsEnabled() && bySlug.has("token-risk"),

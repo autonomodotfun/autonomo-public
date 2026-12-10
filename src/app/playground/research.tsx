@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { OrbioBox, type OrbioState } from "./orbio";
 import type { CreatorRecord, HoldersCheck, LaunchCheck, Receipt, Report, ResearchEvent, ResearchStep, Verdict, WalletCheck } from "@/lib/agent/research";
 
 // The Playground's Research mode: paste a token, watch the agent pay each official API that knows something about
@@ -124,12 +125,15 @@ function age(iso: string | null) {
 }
 
 export function ResearchPanel({
+  orbio,
   freeDaily,
   live,
   sample,
   prices,
   onAsk,
 }: {
+  /** The Playground's Orbio connection, shared with Ask mode. */
+  orbio: OrbioState;
   freeDaily: number;
   live: boolean;
   /** Local development only: reports are made-up samples and nothing is paid. */
@@ -141,6 +145,9 @@ export function ResearchPanel({
   const [draft, setDraft] = useState("");
   const [run, setRun] = useState<Run | null>(null);
   const [freeLeft, setFreeLeft] = useState<number | null>(null);
+  /** Today's free reports are used, so Sign in with Orbio is offered in full. */
+  const [needOrbio, setNeedOrbio] = useState(false);
+  const [orbioLeft, setOrbioLeft] = useState<number | null>(null);
   /** Top holders checked on request after the report, which the spent total counts too. */
   const [extraPaid, setExtraPaid] = useState<Receipt[]>([]);
   const busy = run?.state === "working";
@@ -166,6 +173,7 @@ export function ResearchPanel({
       if (!res.ok || !res.body) {
         const body = await res.json().catch(() => null);
         if (typeof body?.freeLeft === "number") setFreeLeft(body.freeLeft);
+        if (body?.outOfFree) setNeedOrbio(true);
         fail(body?.error ?? "The report didn't start. Try again in a moment.");
         return;
       }
@@ -182,13 +190,21 @@ export function ResearchPanel({
         for (const line of lines) {
           if (!line.trim()) continue;
           const event = JSON.parse(line) as ResearchEvent;
-          if (event.type === "allowance") setFreeLeft(event.freeLeft);
-          else update((r) => applyEvent(r, event));
+          if (event.type === "allowance") {
+            setFreeLeft(event.freeLeft);
+            if (event.orbioLeft !== undefined) {
+              setOrbioLeft(event.orbioLeft);
+              setNeedOrbio(true);
+            }
+          } else update((r) => applyEvent(r, event));
         }
       }
       fail("The connection dropped before the report finished. Any payment it made is still on-chain.");
     } catch {
       fail(connected ? "The connection dropped before the report finished. Any payment it made is still on-chain." : "Couldn't reach Autonomo. Try again.");
+    } finally {
+      // The balance changed, or the connection ended.
+      if (orbio.status?.connected) orbio.refresh();
     }
   }
 
@@ -239,6 +255,7 @@ export function ResearchPanel({
               ? `${freeDaily} free reports a day, paid for by the agent's wallet`
               : `${freeLeft} of ${freeDaily} free reports left today`}
         </p>
+        {live && !sample && <OrbioBox orbio={orbio} need={needOrbio} left={orbioLeft} back="/playground?mode=research" what="reports" />}
 
         {sample && (
           <div className="mt-4 rounded-lg border border-dashed border-faint p-4 text-sm">

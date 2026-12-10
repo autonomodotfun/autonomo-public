@@ -3,6 +3,7 @@ import { createHmac } from "node:crypto";
 import { and, eq, gt, lt, sql } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import type { AgentReceipt, AgentUsage } from "@/lib/agent/agent-events";
+import { orbioAccount } from "@/lib/agent/orbio-connect";
 import { freeDaily } from "@/lib/agent/telegram";
 
 // Daily limits on the AI agent, kept in the database so they hold across server instances and restarts. Every
@@ -18,9 +19,13 @@ import { freeDaily } from "@/lib/agent/telegram";
 //   RESEARCH_SITE_DAILY  Optional: free reports and holder checks per day for everyone together (default 300).
 //   DOCS_FREE_DAILY      Optional: questions per visitor per day to the docs agent on /docs/search (default 20).
 //   DOCS_SITE_DAILY      Optional: docs agent questions per day for everyone together (default 300).
+//   ORBIO_PLAYGROUND_DAILY  Optional: questions and reports a day for one Orbio account once its free ones are used,
+//                        paid from its Orbio balance (default 30). The agent's wallet still pays the APIs.
+//   ORBIO_SITE_DAILY     Optional: the same for every Orbio account together (default 300).
+//   ORBIO_MIN_BALANCE    Optional: the least Orbio balance, in dollars, a question or report needs to start (default 0.20).
 
 export type AgentSurface = "web" | "telegram";
-type CountedSurface = AgentSurface | "research" | "research-holder" | "docs";
+type CountedSurface = AgentSurface | "research" | "research-holder" | "docs" | "orbio";
 
 /** What a visitor spends in Research mode: a report, or a check of one of its top holders. */
 export type ResearchKind = "report" | "holder";
@@ -96,6 +101,54 @@ export async function reserveQuestion(surface: AgentSurface, visitorId: string):
   return { ok: true, subject, left: limit - used };
 }
 
+export const orbioDaily = () => envLimit("ORBIO_PLAYGROUND_DAILY", 30);
+
+export function orbioMinBalance() {
+  const n = Number(process.env.ORBIO_MIN_BALANCE ?? 0.2);
+  return Number.isFinite(n) && n >= 0 ? n : 0.2;
+}
+
+/**
+ * Counts one question or report paid from an Orbio balance, once the free ones are used. Counted by Orbio account
+ * (`sub`), questions and reports together, under its own site-wide limit: the model is the visitor's, the APIs are not.
+ */
+export async function reserveOrbio(sub: string): Promise<Allowance> {
+  const subject = subjectFor("orbio", sub);
+  const day = utcDay();
+  const limit = orbioDaily();
+  const used = await take(`orbio:${subject}:${day}`, day, limit);
+  if (used === null) return { ok: false, detail: `You've used today's ${limit} questions and reports on your Orbio balance. Come back tomorrow.` };
+  const siteCount = await take(`orbio-site:${day}`, day, envLimit("ORBIO_SITE_DAILY", 300));
+  if (siteCount === null) {
+    await giveBack(`orbio:${subject}:${day}`);
+    return { ok: false, detail: "The agent has answered all it can on Orbio balances today. Come back tomorrow." };
+  }
+  return { ok: true, subject, left: limit - used };
+}
+
+/** The visitor's Orbio connection: their access token and their Orbio account id. */
+export type OrbioPayer = { token: string; sub: string };
+
+/** Checks that the visitor's Orbio balance can pay for a model run, then counts one on it. */
+export async function reserveOnOrbio(payer: OrbioPayer, account: typeof orbioAccount = orbioAccount, reserve: typeof reserveOrbio = reserveOrbio): Promise<Allowance> {
+  const a = await account(payer.token);
+  if (!a.ok) {
+    return {
+      ok: false,
+      detail: a.signedOut ? "Your Orbio sign-in has ended. Sign in with Orbio again to keep going." : "Your Orbio balance can't be read right now. Try again in a moment.",
+    };
+  }
+  const min = orbioMinBalance();
+  if (a.balanceUsd !== null && a.balanceUsd < min) return { ok: false, detail: `Your Orbio balance is under ${"$"}${min.toFixed(2)}. Add CREDIT at orbio.so, then try again.` };
+  return reserve(payer.sub);
+}
+
+/** Hands back a report counted on an Orbio balance that wasn't paid for. */
+export async function returnOrbio(subject: string) {
+  const day = utcDay();
+  await Promise.all([giveBack(`orbio:${subject}:${day}`), giveBack(`orbio-site:${day}`)]);
+}
+
 export const researchFreeDaily = () => envLimit("RESEARCH_FREE_DAILY", 3);
 
 const researchSurface = (kind: ResearchKind): CountedSurface => (kind === "report" ? "research" : "research-holder");
@@ -148,7 +201,7 @@ async function giveBack(key: string) {
   await db.update(t).set({ count: sql`${t.count} - 1` }).where(and(eq(t.key, key), gt(t.count, 0)));
 }
 
-export async function recordQuestion(q: { surface: AgentSurface | "docs"; subject: string; outcome: "answer" | "fail"; usage: AgentUsage | null; receipts: AgentReceipt[] }) {
+export async function recordQuestion(q: { surface: AgentSurface | "docs" | "web-orbio"; subject: string; outcome: "answer" | "fail"; usage: AgentUsage | null; receipts: AgentReceipt[] }) {
   const db = await getDb();
   await db.insert(schema.agentQuestions).values({
     surface: q.surface,
