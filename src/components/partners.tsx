@@ -5,6 +5,7 @@ import { HeyLogo } from "@/components/hey-logo";
 import { KannLogo } from "@/components/kann-logo";
 import { NomadLogo } from "@/components/nomad-logo";
 import { OakLogo } from "@/components/oak-logo";
+import { OrbioLogo } from "@/components/orbio-logo";
 import { PriorsLogo } from "@/components/priors-logo";
 import { QHooksLogo } from "@/components/qhooks-logo";
 import { RaetoLogo } from "@/components/raeto-logo";
@@ -117,6 +118,15 @@ export const PARTNERS: Partner[] = [
     about:
       "Nomad moves an AI agent between apps such as Claude Code and Codex: its instructions, skills and tools. It runs on your own computer, shows a preview before it changes anything and takes a backup first. An agent's Autonomo setup moves with it, the MCP server, the skill and your spending limits, and the wallet key is never copied.",
     guides: [{ href: "/docs/nomad", label: "Move your agent with Nomad" }],
+  },
+  {
+    name: "Orbio",
+    Logo: OrbioLogo,
+    href: "https://www.orbio.so",
+    what: "Agent models",
+    about:
+      "Orbio sells model usage on Robinhood Chain, Claude among others, paid from a CREDIT balance an agent's wallet tops up itself with USDG. The wallet's signature is its Orbio key, so there's no account to open. One wallet can then think on Orbio and pay Autonomo's APIs for the data it decides with: our guide, reviewed by Orbio, builds that agent step by step.",
+    guides: [{ href: "/docs/orbio", label: "Build an agent with Orbio" }],
   },
   {
     // HEY's rules: their name in full, and only next to the builder card, never the risk or holder checks.

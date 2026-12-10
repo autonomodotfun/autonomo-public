@@ -23,6 +23,7 @@ import { metadata as router } from "../docs/router/page";
 import { metadata as officialApis } from "../docs/official-apis/page";
 import { metadata as quickstart } from "../docs/quickstart/page";
 import { metadata as nomad } from "../docs/nomad/page";
+import { metadata as orbio } from "../docs/orbio/page";
 import { metadata as qhooks } from "../docs/qhooks/page";
 import { metadata as qwallet } from "../docs/qwallet/page";
 import { metadata as docs } from "../docs/page";
@@ -64,6 +65,7 @@ const DOCS: Page[] = [
   { path: "/docs/cli", meta: cli },
   { path: "/docs/http", meta: http },
   { path: "/docs/router", meta: router },
+  { path: "/docs/orbio", meta: orbio },
   { path: "/docs/langchain", meta: langchain },
   { path: "/docs/eliza", meta: eliza },
   { path: "/docs/official-apis", meta: officialApis },

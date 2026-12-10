@@ -22,6 +22,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${base}/docs/cli`, changeFrequency: "monthly", priority: 0.6 },
     { url: `${base}/docs/http`, changeFrequency: "monthly", priority: 0.6 },
     { url: `${base}/docs/router`, changeFrequency: "monthly", priority: 0.6 },
+    { url: `${base}/docs/orbio`, changeFrequency: "monthly", priority: 0.5 },
     { url: `${base}/docs/langchain`, changeFrequency: "monthly", priority: 0.6 },
     { url: `${base}/docs/eliza`, changeFrequency: "monthly", priority: 0.6 },
     { url: `${base}/docs/official-apis`, changeFrequency: "monthly", priority: 0.6 },

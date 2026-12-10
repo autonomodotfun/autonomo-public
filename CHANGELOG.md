@@ -3,6 +3,16 @@
 What shipped on [autonomo.fun](https://autonomo.fun), newest first. Development happens in a private repo; this
 repo gets a copy of each release.
 
+## December 10, 2026
+
+- **Build a Robinhood Chain agent with Orbio.** A new guide, [With Orbio](https://autonomo.fun/docs/orbio), builds an
+  agent that runs on one wallet: it thinks on Orbio's models, paid from CREDIT the wallet buys and activates itself
+  with USDG, and pays Autonomo's official APIs per call in USDG for the data it decides with. No account to open and
+  no API key: the wallet's signature is its Orbio key. Orbio reviewed the guide, and we ran it on mainnet from a new
+  wallet before publishing it. The real figures are in the guide.
+- **Orbio is a partner.** They're on the [Partners](https://autonomo.fun/partners) page and the homepage, and the
+  guide is in the docs menu and the footer.
+
 ## December 9, 2026
 
 - **Token Report shows who is building.** Each report now carries HEY Research Lab's builder card: whether anyone

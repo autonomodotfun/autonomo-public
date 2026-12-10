@@ -63,6 +63,7 @@ function columns(): { title: string; links: FooterLink[] }[] {
         { label: "Tokyo Futuro", href: "/docs/tokyo-futuro" },
         { label: "Nomad", href: "/docs/nomad" },
         { label: "QHooks", href: "/docs/qhooks" },
+        { label: "Orbio", href: "/docs/orbio" },
       ],
     },
     {

@@ -41,6 +41,7 @@ export const NAV: NavGroup[] = [
       { href: "/docs/agents#skill", label: "Agent skill", about: "One file that teaches your agent to find and pay for APIs." },
       { href: "/docs/http", label: "Plain HTTP", about: "No SDK: two requests and one signature, in any language." },
       { href: "/docs/router", label: "Router", about: "Ask for a service and Autonomo picks the API. A bad answer is never charged." },
+      { href: "/docs/orbio", label: "With Orbio", about: "One wallet: Orbio models to think, Autonomo APIs to decide." },
     ],
   },
   {
