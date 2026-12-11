@@ -176,6 +176,10 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
   creator's own lists were slow. They cost up to about 27 more Blockscout requests: 2 per step
   of the funding trail, 3 per earlier launch (five at most), 4 name lookups and, on Base, 1 for WETH. A read that
   doesn't finish is null and named in `incomplete`. Safe Swap asks for `depth=basic`, so its quotes are as fast as before.
+- Dev Wallet Tracker's function may run 60 s (`vercel.json`), like Token Report's; the other checks keep 30 s. The
+  gateway still waits 25 s, but in a slow Blockscout spell a creator with a long history takes about 35 s: at 30 s
+  Vercel stopped the check and nothing was kept (Dec 11, 2026, HARMONIC), and now it finishes and fills the cache,
+  so the same token asked again a minute later answers at once.
 - Safe Swap (`api/swap.js`) never holds funds or sees a key: it answers unsigned transactions.
   - **Verdict.** Only the token being bought is checked; selling is never blocked, and ETH, WETH and USDG (plus
     `SWAP_TRUSTED_TOKENS`, comma-separated) are never checked. Thresholds, caution then block: largest wallet 8% / 15%,

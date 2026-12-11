@@ -19,6 +19,9 @@ repo gets a copy of each release.
   same rows, and a slow page gets a longer try instead of being cut off. The further reads (funding trail, earlier
   launches, who paid the creator) now end 17 s after the check began at the latest, so Token Report gets its answer in
   time; what didn't fit is named in `incomplete`.
+- **Dev Wallet Tracker gets 60 s to finish.** Called on its own, the check could stop at 30 s on a creator with a long
+  history while Blockscout was slow, and nothing was kept. It now finishes, so asking again a minute later answers at
+  once. The gateway's wait is unchanged, and failed calls are never charged.
 
 ## December 10, 2026
 

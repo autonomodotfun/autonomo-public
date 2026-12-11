@@ -13,6 +13,9 @@
     "api/sm-index.js": {
       "maxDuration": 60
     },
+    "api/dev.js": {
+      "maxDuration": 60
+    },
     "api/*.js": {
       "maxDuration": 30
     }
