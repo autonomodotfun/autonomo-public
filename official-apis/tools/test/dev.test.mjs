@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CHAINS } from "../api/_lib.js";
-import { classify, firstFunding, incomeBySender, outcomeOf } from "../api/dev.js";
+import { classify, DONE_BY_MS, extrasDeadline, firstFunding, incomeBySender, outcomeOf } from "../api/dev.js";
 
 const DEV = "0x00000000000000000000000000000000000000d1";
 const A = "0x00000000000000000000000000000000000000a1";
@@ -97,4 +97,13 @@ test("classify, as before", () => {
   assert.equal(classify(false, "0x0000000000000000000000000000000000000000", CURVE), "burned");
   assert.equal(classify(false, A, CURVE), "sent");
   assert.equal(classify(true, A, CURVE), "received");
+});
+
+// ---------------------------------------------------------------- the further reads' time
+
+test("the further reads get 9 s, but end 17 s after the check began when the creator's own lists were slow", () => {
+  const now = 1_000_000;
+  assert.equal(extrasDeadline(now - 2_000, now), now + 9_000); // lists read in 2 s: the full 9 s
+  assert.equal(extrasDeadline(now - 12_000, now), now - 12_000 + DONE_BY_MS); // lists took 12 s: 5 s left
+  assert.ok(extrasDeadline(now - 18_000, now) < now); // lists took 18 s: none left, so they aren't started
 });

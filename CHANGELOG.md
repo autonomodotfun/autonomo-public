@@ -13,6 +13,12 @@ repo gets a copy of each release.
 - **A slow Token Report finishes in the background.** When the checks run past the report's wait, they now carry on
   after the answer and keep their results, so asking again a minute later gets the report. Failed calls are never
   charged.
+- **Dev Wallet Tracker answers for creators with long histories.** A creator with 10,000 or more transactions used to
+  fail the check after about 40 s: their lists came from Blockscout in one request that could take longer than a
+  request is allowed, so it was cut off and started again. Those lists are now read in pages side by side, with the
+  same rows, and a slow page gets a longer try instead of being cut off. The further reads (funding trail, earlier
+  launches, who paid the creator) now end 17 s after the check began at the latest, so Token Report gets its answer in
+  time; what didn't fit is named in `incomplete`.
 
 ## December 10, 2026
 

@@ -517,17 +517,18 @@ function turn() {
 export const hasBlockscout = () => Boolean(process.env.BLOCKSCOUT_KEY?.trim());
 
 /** One Blockscout request on a chain (Robinhood Chain unless given); null for a 404. The key rides in the query,
- * so errors never carry the URL. Both chains share one key and one rate limit. */
-export async function blockscout(path, params = {}, chain = CHAINS.robinhood) {
+ * so errors never carry the URL. Both chains share one key and one rate limit. Each try gets `waitMs`, up to
+ * `tries` times. */
+export async function blockscout(path, params = {}, chain = CHAINS.robinhood, { waitMs = 10_000, tries = 4 } = {}) {
   const url = new URL(chain.blockscout + path);
   for (const [k, v] of Object.entries(params)) url.searchParams.set(k, String(v));
   url.searchParams.set("apikey", process.env.BLOCKSCOUT_KEY.trim());
-  for (let attempt = 0; attempt < 4; attempt++) {
+  for (let attempt = 0; attempt < tries; attempt++) {
     await turn();
     let res;
     try {
       // Blockscout turns away some default client names, so this sends the one its docs are tested with.
-      res = await fetch(url, { headers: { "user-agent": "curl/8.5.0", accept: "application/json" }, signal: AbortSignal.timeout(10_000) });
+      res = await fetch(url, { headers: { "user-agent": "curl/8.5.0", accept: "application/json" }, signal: AbortSignal.timeout(waitMs) });
     } catch {
       continue;
     }
@@ -569,10 +570,27 @@ export async function contractName(address, chain = CHAINS.robinhood) {
   }
 }
 
-/** An Etherscan-style list (tokentx, txlist, txlistinternal), oldest first. Empty comes back as a message, not a list. */
+// One list request gives at most 10,000 rows, and Blockscout took 5 to 11 s to send that many, more than 40 s in a slow
+// spell (Dec 11, 2026): past the 10 s a request gets, so a busy wallet's whole list was cut off and asked again, up to
+// four times, and the check failed. A whole list is read in pages of 1,000 instead, the first alone and the other nine
+// side by side when it comes back full: 5.6 s for 10,000 rows, 14 to 22 s in the slow spell. A page gets two tries of
+// 20 s each, since cutting a slow page off at 10 s only starts it again from nothing.
+export const LIST_PAGE = 1_000;
+export const LIST_MAX = 10_000;
+const PAGE_WAIT = { waitMs: 20_000, tries: 2 };
+
+/** An Etherscan-style list (tokentx, txlist, txlistinternal), oldest first. Empty comes back as a message, not a list.
+ * A caller that names a page or a page size gets that page; otherwise the whole list, up to LIST_MAX rows. */
 export async function blockscoutList(action, params, chain = CHAINS.robinhood) {
-  const r = await blockscout("/api", { module: "account", action, sort: "asc", ...params }, chain);
-  return Array.isArray(r?.result) ? r.result : [];
+  const read = async (page) => {
+    const r = await blockscout("/api", { module: "account", action, sort: "asc", ...params, ...page }, chain, page ? PAGE_WAIT : undefined);
+    return Array.isArray(r?.result) ? r.result : [];
+  };
+  if ("page" in params || "offset" in params) return read();
+  const first = await read({ page: 1, offset: LIST_PAGE });
+  if (first.length < LIST_PAGE) return first;
+  const rest = await Promise.all(Array.from({ length: LIST_MAX / LIST_PAGE - 1 }, (_, i) => read({ page: i + 2, offset: LIST_PAGE })));
+  return [first, ...rest].flat();
 }
 
 /** The earliest log matching a filter in [from, to], or null. Halves the range when the RPC says it holds too many

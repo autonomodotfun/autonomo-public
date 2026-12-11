@@ -46,6 +46,10 @@ const SENDERS = 8; // senders of the creator's ETH that are listed
 const SENDER_NAMES = 4; // of those, how many get a name lookup
 const QUIET_DAYS = 7; // a token with no transfer for this long has gone quiet
 const EXTRAS_MS = 9_000; // the further reads share this much time, so a report stays well inside the gateway's 25 s
+// ...and end this long after the check began at the latest: a creator whose own lists were slow to read still gets an
+// answer inside Token Report's 21 s, with the further reads that didn't fit named in `incomplete`.
+export const DONE_BY_MS = 17_000;
+const MIN_EXTRAS_MS = 1_000; // with less time than this left, the further reads aren't started at all
 const LOCKS_MS = 4_000; // reading the creator's time locks from the lockers: two or three calls, only when there are any
 const WETH_BASE = "0x4200000000000000000000000000000000000006";
 
@@ -216,6 +220,9 @@ function outcomesOf({ chain, dev, launches, paidIn }) {
   );
 }
 
+/** When the further reads must be done: EXTRAS_MS from now, or DONE_BY_MS after the check began if that comes first. */
+export const extrasDeadline = (started, now = Date.now()) => Math.min(now + EXTRAS_MS, started + DONE_BY_MS);
+
 /** A promise that gives up: null once the shared time for the further reads has run out, or when it fails. */
 const within = (deadline, promise) =>
   Promise.race([promise.catch(() => null), new Promise((done) => setTimeout(() => done(null), Math.max(0, deadline - Date.now())))]);
@@ -230,7 +237,7 @@ export function classify(incoming, other, launchSource, chain = CHAINS.robinhood
   return venue ? "sold" : "sent";
 }
 
-async function checkRobinhood(token, extras = true) {
+async function checkRobinhood(token, extras = true, started = Date.now()) {
   const chain = CHAINS.robinhood;
   const [info, latest, meta, supply] = await Promise.all([
     blockscout(`/api/v2/addresses/${token}`),
@@ -278,11 +285,12 @@ async function checkRobinhood(token, extras = true) {
     launchesOf: (wallet) => launchesBy(wallet, latest),
     where: "on the launchpad",
     extras,
+    started,
     launchSearch: fullHistory() ? "the launchpad's whole history" : "the last 13 days or so",
   });
 }
 
-async function checkBase(token, extras = true) {
+async function checkBase(token, extras = true, started = Date.now()) {
   const chain = CHAINS.base;
   const [meta, supply, origin] = await Promise.all([
     tokenMeta(token, chain),
@@ -329,12 +337,13 @@ async function checkBase(token, extras = true) {
     launchesOf: (wallet) => baseLaunchesBy(wallet),
     where: "on Clanker or Zora",
     extras,
+    started,
     launchSearch: "Clanker and Zora's whole history on Base",
   });
 }
 
 /** The report from what was read, the same on both chains. */
-async function report({ chain, token, meta, supply, dev, launchSource, moves, internal, normal, balance, ownLaunches, creator, fees, launchesOf, where, launchSearch, extras = true }) {
+async function report({ chain, token, meta, supply, dev, launchSource, moves, internal, normal, balance, ownLaunches, creator, fees, launchesOf, where, launchSearch, extras = true, started = Date.now() }) {
   const feeFrom = fees?.from ?? null;
 
   const unit = 10 ** meta.decimals;
@@ -360,10 +369,8 @@ async function report({ chain, token, meta, supply, dev, launchSource, moves, in
   for (const r of rows) if (r.type === "sent") sentTo.set(r.counterparty, (sentTo.get(r.counterparty) ?? 0n) + r.raw);
   const biggest = [...sentTo].sort((a, b) => (a[1] > b[1] ? -1 : 1)).slice(0, LOOKUPS).map(([a]) => a);
   const named = new Map();
-  for (const a of biggest) {
-    const who = await blockscout(`/api/v2/addresses/${a}`, {}, chain).catch(() => null);
-    if (who) named.set(a, { name: who.name ?? null, isContract: Boolean(who.is_contract) });
-  }
+  const about = await Promise.all(biggest.map((a) => blockscout(`/api/v2/addresses/${a}`, {}, chain).catch(() => null)));
+  biggest.forEach((a, i) => about[i] && named.set(a, { name: about[i].name ?? null, isContract: Boolean(about[i].is_contract) }));
   // A contract that calls itself a locker and isn't one whose code was read: its tokens stay "sent", and it is named.
   const selfNamedLocks = new Map();
   for (const r of rows) {
@@ -428,10 +435,11 @@ async function report({ chain, token, meta, supply, dev, launchSource, moves, in
   const income = incomeBySender(dev, normal, internal).filter((r) => r.eth >= 0.000001).slice(0, SENDERS);
   const incomeTotal = incomeBySender(dev, normal, internal).reduce((sum, r) => sum + r.eth, 0);
 
-  // The further reads share one time limit, and a report never waits on them past it.
-  const deadline = Date.now() + EXTRAS_MS;
+  // The further reads share one time limit, and a report never waits on them past it. When the creator's own lists
+  // took so long that almost none is left, they aren't started: each would only take a turn from the other checks.
+  const deadline = extrasDeadline(started);
   const incomplete = [];
-  const [trail, outcomes, senderNames, wethIn] = extras
+  const [trail, outcomes, senderNames, wethIn] = extras && deadline - Date.now() >= MIN_EXTRAS_MS
     ? await Promise.all([
         within(deadline, fundingTrail({ chain, dev, funding, launchesOf, deadline })),
         otherLaunches?.length ? within(deadline, outcomesOf({ chain, dev, launches: otherLaunches, paidIn })) : null,
@@ -589,12 +597,14 @@ export default async function handler(req, res) {
     const hit = cache.get(key);
     if (hit && Date.now() - hit.at < CACHE_MS) return sendJson(res, hit.status, hit.body);
     // Left out, the chain is Robinhood Chain, or Base when the token is only there (src: _lib.js checkOnChain).
-    const result = await checkOnChain(asked, token, { robinhood: (t) => checkRobinhood(t, !basic), base: (t) => checkBase(t, !basic) });
+    const started = Date.now();
+    const result = await checkOnChain(asked, token, { robinhood: (t) => checkRobinhood(t, !basic, started), base: (t) => checkBase(t, !basic, started) });
     if (cache.size > 2000) cache.clear();
     cache.set(key, { at: Date.now(), ...result });
     return sendJson(res, result.status, result.body);
   } catch (e) {
-    console.error(e.message);
+    // A viem error's message carries the RPC address, key and all: only its short message, and never a URL, is logged.
+    console.error("dev", token, e?.shortMessage ?? String(e?.message ?? e?.name).replace(/https?:\/\/\S+/g, "<url>"));
     return sendJson(res, 502, { error: "upstream_error", message: "Couldn't read the chain data right now. Try again." });
   }
 }

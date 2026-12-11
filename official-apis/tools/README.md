@@ -47,7 +47,12 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
   New Launches doesn't use it.
 - `BLOCKSCOUT_KEY` (needed by Dev Wallet Tracker and Holders & Bundles): a Blockscout PRO API key, used by nothing
   else. A wallet's full history can't be read from the RPC, so these two ask Blockscout: about 6 requests for a dev
-  check, 60 to 110 for a holders check. Without the key they answer 503 and callers aren't charged.
+  check, 60 to 110 for a holders check. Without the key they answer 503 and callers aren't charged. A whole list
+  (`blockscoutList` with no page) is read in pages of 1,000, the other nine side by side once the first comes back
+  full, and each page gets two tries of 20 s instead of four of 10 s. One request of Blockscout's 10,000 rows took 5
+  to 11 s on Dec 11, 2026, and more than 40 s in a slow spell: past the 10 s a request got, so it was cut off and
+  started again, and a creator with a long history failed the dev check after about 40 s. Ten pages side by side
+  took 5.6 s (14 to 22 s in the slow spell). Such a creator now costs up to about 30 requests.
 - `HEY_PARTNER_KEY` (optional, Token Report): HEY Research Lab's partner key (`heyp_…`), sent as `authorization: Bearer`.
   Without it the builder card is read on HEY's free allowance (120 requests a minute per address), which Vercel's
   shared addresses can use up. Never put it anywhere a browser can read it; if it leaks, ask HEY to rotate it.
@@ -166,7 +171,9 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
   `info` with the days left, an open one is `creator_lock_open`, and tokens sent to a locker with no lock of the
   creator's there now are `creator_lock_ended`. `supply.lockedPercent` stays everything ever sent to a locker. The
   launchpad's own launch locker gets its tokens from the launchpad at graduation, never from the creator.
-- Dev Wallet Tracker's further reads share 9 seconds and cost up to about 27 more Blockscout requests: 2 per step
+- Dev Wallet Tracker's further reads share 9 seconds, and end 17 seconds after the check began at the latest (they
+  aren't started with less than 1 second left), so the check answers inside Token Report's 21 s even when the
+  creator's own lists were slow. They cost up to about 27 more Blockscout requests: 2 per step
   of the funding trail, 3 per earlier launch (five at most), 4 name lookups and, on Base, 1 for WETH. A read that
   doesn't finish is null and named in `incomplete`. Safe Swap asks for `depth=basic`, so its quotes are as fast as before.
 - Safe Swap (`api/swap.js`) never holds funds or sees a key: it answers unsigned transactions.
