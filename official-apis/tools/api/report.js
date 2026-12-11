@@ -36,9 +36,14 @@ import riskHandler from "./risk.js";
 import siteHandler from "./site.js";
 import { assessToken, level, roundTrip } from "./swap.js";
 
-// The gateway waits 25 s; past this the report answers 503 instead of timing out. The checks keep their results in
-// their own caches, so the same token asked again a minute later comes back quickly.
+// The gateway waits 25 s; past this the report answers 503 instead of timing out. The checks then carry on (waitUntil,
+// up to the function's 60 s) and keep their results in their own caches (risk 5 minutes, holders and dev 10), so the
+// same token asked again a minute later comes back quickly. Every report that isn't answered leaves one "report" line
+// in the logs: which check was slow or failed, and how long each took.
 export const REPORT_DEADLINE_MS = 21_000;
+// Vercel's waitUntil, as @vercel/functions exports it, without the package: keeps the function running until the
+// promise settles, up to its time limit. Outside Vercel (tests, local runs) there's no request context: it does nothing.
+const waitUntil = (promise) => globalThis[Symbol.for("@vercel/request-context")]?.get?.()?.waitUntil?.(promise);
 export const RETRY_SEC = 60;
 const DEX_TIMEOUT_MS = 6_000;
 // Page Reader gets this long to say whether the listed site shows the token; past it the answer is null, no caution.
@@ -427,6 +432,7 @@ export function buildReport({ token, risk, holders, dev, site, siteUrl, page = n
     return {
       status: 503,
       retry: true,
+      failed: assessed.failed,
       body: { error: "checks_failed", message: `The ${assessed.failed} check couldn't run right now, and a report isn't sent with holes in it. Try again in a minute.`, retry_after_seconds: RETRY_SEC },
     };
   }
@@ -560,6 +566,12 @@ export async function measureCost(chainKey, token, measure = roundTrip, now = Da
   return value;
 }
 
+/** One line in the logs for each report that wasn't answered, and when the checks behind a slow one finished: which
+ * check, its answer, and how long each took. */
+function logFailure(line) {
+  console.error("report", JSON.stringify(line));
+}
+
 export default async function handler(req, res) {
   if (!authorized(req)) return sendJson(res, 401, { error: "unauthorized" });
   const token = String(req.query.token ?? "").trim().toLowerCase();
@@ -584,9 +596,16 @@ export default async function handler(req, res) {
       : [null, null];
     return { pairs, siteUrl, site, page };
   };
+  const started = Date.now();
+  // How long each check took, in ms, filled in as they answer: a check missing from it was still running.
+  const took = {};
+  const timed = (name, handler) =>
+    run(handler, query).then(
+      (r) => ((took[name] = Date.now() - started), r),
+      (e) => ((took[name] = Date.now() - started), Promise.reject(e)),
+    );
   try {
-    const started = Date.now();
-    const checks = Promise.all([run(riskHandler, query), run(holdersHandler, query), run(devHandler, query), ethUsd().catch(() => null)]);
+    const checks = Promise.all([timed("risk", riskHandler), timed("holders", holdersHandler), timed("dev", devHandler), ethUsd().catch(() => null)]);
     const first = market(asked.chain.key);
     const firstCost = measureCost(asked.chain.key, token);
     const firstHey = heyCard(asked.chain.key, token);
@@ -595,6 +614,14 @@ export default async function handler(req, res) {
     first.catch(() => {});
     const done = await Promise.race([checks, late(REPORT_DEADLINE_MS)]);
     if (!done) {
+      logFailure({ outcome: "slow", token, chain: asked.chain.key, took, still: ["risk", "holders", "dev"].filter((c) => !(c in took)) });
+      // The checks carry on after the answer, so their caches hold the result when the caller asks again in a minute.
+      waitUntil(
+        checks.then(
+          () => logFailure({ outcome: "late", token, chain: asked.chain.key, took }),
+          () => {},
+        ),
+      );
       res.setHeader("Retry-After", String(RETRY_SEC));
       return sendJson(res, 503, { error: "checks_slow", message: "The checks are taking longer than usual. Try again in a minute: they'll be ready.", retry_after_seconds: RETRY_SEC });
     }
@@ -610,10 +637,15 @@ export default async function handler(req, res) {
     ]);
     const m = found ?? { pairs: null, siteUrl: null, site: null, page: null };
     const result = buildReport({ token, risk, holders, dev, site: m.site, siteUrl: m.siteUrl, page: m.page, pairs: m.pairs, ethPrice, cost, hey, since: since.since });
-    if (result.retry) res.setHeader("Retry-After", String(RETRY_SEC));
+    if (result.retry) {
+      const failed = { risk, holders, dev }[result.failed];
+      logFailure({ outcome: "failed", token, chain: chainKey, check: result.failed, status: failed?.status ?? null, error: failed?.body?.error ?? null, took });
+      res.setHeader("Retry-After", String(RETRY_SEC));
+    }
     return sendJson(res, result.status, result.body);
   } catch (e) {
-    console.error(e.message);
+    // A viem error's message carries the RPC address, key and all, so only its short message is logged.
+    logFailure({ outcome: "error", token, chain: asked.chain.key, error: e?.shortMessage ?? e?.name ?? "unknown", took });
     return sendJson(res, 502, { error: "upstream_error", message: "Couldn't read the chain data right now. Try again." });
   }
 }

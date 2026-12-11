@@ -291,6 +291,11 @@ test("a check that couldn't run is a 503 to retry, never a report with holes; a 
   assert.equal(down.status, 503);
   assert.equal(down.retry, true);
   assert.equal(down.body.error, "checks_failed");
+  // Which check it was rides beside the body, for the log line; the caller sees it in the message only.
+  assert.equal(down.failed, "holders");
+  assert.equal(down.body.failed, undefined);
+  assert.equal(report({ dev: { status: 502, body: {} } }).failed, "dev");
+  assert.equal(report({ risk: { status: 503, body: { error: "too_busy" } } }).failed, "risk");
   assert.equal(report({ dev: { status: 502, body: {} } }).status, 503);
   assert.equal(report({ holders: { status: 404, body: { error: "not_found", message: "No token found at this address on Robinhood Chain." } } }).status, 404);
 });

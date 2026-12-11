@@ -9,6 +9,10 @@
 // then turns those into plain-English flags and a low / medium / high score. Everything is read from the chain,
 // except what a graduated token's deepest pool holds to sell into, which is DexScreener's count (_pools.js).
 //
+// A busy token (more than MAX_TRANSFERS transfers, by Blockscout's count) isn't replayed: its top holders and holder
+// count come from Blockscout's list, the balances that matter from the chain, and its trades from the last day. The
+// all-time trade counts are then null, the bot volume check doesn't run (checks.notRun), and `history` says so.
+//
 // This is a heuristic, not advice: a low score doesn't make a token safe. The score counts warning signs, so a 0
 // means none was found, and `risk.meaning` says so in words next to it (_riskscore.js).
 //
@@ -18,7 +22,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { createPublicClient, defineChain, http, isAddress, parseAbi, toHex } from "viem";
 import { base } from "viem/chains";
-import { addressKinds, badChain, chainNotReady, chainReady, chainRequest, checkOnChain, findPool, findsOldLaunches, launchLog } from "./_lib.js";
+import { addressKinds, badChain, blockscout, chainNotReady, chainReady, chainRequest, checkOnChain, findPool, findsOldLaunches, hasBlockscout, launchLog } from "./_lib.js";
 import { fetchPairs, poolsFrom } from "./_pools.js";
 import { checkBaseRisk } from "./_riskbase.js";
 import { liquidityFlag, meaningOf, NOTHING_FOUND } from "./_riskscore.js";
@@ -43,6 +47,51 @@ const signed = (w) => (w >= 2n ** 255n ? w - 2n ** 256n : w);
 
 // Log queries filtered by contract may span millions of blocks; the RPC caps results, so big ranges split in half.
 const BLOCKS_PER_DAY = 690_000n;
+const ZERO_TOPIC = `0x${"0".repeat(64)}`;
+const MULTICALL = "0xca11bde05977b3631167028862be2a173976ca11"; // Multicall3, deployed on Robinhood Chain
+
+// Past this many transfers a token isn't replayed: its holders come from Blockscout's list, its trades from the last
+// day, and the balances that matter (curve, pool, locker, burns, creator, launch-block buyers) from the chain. Replaying
+// grows with the history: about 9 s for 330,000 transfers on Dec 11, 2026, and past the 30 s limit for 1.2 million,
+// which made every Token Report on that token fail for a week. 100,000 replays in about 3 s.
+export const MAX_TRANSFERS = 100_000;
+
+/** Whether Blockscout's counters say the token has too many transfers to replay. Unknown counts are replayed. */
+export const isBig = (counters) => Number(counters?.transfers_count ?? 0) > MAX_TRANSFERS;
+
+/** Blockscout's holder list as [address, balance] pairs, biggest first, without the curve, pool, locker and burns. */
+export function listedHolders(items, infra) {
+  return items
+    .map((h) => [String(h.address?.hash ?? "").toLowerCase(), BigInt(h.value ?? 0)])
+    .filter(([a, b]) => b > 0n && !infra.has(a))
+    .sort((x, y) => (y[1] > x[1] ? 1 : y[1] < x[1] ? -1 : 0));
+}
+
+/** Blockscout's holder count less the contracts it counts that aren't holders here (those with a balance). */
+export function holderCountOf(counters, infraBalances) {
+  const listed = Number(counters?.token_holders_count);
+  if (!Number.isFinite(listed)) return null;
+  return Math.max(0, listed - infraBalances.filter((b) => b > 0n).length);
+}
+
+/** What a busy token's answer was read from, in words. */
+export function historyOf(counters) {
+  return {
+    transfers: Number(counters.transfers_count),
+    note: "Too many transfers to replay on every call: holders come from Blockscout's list, trades and the 24-hour counts from the last day, and the all-time counts are left out.",
+  };
+}
+
+/** Balances of these addresses, read from the token contract in one Multicall3 request. */
+async function balancesOf(token, addresses) {
+  const unique = [...new Set(addresses)];
+  const values = await rh.multicall({
+    multicallAddress: MULTICALL,
+    allowFailure: false,
+    contracts: unique.map((a) => ({ address: token, abi: erc20, functionName: "balanceOf", args: [a] })),
+  });
+  return new Map(unique.map((a, i) => [a, values[i]]));
+}
 
 const robinhood = defineChain({
   id: 4663,
@@ -57,10 +106,13 @@ const erc20 = parseAbi([
   "function symbol() view returns (string)",
   "function decimals() view returns (uint8)",
   "function totalSupply() view returns (uint256)",
+  "function balanceOf(address) view returns (uint256)",
 ]);
 const feedAbi = parseAbi(["function latestRoundData() view returns (uint80,int256,uint256,uint256,uint80)", "function decimals() view returns (uint8)"]);
 
-const CACHE_MS = 60_000;
+// Five minutes, so a check that finished after a Token Report gave up (report.js waits for it) is still kept when the
+// caller asks again a minute later.
+const CACHE_MS = 5 * 60_000;
 const cache = new Map(); // token -> { at, status, body }
 
 function authorized(req) {
@@ -117,7 +169,11 @@ const pct = (part, whole) => (whole > 0n ? Number((part * 1_000_000n) / whole) /
 
 async function check(token) {
   const latest = await rh.getBlockNumber();
-  const launch = await findLaunch(token, latest);
+  const [launch, counters] = await Promise.all([
+    findLaunch(token, latest),
+    // How many transfers the token has had, so a busy one isn't replayed (null when Blockscout doesn't answer: replayed).
+    hasBlockscout() ? blockscout(`/api/v2/tokens/${token}/counters`).catch(() => null) : null,
+  ]);
   if (!launch) {
     return {
       status: 404,
@@ -128,29 +184,39 @@ async function check(token) {
   const creator = addr(launch.topics[3]);
   const launchBlock = BigInt(launch.blockNumber);
   const graduationEth = Number(words(launch.data)[2] ?? 0n) / 1e18;
+  const dayAgo = latest - BLOCKS_PER_DAY;
+  const big = isBig(counters);
+  // A busy token's transfers and pool swaps are read for the last day only; its holders come from Blockscout's list.
+  const since = (block) => (big && dayAgo > block ? dayAgo : block);
 
   // After graduation, trading moves to the launchpad's Uniswap v4 pool, so its swaps count as well.
   const pool = await findPool(token, latest, launchBlock);
-  const [name, symbol, decimals, supply, launchedBlock, transfers, trades, swaps, ethPrice, pairs] = await Promise.all([
+  const [name, symbol, decimals, supply, launchedBlock, transfers, trades, swaps, ethPrice, pairs, listed, burns] = await Promise.all([
     rh.readContract({ address: token, abi: erc20, functionName: "name" }).catch(() => null),
     rh.readContract({ address: token, abi: erc20, functionName: "symbol" }).catch(() => null),
     rh.readContract({ address: token, abi: erc20, functionName: "decimals" }).catch(() => 18),
     rh.readContract({ address: token, abi: erc20, functionName: "totalSupply" }),
     rh.getBlock({ blockNumber: launchBlock }),
-    logsBetween({ address: token, topics: [TRANSFER] }, launchBlock, latest),
+    logsBetween({ address: token, topics: [TRANSFER] }, since(launchBlock), latest),
     curveTrades(curve, launchBlock, latest),
-    pool ? logsBetween({ address: POOL_MANAGER, topics: [V4_SWAP, pool.id] }, pool.block, latest) : [],
+    pool ? logsBetween({ address: POOL_MANAGER, topics: [V4_SWAP, pool.id] }, since(pool.block), latest) : [],
     ethUsd(),
     // Only a graduated token has pools to list. Null when DexScreener doesn't answer: the liquidity check then didn't run.
     pool ? fetchPairs(token) : null,
+    big ? blockscout(`/api/v2/tokens/${token}/holders`).catch(() => null) : null,
+    // What was burned to the zero address: one filtered query, a handful of logs.
+    big ? logsBetween({ address: token, topics: [TRANSFER, null, ZERO_TOPIC] }, launchBlock, latest) : null,
   ]);
+  if (big && !listed?.items?.length) {
+    return { status: 503, body: { error: "too_busy", message: "This token has too many transfers to read in time, and Blockscout's list of its holders couldn't be read. Try again in a minute." } };
+  }
 
   // Current balances from every transfer since launch (exact). Buys are tokens leaving the curve; sells are the
-  // higher of curve sell events and transfers back to the curve, since aggregators batch some sells.
+  // higher of curve sell events and transfers back to the curve, since aggregators batch some sells. For a busy token
+  // the transfers are the last day's, so only the 24-hour counts are kept from them.
   const balances = new Map();
   const buyers = new Set();
   let buys = 0, sells = 0, buys24h = 0, sells24h = 0;
-  const dayAgo = latest - BLOCKS_PER_DAY;
   const curveAddr = addr(launch.topics[2]);
   for (const t of transfers) {
     const from = addr(t.topics[1]);
@@ -163,19 +229,6 @@ async function check(token) {
     else if (to === curveAddr && from !== ZERO) { sells++; if (recent) sells24h++; }
     else if (from === POOL_MANAGER && to !== ZERO && to !== LOCKER) buyers.add(to); // bought in the v4 pool
   }
-  const inCurve = balances.get(curve) ?? 0n;
-  // Burns to the zero address have already left totalSupply; tokens sent to the dead address are still counted in it.
-  const zeroBurned = balances.get(ZERO) ?? 0n;
-  const deadHeld = balances.get(DEAD) ?? 0n;
-  const burned = zeroBurned + deadHeld;
-  const inPool = balances.get(POOL_MANAGER) ?? 0n;
-  const locked = balances.get(LOCKER) ?? 0n;
-  const circulating = supply - inCurve - inPool - deadHeld - locked;
-  const holders = [...balances.entries()]
-    .filter(([a, b]) => b > 0n && a !== curve && a !== POOL_MANAGER && a !== LOCKER && a !== DEAD && a !== ZERO)
-    .sort((x, y) => (y[1] > x[1] ? 1 : y[1] < x[1] ? -1 : 0));
-  const top10 = holders.slice(0, 10).reduce((s, [, b]) => s + b, 0n);
-  const creatorHolds = balances.get(creator) ?? 0n;
 
   // Trades: activity, buyers, and the wallets that bought in the launch block (often bundled with the launch).
   // ETH volume, launch-block buyers and the creator's own trades come from the curve's trade events.
@@ -199,6 +252,27 @@ async function check(token) {
   sells = Math.max(sells, sellEvents);
   sells24h = Math.max(sells24h, sellEvents24h);
 
+  // A busy token's balances for the addresses that matter, read from the chain in one request (exact, like the replay).
+  const infra = new Set([curve, POOL_MANAGER, LOCKER, DEAD, ZERO]);
+  const read = big ? await balancesOf(token, [curve, POOL_MANAGER, LOCKER, DEAD, creator, ...launchBlockBuyers]) : null;
+  const held = (a) => (big ? read.get(a) ?? 0n : balances.get(a) ?? 0n);
+
+  const inCurve = held(curve);
+  // Burns to the zero address have already left totalSupply; tokens sent to the dead address are still counted in it.
+  const zeroBurned = big ? burns.reduce((s, l) => s + BigInt(l.data), 0n) : balances.get(ZERO) ?? 0n;
+  const deadHeld = held(DEAD);
+  const burned = zeroBurned + deadHeld;
+  const inPool = held(POOL_MANAGER);
+  const locked = held(LOCKER);
+  const circulating = supply - inCurve - inPool - deadHeld - locked;
+  const holders = big
+    ? listedHolders(listed.items, infra)
+    : [...balances.entries()].filter(([a, b]) => b > 0n && !infra.has(a)).sort((x, y) => (y[1] > x[1] ? 1 : y[1] < x[1] ? -1 : 0));
+  // Blockscout counts every address with a balance, the curve, pool and locker among them.
+  const holderCount = big ? holderCountOf(counters, [inCurve, inPool, locked, deadHeld]) : holders.length;
+  const top10 = holders.slice(0, 10).reduce((s, [, b]) => s + b, 0n);
+  const creatorHolds = held(creator);
+
   // Uniswap v4 swaps (amounts are from the swapper's side: negative ETH means they paid ETH in, i.e. a buy).
   let poolBuys = 0, poolSells = 0, poolBuys24h = 0, poolSells24h = 0, poolEth = 0n;
   for (const sw of swaps) {
@@ -212,7 +286,7 @@ async function check(token) {
   sells += poolSells;
   buys24h += poolBuys24h;
   sells24h += poolSells24h;
-  const bundleHolds = [...launchBlockBuyers].reduce((s, a) => s + (a === curve ? 0n : balances.get(a) ?? 0n), 0n);
+  const bundleHolds = [...launchBlockBuyers].reduce((s, a) => s + (a === curve ? 0n : held(a)), 0n);
 
   let priceEth = null;
   const last = trades.at(-1);
@@ -220,7 +294,7 @@ async function check(token) {
   if (lastSwap) {
     const sqrt = Number(words(lastSwap.data)[2]) / 2 ** 96;
     priceEth = 1 / (sqrt * sqrt); // currency0 is ETH, so the pool price is tokens per ETH
-  } else if (last) {
+  } else if (last && !(big && pool)) {
     const w = words(last.data);
     const [eth, tokens] = last.topics[0] === BUY ? [w[0], w[1]] : [w[1], w[0]];
     if (tokens > 0n) priceEth = (Number(eth) / Number(tokens)) * 10 ** (Number(decimals) - 18);
@@ -247,9 +321,10 @@ async function check(token) {
   if (creatorSold > 0n && creatorBought > 0n && creatorSold * 2n >= creatorBought) flag(2, "The creator has sold at least half of what they bought");
   if (launchBlockBuyers.size > 0 && bundleShare >= 25) flag(3, `Wallets that bought in the launch block still hold ${bundleShare.toFixed(1)}% of circulating supply`);
   else if (launchBlockBuyers.size >= 3) flag(1, `${launchBlockBuyers.size} wallets bought in the launch block`);
-  if (holders.length === 0) flag(2, "No wallet holds this token outside the curve");
-  else if (holders.length < 20) flag(2, `Only ${holders.length} holders so far`);
-  if (buyers.size >= 10 && holders.length < buyers.size * 0.25) {
+  if (holderCount === 0) flag(2, "No wallet holds this token outside the curve");
+  else if (holderCount !== null && holderCount < 20) flag(2, `Only ${holderCount} holders so far`);
+  // Every buyer since launch is known only from the whole history, so a busy token's bot volume check doesn't run.
+  if (!big && buyers.size >= 10 && holders.length < buyers.size * 0.25) {
     flag(2, `Most buyers already sold: ${holders.length} of ${buyers.size} still hold (often a sign of bot volume)`);
   }
   if (sells24h > buys24h * 1.5 && sells24h >= 10) flag(1, "More sells than buys in the last 24 hours");
@@ -266,8 +341,8 @@ async function check(token) {
   const level = score >= 6 ? "high" : score >= 3 ? "medium" : "low";
   // What the score rests on, so a quiet answer can be told from a thin one.
   const checks = {
-    ran: ["holderConcentration", "creatorHoldings", "creatorSales", "launchBlockBuyers", "holderCount", "botVolume", "sells24h", ...(exit ? ["liquidity"] : [])],
-    notRun: exit ? [] : ["liquidity"],
+    ran: ["holderConcentration", "creatorHoldings", "creatorSales", "launchBlockBuyers", "holderCount", ...(big ? [] : ["botVolume"]), "sells24h", ...(exit ? ["liquidity"] : [])],
+    notRun: [...(big ? ["botVolume"] : []), ...(exit ? [] : ["liquidity"])],
   };
   // Holders are every address with a balance, smart wallets (EIP-7702) and plain wallets alike; `kind` says which.
   const topKinds = await addressKinds(holders.slice(0, 5).map(([a]) => a));
@@ -287,7 +362,7 @@ async function check(token) {
         launchTx: launch.transactionHash,
       },
       holders: {
-        count: holders.length,
+        count: holderCount,
         largestPercent: largest,
         top10Percent: top10Share,
         top: holders.slice(0, 5).map(([address, b]) => ({ address, percent: pct(b, circulating), tokens: Number(b) / unit, kind: topKinds.get(address)?.kind ?? null })),
@@ -303,17 +378,31 @@ async function check(token) {
         launchBlockBuyers: launchBlockBuyers.size,
         launchBlockBuyersPercent: bundleShare,
       },
-      trading: {
-        buys,
-        sells,
-        buys24h,
-        sells24h,
-        uniqueBuyers: buyers.size,
-        stillHolding: holders.length,
-        volumeEth: Number(ethIn + ethOut + poolEth) / 1e18,
-        curve: curveStats,
-        pool: pool ? { buys: poolBuys, sells: poolSells, volumeEth: Number(poolEth) / 1e18 } : null,
-      },
+      // A busy token's all-time counts would need its whole history: null, with `history` saying why.
+      trading: big
+        ? {
+            buys: null,
+            sells: null,
+            buys24h,
+            sells24h,
+            uniqueBuyers: null,
+            stillHolding: holderCount,
+            volumeEth: null,
+            curve: { buys: null, sells: null, volumeEth: curveStats.volumeEth },
+            pool: pool ? { buys: null, sells: null, volumeEth: null } : null,
+          }
+        : {
+            buys,
+            sells,
+            buys24h,
+            sells24h,
+            uniqueBuyers: buyers.size,
+            stillHolding: holders.length,
+            volumeEth: Number(ethIn + ethOut + poolEth) / 1e18,
+            curve: curveStats,
+            pool: pool ? { buys: poolBuys, sells: poolSells, volumeEth: Number(poolEth) / 1e18 } : null,
+          },
+      history: big ? historyOf(counters) : null,
       market: {
         priceEth,
         priceUsd,
@@ -352,7 +441,8 @@ export default async function handler(req, res) {
     cache.set(key, { at: Date.now(), ...result });
     return res.status(result.status).json(result.body);
   } catch (e) {
-    console.error(e);
+    // A viem error's message carries the RPC address, key and all, so only its short message is logged.
+    console.error("risk", token, e?.shortMessage ?? e?.name);
     return res.status(502).json({ error: "upstream_error", message: "Couldn't read the chain right now. Try again." });
   }
 }

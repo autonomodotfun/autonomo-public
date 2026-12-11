@@ -84,6 +84,13 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
   DexScreener, and liquidity is judged by the ETH or USDC side of the main pool: under $1,000 is a high-risk flag,
   under $10,000 a low one. Same thresholds as Robinhood Chain otherwise. Measured: 4 to 13 s, 2 to 30 Blockscout and
   7 to 70 RPC requests.
+- Token Risk on a busy Robinhood Chain token (`api/risk.js`, more than 100,000 transfers by Blockscout's count): the
+  transfers aren't replayed. Top holders and the holder count come from Blockscout's list; the curve, pool, locker,
+  dead address, creator and launch-block buyers' balances from the chain (one Multicall3 request); burns from one
+  filtered query; trades and the 24 hour counts from the last day. The all-time counts (`trading.buys`, `sells`,
+  `uniqueBuyers`, `volumeEth`) are then null, the bot volume check doesn't run (`risk.checks.notRun`), and `history`
+  says so. Checked Dec 11, 2026 on a token with 156,000 transfers: every figure the same as the replay, the holder
+  count one higher. A token with 1.2 million transfers took longer than 30 s to replay before.
 - `BLOCKSCOUT_RPS` (optional, default 13): requests a second sent to Blockscout. The Builder plan allows 15; set 4
   on the free plan.
 - Portfolio discovery scans incoming transfers within a time budget so answers stay well inside the gateway's 25 s.

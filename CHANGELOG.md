@@ -3,6 +3,17 @@
 What shipped on [autonomo.fun](https://autonomo.fun), newest first. Development happens in a private repo; this
 repo gets a copy of each release.
 
+## December 11, 2026
+
+- **Token Report and Token Risk answer on busy tokens.** A Robinhood Chain token with more than 100,000 transfers
+  isn't replayed transfer by transfer any more: Token Risk reads its top holders and holder count from Blockscout's
+  list, the balances that matter (curve, pool, locker, burns, creator, launch-block buyers) from the chain, and its
+  trades from the last day. Answers that timed out now come in seconds, with the same figures. The all-time trade
+  counts are then null, the bot volume check is listed as not run, and a new `history` field says why.
+- **A slow Token Report finishes in the background.** When the checks run past the report's wait, they now carry on
+  after the answer and keep their results, so asking again a minute later gets the report. Failed calls are never
+  charged.
+
 ## December 10, 2026
 
 - **Build a Robinhood Chain agent with Orbio.** A new guide, [With Orbio](https://autonomo.fun/docs/orbio), builds an
