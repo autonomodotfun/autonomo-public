@@ -6,12 +6,18 @@
 //
 // How a call is paid, in order:
 //   private: true    Only through Gloam, from a private balance, so the payment doesn't link to the wallet. Never
-//                    falls back to a public payment.
+//                    falls back to a public payment, and never uses the holder quota (it names the wallet).
+//   holder quota     A wallet that held 1,000,000 Autonomo-token on average over the previous UTC day, or an agent
+//                    wallet a holder linked at autonomo.fun/quota, has calls to Autonomo's official APIs each day that
+//                    the project pays for. The SDK signs one message a day for a day pass (no transaction) and sends
+//                    the pass with each call. A call the quota covers costs the wallet nothing; one it can't cover is
+//                    paid as below. On unless quota: false.
 //   otherwise        USDG, then $AUTONOMO on Robinhood Chain, then USDC on Base (or just the one set in payWith), from
 //                    the wallet, whichever it can afford. The same key is the same wallet on both chains. If it can't
 //                    afford any and a Borro credit line is set, it borrows the USDG it's short and pays.
 // Every route checks the per-call cap and the daily budget before anything is signed or sent. USDG and USDC are both
-// dollars, so they share the dollar limits (limits.perCall.usdg and limits.daily.usdg).
+// dollars, so they share the dollar limits (limits.perCall.usdg and limits.daily.usdg). Calls the quota covers don't
+// count against them.
 
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -32,7 +38,7 @@ import {
 } from "viem";
 import { privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
 
-export const VERSION = "0.1.6";
+export const VERSION = "0.2.0";
 
 const NETWORK = "eip155:4663";
 const CHAIN_ID = 4663;
@@ -82,6 +88,63 @@ export type SpendStore = {
   add(day: string, token: TokenName, amount: bigint): Promise<void> | void;
 };
 
+/**
+ * What the SDK remembers about a wallet's holder quota: today's day pass, or why there is none and when to ask again.
+ * A pass lets calls use the holder's quota until `until`, so keep the store as private as the spending file.
+ */
+export type QuotaEntry = {
+  /** The day pass, sent in X-Autonomo-Quota. */
+  pass?: string;
+  /** The wallet whose quota the pass uses: the wallet itself, or the holder that linked it. */
+  holder?: string;
+  /** The day's calls. */
+  calls?: number;
+  /** Why there is no pass, as the server said: no_quota, not_linked, choose_holder, team_wallet, off, unavailable. */
+  none?: string;
+  /** Until when this holds, in milliseconds since 1970: the pass's expiry, or when to ask for one again. */
+  until: number;
+};
+export type QuotaStore = {
+  get(key: string): Promise<QuotaEntry | null | undefined> | QuotaEntry | null | undefined;
+  set(key: string, entry: QuotaEntry | null): Promise<void> | void;
+};
+
+/** A wallet's holder quota today, as Autonomo counts it. */
+export type QuotaStatus = {
+  wallet: string;
+  /** The wallet whose quota it uses: this one, or the holder that linked it as an agent. */
+  holder: string;
+  /** The UTC day. */
+  day: string;
+  calls: number;
+  used: number;
+  left: number;
+  /** The wallet's average Autonomo-token holding on the day the calls are measured from. */
+  averageTokens: number;
+  measuredDay: string;
+  /** When today's calls end: midnight UTC. */
+  expires: string;
+  /** The agent wallets this holder linked, and when; and the holders that linked this wallet. When linking is on. */
+  agents?: Array<{ agent: string; linkedAt: string }>;
+  linkedBy?: string[];
+};
+
+/** What the holder quota did for a call. On a receipt when a day pass went with the call. */
+export type QuotaUse = {
+  /** True when the quota covered the call: the wallet paid nothing. */
+  covered: boolean;
+  /** The wallet whose quota it is: this wallet, or the holder that linked it as an agent. */
+  holder: string;
+  /** Calls left today out of the day's calls, e.g. "7/10", when the gateway said. */
+  left: string | null;
+  /**
+   * Why it didn't cover the call: used (none left today), too-few-left (this API counts for more calls than are left),
+   * daily-limit (the day's limit for everyone is reached), not-covered (not an official API, or too dear), or
+   * not-accepted (the pass wasn't valid; a new one is asked for next time).
+   */
+  reason?: string;
+};
+
 export type AutonomoOptions = {
   /** The agent wallet's private key. Use a wallet just for the agent, holding only what it may spend. */
   privateKey?: Hex | string;
@@ -93,6 +156,19 @@ export type AutonomoOptions = {
   /** Borrow from a Borro credit line when the wallet is short of USDG. `account` is the line's address. */
   borro?: { account: Hex | string; mcpUrl?: string };
   spendStore?: SpendStore;
+  /**
+   * Use the holder quota when the wallet has one: calls to Autonomo's official APIs that the project pays for, for a
+   * wallet that held 1,000,000 Autonomo-token on average over the previous UTC day, or an agent wallet a holder linked.
+   * Default true. Calls it can't cover are paid as usual.
+   */
+  quota?: boolean;
+  /**
+   * For an agent wallet that several holders linked: whose quota to use. Not needed for a wallet with its own quota or
+   * one that a single holder linked.
+   */
+  quotaHolder?: Hex | string;
+  /** Where the day's pass is kept. The default is a JSON file in ~/.autonomo. */
+  quotaStore?: QuotaStore;
   baseUrl?: string;
   /** Robinhood Chain RPC. */
   rpcUrl?: string;
@@ -108,6 +184,8 @@ export type Api = {
   path: string;
   price: { usdg?: number; autonomo?: number; usdcBase?: number };
   verified: boolean;
+  /** One of Autonomo's official APIs: the holder price and the holder quota apply to it. */
+  official: boolean;
   successRate: number | null;
   paidCalls30d: number;
 };
@@ -130,7 +208,8 @@ export type CallOptions = {
   payer?: string;
 };
 
-export type Route = "usdg" | "autonomo" | "usdc" | "gloam" | "borro";
+/** How a call was paid. "quota": the holder quota covered it, so the wallet paid nothing (amount "0"). */
+export type Route = "usdg" | "autonomo" | "usdc" | "gloam" | "borro" | "quota";
 
 export type Receipt = {
   api: { slug: string; name: string };
@@ -150,6 +229,8 @@ export type Receipt = {
   spentToday: string;
   /** Paid at the holder price: half, because the wallet held $20 of Autonomo-token on average the day before. */
   holderPrice: boolean;
+  /** What the holder quota did, when a day pass went with the call. */
+  quota?: QuotaUse;
 };
 
 export type CallResult<T = unknown> = { data: T; receipt: Receipt };
@@ -281,6 +362,47 @@ export function memoryStore(): SpendStore {
   };
 }
 
+// ---------- Holder quota ----------
+
+/** The message a wallet signs for its day pass, as Autonomo checks it. */
+export const quotaMessage = (wallet: string, day: string) => `Autonomo quota · ${wallet.toLowerCase()} · ${day}`;
+
+/** Keeps day passes in a JSON file, so separate runs (the CLI, short-lived agents) ask for one once a day. */
+export function fileQuotaStore(file = join(homedir(), ".autonomo", "quota.json")): QuotaStore {
+  const read = (): Record<string, QuotaEntry> => {
+    try {
+      const all = JSON.parse(readFileSync(file, "utf8"));
+      return all && typeof all === "object" ? all : {};
+    } catch {
+      return {};
+    }
+  };
+  return {
+    get: (key) => read()[key] ?? null,
+    set(key, entry) {
+      const now = Date.now();
+      const all = Object.fromEntries(Object.entries(read()).filter(([k, e]) => k !== key && e?.until > now));
+      if (entry) all[key] = entry;
+      mkdirSync(dirname(file), { recursive: true });
+      // The file holds passes, so only this user may read it.
+      writeFileSync(file, JSON.stringify(all), { mode: 0o600 });
+    },
+  };
+}
+
+/** Keeps day passes in memory only, for tests or long-running agents. */
+export function memoryQuotaStore(): QuotaStore {
+  const entries = new Map<string, QuotaEntry>();
+  return {
+    get: (key) => entries.get(key) ?? null,
+    set: (key, entry) => void (entry ? entries.set(key, entry) : entries.delete(key)),
+  };
+}
+
+const QUOTA_RETRY_SOON = 5 * 60_000; // the server couldn't answer
+const QUOTA_RETRY_LATER = 60 * 60_000; // no quota for this wallet: a holder may link it later in the day
+const nextUtcMidnight = (now = Date.now()) => (Math.floor(now / 86_400_000) + 1) * 86_400_000;
+
 // ---------- The client ----------
 
 export class Autonomo {
@@ -295,6 +417,11 @@ export class Autonomo {
   private readonly store: SpendStore;
   private readonly gloam?: { fetchPaid: GloamFetchPaid };
   private readonly borro?: { account: Hex; mcpUrl: string };
+  private readonly useQuota: boolean;
+  private readonly quotaHolder?: Hex;
+  private readonly quotaStore: QuotaStore;
+  /** Day passes being asked for, so calls made at the same time ask once. */
+  private readonly quotaAsking = new Map<string, Promise<QuotaEntry | null>>();
   private readonly chain = defineChain({
     id: CHAIN_ID,
     name: "Robinhood Chain",
@@ -329,6 +456,11 @@ export class Autonomo {
     this.store = opts.spendStore ?? fileStore();
     this.gloam = opts.gloam;
     if (opts.borro) this.borro = { account: getAddress(opts.borro.account), mcpUrl: opts.borro.mcpUrl ?? BORRO_MCP };
+    this.useQuota = opts.quota !== false;
+    const holder = opts.quotaHolder?.trim();
+    if (holder !== undefined && holder !== "" && !/^0x[0-9a-fA-F]{40}$/.test(holder)) fail("bad_holder", "quotaHolder should be a wallet address: 0x and 40 hex characters.");
+    if (holder) this.quotaHolder = getAddress(holder);
+    this.quotaStore = opts.quotaStore ?? fileQuotaStore();
   }
 
   /** The wallet that pays, or null when no key is set. */
@@ -367,6 +499,8 @@ export class Autonomo {
       path: g.usage ?? "/",
       price: g.price ?? {},
       verified: Boolean(g.verified),
+      // Autonomo lists the holder price only on its official APIs.
+      official: g.holderPrice != null,
       successRate: g.trackRecord?.successRate ?? null,
       paidCalls30d: g.trackRecord?.paidCalls ?? 0,
     }));
@@ -390,14 +524,56 @@ export class Autonomo {
     };
   }
 
-  /** Finds the right API, pays for one call and returns its answer with a receipt. */
+  /**
+   * The wallet's holder quota today: its calls, how many are used, and whose quota it is. Free, and it signs nothing.
+   * null when the holder quota is switched off. `wallet` defaults to this client's wallet.
+   */
+  async quota(wallet?: string): Promise<QuotaStatus | null> {
+    const who = wallet ?? this.account?.address ?? fail("no_wallet", "No wallet set. Pass privateKey, or the wallet to look up.");
+    if (!/^0x[0-9a-fA-F]{40}$/.test(who)) fail("bad_address", "The wallet should be 0x and 40 hex characters.");
+    const url = new URL(`${this.base}/api/v1/quota/${who}`);
+    if (this.quotaHolder) url.searchParams.set("holder", this.quotaHolder);
+    const res = await this.fetch(url.toString(), { signal: AbortSignal.timeout(15_000) });
+    if (res.status === 404) return (await res.body?.cancel(), null);
+    const body = (await res.json().catch(() => null)) as { data?: Record<string, any>; error?: string; message?: string } | null;
+    if (!res.ok || !body?.data) {
+      fail(typeof body?.error === "string" ? body.error : "http_error", typeof body?.message === "string" ? body.message : `The quota answered ${res.status}.`);
+    }
+    const d = body!.data!;
+    return {
+      wallet: d.wallet,
+      holder: d.holder,
+      day: d.day,
+      calls: d.calls,
+      used: d.used,
+      left: d.left,
+      averageTokens: d.averageTokens,
+      measuredDay: d.measuredDay,
+      expires: d.expires,
+      ...(Array.isArray(d.agents) ? { agents: d.agents } : {}),
+      ...(Array.isArray(d.linkedBy) ? { linkedBy: d.linkedBy } : {}),
+    };
+  }
+
+  /** Finds the right API, pays for one call (or uses the holder quota) and returns its answer with a receipt. */
   async call<T = unknown>(query: string, opts: CallOptions = {}): Promise<CallResult<T>> {
     if (!opts.private && !this.account) fail("no_wallet", "No wallet set. Pass privateKey (a wallet just for this agent).");
     const account = this.account as PrivateKeyAccount;
     const { api, url } = await this.resolve(query, opts);
-    const required = await this.priceList(url);
-    const holderPrice = this.holder.get(required) === true;
     const day = today();
+
+    // The holder quota first. The request that would ask for the price carries the day pass instead: a call the quota
+    // covers comes back answered, and one it can't comes back with the price list, as without a pass.
+    let quota: QuotaUse | undefined;
+    let listed: PaymentRequired | undefined;
+    if (!opts.private && this.useQuota) {
+      // A quota problem never stops a call that a payment would make: without an answer here, it's paid as usual.
+      const tried = await this.tryQuota(url, account).catch(() => null);
+      if (tried && "served" in tried) return this.covered<T>(tried.served, tried.use, api, url, account, day);
+      if (tried) ({ required: listed, use: quota } = tried);
+    }
+    const required = listed ?? (await this.priceList(url));
+    const holderPrice = this.holder.get(required) === true;
     const spent = await this.store.get(day);
 
     const pay = async (route: Route, token: Token, amount: bigint, send: () => Promise<{ res: Response; tx: string | null; extra?: Partial<Receipt> }>) => {
@@ -441,6 +617,7 @@ export class Autonomo {
         at: new Date().toISOString(),
         spentToday: `${formatUnits(after, token.decimals)} of ${formatUnits(this.daily[limit], token.decimals)} ${unit}`,
         holderPrice: holderPrice && route !== "gloam",
+        ...(quota ? { quota } : {}),
         ...extra,
       };
       return { data: data as T, receipt };
@@ -482,6 +659,8 @@ export class Autonomo {
     const want = opts.payWith ?? this.payWith;
     const order: TokenName[] = want === "auto" ? ["usdg", "autonomo", "usdc"] : [want];
     const reasons: string[] = [];
+    const quotaWhy = quota && quotaRefusalText(quota);
+    if (quotaWhy) reasons.push(quotaWhy);
     const { pub, basePub } = this.clients();
     const clientFor = (t: Token) => (t.chainId === BASE_CHAIN_ID ? basePub : pub);
     let usdgShort: { offer: Accept; amount: bigint } | null = null;
@@ -572,6 +751,11 @@ export class Autonomo {
     const who = payer ?? this.account?.address;
     const headers: Record<string, string> = who && /^0x[0-9a-fA-F]{40}$/.test(who) ? { "X-Autonomo-Payer": who } : {};
     const res = await this.fetch(url, { headers, signal: AbortSignal.timeout(20_000) });
+    return this.readPriceList(res, url);
+  }
+
+  /** The 402 price list in an answer, or a clear error when the answer isn't one. */
+  private async readPriceList(res: Response, url: string): Promise<PaymentRequired> {
     let required = unb64<PaymentRequired>(res.headers.get("payment-required"));
     if (!required && res.status === 402) {
       try {
@@ -586,6 +770,145 @@ export class Autonomo {
     if (res.status !== 402 || !Array.isArray(required?.accepts)) fail("no_price", `Expected a 402 price list from ${url}, got ${res.status}.`);
     this.holder.set(required!, res.headers.get("x-autonomo-holder-price") === "half");
     return required!;
+  }
+
+  // ---------- Holder quota ----------
+
+  private quotaKey(account: PrivateKeyAccount) {
+    return `${account.address.toLowerCase()}|${this.quotaHolder?.toLowerCase() ?? ""}`;
+  }
+
+  /**
+   * Sends the call with today's day pass, when the wallet has one. null without a pass. Otherwise either the answer,
+   * when the quota covered the call, or the price list that came back instead and why the quota didn't cover it.
+   */
+  private async tryQuota(
+    url: string,
+    account: PrivateKeyAccount,
+  ): Promise<null | { served: Response; use: QuotaUse } | { required: PaymentRequired; use: QuotaUse }> {
+    const key = this.quotaKey(account);
+    const entry = await this.dayPass(account, key);
+    if (!entry?.pass) return null;
+    const res = await this.fetch(url, {
+      headers: { "X-Autonomo-Payer": account.address, "X-Autonomo-Quota": entry.pass },
+      signal: AbortSignal.timeout(60_000),
+    });
+    const left = res.headers.get("x-autonomo-quota-left");
+    const holder = entry.holder ?? account.address;
+    if (res.status !== 402) {
+      // Autonomo sends the calls left only with a call it served from the quota.
+      if (left !== null) return { served: res, use: { covered: true, holder, left } };
+      // Neither served nor a price list (the API is paused, say): ask for the price the usual way, which says why.
+      await res.body?.cancel();
+      return null;
+    }
+    const reason = res.headers.get("x-autonomo-quota-reason");
+    // A 402 with no reason: the pass itself wasn't accepted (a new day on Autonomo's clock, an agent since unlinked).
+    // Forget it, so the next call asks for a new one.
+    if (!reason) await Promise.resolve(this.quotaStore.set(key, null)).catch(() => {});
+    return { required: await this.readPriceList(res, url), use: { covered: false, holder, left, reason: reason ?? "not-accepted" } };
+  }
+
+  /** The answer and receipt of a call the holder quota covered: nothing paid, nothing counted against the limits. */
+  private async covered<T>(res: Response, use: QuotaUse, api: Api, url: string, account: PrivateKeyAccount, day: string): Promise<CallResult<T>> {
+    const text = await res.text();
+    let data: unknown;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = text;
+    }
+    if (!res.ok) {
+      const j = (data && typeof data === "object" ? data : {}) as { message?: unknown; error?: unknown };
+      const detail = typeof j.message === "string" ? j.message : typeof j.error === "string" ? j.error : "";
+      fail("api_error", `${api.name} answered ${res.status}${detail ? `: ${detail}` : ""}. The holder quota covered the call, so nothing was paid and it doesn't count.`);
+    }
+    const spent = await this.store.get(day);
+    const dollars = (spent.usdg ?? 0n) + (spent.usdc ?? 0n);
+    return {
+      data: data as T,
+      receipt: {
+        api: { slug: api.slug, name: api.name },
+        url,
+        route: "quota",
+        amount: "0",
+        token: TOKENS.usdg.symbol,
+        chain: "Robinhood Chain",
+        payer: account.address,
+        payTo: "",
+        tx: null,
+        explorer: null,
+        borrowTxs: [],
+        approveTx: null,
+        at: new Date().toISOString(),
+        spentToday: `${formatUnits(dollars, 6)} of ${formatUnits(this.daily.usdg, 6)} USDG and USDC`,
+        holderPrice: false,
+        quota: use,
+      },
+    };
+  }
+
+  /** Today's day pass: remembered, or asked for (once, however many calls want it). null when the wallet has none. */
+  private async dayPass(account: PrivateKeyAccount, key: string): Promise<QuotaEntry | null> {
+    const saved = await Promise.resolve(this.quotaStore.get(key)).catch(() => null);
+    if (saved && Date.now() < saved.until) return saved.pass ? saved : null;
+    let asking = this.quotaAsking.get(key);
+    if (!asking) {
+      asking = this.askPass(account)
+        .then(async (entry) => {
+          await Promise.resolve(this.quotaStore.set(key, entry)).catch(() => {});
+          return entry.pass ? entry : null;
+        })
+        .finally(() => this.quotaAsking.delete(key));
+      this.quotaAsking.set(key, asking);
+    }
+    return asking;
+  }
+
+  /** Signs today's message (no transaction) and asks Autonomo for the day pass. Never throws: no pass, no quota. */
+  private async askPass(account: PrivateKeyAccount): Promise<QuotaEntry> {
+    const now = Date.now();
+    const later = (none: string, ms: number): QuotaEntry => ({ none, until: Math.min(now + ms, nextUtcMidnight(now)) });
+    const own = account.address.toLowerCase();
+    let message = quotaMessage(own, today());
+    for (let attempt = 0; attempt < 2; attempt++) {
+      let res: Response;
+      let body: { data?: Record<string, any>; error?: unknown; messageToSign?: unknown } | null;
+      try {
+        const signature = await account.signMessage({ message });
+        res = await this.fetch(`${this.base}/api/v1/quota/${account.address}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ signature, ...(this.quotaHolder ? { holder: this.quotaHolder } : {}) }),
+          signal: AbortSignal.timeout(15_000),
+        });
+        body = await res.json().catch(() => null);
+      } catch {
+        return later("unavailable", QUOTA_RETRY_SOON);
+      }
+      const d = body?.data;
+      if (res.ok && typeof d?.pass === "string") {
+        const until = Date.parse(String(d.expires));
+        return {
+          pass: d.pass,
+          holder: typeof d.holder === "string" ? d.holder : own,
+          calls: Number(d.calls) || 0,
+          until: Number.isFinite(until) ? until : nextUtcMidnight(now),
+        };
+      }
+      // Near midnight this machine and Autonomo can disagree on the day. Sign the day Autonomo names, once, and only a
+      // message of exactly this form, for this wallet, within a day of now.
+      const asked = body?.messageToSign;
+      if (res.status === 401 && attempt === 0 && typeof asked === "string" && asked !== message && isQuotaMessageFor(asked, own, now)) {
+        message = asked;
+        continue;
+      }
+      const error = typeof body?.error === "string" ? body.error : `http_${res.status}`;
+      if (res.status === 404) return later("off", QUOTA_RETRY_LATER);
+      if (res.status === 429 || res.status >= 500) return later(error, QUOTA_RETRY_SOON);
+      return later(error, QUOTA_RETRY_LATER);
+    }
+    return later("invalid_signature", QUOTA_RETRY_LATER);
   }
 
   /**
@@ -677,6 +1000,23 @@ export class Autonomo {
 // ---------- Helpers ----------
 
 const sameAddr = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+/** Whether `message` is the day-pass message for `wallet`, for a UTC day within a day of now. */
+function isQuotaMessageFor(message: string, wallet: string, now = Date.now()) {
+  const m = /^Autonomo quota · (0x[0-9a-f]{40}) · (\d{4}-\d{2}-\d{2})$/.exec(message);
+  if (!m || m[1] !== wallet.toLowerCase()) return false;
+  const day = Date.parse(`${m[2]}T00:00:00Z`);
+  return Number.isFinite(day) && Math.abs(day - Math.floor(now / 86_400_000) * 86_400_000) <= 86_400_000;
+}
+
+/** Why the holder quota didn't cover a call, in words, when that's worth telling a wallet that then can't pay. */
+function quotaRefusalText(q: QuotaUse): string | null {
+  const left = q.left ? ` (${q.left})` : "";
+  if (q.reason === "used") return `the holder quota has no calls left today${left}`;
+  if (q.reason === "too-few-left") return `this API counts for more holder calls than are left today${left}`;
+  if (q.reason === "daily-limit") return "the holder quota's limit for today is reached";
+  return null;
+}
 const tokenByAsset = (asset: string, network?: string) =>
   Object.values(TOKENS).find((t) => sameAddr(t.address, asset) && (network === undefined || t.network === network));
 

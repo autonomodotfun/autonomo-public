@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { EXIT, run } from "../dist/cli.js";
-import { memoryStore } from "../dist/index.js";
+import { memoryQuotaStore, memoryStore } from "../dist/index.js";
 
 const KEY = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d"; // a throwaway test key
 const USDG = "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168";
@@ -41,7 +41,7 @@ function cli({ amount = "10000", env = {}, interactive = false, answer = true, s
     if (gloamOffer) accepts.push({ scheme: "gloam-cashout", network: "eip155:4663", asset: USDG, amount: gloamOffer, payTo: PAY_TO, maxTimeoutSeconds: 300 });
     return new Response("{}", { status: 402, headers: { "payment-required": Buffer.from(JSON.stringify({ x402Version: 2, accepts })).toString("base64") } });
   };
-  const io = { env, out: (t) => out.push(t), err: (t) => err.push(t), interactive, confirm: async (q) => (asked.push(q), answer), fetch, spendStore: store, startGloam };
+  const io = { env, out: (t) => out.push(t), err: (t) => err.push(t), interactive, confirm: async (q) => (asked.push(q), answer), fetch, spendStore: store, quotaStore: memoryQuotaStore(), startGloam };
   return { out, err, calls, asked, store, run: (...argv) => run(argv, io), paid: () => calls.some((c) => c.headers["PAYMENT-SIGNATURE"]) };
 }
 const priced = (c) => c.calls.filter((x) => x.url.includes("/x/")).map((x) => x.url.replace("https://autonomo.fun", ""));

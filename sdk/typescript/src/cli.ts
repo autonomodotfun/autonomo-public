@@ -5,11 +5,14 @@
 //   npx autonomo-sdk risk 0x… --dry-run                the price, without paying
 //   AUTONOMO_WALLET_KEY=0x… npx autonomo-sdk risk 0x…  pay and print the answer
 //   npx autonomo-sdk risk 0x… --private                pay from a private Gloam balance instead
+//   AUTONOMO_WALLET_KEY=0x… npx autonomo-sdk quota     the wallet's holder quota today, free
 //
 // The answer goes to stdout and everything else (the receipt, questions, errors) to stderr, so `autonomo … | jq`
 // works. The wallet key is only ever read from AUTONOMO_WALLET_KEY, never from a flag, so it stays out of shell
 // history. The SDK's per-call cap and daily budget apply to every paid call. With --private the payment is made by
 // Gloam's own server, started on this machine with its own key and limits (see gloam.ts); no wallet key is needed.
+// A wallet with a holder quota (its own, or a holder's that linked it) gets its calls to the official APIs covered,
+// unless --no-quota or AUTONOMO_QUOTA=off; the day's pass is kept in ~/.autonomo/quota.json.
 
 import { realpathSync } from "node:fs";
 import { createInterface } from "node:readline/promises";
@@ -18,7 +21,21 @@ import { parseArgs } from "node:util";
 import { formatUnits } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { startGloam, type GloamSession } from "./gloam.js";
-import { Autonomo, AutonomoError, DEFAULT_LIMITS, TOKENS, VERSION, fileStore, type Api, type CallOptions, type Limits, type SpendStore, type TokenName } from "./index.js";
+import {
+  Autonomo,
+  AutonomoError,
+  DEFAULT_LIMITS,
+  TOKENS,
+  VERSION,
+  fileStore,
+  type Api,
+  type CallOptions,
+  type Limits,
+  type QuotaStore,
+  type Receipt,
+  type SpendStore,
+  type TokenName,
+} from "./index.js";
 
 /** Everything the CLI touches outside itself, so tests can swap it. */
 export type Io = {
@@ -30,6 +47,8 @@ export type Io = {
   confirm: (question: string) => Promise<boolean>;
   fetch?: typeof fetch;
   spendStore?: SpendStore;
+  /** Where the holder quota's day pass is kept. The default is ~/.autonomo/quota.json. */
+  quotaStore?: QuotaStore;
   /** Starts Gloam's server for --private. The default runs `npx -y @gloamtrade/mcp`. */
   startGloam?: () => Promise<GloamSession>;
 };
@@ -44,6 +63,7 @@ Usage
   autonomo call <words> [input]     Find the right API, pay for one call, print the answer.
   autonomo spend                    Today's spending against your limits.
   autonomo wallet                   What the wallet holds on Robinhood Chain and Base.
+  autonomo quota [wallet]           The wallet's holder quota today. Free, signs nothing.
 
 Shortcuts for the official APIs
   autonomo price [token address]    $AUTONOMO's price, or any token's
@@ -73,6 +93,8 @@ Options
   --private                 Pay from your private Gloam balance, so the payment doesn't link to a wallet
   --retry-header <header>   With --private: finish a call Gloam paid for but the API didn't answer, without paying again
   --slug <api> --path <p>   With call or quote: use this API and path, skipping the search
+  --no-quota                Pay for every call, even one the holder quota would cover
+  --quota-holder <wallet>   For an agent wallet several holders linked: whose quota to use
   --dry-run                 Show the price instead of paying
   --yes                     Don't ask before paying
   --json                    One JSON object on stdout: { data, receipt }
@@ -82,6 +104,13 @@ Wallet
   Set AUTONOMO_WALLET_KEY to the private key of a wallet made just for the agent, holding only what it may spend.
   The same wallet pays with USDG or $AUTONOMO on Robinhood Chain, or with USDC on Base; it needs no ETH on either.
   find, quote, spend and --dry-run need no wallet. wallet only reads balances and signs nothing.
+
+Holder quota
+  A wallet that held 1,000,000 Autonomo-token on average over the previous UTC day, or an agent wallet a holder
+  linked at autonomo.fun/quota, has calls to Autonomo's official APIs each day that the project pays for. Calls use
+  it first: once a day the wallet signs a message (no transaction) for a day pass, kept in ~/.autonomo/quota.json.
+  A call it covers costs nothing and doesn't count against --max or --daily; one it can't cover is paid as usual.
+  Turn it off with --no-quota or AUTONOMO_QUOTA=off. AUTONOMO_QUOTA_HOLDER does what --quota-holder does.
 
 Private payments
   --private starts Gloam's own server on this machine (npx @gloamtrade/mcp) and has it pay in USDG. It needs no
@@ -178,6 +207,18 @@ const price = (api: Api) => {
   return parts.join(" or ") || "see quote";
 };
 
+/** The line after an answer: what was paid, or that the holder quota covered it. */
+function receiptLine(r: Receipt): string {
+  if (r.route === "quota") {
+    const linked = r.quota && r.quota.holder.toLowerCase() !== r.payer.toLowerCase();
+    const whose = linked ? `the holder quota of ${r.quota!.holder}, which linked this wallet` : "this wallet's holder quota";
+    return `Covered by ${whose}${r.quota?.left ? ` (${r.quota.left} calls left today)` : ""}, so nothing was paid. Today: ${r.spentToday}.`;
+  }
+  const why = r.quota && !r.quota.covered && ["used", "too-few-left", "daily-limit"].includes(r.quota.reason ?? "");
+  const note = why ? ` The holder quota couldn't cover it (${r.quota!.reason}${r.quota!.left ? `, ${r.quota!.left} left` : ""}).` : "";
+  return `Paid ${r.amount} ${r.token} to ${r.api.name}${r.holderPrice ? " at the holder price" : ""}${r.route === "borro" ? " on Borro credit" : ""}. Today: ${r.spentToday}.${note}`;
+}
+
 function exitFor(e: unknown): number {
   if (e instanceof UsageError) return EXIT.usage;
   if (!(e instanceof AutonomoError)) return EXIT.failed;
@@ -210,6 +251,8 @@ export async function run(argv: string[], io: Io): Promise<number> {
         slug: { type: "string" },
         path: { type: "string" },
         "dry-run": { type: "boolean" },
+        "no-quota": { type: "boolean" },
+        "quota-holder": { type: "string" },
         yes: { type: "boolean", short: "y" },
         json: { type: "boolean" },
         help: { type: "boolean", short: "h" },
@@ -245,6 +288,10 @@ export async function run(argv: string[], io: Io): Promise<number> {
     }
     if (retryHeader !== undefined && !values.private) usage("--retry-header goes with --private: it finishes a call Gloam already paid for.");
     if (retryHeader !== undefined && !retryHeader.trim()) usage("--retry-header takes the paymentHeader from the earlier result.");
+    const quotaOn = !values["no-quota"] && io.env.AUTONOMO_QUOTA?.trim().toLowerCase() !== "off";
+    const quotaHolder = values["quota-holder"] ?? (io.env.AUTONOMO_QUOTA_HOLDER?.trim() || undefined);
+    if (quotaHolder !== undefined && !ADDRESS.test(quotaHolder)) usage("--quota-holder takes the holder's wallet address.");
+    if (values.private && values["quota-holder"] !== undefined) usage("--private pays through Gloam and never uses the holder quota, so it takes no --quota-holder.");
 
     const store = io.spendStore ?? fileStore();
     const client = (withWallet: boolean) =>
@@ -254,6 +301,9 @@ export async function run(argv: string[], io: Io): Promise<number> {
         limits,
         borro: borro ? { account: borro } : undefined,
         spendStore: store,
+        quota: quotaOn,
+        quotaHolder,
+        quotaStore: io.quotaStore,
         fetch: io.fetch,
       });
     const print = (value: unknown) => io.out(typeof value === "string" ? value : JSON.stringify(value, null, 2));
@@ -314,6 +364,35 @@ export async function run(argv: string[], io: Io): Promise<number> {
       io.out(`  Dollars   ${dollars.spent} of ${dollars.daily} spent (USDG ${dollars.usdg}, USDC on Base ${dollars.usdcBase}), up to ${dollars.perCall} a call`);
       io.out(`  AUTONOMO  ${autonomo.spent} of ${autonomo.daily} spent, up to ${autonomo.perCall} a call`);
       io.out(`  Wallet    ${report.wallet ?? "none set (AUTONOMO_WALLET_KEY)"}`);
+      return EXIT.ok;
+    }
+
+    if (command === "quota") {
+      const [given] = rest;
+      if (rest.length > 1 || (given !== undefined && !ADDRESS.test(given))) usage("quota takes a wallet address, or nothing for the wallet in AUTONOMO_WALLET_KEY.");
+      const c = client(given === undefined);
+      if (given === undefined && !c.address) {
+        throw new AutonomoError("No wallet set. Put the agent wallet's private key in AUTONOMO_WALLET_KEY, or name one: autonomo quota 0x…", "no_wallet");
+      }
+      const q = await c.quota(given);
+      if (json) return print(q), EXIT.ok;
+      if (!q) return io.out("The holder quota is switched off on Autonomo right now."), EXIT.ok;
+      const own = q.holder.toLowerCase() === q.wallet.toLowerCase();
+      const whole = (n: number) => Math.floor(n).toLocaleString("en-US");
+      io.out(`Holder quota for ${q.wallet}, ${q.day} (UTC)`);
+      if (q.calls === 0) {
+        io.out(
+          own
+            ? `  No calls today: it held ${whole(q.averageTokens)} Autonomo-token on average on ${q.measuredDay}. The quota starts at 1,000,000.`
+            : `  No calls today: ${q.holder}, which linked it, held under 1,000,000 Autonomo-token on average on ${q.measuredDay}.`,
+        );
+      } else {
+        io.out(`  ${q.left} of ${q.calls} calls left today (${q.used} used), ${own ? "its own quota" : `the quota of ${q.holder}, which linked it`}`);
+        io.out(`  Until ${q.expires}`);
+      }
+      if (q.agents?.length) io.out(`  Linked agents  ${q.agents.map((a) => a.agent).join(", ")}`);
+      if (q.linkedBy?.length) io.out(`  Linked by      ${q.linkedBy.join(", ")}`);
+      if (!quotaOn) io.err("The quota is off here (--no-quota or AUTONOMO_QUOTA=off), so calls are paid.");
       return EXIT.ok;
     }
 
@@ -422,12 +501,18 @@ export async function run(argv: string[], io: Io): Promise<number> {
     if (io.interactive && !values.yes) {
       const q = await autonomo.quote(words, opts);
       const prices = q.offers.filter((o) => !o.private).map((o) => `${o.amount} ${o.token}`).join(" or ");
-      if (!(await io.confirm(`${q.api.name} costs ${prices}${q.holderPrice ? " (holder price)" : ""}. Pay from ${autonomo.address}? [y/N] `))) return io.err("Not paid."), EXIT.ok;
+      // Whether the holder quota may cover it: free to ask, and it signs nothing.
+      const mine = quotaOn && q.api.official ? await autonomo.quota().catch(() => null) : null;
+      const question =
+        mine && mine.left > 0
+          ? `${q.api.name} costs ${prices}${q.holderPrice ? " (holder price)" : ""}. The holder quota covers it if it can (${mine.left}/${mine.calls} calls left today), and then nothing is paid. Go ahead from ${autonomo.address}? [y/N] `
+          : `${q.api.name} costs ${prices}${q.holderPrice ? " (holder price)" : ""}. Pay from ${autonomo.address}? [y/N] `;
+      if (!(await io.confirm(question))) return io.err("Not paid."), EXIT.ok;
     }
     const { data, receipt } = await autonomo.call(words, opts);
     if (json) return print({ data, receipt }), EXIT.ok;
     print(data);
-    io.err(`Paid ${receipt.amount} ${receipt.token} to ${receipt.api.name}${receipt.holderPrice ? " at the holder price" : ""}${receipt.route === "borro" ? " on Borro credit" : ""}. Today: ${receipt.spentToday}.`);
+    io.err(receiptLine(receipt));
     if (receipt.explorer) io.err(receipt.explorer);
     return EXIT.ok;
   } catch (e) {

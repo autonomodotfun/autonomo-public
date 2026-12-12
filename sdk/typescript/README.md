@@ -4,11 +4,12 @@ One call for AI agents. Say what you need, and the SDK:
 
 1. **Finds the right API** on [Autonomo](https://autonomo.fun), from your words and the kind of input you give
    (a token or wallet address, a transaction hash, a link).
-2. **Pays for it** with x402, in USDG or $AUTONOMO on Robinhood Chain, or USDC on Base, whichever the wallet can afford.
-3. **Pays privately through [Gloam](https://gloam.trade)** when you ask, so the payment doesn't link to your wallet.
-4. **Borrows from a [Borro](https://borro.markets) credit line** when the wallet is short of USDG.
-5. **Keeps to your caps**: a most-per-call and a daily budget, checked before anything is signed.
-6. **Returns the answer and a receipt**: which API, how it was paid, the amount and the transaction link.
+2. **Uses the holder quota** when the wallet has one: calls to Autonomo's official APIs that the project pays for.
+3. **Pays for it** with x402, in USDG or $AUTONOMO on Robinhood Chain, or USDC on Base, whichever the wallet can afford.
+4. **Pays privately through [Gloam](https://gloam.trade)** when you ask, so the payment doesn't link to your wallet.
+5. **Borrows from a [Borro](https://borro.markets) credit line** when the wallet is short of USDG.
+6. **Keeps to your caps**: a most-per-call and a daily budget, checked before anything is signed.
+7. **Returns the answer and a receipt**: which API, how it was paid, the amount and the transaction link.
 
 ```bash
 npm install autonomo-sdk
@@ -70,6 +71,7 @@ npx autonomo-sdk call "explain this transaction" 0x… --max 0.02 --daily 0.5 --
 | `price [token]`, `launches [n]`, `risk <token>`, `holders <token>`, `dev <token>`, `tx <hash>`, `payment <hash>`, `portfolio <wallet>`, `gas`, `read <link>`, `site <link or domain>`, `health <link>`, `jobs <words>` | Shortcuts for the official APIs |
 | `spend` | Today's spending against your limits |
 | `wallet` | What the wallet holds on Robinhood Chain and Base |
+| `quota [wallet]` | The wallet's holder quota today: calls, used, left. Signs nothing |
 
 `--chain base` (or `robinhood`) goes with the shortcuts that read a chain: `price` with a token, `launches`, `risk`,
 `holders`, `dev`, `tx`, `payment`, `portfolio` and `gas`. Left out, they read Robinhood Chain, and Base when the
@@ -80,6 +82,10 @@ picks the token and `--borro <credit line>` borrows when the wallet is short. At
 asks before paying; `--yes` skips the question, and scripts are never asked. The answer goes to stdout and the
 receipt to stderr, so piping into `jq` works, and `--json` prints `{ data, receipt }` as one object. Exit codes: 0
 done, 1 failed, 2 bad usage, 3 over a limit, 4 can't pay, 5 payment refused, 6 no such API.
+
+A call the holder quota covers prints `Covered by this wallet's holder quota (7/10 calls left today), so nothing was
+paid.` `--no-quota` (or `AUTONOMO_QUOTA=off`) pays for every call, and `--quota-holder <wallet>` (or
+`AUTONOMO_QUOTA_HOLDER`) picks whose quota an agent several holders linked uses.
 
 After `npm install -g autonomo-sdk` the command is `autonomo`. (`npx autonomo` is someone else's package.)
 
@@ -119,6 +125,28 @@ new Autonomo({
 A call over a limit is refused before anything is signed, with the reason. Spending is kept in
 `~/.autonomo/spend.json` (shared with the Python SDK); pass `spendStore: memoryStore()` or your own store to change
 that.
+
+## Holder quota
+
+A wallet that held 1,000,000 Autonomo-token on average over the previous UTC day has 10 calls a day to Autonomo's
+official APIs that the project pays for (5,000,000 or more: 50). A holder can link up to 3 agent wallets at
+[autonomo.fun/quota](https://autonomo.fun/quota), and they share the holder's calls. Most calls count as one; a
+dearer API counts for more (a Token Report counts as 5).
+
+The SDK uses it on its own. Once a day the wallet signs a short message for a day pass (no transaction, no gas), and
+each call carries the pass. A call the quota covers comes back with `route: "quota"` and `amount: "0"`, and doesn't
+count against your limits. A call it can't cover (none left today, another provider's API) is paid as usual, and the
+receipt's `quota` says why. Nothing about the quota can stop a call a payment would make.
+
+```ts
+await autonomo.quota(); // { calls: 10, used: 3, left: 7, holder: "0x…", … }: free, signs nothing
+
+new Autonomo({ privateKey, quota: false }); // pay for every call
+new Autonomo({ privateKey, quotaHolder: "0xHolder" }); // an agent several holders linked: whose calls to use
+```
+
+The day's pass is kept in `~/.autonomo/quota.json`, readable only by you; pass `quotaStore: memoryQuotaStore()` to
+keep it in memory instead. Private calls (`private: true`) never use the quota, since the pass names the wallet.
 
 ## Private payments with Gloam
 
@@ -163,12 +191,14 @@ still checked against your caps first.
 | Field | |
 | --- | --- |
 | `api` | The API's slug and name |
-| `route` | `usdg`, `autonomo`, `usdc`, `gloam` or `borro` |
+| `route` | `usdg`, `autonomo`, `usdc`, `gloam`, `borro`, or `quota` when the holder quota covered the call |
 | `amount`, `token`, `chain` | What was paid, and on which chain: `Robinhood Chain` or `Base` |
 | `payer`, `payTo` | The wallet (or "private (Gloam)") and the API's payment address |
 | `tx`, `explorer` | The payment transaction and its link on Blockscout, or on Basescan for Base |
 | `borrowTxs`, `approveTx` | Borro borrows and the one-time Permit2 approval, when there were any |
 | `spentToday` | Today's total against the daily budget |
+| `quota` | When a day pass went with the call: `covered`, whose quota (`holder`), the calls `left`, and the `reason` it didn't cover the call |
 
-Errors are `AutonomoError` with a `code` such as `cannot_pay`, `over_limit`, `no_private_option` or `payment_refused`.
+Errors are `AutonomoError` with a `code` such as `cannot_pay`, `over_limit`, `no_private_option`, `payment_refused`
+or `api_error` (an API that failed on a call the holder quota covered: nothing paid, and the call doesn't count).
 If an API fails after a payment is signed, the payment doesn't settle, so you aren't charged.

@@ -100,7 +100,7 @@ test("the Borro path signs nothing when the answer is hostile", async () => {
     return new Response("", { status: 402, headers: { "payment-required": Buffer.from(JSON.stringify({ x402Version: 2, accepts: [offer] })).toString("base64") } });
   };
   const store = memoryStore();
-  const autonomo = new Autonomo({ privateKey: KEY, payWith: "usdg", borro: { account: LINE, mcpUrl: "https://borro.test/mcp" }, fetch: f, rpcUrl: "https://rpc.test/", spendStore: store, baseUrl: "https://autonomo.test" });
+  const autonomo = new Autonomo({ quota: false, privateKey: KEY, payWith: "usdg", borro: { account: LINE, mcpUrl: "https://borro.test/mcp" }, fetch: f, rpcUrl: "https://rpc.test/", spendStore: store, baseUrl: "https://autonomo.test" });
   const real = globalThis.fetch;
   globalThis.fetch = f; // viem reads the chain through the global fetch
   try {
@@ -130,7 +130,7 @@ const exact = (asset, amount, extra = {}) => ({ scheme: "exact", network: "eip15
 
 test("refuses before signing when the price is over the per-call cap", async () => {
   const f = fakeFetch({ accepts: [exact(USDG, "600000", { name: "Global Dollar", version: "1" })] }); // 0.60 USDG
-  const a = new Autonomo({ privateKey: KEY, payWith: "usdg", fetch: f, spendStore: memoryStore() });
+  const a = new Autonomo({ quota: false, privateKey: KEY, payWith: "usdg", fetch: f, spendStore: memoryStore() });
   await assert.rejects(a.call("newest launches"), (e) => e instanceof AutonomoError && e.code === "cannot_pay" && /per-call cap/.test(e.message));
   assert.ok(f.calls.every((c) => !c.headers["PAYMENT-SIGNATURE"]), "nothing was signed or sent");
 });
@@ -139,15 +139,15 @@ test("refuses before signing when today's budget is used up", async () => {
   const store = memoryStore();
   store.add(new Date().toISOString().slice(0, 10), "usdg", 4_995_000n); // 4.995 of 5 USDG
   const f = fakeFetch({ accepts: [exact(USDG, "10000", { name: "Global Dollar", version: "1" })] });
-  const a = new Autonomo({ privateKey: KEY, payWith: "usdg", fetch: f, spendStore: store });
+  const a = new Autonomo({ quota: false, privateKey: KEY, payWith: "usdg", fetch: f, spendStore: store });
   await assert.rejects(a.call("newest launches"), (e) => e.code === "cannot_pay" && /budget/.test(e.message));
 });
 
 test("private calls never fall back to a public payment", async () => {
   const f = fakeFetch({ accepts: [exact(USDG, "10000", { name: "Global Dollar", version: "1" })] });
-  const a = new Autonomo({ privateKey: KEY, fetch: f, spendStore: memoryStore(), gloam: { fetchPaid: async () => assert.fail("no Gloam option, so nothing is paid") } });
+  const a = new Autonomo({ quota: false, privateKey: KEY, fetch: f, spendStore: memoryStore(), gloam: { fetchPaid: async () => assert.fail("no Gloam option, so nothing is paid") } });
   await assert.rejects(a.call("newest launches", { private: true }), (e) => e.code === "no_private_option");
-  const b = new Autonomo({ privateKey: KEY, fetch: f, spendStore: memoryStore() });
+  const b = new Autonomo({ quota: false, privateKey: KEY, fetch: f, spendStore: memoryStore() });
   await assert.rejects(b.call("newest launches", { private: true }), (e) => e.code === "no_gloam");
 });
 
@@ -176,7 +176,7 @@ test("a Gloam refusal pays nothing and records nothing", async () => {
   const gloamOffer = { scheme: "gloam-cashout", network: "eip155:4663", asset: USDG, amount: "10051", payTo: PAY_TO, extra: { quoteId: "q1" } };
   const f = fakeFetch({ accepts: [gloamOffer] });
   const store = memoryStore();
-  const a = new Autonomo({ privateKey: KEY, fetch: f, spendStore: store, gloam: { fetchPaid: async () => ({ status: "refused", code: "over_daily", message: "over the daily limit" }) } });
+  const a = new Autonomo({ quota: false, privateKey: KEY, fetch: f, spendStore: store, gloam: { fetchPaid: async () => ({ status: "refused", code: "over_daily", message: "over the daily limit" }) } });
   await assert.rejects(a.call("newest launches", { private: true }), (e) => e.code === "payment_refused" && /over the daily limit/.test(e.message));
   assert.equal(store.get(new Date().toISOString().slice(0, 10)).usdg, undefined);
 });
@@ -231,7 +231,7 @@ async function withGlobalFetch(f, run) {
   }
 }
 const client = (f, opts = {}) =>
-  new Autonomo({ privateKey: KEY, fetch: f, rpcUrl: "https://rpc.test/", baseRpcUrl: "https://base.test/", spendStore: opts.store ?? memoryStore(), baseUrl: "https://autonomo.test", ...opts });
+  new Autonomo({ quota: false, privateKey: KEY, fetch: f, rpcUrl: "https://rpc.test/", baseRpcUrl: "https://base.test/", spendStore: opts.store ?? memoryStore(), baseUrl: "https://autonomo.test", ...opts });
 
 test("pays with USDC on Base when asked, signed for Base, with a Basescan receipt", async () => {
   const f = chainFetch({ accepts: [exact(USDG, "10000", { name: "Global Dollar", version: "1" }), usdcOffer()], balances: { "https://base.test/": { [USDC_BASE.toLowerCase()]: 50_000n } } });
@@ -365,7 +365,7 @@ test("a wallet without the holder price pays the list price", async () => {
 test("a quote without a key can be priced for a named wallet, and names none otherwise", async () => {
   const holder = "0x1111111111111111111111111111111111111111";
   const f = holderFetch([holder]);
-  const keyless = new Autonomo({ fetch: f, spendStore: memoryStore(), baseUrl: "https://autonomo.test" });
+  const keyless = new Autonomo({ quota: false, fetch: f, spendStore: memoryStore(), baseUrl: "https://autonomo.test" });
   const q = await keyless.quote("risk", { slug: "token-risk", path: "/risk/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96", payer: holder });
   assert.equal(q.holderPrice, true);
   assert.deepEqual(q.offers.map((o) => o.amount), ["0.015"]);
