@@ -28,8 +28,9 @@ let client = null;
 export function smClient() {
   client ??= createPublicClient({
     chain: defineChain({ id: 4663, name: "Robinhood Chain", nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 }, rpcUrls: { default: { http: [process.env.SM_RPC_URL?.trim() || PUBLIC_RPC] } } }),
-    // One request per call: the public RPC refuses batches of several (429).
-    transport: http(),
+    // One request per call: the public RPC refuses batches of several (429). 20 s, not viem's 10: a busy page's
+    // Transfer events can take 10 s and more to arrive.
+    transport: http(undefined, { timeout: 20_000 }),
   });
   return client;
 }
@@ -61,9 +62,31 @@ async function inTurns(list, width, fn) {
 }
 const chain = () => ({ ...CHAINS.robinhood, client: smClient() });
 
-/** Blocks per page: about 34 seconds, some 1,500 Transfer events at Dec 6, 2026's pace, far under the 10,000 logs one
- * answer may hold. */
-export const PAGE = 300n;
+/** Blocks per page at most: about 2 minutes, some 3,000 to 6,000 Transfer events (2 to 4 MB) at Dec 11, 2026's pace,
+ * so a minute of the chain is one page. Each page has a fixed cost (two block reads, the kind checks, the database
+ * reads): pages of 300 blocks read 1,000 blocks in 10 to 20 s, pages of 1,000 in about 4.5 s, so only these catch up
+ * after the index falls behind. A busier stretch gets smaller pages (nextSpan). */
+export const PAGE = 1_000n;
+/** The Transfer events a page aims to hold: about 3.7 MB, a third of viem's 10 MB answer cap. */
+export const PAGE_TRANSFERS = 6_000;
+
+const smaller = (...xs) => xs.reduce((m, x) => (x < m ? x : m));
+/** The next page's size after a page of `blocks` blocks held `transfers` Transfer events: at once down to what a
+ * stretch this busy fits in PAGE_TRANSFERS, back up by doubling, never above PAGE or below one block. During Dec 7,
+ * 2026's burst (77 Transfer events a block, against 3 to 6 usually) a page of 1,000 blocks took 25 to 50 s. */
+export function nextSpan(span, blocks, transfers) {
+  const fit = transfers > 0 ? (BigInt(blocks) * BigInt(PAGE_TRANSFERS)) / BigInt(transfers) : PAGE;
+  const n = smaller(PAGE, span * 2n, fit);
+  return n < 1n ? 1n : n;
+}
+
+/** The page size a run starts with: the stored one, halved when a run already tried a page of that size from this
+ * same cursor and never wrote it (it failed, or the function was stopped first). So no page holds the index for good:
+ * each failure at the same place halves it, down to one block. */
+export function startSpan(stored, trying, cursor) {
+  const span = stored ? BigInt(stored) : PAGE;
+  return trying === `${cursor}:${span}` && span > 1n ? span / 2n : span;
+}
 const SAFE_BEHIND = 2n;
 const FIRST_RUN_BACK = 540n; // about a minute
 const BLOCK_SECONDS = 0.112; // measured Dec 6, 2026, for how far behind the index is
@@ -75,18 +98,21 @@ const ZERO = "0x0000000000000000000000000000000000000000";
 
 // ---------------------------------------------------------------- reading
 
-/** A page's logs, and the transactions holding a trade. */
-export async function readPage(a, b) {
+/** A page's logs, and the transactions holding a trade. A read whose answer is too big is read again in halves, down to
+ * a single block: on Dec 7, 2026 at 04:00 UTC a burst put 23,024 Transfer events (14.5 MB) in one page, over viem's
+ * 10 MB answer cap, and the index stopped on that page for 4.5 days. */
+export async function readPage(a, b, between = logsBetween) {
   const c = chain();
+  const read = (filter) => patient(() => between(filter, a, b, c, { minSpan: 1n }));
   const [swaps, curves, transfers, userOps] = await Promise.all([
-    patient(() => logsBetween({ address: POOL_MANAGER, topics: [V4_SWAP] }, a, b, c)),
-    patient(() => logsBetween({ topics: [[CURVE_BUY, CURVE_SELL]] }, a, b, c)),
-    patient(() => logsBetween({ topics: [TRANSFER] }, a, b, c)),
-    patient(() => logsBetween({ address: ENTRY_POINTS, topics: [USER_OP] }, a, b, c)),
+    read({ address: POOL_MANAGER, topics: [V4_SWAP] }),
+    read({ topics: [[CURVE_BUY, CURVE_SELL]] }),
+    read({ topics: [TRANSFER] }),
+    read({ address: ENTRY_POINTS, topics: [USER_OP] }),
   ]);
   const traded = new Set([...swaps, ...curves].map((l) => low(l.transactionHash)));
   const logs = [...swaps, ...curves, ...transfers, ...userOps].filter((l) => traded.has(low(l.transactionHash)));
-  return { logs, curves: [...new Set(curves.map((l) => low(l.address)))] };
+  return { logs, curves: [...new Set(curves.map((l) => low(l.address)))], transfers: transfers.length };
 }
 
 /** Block times across a page, from its first and last block: the chain keeps a steady pace, so the blocks between are
@@ -122,12 +148,52 @@ async function poolsAmong(contracts) {
   return out;
 }
 
+// A contract that is never deployed: run by eth_call as a creation, with addresses appended as 32-byte words, it
+// returns two words for each, its code size and the first 32 bytes of its code, which is all kindOfCode looks at.
+// One call answers 200 addresses: one getCode each took 9-11 s of a page's 12 (Dec 11, 2026, ~100 new addresses a
+// page), so the index couldn't catch up after falling behind. Checked against getCode on 300 addresses, 17 of them
+// EIP-7702 smart wallets: the same kind and delegate for all. 200 keeps the answer (12,800 bytes) under the 24,576 a
+// creation may return.
+//   i=0; loop: off = 65 + 32i; if off >= codesize: return mem[32 .. 32 + 64i]
+//   addr = code[off .. off+32]; mem[32+64i] = extcodesize(addr); mem[64+64i ..] = extcodecopy(addr, 0, 32); i++
+export const CODE_PROBE =
+  "0x60005b8060200261004101803811156100395760209060003960005181604002602001813b8152" +
+  "6020600082602001843c50506001016002565b506040026020f3";
+const PROBE_GROUP = 200;
+
+/** Each address's code, as much of it as kindOfCode needs (the first 32 bytes), in one read for every 200. */
+export async function codesOf(addresses, call = (data) => smClient().request({ method: "eth_call", params: [{ data }, "latest"] })) {
+  const out = new Map();
+  for (let i = 0; i < addresses.length; i += PROBE_GROUP) {
+    const group = addresses.slice(i, i + PROBE_GROUP);
+    const hex = String(await patient(() => call(CODE_PROBE + group.map((a) => a.slice(2).padStart(64, "0")).join("")))).slice(2);
+    if (hex.length !== group.length * 128) {
+      const said = `code probe answered ${hex.length / 2} bytes for ${group.length} addresses`;
+      throw Object.assign(new Error(said), { shortMessage: said });
+    }
+    group.forEach((a, j) => {
+      const size = BigInt(`0x${hex.slice(128 * j, 128 * j + 64)}`);
+      const head = hex.slice(128 * j + 64, 128 * j + 128);
+      out.set(a, size === 0n ? "0x" : `0x${head.slice(0, Number(size < 32n ? size : 32n) * 2)}`);
+    });
+  }
+  return out;
+}
+
 /** What each address is: wallet, smart_wallet, contract or pool. Throws when the chain can't say for one of them, so
  * the page is read again by the next run rather than written with a guess. */
 export async function classify(addresses) {
   if (!addresses.length) return new Map();
   const c = smClient();
-  const codes = await inTurns(addresses, 6, (a) => patient(() => c.getCode({ address: a })).then((code) => code ?? "0x"));
+  const probed = await codesOf(addresses).catch((e) => {
+    if (limited(e)) throw e;
+    // shortMessage leaves out the RPC address, which can carry a provider key.
+    console.error("smart money index: code probe failed, reading codes one by one:", e?.shortMessage ?? e?.name ?? "error");
+    return null;
+  });
+  const codes = probed
+    ? addresses.map((a) => probed.get(a))
+    : await inTurns(addresses, 6, (a) => patient(() => c.getCode({ address: a })).then((code) => code ?? "0x"));
   const kinds = new Map(addresses.map((a, i) => [a, kindOfCode(codes[i]).kind]));
   const contracts = addresses.filter((a) => kinds.get(a) === "contract");
   for (const p of contracts.length ? await poolsAmong(contracts) : []) kinds.set(p, "pool");
@@ -274,23 +340,39 @@ export async function runSmIndex(db, { chartDb = null, budgetMs = 45_000, now = 
     }
     let at = BigInt(cursor);
     summary.from = Number(at + 1n);
+    let span = startSpan(await getSmState(db, "span"), await getSmState(db, "trying"), cursor);
     const round = await latestRound();
-    while (at < latest && Date.now() < now + budgetMs) {
+    // A page isn't started when one as slow as the slowest so far wouldn't end within the budget: the function is
+    // stopped at 60 s (vercel.json), and a page cut off there is lost work.
+    let slowest = 0;
+    while (at < latest && Date.now() + slowest < now + budgetMs) {
+      const pageStart = Date.now();
       const a = at + 1n;
-      const b = a + PAGE - 1n < latest ? a + PAGE - 1n : latest;
-      const [page, timer] = await Promise.all([readPage(a, b), pageTimer(a, b)]);
-      const [ta, tb] = [timer(a), timer(b)];
-      // Token Chart's stored rounds give each trade the price of its own time; without them, the newest round.
-      const now1 = () => round.usd;
-      const ethAt = chartDb ? await ethPricer(chartDb, ta - 60, tb, [round]).catch(() => now1) : now1;
-      const { trades, kinds, venues } = await tradesOfPage(db, page, { now, timer, ethAt, read });
-      const writes = [
-        ...guardSmCursor(at),
-        ...[writeKinds(kinds, now), writeVenues(venues)].filter(Boolean),
-        ...(await pageWrites(db, trades)),
-        setSmState("cursor", b),
-        setSmState("indexed_to", tb),
-      ];
+      const b = a + span - 1n < latest ? a + span - 1n : latest;
+      // Kept outside the page's transaction, so it stays when the page fails: the next run then halves the page.
+      await db.tx([setSmState("span", span), setSmState("trying", `${at}:${span}`)]);
+      const work = async () => {
+        const [page, timer] = await Promise.all([readPage(a, b), pageTimer(a, b)]);
+        const [ta, tb] = [timer(a), timer(b)];
+        // Token Chart's stored rounds give each trade the price of its own time; without them, the newest round.
+        const now1 = () => round.usd;
+        const ethAt = chartDb ? await ethPricer(chartDb, ta - 60, tb, [round]).catch(() => now1) : now1;
+        const { trades, kinds, venues } = await tradesOfPage(db, page, { now, timer, ethAt, read });
+        const next = nextSpan(span, b - a + 1n, page.transfers);
+        const writes = [
+          ...guardSmCursor(at),
+          ...[writeKinds(kinds, now), writeVenues(venues)].filter(Boolean),
+          ...(await pageWrites(db, trades)),
+          setSmState("span", next),
+          setSmState("cursor", b),
+          setSmState("indexed_to", tb),
+        ];
+        return { trades, writes, next };
+      };
+      // The failing page goes with the error, for the logs.
+      const { trades, writes, next } = await work().catch((e) => {
+        throw Object.assign(e, { smPage: `${a}-${b}` });
+      });
       try {
         await db.tx(writes);
       } catch (e) {
@@ -298,11 +380,14 @@ export async function runSmIndex(db, { chartDb = null, budgetMs = 45_000, now = 
         throw e;
       }
       at = b;
+      span = next;
+      slowest = Math.max(slowest, Date.now() - pageStart);
       summary.pages++;
       summary.trades += trades.length;
       summary.withTrader += trades.filter((t) => t.wallet).length;
     }
     summary.to = Number(at);
+    summary.span = Number(span);
     summary.behindSeconds = Math.round(Number(latest - at) * BLOCK_SECONDS);
     if (summary.behindSeconds > BEHIND_WARN) console.error(`smart money index is ${summary.behindSeconds}s behind the chain`);
     // Old rows go once an hour.

@@ -318,12 +318,19 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
 - The Smart Money index (`api/sm-index.js`, run in `api/_smindex.js`, who traded in `api/_smtrades.js`, the database in
   `api/_smstore.js`). No API answers from it yet: Wallet Profile, Token Flows and the Smart Money Feed will. It keeps every
   trade on Robinhood Chain attached to the wallet that really made it, in its own Neon database, `SM_DATABASE_URL`.
-  - **The run.** Vercel's cron calls `/api/sm-index` every minute (`CRON_SECRET`; anyone else gets 401). It reads 300
-    blocks to a page (about 34 seconds): the PoolManager's Swap events, the launchpad curves' Buy and Sell events, every
-    Transfer event (kept for transactions holding a trade) and the three EntryPoints' UserOperationEvents. Each page is
-    written with the cursor in one guarded transaction, so a page is never counted twice. It starts from the minute
-    before its first run and never reads further back (`indexed_since` in `sm_state`). Measured Dec 6, 2026: 7 to 10 s a
-    run on the public RPC once the addresses it meets are known, 21 s for the first.
+  - **The run.** Vercel's cron calls `/api/sm-index` every minute (`CRON_SECRET`; anyone else gets 401). It reads up to
+    1,000 blocks to a page (about 2 minutes): the PoolManager's Swap events, the launchpad curves' Buy and Sell events,
+    every Transfer event (kept for transactions holding a trade) and the three EntryPoints' UserOperationEvents. Each page
+    is written with the cursor in one guarded transaction, so a page is never counted twice. It starts from the minute
+    before its first run and never reads further back (`indexed_since` in `sm_state`). What each new address is comes
+    from one `eth_call` for every 200 (`CODE_PROBE`, a contract run as a creation and never deployed), not one `getCode`
+    each.
+  - **Never stuck on one page.** A read too big for one answer (viem refuses over 10 MB) is read again in halves, down to
+    one block. After a busy page the next is smaller (about 6,000 Transfer events), then doubles back. Before each page
+    the run notes where it starts and how big it is (`trying`); a run that finds the last try never written halves the
+    page. A failure is logged with its blocks. Why: a burst at 04:00 UTC Dec 7, 2026 (23,024 Transfer events, 14.5 MB, in
+    300 blocks) failed every run on the same page until Dec 11. Measured Dec 11, 2026 on the public RPC: about 8,000
+    blocks a run when behind (the chain makes about 535 a minute).
   - **Who traded.** One ERC-4337 user operation in the transaction: its account, when it takes part in the transfers;
     with several, the account that received or paid the token. Otherwise whoever ended the transaction with the token
     (a buy) or without it (a sell), as the Tx Explainer reads it, passing over the PoolManager, the launchpad's router and

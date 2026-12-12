@@ -1,14 +1,16 @@
 // Offline tests for the Smart Money index: who made each trade (api/_smtrades.js), gains at average cost and the
-// database writes (api/_smstore.js), and a page worked out with the chain stood in for (api/_smindex.js). The database
+// database writes (api/_smstore.js), a page worked out with the chain stood in for, and how pages are read and sized
+// (api/_smindex.js). The database
 // is a real Postgres in memory (PGlite), so the SQL is the SQL production runs. Nothing reads the network.
 // Run from the repo root: node --test official-apis/tools/test/smartmoney.test.mjs
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
-import { pad, toHex } from "viem";
+import { pad, ResponseBodyTooLargeError, toHex } from "viem";
 import { CURVE_BUY, CURVE_SELL } from "../api/_chart.js";
-import { pageWrites, tradesOfPage } from "../api/_smindex.js";
+import { kindOfCode, logsBetween } from "../api/_lib.js";
+import { codesOf, nextSpan, PAGE, pageWrites, readPage, startSpan, tradesOfPage } from "../api/_smindex.js";
 import {
   applyTrade, emptyPosition, ensureSmSchema, getSmState, guardSmCursor, positionsOf, pruneSm, resetSmSchemaFlag, setSmState, smLock, smRaced,
 } from "../api/_smstore.js";
@@ -243,4 +245,62 @@ test("a page: a trader found to be a pool is passed over; contracts and ERC-4337
   await tradesOfPage(db, page, { now: Date.now(), timer: () => DAY, ethAt: () => 1300, read });
   assert.deepEqual(asked, [], "every address is known now");
   assert.equal((await db.query(`select count(*)::int n from sm_positions`))[0].n, 1, "the account's; the bot has none");
+});
+
+// ---------------------------------------------------------------- reading and sizing pages
+
+test("a range too big for one answer is read in halves, down to one block for the index", async () => {
+  // Stands in for the RPC: any range over 2 blocks is over viem's answer cap; each block holds one log.
+  const asked = [];
+  const chain = {
+    client: {
+      request: async ({ params: [f] }) => {
+        const [from, to] = [BigInt(f.fromBlock), BigInt(f.toBlock)];
+        asked.push(`${from}-${to}`);
+        if (to - from + 1n > 2n) throw new ResponseBodyTooLargeError({ maxSize: 10_485_760, size: 14_460_000 });
+        return Array.from({ length: Number(to - from + 1n) }, (_, i) => ({ blockNumber: toHex(from + BigInt(i)) }));
+      },
+    },
+  };
+  const logs = await logsBetween({ topics: [TRANSFER] }, 100n, 109n, chain, { minSpan: 1n });
+  assert.deepEqual(logs.map((l) => Number(l.blockNumber)), [100, 101, 102, 103, 104, 105, 106, 107, 108, 109], "every block, in order");
+  // Other callers keep their floor: under 500 blocks the error is theirs.
+  await assert.rejects(logsBetween({ topics: [TRANSFER] }, 100n, 109n, chain), /exceeded the size limit/);
+  // The index asks for that floor of one block on all four of its reads.
+  const spans = [];
+  await readPage(100n, 109n, async (filter, a, b, c, opts) => (spans.push(opts.minSpan), []));
+  assert.deepEqual(spans, [1n, 1n, 1n, 1n]);
+});
+
+test("the code probe's answer reads back as each address's kind", async () => {
+  const WALLET = "0x00000000000000000000000000000000000000a1";
+  const SMART = "0x00000000000000000000000000000000000000a2";
+  const VAULT = "0x00000000000000000000000000000000000000a3";
+  const DELEGATE = "63c0c19a282a1b52b07dd5a65b58948a07dae32b";
+  // Two words an address, as the probe returns them: the code's size, then its first 32 bytes, zero-padded.
+  const words = [[0, ""], [23, `ef0100${DELEGATE}`], [4_000, "6080604052".padEnd(64, "a")]];
+  const answer = "0x" + words.map(([size, head]) => word(size) + head.padEnd(64, "0")).join("");
+  let sent = null;
+  const codes = await codesOf([WALLET, SMART, VAULT], async (data) => ((sent = data), answer));
+  assert.ok(sent.endsWith(pad(VAULT).slice(2)), "the addresses go after the probe as 32-byte words");
+  assert.deepEqual([WALLET, SMART, VAULT].map((a) => kindOfCode(codes.get(a))), [
+    { kind: "wallet", delegate: null },
+    { kind: "smart_wallet", delegate: `0x${DELEGATE}` },
+    { kind: "contract", delegate: null },
+  ]);
+  await assert.rejects(codesOf([WALLET, SMART], async () => "0x"), /answered 0 bytes for 2 addresses/, "a short answer is an error, never a guess");
+});
+
+test("pages: smaller at once when the chain is busy, back up by doubling, halved where a run failed", () => {
+  // Dec 7, 2026's burst: 77 Transfer events a block. 1,000 blocks held 77,000.
+  assert.equal(nextSpan(PAGE, PAGE, 77_000), 77n);
+  assert.equal(nextSpan(77n, 77n, 500), 154n, "a quiet page doubles, no more");
+  assert.equal(nextSpan(600n, 600n, 2_000), PAGE, "never above PAGE");
+  assert.equal(nextSpan(PAGE, 40n, 0), PAGE, "an empty page at the chain's head");
+  assert.equal(nextSpan(1n, 1n, 50_000), 1n, "never below one block");
+  assert.equal(startSpan(null, null, "500"), PAGE, "first run");
+  assert.equal(startSpan("1000", "500:1000", "500"), 500n, "a page of 1,000 from here never got written: half");
+  assert.equal(startSpan("500", "500:500", "500"), 250n, "and half again");
+  assert.equal(startSpan("1000", "400:1000", "500"), PAGE, "the last try was from another cursor: it went through");
+  assert.equal(startSpan("1", "500:1", "500"), 1n);
 });

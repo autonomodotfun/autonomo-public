@@ -280,17 +280,18 @@ export const words = (data) => (data.length > 2 ? data.slice(2).match(/.{64}/g).
 export const addr = (topic) => `0x${topic.slice(26)}`.toLowerCase();
 export const short = (a) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 
-/** All logs for a filtered query over [from, to], halving the range when the RPC says it's too much. */
-export async function logsBetween(filter, from, to, chain = CHAINS.robinhood) {
+/** All logs for a filtered query over [from, to]. When the RPC or viem says the answer is too big (too many logs, too
+ * wide a range, or over viem's 10 MB answer cap), the range is read again in halves, down to `minSpan` blocks. */
+export async function logsBetween(filter, from, to, chain = CHAINS.robinhood, { minSpan = 500n } = {}) {
   try {
     return await getLogs({ ...filter, fromBlock: toHex(from), toBlock: toHex(to) }, chain.client);
   } catch (e) {
     const said = `${e.details ?? e.message}`;
     // Being rate limited isn't a range problem: splitting would only send more requests.
     if (e.status === 429 || /too many requests|rate.?limit/i.test(said)) throw e;
-    if (to - from < 500n || !/exceed|limit|too many|spans|allowed/i.test(said)) throw e;
+    if (to - from < minSpan || !/exceed|limit|too many|more than|spans|allowed/i.test(said)) throw e;
     const mid = from + (to - from) / 2n;
-    const [a, b] = await Promise.all([logsBetween(filter, from, mid, chain), logsBetween(filter, mid + 1n, to, chain)]);
+    const [a, b] = await Promise.all([logsBetween(filter, from, mid, chain, { minSpan }), logsBetween(filter, mid + 1n, to, chain, { minSpan })]);
     return [...a, ...b];
   }
 }

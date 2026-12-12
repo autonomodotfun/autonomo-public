@@ -29,7 +29,7 @@ export default async function handler(req, res) {
     return sendJson(res, 200, { ok: true, ...run });
   } catch (e) {
     // shortMessage leaves out the RPC address, which can carry a provider key.
-    console.error("smart money index failed:", e?.shortMessage ?? e?.name ?? "error");
+    console.error(`smart money index failed${e?.smPage ? ` at blocks ${e.smPage}` : ""}:`, e?.shortMessage ?? e?.name ?? "error");
     return sendJson(res, 500, { ok: false, error: e?.shortMessage ?? e?.name ?? "error" });
   }
 }
