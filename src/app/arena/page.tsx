@@ -237,7 +237,10 @@ export default async function ArenaPage() {
               </div>
             ))}
           </dl>
-          <p className="mt-4 text-sm text-muted">Autonomo&apos;s own token is never traded.</p>
+          <p className="mt-4 text-sm text-muted">
+            Autonomo&apos;s own token is never traded. Since Dec 12, our partners&apos; tokens aren&apos;t bought either: positions already
+            held stay and exit as usual.
+          </p>
         </section>
 
         <section className="pt-20 sm:pt-28">

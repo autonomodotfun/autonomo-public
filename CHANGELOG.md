@@ -3,6 +3,13 @@
 What shipped on [autonomo.fun](https://autonomo.fun), newest first. Development happens in a private repo; this
 repo gets a copy of each release.
 
+## December 12, 2026
+
+- **Desks no longer buy partners' tokens.** From December 12, the Agent Desk and every desk in the
+  [Agent Arena](https://autonomo.fun/arena) skip the tokens of Autonomo's partners when they look for a new position,
+  the same rule that already kept Autonomo's own token out. Positions already held stay and exit as usual. The Arena
+  page says so under its hard limits.
+
 ## December 11, 2026
 
 - **Token Report and Token Risk answer on busy tokens.** A Robinhood Chain token with more than 100,000 transfers
