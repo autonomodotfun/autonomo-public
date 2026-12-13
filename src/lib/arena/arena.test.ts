@@ -1,6 +1,30 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ARENA, arenaDay, arenaTime, cleanSettings, closingFrom, closingValue, deskIdOf, exposurePercent, HOLDING_RAW, hourOf, mandateFor, markKey, phaseAt, prizeBlocks, rankStandings, STYLES, type Standing } from "./arena";
+import {
+  ARENA,
+  arenaDay,
+  arenaTime,
+  cleanSettings,
+  CLUSTER_BLOCK,
+  closingFrom,
+  closingValue,
+  deskIdOf,
+  exposurePercent,
+  finalResult,
+  HOLDING_RAW,
+  hourOf,
+  mandateFor,
+  markKey,
+  ownTokensOf,
+  parseMark,
+  phaseAt,
+  prizeBlocks,
+  rankStandings,
+  STYLES,
+  TOKEN_GAIN_CAP_USD,
+  type ScoredPosition,
+  type Standing,
+} from "./arena";
 import { LIMITS } from "@/lib/desk/mandate";
 
 const H = 3_600_000;
@@ -128,6 +152,81 @@ test("an open position's final value is its middle value over the week's last 12
   assert.equal(closingValue(10, at("2026-12-10T00:00:00Z"), marks, value), 10, "the pump moves the middle, not the value");
   assert.equal(closingValue(10, at("2026-12-13T21:30:00Z"), marks, value), 500, "opened late: only the marks read after it");
   assert.equal(closingValue(10, at("2026-12-13T20:30:00Z"), marks, value), 255, "two marks: halfway between them");
-  assert.equal(closingValue(10, at("2026-12-13T22:30:00Z"), marks, value), null, "no mark after it opened: the caller keeps its last value");
+  assert.equal(closingValue(10, at("2026-12-13T22:30:00Z"), marks, value), null, "no mark after it opened: none");
   assert.equal(markKey(at("2026-12-13T11:00:00Z"), "0xABC"), "arena_mark:2026-12-13T11:00:00.000Z:0xabc");
+});
+
+test("a mark is read back from its desk_state row; anything else is ignored", () => {
+  const name = markKey(at("2026-12-13T15:00:00Z"), "0xABC");
+  assert.deepEqual(parseMark(name, JSON.stringify({ priceUsd: 0.5, exitUsd: 9000 })), { token: "0xabc", mark: { hour: at("2026-12-13T15:00:00Z"), priceUsd: 0.5, exitUsd: 9000 } });
+  assert.equal(parseMark(name, JSON.stringify({ priceUsd: 0.5 }))?.mark.exitUsd, null);
+  assert.equal(parseMark(name, JSON.stringify({ priceUsd: 0 })), null);
+  assert.equal(parseMark(name, "not json"), null);
+  assert.equal(parseMark("arena_ran:arena:0xabc", "1"), null);
+});
+
+test("final values: sales count what they brought in, open positions their closing value or their cost, capped per token", () => {
+  assert.equal(TOKEN_GAIN_CAP_USD, 200);
+  const value = (tokens: number, price: number) => tokens * price;
+  const hours = Array.from({ length: 12 }, (_, i) => at(`2026-12-13T${String(11 + i).padStart(2, "0")}:00:00Z`));
+  const marks: Record<string, { hour: Date; priceUsd: number; exitUsd: null }[]> = {
+    "0xpump": hours.map((hour) => ({ hour, priceUsd: 5, exitUsd: null })),
+    "0xflat": hours.map((hour) => ({ hour, priceUsd: 1, exitUsd: null })),
+  };
+  const pos = (p: Partial<ScoredPosition> & { token: string }): ScoredPosition => ({
+    symbol: p.token.slice(2).toUpperCase(),
+    tokens: 100,
+    costUsd: 100,
+    proceedsUsd: null,
+    openedAt: at("2026-12-09T12:00:00Z"),
+    closedAt: null,
+    ...p,
+  });
+  const positions = [
+    pos({ token: "0xpump" }), // open: 100 tokens at 5 = 500, a 400 gain, capped at 200
+    pos({ token: "0xPUMP", closedAt: at("2026-12-10T12:00:00Z"), proceedsUsd: 150 }), // the same token, sold: +50 more, still capped
+    pos({ token: "0xflat", costUsd: 150 }), // open at 100: a 50 loss, never capped
+    pos({ token: "0xsold", closedAt: at("2026-12-11T12:00:00Z"), proceedsUsd: 180 }), // +80
+    pos({ token: "0xlate", openedAt: at("2026-12-13T22:30:00Z") }), // no mark after it opened: at its cost, 0
+    pos({ token: "0xafter", closedAt: at("2026-12-13T23:30:00Z"), proceedsUsd: 900 }), // a sale after the end doesn't count
+  ];
+  const { valueUsd, lines } = finalResult(positions, (t) => marks[t.toLowerCase()] ?? [], value);
+  assert.equal(valueUsd, ARENA.startingCashUsd + 200 - 50 + 80 + 0 + 0);
+  const line = (t: string) => lines.find((l) => l.token === t)!;
+  assert.deepEqual(line("0xpump"), { token: "0xpump", symbol: "PUMP", pnlUsd: 450, countedUsd: 200, openAtEnd: true, rule: "cap" });
+  assert.deepEqual([line("0xflat").countedUsd, line("0xflat").rule], [-50, null]);
+  assert.deepEqual([line("0xsold").countedUsd, line("0xsold").openAtEnd], [80, false]);
+  assert.equal(line("0xlate").countedUsd, 0);
+  assert.deepEqual([line("0xafter").countedUsd, line("0xafter").openAtEnd], [0, true], "the sale after the end is ignored: open, with no mark, so at its cost");
+  assert.equal(lines[0].token, "0xpump", "best first");
+
+  // The same desk with 0xsold and 0xflat found to be its own tokens: the gain goes, the loss stays.
+  const own = ownTokensOf("0xDESK", { done: false, ownTokens: { "0xdesk": ["0xSOLD", "0xflat"] }, clusters: [], disqualified: {} });
+  const mine = finalResult(positions, (t) => marks[t.toLowerCase()] ?? [], value, own);
+  assert.equal(mine.valueUsd, valueUsd - 80);
+  assert.deepEqual([mine.lines.find((l) => l.token === "0xsold")!.rule, mine.lines.find((l) => l.token === "0xflat")!.countedUsd], ["own", -50]);
+});
+
+test("the review: a disqualified desk is named with its reason, and a funding cluster takes one prize", () => {
+  const rows = [
+    desk({ wallet: "0xA1", valueUsd: 900 }),
+    desk({ wallet: "0xa2", valueUsd: 880 }), // funded from the same wallet as 0xa1
+    desk({ wallet: "0xb", valueUsd: 870 }),
+    desk({ wallet: "0xcheat", valueUsd: 2000 }),
+    desk({ wallet: "0xc", valueUsd: 600 }),
+  ];
+  const ranked = rankStandings(rows, { clusters: [["0xa1", "0xA2"]], disqualified: { "0xcheat": "Traded a token its funder created." } });
+  assert.deepEqual(
+    ranked.map((r) => [r.wallet, r.prizeRank]),
+    [
+      ["0xA1", 1],
+      ["0xb", 2],
+      ["0xc", 3],
+      ["0xcheat", null],
+      ["0xa2", null],
+    ],
+  );
+  assert.equal(ranked[3].blocks[0], "Disqualified: Traded a token its funder created.");
+  assert.deepEqual(ranked[4].blocks, [CLUSTER_BLOCK]);
+  assert.deepEqual(rankStandings(rows).map((r) => r.prizeRank), [1, 2, 3, null, null], "without the review, the live order");
 });

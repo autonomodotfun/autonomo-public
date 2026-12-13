@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { connection } from "next/server";
-import { ARENA, arenaDay, arenaTime, phaseAt, RESERVE_ADDRESS, short, STYLES, type Phase, type StyleId } from "@/lib/arena/arena";
+import { ARENA, arenaDay, arenaTime, phaseAt, RESERVE_ADDRESS, REVIEW, short, STYLES, TOKEN_GAIN_CAP_USD, type Phase, type StyleId } from "@/lib/arena/arena";
 import { getBoard, styleName, type Board, type BoardRow } from "@/lib/arena/arena-board";
 import { getArenaCounts, type ArenaCounts } from "@/lib/arena/arena-store";
 import { TOKEN } from "@/lib/constants";
@@ -70,7 +70,10 @@ const PRIZE_RULES = [
 const FAIR_PLAY = [
   { title: "The server sets every price", body: "It fetches every quote and sets every fill price and time. No player ever states a price." },
   { title: "One token can't carry a desk", body: `Any one token adds at most ${ARENA.tokenGainCapPercent}% of the starting capital to a desk's result.` },
-  { title: "No last-minute pumps", body: `An open position's final value is its middle price over the last ${ARENA.closingHours} hours of the week.` },
+  {
+    title: "No last-minute pumps",
+    body: `An open position's final value is its middle value at the hourly readings of the week's last ${ARENA.closingHours} hours, from its opening if later. One opened in the last hour counts at its cost.`,
+  },
   { title: "No gains on your own tokens", body: "Nor on a token the wallet, or one funded with it, created, provides liquidity to, or is a top-20 holder of." },
   { title: "Nothing to copy", body: `Values show live; trades show ${ARENA.delayHours} hours later, so nobody can follow the leaders.` },
   { title: "Reviewed in the open", body: "The top three are reviewed within 48 hours after the end. A desk disqualified is named here, with the reason." },
@@ -144,7 +147,9 @@ export default async function ArenaPage() {
             <Head title="Leaderboard">
               {phase === "running"
                 ? "Live values: cash plus open positions at the price they would sell for now. Updated every few minutes."
-                : "The week is over. These are the values at its end, before the review; the final ranking applies the fair-play rules below."}
+                : board?.reviewed
+                  ? "The final ranking, after the review. Every decision is named on the desk's line."
+                  : `The week is over. Final values: open positions at their middle value over its last ${ARENA.closingHours} hours, and no token adds more than $${fmt.format(TOKEN_GAIN_CAP_USD)}. The top three are reviewed before the payout.`}
             </Head>
             {board === null ? <p className="text-sm text-muted">The leaderboard couldn&apos;t be read just now. It comes back within a minute.</p> : <Leaderboard board={board} />}
           </section>
@@ -366,7 +371,7 @@ function StatusCard({ phase, now }: { phase: Phase; now: number }) {
         <>
           <p className="font-mono text-xs tracking-wide text-brand uppercase">The week is over</p>
           <p className="heading mt-3 text-4xl leading-none">Prizes by {arenaDay(ARENA.payoutBy)}</p>
-          <p className="mt-3 text-sm text-muted">The top three are being reviewed.</p>
+          <p className="mt-3 text-sm text-muted">{REVIEW.done ? "The review is done: the ranking below is final." : "The top three are being reviewed."}</p>
         </>
       )}
       {phase === "over" && (
@@ -470,6 +475,7 @@ const DEV_ENDPOINTS: { method: "GET" | "POST"; path: string; note: string; body?
     body: `{ "side": "buy", "token": "0x…", "usd": 100 }\n{ "side": "sell", "token": "0x…" }`,
   },
   { method: "POST", path: "/api/arena/portfolio", note: "Free, your own wallet only", body: `{ "message": "<signed SIWE message>", "signature": "0x…" }` },
+  { method: "GET", path: "/api/arena/final", note: "Free, once the week is over: the final standings, token by token" },
 ];
 
 const DEV_TRADE_CODE = `import { wrapFetchWithPayment } from "@x402/fetch";
@@ -491,7 +497,7 @@ const ordinal = (n: number) => ["1st", "2nd", "3rd"][n - 1] ?? `${n}th`;
 function Leaderboard({ board }: { board: Board }) {
   return (
     <>
-      {board.rows.length === 0 ? <p className="text-sm text-muted">No holder entered this Arena.</p> : <BoardTable rows={board.rows} ranked />}
+      {board.rows.length === 0 ? <p className="text-sm text-muted">No holder entered this Arena.</p> : <BoardTable rows={board.rows} ranked reviewed={board.reviewed} />}
       {board.house.length > 0 && (
         <>
           <h3 className="mt-8 font-mono text-xs tracking-wide text-accent uppercase">House desks to beat</h3>
@@ -523,7 +529,19 @@ function Leaderboard({ board }: { board: Board }) {
   );
 }
 
-function BoardTable({ rows, ranked }: { rows: BoardRow[]; ranked: boolean }) {
+/** After the end: the tokens whose gain a fair-play rule cut, in a few words. */
+function ruleNote(r: BoardRow) {
+  const named = (rule: "cap" | "own") =>
+    r.lines
+      .filter((l) => l.rule === rule)
+      .map((l) => l.symbol ?? short(l.token))
+      .join(", ");
+  const capped = named("cap");
+  const own = named("own");
+  return [capped && `Capped: ${capped}`, own && `Own token: ${own}`].filter(Boolean).join(" · ");
+}
+
+function BoardTable({ rows, ranked, reviewed = false }: { rows: BoardRow[]; ranked: boolean; reviewed?: boolean }) {
   return (
     <div className="mt-3 overflow-x-auto rounded-lg border border-line bg-surface">
       <table className="w-full text-sm">
@@ -546,6 +564,7 @@ function BoardTable({ rows, ranked }: { rows: BoardRow[]; ranked: boolean }) {
               <td className="px-3 py-2.5">
                 <span className="font-mono text-xs">{r.wallet.startsWith("house-") ? "House" : short(r.wallet)}</span>
                 <span className="block text-xs text-muted">{styleName(r.style)}</span>
+                {ruleNote(r) && <span className="block text-xs text-muted">{ruleNote(r)}</span>}
               </td>
               <td className="px-3 py-2.5 text-right font-mono">{money(r.valueUsd)}</td>
               <td className={`px-3 py-2.5 text-right font-mono ${r.changePercent < 0 ? "text-warn" : ""}`}>{signed(r.changePercent)}</td>
@@ -554,7 +573,13 @@ function BoardTable({ rows, ranked }: { rows: BoardRow[]; ranked: boolean }) {
               <td className="px-3 py-2.5 text-right font-mono">{r.exposurePercent === null ? "—" : `${r.exposurePercent}%`}</td>
               {ranked && (
                 <td className="px-3 py-2.5 text-xs" title={r.blocks.join(" ")}>
-                  {r.prizeRank ? <span className="font-medium">In line for {ordinal(r.prizeRank)}</span> : <span className="text-muted">{r.blocks[0] ?? "—"}</span>}
+                  {r.prizeRank ? (
+                    <span className="font-medium">
+                      {reviewed ? "Wins" : "In line for"} {ordinal(r.prizeRank)}
+                    </span>
+                  ) : (
+                    <span className="text-muted">{r.blocks[0] ?? "—"}</span>
+                  )}
                 </td>
               )}
             </tr>

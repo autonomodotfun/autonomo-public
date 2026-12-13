@@ -205,13 +205,90 @@ const median = (values: number[]) => {
  * An open position's value at the end of the week: the middle of its value at each hourly mark of the week's last
  * ARENA.closingHours, counting only marks read after it was opened, so a pump in the last minutes can't carry it.
  * Each mark values the position as the leaderboard does (price, less what selling that much would cost against the
- * pool's exit side). Null when no mark falls in that window: the caller keeps its last value then.
+ * pool's exit side). Null when no mark falls in that window: finalResult() then counts it at its cost.
  */
 export function closingValue(tokens: number, openedAt: Date, marks: Mark[], value: (tokens: number, priceUsd: number, exitUsd: number | null) => number) {
   const from = Math.max(closingFrom().getTime(), openedAt.getTime());
   const values = marks.filter((m) => m.hour.getTime() >= from && m.hour < ARENA.endsAt).map((m) => value(tokens, m.priceUsd, m.exitUsd));
   return values.length ? median(values) : null;
 }
+
+/** A mark kept in desk_state, from its name and value. Null for anything else. */
+export function parseMark(name: string, value: string): { token: string; mark: Mark } | null {
+  if (!name.startsWith("arena_mark:")) return null;
+  const rest = name.slice("arena_mark:".length);
+  const cut = rest.lastIndexOf(":");
+  const hour = new Date(rest.slice(0, cut));
+  try {
+    const v = JSON.parse(value) as { priceUsd?: unknown; exitUsd?: unknown };
+    if (cut < 0 || Number.isNaN(hour.getTime()) || typeof v.priceUsd !== "number" || !(v.priceUsd > 0)) return null;
+    return { token: rest.slice(cut + 1), mark: { hour, priceUsd: v.priceUsd, exitUsd: typeof v.exitUsd === "number" ? v.exitUsd : null } };
+  } catch {
+    return null;
+  }
+}
+
+/** The most any one token adds to a desk's final result, in dollars. Losses aren't capped. */
+export const TOKEN_GAIN_CAP_USD = (ARENA.startingCashUsd * ARENA.tokenGainCapPercent) / 100;
+
+/** A position as the final scoring reads it (desk_positions). */
+export type ScoredPosition = { token: string; symbol: string | null; tokens: number; costUsd: number; proceedsUsd: number | null; openedAt: Date; closedAt: Date | null };
+
+/**
+ * What one token did for a desk over the week: its gain or loss over all the desk's positions in it, and what of that
+ * counts after the fair-play rules. `rule` says which rule cut a gain: the cap per token, or the desk's own token.
+ */
+export type TokenLine = { token: string; symbol: string | null; pnlUsd: number; countedUsd: number; openAtEnd: boolean; rule: "cap" | "own" | null };
+
+type ValueAt = (tokens: number, priceUsd: number, exitUsd: number | null) => number;
+
+/**
+ * A desk's final value: its starting cash plus what each token counts for. A position closed before the end counts what
+ * its sale brought in. One still open at the end counts its closingValue(), or its cost when no mark was read after it
+ * opened (bought in the last hour), so it neither gains nor loses. Then, per token, a gain counts for at most
+ * TOKEN_GAIN_CAP_USD, and none at all on a token in `own` (losses on it still count).
+ */
+export function finalResult(positions: ScoredPosition[], marksOf: (token: string) => Mark[], value: ValueAt, own: ReadonlySet<string> = new Set()) {
+  const byToken = new Map<string, Omit<TokenLine, "countedUsd" | "rule">>();
+  for (const p of positions) {
+    const closed = p.closedAt !== null && p.closedAt < ARENA.endsAt;
+    const worth = closed ? (p.proceedsUsd ?? 0) : (closingValue(p.tokens, p.openedAt, marksOf(p.token), value) ?? p.costUsd);
+    const token = p.token.toLowerCase();
+    const line = byToken.get(token) ?? { token, symbol: p.symbol, pnlUsd: 0, openAtEnd: false };
+    byToken.set(token, { ...line, symbol: line.symbol ?? p.symbol, pnlUsd: line.pnlUsd + worth - p.costUsd, openAtEnd: line.openAtEnd || !closed });
+  }
+  let total = ARENA.startingCashUsd;
+  const lines: TokenLine[] = [...byToken.values()].map((l) => {
+    const mine = own.has(l.token);
+    const counted = mine ? Math.min(l.pnlUsd, 0) : Math.min(l.pnlUsd, TOKEN_GAIN_CAP_USD);
+    total += counted;
+    const rule = l.pnlUsd > counted ? (mine ? "own" : "cap") : null;
+    return { ...l, pnlUsd: cents(l.pnlUsd), countedUsd: cents(counted), rule };
+  });
+  return { valueUsd: cents(total), lines: lines.sort((a, b) => b.pnlUsd - a.pnlUsd || a.token.localeCompare(b.token)) };
+}
+
+const cents = (v: number) => Math.round(v * 100) / 100;
+
+/**
+ * The review of the top desks, before the payout (ARENA.payoutBy). What it decides is set here, so the page and
+ * /api/arena/final show every decision with its reason. Wallets and tokens are lowercase.
+ */
+export type Review = {
+  /** True once the review is done: the ranking is final and the prizes are paid from it. */
+  done: boolean;
+  /** Per wallet: tokens it, or a wallet linked to it by funding, created, provides liquidity to or is a top-20 holder of. */
+  ownTokens: Record<string, string[]>;
+  /** Wallets linked by funding. Each group takes one prize at most, with its best desk. */
+  clusters: string[][];
+  /** Desks that take no prize, with the reason published. */
+  disqualified: Record<string, string>;
+};
+
+export const REVIEW: Review = { done: false, ownTokens: {}, clusters: [], disqualified: {} };
+
+/** A wallet's own tokens, from the review. */
+export const ownTokensOf = (wallet: string, review: Review = REVIEW) => new Set((review.ownTokens[wallet.toLowerCase()] ?? []).map((t) => t.toLowerCase()));
 
 export type Reading = { hour: Date; valueUsd: number | null; positionsUsd: number | null };
 
@@ -253,14 +330,31 @@ export function prizeBlocks(s: Standing): string[] {
   return why;
 }
 
+export const CLUSTER_BLOCK = "One prize per funding cluster: a desk linked to it by funding ranks higher.";
+
 /**
  * The ranking: highest value first, whatever the starting capital (there is no profit floor). Ties go to the desk
- * with fewer trades. Desks that can't take a prize are listed after those that can, in the same order.
+ * with fewer trades. Desks that can't take a prize are listed after those that can, in the same order. With the
+ * review's decisions, a disqualified desk says why first, and in each funding cluster only the best desk that can
+ * take a prize keeps its place: the others move down with CLUSTER_BLOCK.
  */
-export function rankStandings(rows: Standing[]) {
+export function rankStandings<S extends Standing>(rows: S[], review: Pick<Review, "clusters" | "disqualified"> = { clusters: [], disqualified: {} }) {
   const order = (a: Standing, b: Standing) => b.valueUsd - a.valueUsd || a.trades - b.trades || a.wallet.localeCompare(b.wallet);
-  const withBlocks = rows.map((s) => ({ ...s, blocks: prizeBlocks(s) }));
-  const can = withBlocks.filter((s) => !s.blocks.length).sort(order);
-  const cannot = withBlocks.filter((s) => s.blocks.length).sort(order);
+  const reasons = new Map(Object.entries(review.disqualified).map(([w, why]) => [w.toLowerCase(), why] as const));
+  const clusterOf = new Map(review.clusters.flatMap((group, i) => group.map((w) => [w.toLowerCase(), i] as const)));
+  const withBlocks = rows.map((s) => {
+    const why = reasons.get(s.wallet.toLowerCase());
+    return { ...s, blocks: [...(why ? [`Disqualified: ${why}`] : []), ...prizeBlocks(s)] };
+  });
+  const can: typeof withBlocks = [];
+  const cannot = withBlocks.filter((s) => s.blocks.length);
+  const taken = new Set<number>();
+  for (const s of withBlocks.filter((s) => !s.blocks.length).sort(order)) {
+    const cluster = clusterOf.get(s.wallet.toLowerCase());
+    if (cluster !== undefined && taken.has(cluster)) cannot.push({ ...s, blocks: [CLUSTER_BLOCK] });
+    else can.push(s);
+    if (cluster !== undefined) taken.add(cluster);
+  }
+  cannot.sort(order);
   return [...can.map((s, i) => ({ ...s, prizeRank: i < ARENA.prizes.length ? i + 1 : null })), ...cannot.map((s) => ({ ...s, prizeRank: null }))];
 }

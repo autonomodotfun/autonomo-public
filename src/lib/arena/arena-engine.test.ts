@@ -243,3 +243,32 @@ test("a token whose report fails is asked once per run for every desk, then wait
   assert.equal(asked(), 1, "the next run leaves it alone");
   failing.delete(token);
 });
+
+test("after the end the leaderboard is final: open positions at their closing marks, each token's gain capped", async () => {
+  const d = await getDb();
+  const open = (await positionsOf(DESK)).filter((p) => !p.closedAt);
+  assert.ok(open.length > 0);
+  const tokens = [...new Set(open.map((p) => p.token))];
+  // Every hour of the last 12, the held tokens at 4 times their price: a gain over the cap on each.
+  for (let h = 11; h <= 22; h++) {
+    const hour = new Date(`2026-12-13T${String(h).padStart(2, "0")}:00:00Z`);
+    for (const t of tokens) await d.insert(schema.deskState).values({ name: markKey(hour, t), value: JSON.stringify({ priceUsd: PRICE * 4, exitUsd: null }) });
+  }
+
+  const during = await buildBoard(new Date(ARENA.endsAt.getTime() - HOUR));
+  assert.equal(during.final, false);
+  assert.ok(during.rows.every((r) => r.lines.length === 0), "live values during the week");
+
+  const after = await buildBoard(new Date(ARENA.endsAt.getTime() + HOUR));
+  assert.deepEqual([after.final, after.reviewed], [true, false]);
+  const desk = after.rows.find((r) => r.wallet === DESK)!;
+  for (const t of tokens) {
+    const line = desk.lines.find((l) => l.token === t.toLowerCase())!;
+    assert.equal(line.openAtEnd, true);
+    assert.ok(line.pnlUsd > 200, `${line.pnlUsd}: 4 times the price`);
+    assert.deepEqual([line.countedUsd, line.rule], [200, "cap"]);
+  }
+  const counted = desk.lines.reduce((s, l) => s + l.countedUsd, 0);
+  assert.ok(Math.abs(desk.valueUsd - (ARENA.startingCashUsd + counted)) < 0.05, "the value is the starting cash plus what each token counts");
+  assert.ok(after.house.every((r) => r.lines.length > 0 || r.trades === 0), "the house desks are scored the same way");
+});
