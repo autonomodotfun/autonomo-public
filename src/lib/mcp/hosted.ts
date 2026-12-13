@@ -86,7 +86,16 @@ const query = (params: Record<string, string | number | undefined>) => {
   return s ? `?${s}` : "";
 };
 
-export function hostedServer({ origin, fetch: doFetch = fetch }: { origin: string; fetch?: typeof fetch }) {
+/**
+ * Pays an API call from an agent key's allowance (allowance mode), instead of by x402. Given to hostedServer() only
+ * when allowance mode is on and the request carries a key: see src/lib/mcp/allowance-mode.ts.
+ */
+export type AllowancePayer = {
+  call: (slug: string, pathAndQuery: string) => Promise<ToolResult>;
+  status: () => Promise<unknown>;
+};
+
+export function hostedServer({ origin, fetch: doFetch = fetch, allowance = null }: { origin: string; fetch?: typeof fetch; allowance?: AllowancePayer | null }) {
   const base = origin.replace(/\/+$/, "");
 
   async function getJson<T>(url: string): Promise<T> {
@@ -135,11 +144,16 @@ export function hostedServer({ origin, fetch: doFetch = fetch }: { origin: strin
     };
   const asJson = (value: unknown): ToolResult => text(JSON.stringify(value, null, 2));
 
-  /** The one place that decides how a call is paid: a payment in _meta pays by x402, otherwise the answer is the price list. */
+  /**
+   * The one place that decides how a call is paid: a payment in _meta pays by x402; without one, an agent key pays
+   * from its allowance when allowance mode is on; otherwise the answer is the price list.
+   */
   async function paidCall(slug: string, pathAndQuery: string, payer: string | undefined, extra: Extra): Promise<ToolResult> {
     checkOfficialPath(slug, pathAndQuery);
     const url = gatewayUrl(base, slug, pathAndQuery);
-    return passThrough({ url, payment: paymentFrom(extra?._meta), payer, fetch: doFetch });
+    const payment = paymentFrom(extra?._meta);
+    if (!payment && allowance) return allowance.call(slug, new URL(url).pathname.slice(`/x/${slug}`.length) + new URL(url).search);
+    return passThrough({ url, payment, payer, fetch: doFetch });
   }
 
   const server = new McpServer({ name: "autonomo", title: HOSTED_TITLE, version: HOSTED_VERSION }, { instructions: INSTRUCTIONS });
@@ -259,6 +273,19 @@ export function hostedServer({ origin, fetch: doFetch = fetch }: { origin: strin
       });
     }),
   );
+
+  if (allowance) {
+    server.registerTool(
+      "allowance",
+      {
+        title: "Your allowance",
+        description: "What is left of this agent key's allowance: the token, the cap left, the cap per call, the end date and the last charges. Free.",
+        inputSchema: {},
+        annotations: { readOnlyHint: true, openWorldHint: true },
+      },
+      guard(async () => asJson(await allowance.status())),
+    );
+  }
 
   // ---------- Paid ----------
 

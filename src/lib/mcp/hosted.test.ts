@@ -5,7 +5,7 @@ import { test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
-import { checkOfficialPath, gatewayUrl, hostedServer, PAY_TOKENS } from "./hosted";
+import { checkOfficialPath, gatewayUrl, hostedServer, PAY_TOKENS, type AllowancePayer } from "./hosted";
 import { PAYMENT_META, PAYMENT_RESPONSE_META } from "./x402-pass";
 
 const ORIGIN = "https://autonomo.test";
@@ -66,9 +66,9 @@ function fakeSite({ upstream = 200, reject = false }: { upstream?: number; rejec
   return { asked, doFetch };
 }
 
-async function connect(doFetch: typeof fetch) {
+async function connect(doFetch: typeof fetch, allowance: AllowancePayer | null = null) {
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-  await hostedServer({ origin: ORIGIN, fetch: doFetch }).connect(serverSide);
+  await hostedServer({ origin: ORIGIN, fetch: doFetch, allowance }).connect(serverSide);
   const client = new Client({ name: "test", version: "1" });
   await client.connect(clientSide);
   return client;
@@ -95,6 +95,8 @@ test("the hosted server lists the free tools as read-only and the paid ones as p
   }
   assert.match(client.getInstructions() ?? "", /holds no wallet/);
   assert.equal(client.getServerVersion()?.title, "Autonomo, x402 data for Robinhood");
+  // The allowance tool only exists in allowance mode.
+  assert.ok(!tools.some((t) => t.name === "allowance"));
 });
 
 test("no tool description or server instruction tells the model what to do", async () => {
@@ -341,4 +343,24 @@ test("official paths: only the ones the API serves", () => {
   assert.doesNotThrow(() => checkOfficialPath("safe-swap", "/swap/quote"));
   assert.doesNotThrow(() => checkOfficialPath("some-creator-api", "/anything/at/all"));
   assert.throws(() => checkOfficialPath("token-report", "/risk/0xabc"), /token-report serves \/report\/<token>/);
+});
+
+// ---------- One place decides how a call is paid ----------
+
+test("allowance mode: an unpaid call is paid from the allowance, a call with an x402 payment still pays by x402", async () => {
+  const site = fakeSite();
+  const calls: string[] = [];
+  const allowance: AllowancePayer = {
+    call: async (slug, path) => (calls.push(`${slug} ${path}`), { content: [{ type: "text", text: JSON.stringify({ paidFrom: "allowance" }) }] }),
+    status: async () => ({ left: "1" }),
+  };
+  const client = await connect(site.doFetch, allowance);
+  const { tools } = await client.listTools();
+  assert.ok(tools.some((t) => t.name === "allowance"));
+  assert.deepEqual(answer(await client.callTool({ name: "token_risk", arguments: { token: TOKEN, chain: "base" } })), { paidFrom: "allowance" });
+  assert.deepEqual(calls, [`token-risk /risk/${TOKEN}?chain=base`]);
+  assert.ok(!site.asked.some((a) => a.url.includes("/x/")), "the allowance call doesn't go through the x402 gateway");
+  const x402 = await client.callTool({ name: "token_risk", arguments: { token: TOKEN }, _meta: { [PAYMENT_META]: PAYMENT } });
+  assert.deepEqual(x402._meta?.[PAYMENT_RESPONSE_META], SETTLED);
+  assert.deepEqual(answer(await client.callTool({ name: "allowance", arguments: {} })), { left: "1" });
 });

@@ -1,10 +1,17 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { allowanceDeps } from "@/lib/mcp/allowance-chain";
+import { allowancePayer } from "@/lib/mcp/allowance-mode";
+import { allowanceEnv, parseAgentKey } from "@/lib/mcp/allowance-rules";
 import { hostedServer } from "@/lib/mcp/hosted";
 import { mcpOverLimit } from "@/lib/mcp/limit";
 
 // The hosted MCP server: https://autonomo.fun/mcp, for any MCP client that takes a URL (Streamable HTTP).
 // Free tools, and paid tools paid per call by x402 over MCP and passed through to the gateway (src/lib/mcp/hosted.ts).
 // It holds no wallet and settles nothing itself.
+//
+// Allowance mode (src/lib/mcp/allowance-mode.ts), OFF until the AgentAllowance contract is reviewed and deployed: with
+// it on, a request carrying an agent key in its Authorization header has its paid calls charged to that key's
+// on-chain allowance. Without the switch, the header is ignored and paid tools answer with their x402 price list.
 //
 // Stateless: every request gets its own server and transport and a plain JSON answer, so nothing is kept between
 // requests and any instance can answer. There are no sessions and no stream to hold open.
@@ -31,9 +38,12 @@ const rpcError = (status: number, message: string, extra: Record<string, string>
   withCors(Response.json({ jsonrpc: "2.0", error: { code: -32000, message }, id: null }, { status, headers: extra }));
 
 async function handle(request: Request) {
-  if (await mcpOverLimit(request.headers)) return rpcError(429, "Too many requests. Try again in a minute.", { "Retry-After": "60" });
+  const origin = new URL(request.url).origin;
+  const key = allowanceEnv().on ? parseAgentKey(request.headers.get("authorization")) : null;
+  if (await mcpOverLimit(request.headers, Date.now(), key?.id)) return rpcError(429, "Too many requests. Try again in a minute.", { "Retry-After": "60" });
   try {
-    const server = hostedServer({ origin: new URL(request.url).origin });
+    const allowance = key ? allowancePayer({ key, origin, deps: allowanceDeps() }) : null;
+    const server = hostedServer({ origin, allowance });
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     await server.connect(transport);
     return withCors(await transport.handleRequest(request));

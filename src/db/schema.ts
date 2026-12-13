@@ -713,7 +713,9 @@ export const deskReports = pgTable(
 );
 
 // Small named values the desk keeps between runs: the block its universe scan reached, when the last full cycle ran,
-// each desk's value at the start of the UTC day, and the lock that keeps two runs from overlapping.
+// each desk's value at the start of the UTC day, and the lock that keeps two runs from overlapping. The hosted MCP
+// server's allowance mode keeps its per-key lock and block here too, and the allowance watch the last block it read
+// (names starting "mcp_allowance_", src/lib/mcp/allowance-chain.ts and allowance-watch.ts).
 export const deskState = pgTable("desk_state", {
   name: text("name").primaryKey(),
   value: text("value").notNull(),

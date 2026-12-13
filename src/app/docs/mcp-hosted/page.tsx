@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { TOKEN } from "@/lib/constants";
+import { allowanceEnv } from "@/lib/mcp/allowance-rules";
 import { Code, Page, Section, Step, Table } from "../ui";
 
 export const metadata: Metadata = {
@@ -123,6 +124,25 @@ export default function HostedMcpPage() {
           <Code code={X402_CLIENT} lang="js" />
         </Step>
       </Section>
+
+      {allowanceEnv().on && (
+        // Shown once allowance mode is on (src/lib/mcp/allowance-rules.ts). Before that, check each AI provider's
+        // current docs for how its remote MCP tool sends a header, and add one example per provider here.
+        <Section id="allowance" title="Without a wallet: an allowance">
+          <p>
+            When the AI provider&apos;s servers call this server (the Grok API, OpenAI, Claude), there is no wallet to sign
+            with. Open an allowance on the <Link href="/playground/allowance">allowance page</Link> instead: you set a
+            total, a cap per call, a cap per day and an end date, and the money stays in your wallet. You get an agent
+            key, shown once.
+          </p>
+          <p>
+            Give the provider this server&apos;s address and the agent key as the authorization:{" "}
+            <code>Authorization: Bearer &lt;agent key&gt;</code>. Each paid call that answers is charged from your wallet
+            to the API&apos;s payee, one public transaction per call, and the answer carries it. The{" "}
+            <code>allowance</code> tool shows what is left. Close the allowance on the same page at any time.
+          </p>
+        </Section>
+      )}
 
       <Section id="cost" title="What a call costs">
         <p>

@@ -1,11 +1,13 @@
-// The hosted MCP server's rate limit, against an in-memory database (PGlite) with every migration applied. No network.
+// The hosted MCP server's rate limit and allowance mode's per-key lock, against an in-memory database (PGlite) with
+// every migration applied. No network.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { schema, type DB } from "@/db";
-import { MCP_PER_MINUTE, mcpOverLimit } from "./limit";
+import { allowanceDeps } from "./allowance-chain";
+import { MCP_KEYED_PER_ADDRESS, MCP_PER_MINUTE, mcpOverLimit } from "./limit";
 
 // getDb() hands out whatever sits here: an in-memory database for this file, never ./.pglite or DATABASE_URL.
 const db = drizzle(new PGlite(), { schema }) as unknown as DB;
@@ -14,9 +16,54 @@ const db = drizzle(new PGlite(), { schema }) as unknown as DB;
 const from = (ip: string) => new Headers({ "x-forwarded-for": ip });
 const NOW = Date.parse("2026-12-20T12:00:30Z");
 
+async function overAfter(n: number, call: () => Promise<boolean>) {
+  let over = false;
+  for (let i = 0; i < n; i++) over = await call();
+  return over;
+}
+
 test("each address gets 60 requests a minute, then a new minute starts over", async () => {
-  for (let i = 0; i < MCP_PER_MINUTE; i++) assert.equal(await mcpOverLimit(from("203.0.113.1"), NOW), false);
+  assert.equal(await overAfter(MCP_PER_MINUTE, () => mcpOverLimit(from("203.0.113.1"), NOW)), false);
   assert.equal(await mcpOverLimit(from("203.0.113.1"), NOW), true);
   assert.equal(await mcpOverLimit(from("203.0.113.2"), NOW), false, "another address isn't affected");
   assert.equal(await mcpOverLimit(from("203.0.113.1"), NOW + 60_000), false);
+});
+
+test("with an agent key: 60 a minute per key, many keys can share one address, made-up keys can't flood", async () => {
+  const ip = from("198.51.100.7");
+  assert.equal(await overAfter(MCP_PER_MINUTE, () => mcpOverLimit(ip, NOW, "0xkey1")), false);
+  assert.equal(await mcpOverLimit(ip, NOW, "0xkey1"), true);
+  assert.equal(await mcpOverLimit(ip, NOW, "0xkey2"), false, "a provider's address carries other developers' keys");
+  // Every request with a new key, from one address: stopped at the per-address cap for keyed requests.
+  let i = 0;
+  const stoppedAt = await (async () => {
+    for (; i < MCP_KEYED_PER_ADDRESS + 5; i++) if (await mcpOverLimit(ip, NOW, `0xmade-up-${i}`)) return i;
+    return null;
+  })();
+  assert.equal(stoppedAt, MCP_KEYED_PER_ADDRESS - 62, "62 keyed requests were already counted on this address");
+});
+
+test("the per-key lock: one holder at a time, released by its holder, taken over once it has ended", async () => {
+  const { state } = allowanceDeps();
+  const now = new Date(NOW);
+  const until = new Date(NOW + 90_000);
+  assert.equal(await state.acquire("mcp_allowance_lock:0xa", until, now), true);
+  assert.equal(await state.acquire("mcp_allowance_lock:0xa", new Date(NOW + 95_000), new Date(NOW + 5_000)), false);
+  assert.equal(await state.acquire("mcp_allowance_lock:0xb", until, now), true, "another key has its own lock");
+  // A release with the wrong end time (someone else's lock) leaves it.
+  await state.release("mcp_allowance_lock:0xa", new Date(NOW + 1));
+  assert.equal(await state.acquire("mcp_allowance_lock:0xa", until, now), false);
+  await state.release("mcp_allowance_lock:0xa", until);
+  assert.equal(await state.acquire("mcp_allowance_lock:0xa", until, now), true);
+  // A call that died never released it: after its end, the next call takes it over.
+  assert.equal(await state.acquire("mcp_allowance_lock:0xa", new Date(NOW + 200_000), new Date(NOW + 91_000)), true);
+});
+
+test("the block after a failed charge: set, read and removed", async () => {
+  const { state } = allowanceDeps();
+  assert.equal(await state.get("mcp_allowance_block:0xa"), null);
+  await state.set("mcp_allowance_block:0xa", "2026-12-20T12:00:00.000Z");
+  assert.equal(await state.get("mcp_allowance_block:0xa"), "2026-12-20T12:00:00.000Z");
+  await state.remove("mcp_allowance_block:0xa");
+  assert.equal(await state.get("mcp_allowance_block:0xa"), null);
 });
