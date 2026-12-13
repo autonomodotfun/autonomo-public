@@ -5,5 +5,5 @@
 node_modules
 .claude
 /examples
-mcp
-contracts
+/mcp
+/contracts
