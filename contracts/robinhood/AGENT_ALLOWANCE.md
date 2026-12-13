@@ -101,9 +101,13 @@ Used on Dec 13, 2026 (checked on chain after the deploy, and the code on chain i
 3. Calls the API; charges only if it answered below 400. The recipient is the API's payee as the gateway knows it,
    never a value from the request.
 4. Everything goes by wallet, since a wallet's allowances share its balance and approval: its calls run one at a time
-   (across all its keys), and a charge that fails after the call was served is owed by the wallet. The owed charge is
-   retried, same allowance and same call id, before any of the wallet's keys is served again; the contract refuses a
-   call id it has charged, so a retry can't charge twice, even when the first attempt did land unseen.
+   (across all its keys), and a charge not seen to land after the call was served is owed by the wallet. A charge can
+   land after the server stopped waiting for it (Dec 13, 2026: a send timed out at the RPC and landed ~20 s later), so
+   the server signs each charge itself and keeps its hash, and asks the contract (`charged`) whether the call id was
+   charged before it calls a charge owed, retries it or shows it as owed. One that landed is settled, its call marked
+   paid, before the wallet's next call or by the watch within 10 minutes. One that didn't is retried, same allowance
+   and same call id, before any of the wallet's keys is served again; the contract refuses a call id it has charged,
+   so a retry can't charge twice.
 5. The operator's transactions go out one at a time, each with the next nonce, so parallel charges don't collide.
 6. Call ids carry an HMAC made with the server's `CRON_SECRET`. The watch (every 10 minutes) alerts on a `Charged`
    event whose call id isn't signed: a charge made with the operator key from somewhere else.

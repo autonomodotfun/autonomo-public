@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { keccak256, type Hex } from "viem";
-import { allowancePayer, CHARGE_META, type AllowanceDeps, type GatewayLike } from "./allowance-mode";
-import { allowanceEnv, allowanceId, isOurCallId, makeCallId, owedName, parseAgentKey, priceIn, refusal, type Allowance } from "./allowance-rules";
+import { allowancePayer, CHARGE_META, settleLateCharges, type AllowanceDeps, type GatewayLike } from "./allowance-mode";
+import { allowanceEnv, allowanceId, isOurCallId, lockName, makeCallId, owedName, parseAgentKey, parseOwed, priceIn, refusal, type Allowance } from "./allowance-rules";
 
 const OWNER = "0x00000000000000000000000000000000000000aa" as Hex;
 const SECRET = "11".repeat(32);
@@ -31,12 +31,21 @@ const open = (over: Partial<Allowance> = {}): Allowance => ({
 const GATEWAY: GatewayLike = { id: 7, slug: "token-risk", name: "Risk Checker", status: "active", owner: "0xowner", payTo: SAFE, upstreamUrl: "https://tools.autonomo.fun/v1" };
 const PRICE = { accepts: [{ scheme: "exact", network: "eip155:4663", asset: USDG, amount: "30000", payTo: "0xsplitter" }] };
 
+/** A transaction hash for the fakes. */
+const hash = (n: number) => `0x${n.toString(16).padStart(64, "0")}`;
+
 /** Stand-ins for the chain, the database and the gateway, recording what happened. */
 function fakes({ allowance = open(), chargeable = 500_000n, upstream = 200, chargeFails = "" as string, payee = true, price = PRICE } = {}) {
   const log: string[] = [];
   const kv = new Map<string, string>();
-  const recorded: { settled: boolean; tx: string | null; amount: string; payer: string }[] = [];
+  const recorded: { id: number; settled: boolean; tx: string | null; amount: string; payer: string }[] = [];
   const reads: string[] = [];
+  /** The contract's charges: call id → transaction. */
+  const onChain = new Map<string, string>();
+  /** How charges fail: by name; `sent`, after the transaction was sent (the error carries it); `lands`, it lands all the same. */
+  let failing = { name: chargeFails, sent: false, lands: false };
+  /** Transactions sent that haven't landed: call id → transaction. */
+  const inFlight = new Map<string, string>();
   let n = 0;
   let ids = 0;
   const deps: AllowanceDeps = {
@@ -46,10 +55,21 @@ function fakes({ allowance = open(), chargeable = 500_000n, upstream = 200, char
       isPayee: async (r) => (log.push(`isPayee ${r}`), payee),
       charge: async (id, recipient, amount, callId) => {
         log.push(`charge ${recipient} ${amount} ${callId.slice(0, 6)}`);
-        if (chargeFails) throw Object.assign(new Error(chargeFails), { name: chargeFails });
-        return { tx: `0xtx${++n}` };
+        if (onChain.has(callId)) throw Object.assign(new Error("AlreadyCharged"), { name: "AlreadyCharged" });
+        if (failing.name && !failing.sent) throw Object.assign(new Error(failing.name), { name: failing.name });
+        if (failing.name) {
+          const tx = hash(++n);
+          if (failing.lands) onChain.set(callId, tx);
+          else inFlight.set(callId, tx);
+          throw Object.assign(new Error(failing.name), { name: failing.name, tx });
+        }
+        const tx = `0xtx${++n}`;
+        onChain.set(callId, tx);
+        return { tx };
       },
-      lastCharges: async () => (reads.push("lastCharges"), [{ tx: "0xtx1", amount: 30_000n, recipient: SAFE }]),
+      wasCharged: async (_id, callId) => (log.push(`wasCharged ${callId.slice(0, 6)}`), onChain.has(callId)),
+      chargeTx: async (_id, callId) => onChain.get(callId) ?? null,
+      lastCharges: async () => (reads.push("lastCharges"), [...onChain.values()].reverse().map((tx) => ({ tx, amount: 30_000n, recipient: SAFE }))),
     },
     state: {
       acquire: async (name, until, now) => {
@@ -64,6 +84,7 @@ function fakes({ allowance = open(), chargeable = 500_000n, upstream = 200, char
       get: async (name) => kv.get(name) ?? null,
       set: async (name, value) => void kv.set(name, value),
       remove: async (name) => void kv.delete(name),
+      list: async (prefix) => [...kv].filter(([name]) => name.startsWith(prefix)).map(([name, value]) => ({ name, value })),
     },
     gateway: {
       get: async (slug) => (slug === GATEWAY.slug || slug === "arena-pack" ? { ...GATEWAY, slug } : null),
@@ -71,7 +92,13 @@ function fakes({ allowance = open(), chargeable = 500_000n, upstream = 200, char
         log.push(`forward ${new URL(request.url).pathname} ${path}`);
         return upstream < 400 ? Response.json({ score: "low" }) : Response.json({ message: "The API didn't answer." }, { status: upstream });
       },
-      record: async (row) => void recorded.push(row),
+      record: async (row) => recorded.push({ id: recorded.length + 1, ...row }),
+      settle: async (wallet, owed, tx) => {
+        log.push(`settle ${owed.row} ${tx.slice(0, 6)}`);
+        const row = recorded.find((r) => r.id === owed.row && r.payer === wallet && !r.settled);
+        if (row) Object.assign(row, { settled: true, tx });
+        return Boolean(row);
+      },
       flush: (payee) => void log.push(`flush ${payee}`),
     },
     quote: async (url, payer) => (log.push(`quote ${new URL(url).pathname} as ${payer}`), price),
@@ -80,7 +107,20 @@ function fakes({ allowance = open(), chargeable = 500_000n, upstream = 200, char
     now: () => NOW,
     callId: () => `0x0${++ids}${"0".repeat(62)}` as Hex,
   };
-  return { deps, log, kv, recorded, reads, fail: (name: string) => (chargeFails = name) };
+  return {
+    deps,
+    log,
+    kv,
+    recorded,
+    reads,
+    onChain,
+    fail: (name: string, how: { sent?: boolean; lands?: boolean } = {}) => (failing = { name, sent: how.sent ?? false, lands: how.lands ?? false }),
+    /** The transactions sent and not landed yet land now. */
+    land: () => {
+      for (const [callId, tx] of inFlight) onChain.set(callId, tx);
+      inFlight.clear();
+    },
+  };
 }
 
 const textOf = (r: { content: { text: string }[] }) => r.content[0].text;
@@ -176,9 +216,10 @@ test("a failed charge is owed by the wallet: retried, same allowance and call id
   assert.deepEqual(first._meta?.[CHARGE_META], { charged: null, owed: "0.03 USDG, charged before this wallet's next call" });
   assert.ok(f.log.includes("alert Allowance charge failed"));
   assert.ok(!f.log.some((l) => l.startsWith("flush")), "nothing to flush when nothing was paid");
+  assert.ok(!f.log.some((l) => l.startsWith("wasCharged")), "nothing was sent, so the chain isn't asked");
   assert.deepEqual(f.recorded.map((r) => r.settled), [false]);
   const owed = JSON.parse(f.kv.get(owedName(OWNER))!);
-  assert.deepEqual([owed.id, owed.amount, owed.callId.slice(0, 6), owed.slug], [key.id, "30000", "0x0100", "token-risk"]);
+  assert.deepEqual([owed.id, owed.amount, owed.callId.slice(0, 6), owed.slug, owed.row, owed.tx], [key.id, "30000", "0x0100", "token-risk", 1, undefined]);
 
   // Another key of the same wallet: the owed charge is retried first, and while it fails nothing is served.
   const other = parseAgentKey(`${OWNER}.${"22".repeat(32)}`)!;
@@ -195,23 +236,133 @@ test("a failed charge is owed by the wallet: retried, same allowance and call id
   assert.ok(f.log.includes("alert Allowance charge recovered"));
   assert.equal(f.kv.has(owedName(OWNER)), false);
   assert.deepEqual(f.log.filter((l) => l.startsWith("charge")).slice(-2), [`charge ${SAFE} 30000 0x0100`, `charge ${SAFE} 30000 0x0200`]);
+  assert.deepEqual(
+    f.recorded.map((r) => [r.settled, r.tx]),
+    [
+      [true, "0xtx1"],
+      [true, "0xtx2"],
+    ],
+    "the owed call is marked paid by its charge",
+  );
 });
 
-test("an owed charge that had landed after all (AlreadyCharged) is cleared, not charged again", async () => {
+test("an owed charge that landed unseen is settled, not charged again: AlreadyCharged when the chain couldn't say before", async () => {
   const f = fakes();
-  f.kv.set(owedName(OWNER), JSON.stringify({ id: key.id, recipient: SAFE, amount: "30000", callId: `0x09${"0".repeat(62)}`, token: USDG, slug: "token-risk", at: NOW.toISOString() }));
-  f.fail("AlreadyCharged");
-  const payer = allowancePayer({ key, origin: ORIGIN, deps: f.deps });
-  const charge = f.deps.chain.charge;
-  f.deps.chain.charge = async (...args) => {
-    const r = charge(...args);
-    f.fail("");
-    return r;
-  };
-  const result = await payer.call("token-risk", "/risk/0xabc");
+  const callId = `0x09${"0".repeat(62)}`;
+  f.onChain.set(callId, hash(9));
+  f.kv.set(owedName(OWNER), JSON.stringify({ id: key.id, recipient: SAFE, amount: "30000", callId, token: USDG, slug: "token-risk", at: NOW.toISOString() }));
+  f.deps.chain.wasCharged = async () => null;
+  const result = await allowancePayer({ key, origin: ORIGIN, deps: f.deps }).call("token-risk", "/risk/0xabc");
   assert.equal(result.isError, undefined);
   assert.equal(f.kv.has(owedName(OWNER)), false);
+  assert.ok(f.log.includes("alert Allowance charge landed late"));
   assert.ok(!f.log.includes("alert Allowance charge recovered"), "nothing was recovered: it had been paid");
+  assert.equal(f.log.filter((l) => l.startsWith("charge")).length, 2, "the refused retry, then the new call's charge");
+});
+
+test("a charge sent and not seen to land: the answer and the status say so, and the watch settles it once it lands", async () => {
+  const f = fakes();
+  f.fail("TimeoutError", { sent: true });
+  const payer = allowancePayer({ key, origin: ORIGIN, deps: f.deps });
+  const first = await payer.call("token-risk", "/risk/0xabc");
+  assert.equal(first.isError, undefined, "the call was served");
+  assert.deepEqual(first._meta?.[CHARGE_META], {
+    charged: null,
+    pending: `0.03 USDG, sent in ${hash(1)} and not seen to land yet. If it doesn't land, it is charged before this wallet's next call.`,
+  });
+  assert.ok(f.log.includes("wasCharged 0x0100"), "the chain is asked before the charge is called owed");
+  assert.ok(f.log.includes("alert Allowance charge not confirmed"));
+  assert.deepEqual(f.recorded.map((r) => [r.settled, r.tx]), [[false, null]]);
+  const owed = parseOwed(f.kv.get(owedName(OWNER))!)!;
+  assert.deepEqual([owed.row, owed.tx], [1, hash(1)]);
+  assert.match(String(((await payer.status()) as Record<string, unknown>).owed), /0\.03 USDG for an earlier call \(token-risk\), sent in 0x0{63}1 and not seen to land yet/);
+
+  assert.equal(await settleLateCharges(f.deps), 0, "not landed: still owed");
+  assert.ok(f.kv.has(owedName(OWNER)));
+
+  f.land();
+  assert.equal(((await payer.status()) as Record<string, unknown>).owed, undefined, "landed: not owed any more");
+  assert.equal(await settleLateCharges(f.deps), 1);
+  assert.equal(f.kv.has(owedName(OWNER)), false);
+  assert.deepEqual(f.recorded.map((r) => [r.settled, r.tx]), [[true, hash(1)]], "the call is marked paid by the charge that landed");
+  assert.ok(f.log.includes(`flush ${SAFE}`));
+  assert.ok(f.log.includes("alert Allowance charge landed late"));
+  assert.equal(f.kv.has(lockName(OWNER)), false, "the watch released the wallet's lock");
+  assert.equal(await settleLateCharges(f.deps), 0, "settled once");
+  assert.equal(f.log.filter((l) => l.startsWith("charge")).length, 1, "never charged again");
+});
+
+test("a charge that lands just after the wait for it ended is answered as charged", async () => {
+  const f = fakes();
+  f.fail("WaitForTransactionReceiptTimeoutError", { sent: true, lands: true });
+  const result = await allowancePayer({ key, origin: ORIGIN, deps: f.deps }).call("token-risk", "/risk/0xabc");
+  assert.deepEqual(result._meta?.[CHARGE_META], { charged: "0.03 USDG", network: "eip155:4663", transaction: hash(1) });
+  assert.deepEqual(f.recorded.map((r) => [r.settled, r.tx]), [[true, hash(1)]]);
+  assert.equal(f.kv.has(owedName(OWNER)), false);
+  assert.ok(f.log.includes(`flush ${SAFE}`));
+  assert.ok(!f.log.some((l) => l.startsWith("alert")));
+});
+
+test("a late charge is settled before the wallet's next call, which goes on without a second charge", async () => {
+  const f = fakes();
+  f.fail("TimeoutError", { sent: true });
+  await allowancePayer({ key, origin: ORIGIN, deps: f.deps }).call("token-risk", "/risk/0xabc");
+  f.fail("");
+  f.land();
+  const other = parseAgentKey(`${OWNER}.${"22".repeat(32)}`)!;
+  const next = await allowancePayer({ key: other, origin: ORIGIN, deps: f.deps }).call("token-risk", "/risk/0xdef");
+  assert.equal(next.isError, undefined);
+  assert.deepEqual(f.log.filter((l) => l.startsWith("charge")), [`charge ${SAFE} 30000 0x0100`, `charge ${SAFE} 30000 0x0200`], "the owed charge isn't sent again");
+  assert.deepEqual(
+    f.recorded.map((r) => [r.settled, r.tx]),
+    [
+      [true, hash(1)],
+      [true, "0xtx2"],
+    ],
+  );
+  assert.ok(f.log.includes("alert Allowance charge landed late"));
+});
+
+test("a retried owed charge that is sent and not seen to land keeps the wallet waiting, with its transaction", async () => {
+  const f = fakes({ chargeFails: "TransferFailed" });
+  await allowancePayer({ key, origin: ORIGIN, deps: f.deps }).call("token-risk", "/risk/0xabc");
+  f.fail("TimeoutError", { sent: true });
+  const second = await allowancePayer({ key, origin: ORIGIN, deps: f.deps }).call("token-risk", "/risk/0xdef");
+  assert.equal(second.isError, true);
+  assert.ok(textOf(second).includes(`Its charge was just sent again (${hash(1)}); once it lands, calls go on.`), textOf(second));
+  assert.equal(parseOwed(f.kv.get(owedName(OWNER))!)!.tx, hash(1));
+  f.land();
+  f.fail("");
+  const third = await allowancePayer({ key, origin: ORIGIN, deps: f.deps }).call("token-risk", "/risk/0xdef");
+  assert.equal(third.isError, undefined);
+  assert.deepEqual(
+    f.recorded.map((r) => [r.settled, r.tx]),
+    [
+      [true, hash(1)],
+      [true, "0xtx2"],
+    ],
+  );
+});
+
+test("the watch leaves a wallet alone while one of its calls runs", async () => {
+  const f = fakes();
+  f.fail("TimeoutError", { sent: true });
+  await allowancePayer({ key, origin: ORIGIN, deps: f.deps }).call("token-risk", "/risk/0xabc");
+  f.land();
+  const until = new Date(NOW.getTime() + 60_000);
+  assert.equal(await f.deps.state.acquire(lockName(OWNER), until, NOW), true);
+  assert.equal(await settleLateCharges(f.deps), 0, "the running call settles it itself");
+  assert.ok(f.kv.has(owedName(OWNER)));
+  await f.deps.state.release(lockName(OWNER), until);
+  assert.equal(await settleLateCharges(f.deps), 1);
+});
+
+test("owed charges from before rows and transactions were kept with them still read; bad fields are dropped", () => {
+  const old = { id: key.id, recipient: SAFE, amount: "30000", callId: `0x09${"0".repeat(62)}`, token: USDG, slug: "token-risk", at: NOW.toISOString() };
+  assert.deepEqual(parseOwed(JSON.stringify(old)), old);
+  assert.deepEqual(parseOwed(JSON.stringify({ ...old, row: 7, tx: hash(5) })), { ...old, row: 7, tx: hash(5) });
+  assert.deepEqual(parseOwed(JSON.stringify({ ...old, row: -1, tx: "0x12" })), old);
+  assert.equal(parseOwed(JSON.stringify({ ...old, amount: "1e3" })), null);
 });
 
 test("calls from one wallet run one at a time, across its keys, so they can't pass its balance or approval together", async () => {
@@ -272,6 +423,7 @@ test("allowance status for a made-up key: one read, nothing more", async () => {
 
 test("allowance status: what is left, today and in all, and the last charges", async () => {
   const f = fakes({ allowance: open({ spent: 1_000_000n, day: TODAY, daySpent: 500_000n }) });
+  f.onChain.set(`0x01${"0".repeat(62)}`, "0xtx1");
   const s = (await allowancePayer({ key, origin: ORIGIN, deps: f.deps }).status()) as Record<string, unknown>;
   assert.equal(s.open, true);
   assert.equal(s.token, "USDG");

@@ -45,6 +45,7 @@ export const ALLOWANCE_ABI = parseAbi([
   "function operator() view returns (address)",
   "function paused() view returns (bool)",
   "function charge(bytes32 id, address recipient, uint128 amount, bytes32 callId) returns (address)",
+  "function charged(bytes32 id, bytes32 callId) view returns (bool)",
   "function factory() view returns (address)",
   "error UnknownAllowance()",
   "error AllowanceClosed()",
@@ -139,20 +140,30 @@ export function refusal(a: Allowance | null, chargeable: bigint, price: bigint, 
 
 /** The names of a wallet's lock and owed charge in desk_state (src/db/schema.ts), the database's small named values. */
 export const lockName = (owner: string) => `mcp_allowance_lock:${owner.toLowerCase()}`;
-export const owedName = (owner: string) => `mcp_allowance_owed:${owner.toLowerCase()}`;
+export const OWED_PREFIX = "mcp_allowance_owed:";
+export const owedName = (owner: string) => `${OWED_PREFIX}${owner.toLowerCase()}`;
 
 /**
- * A charge that failed after its call was served. It is retried as it was, same allowance and same call id, so it
- * can't be charged twice: the contract refuses a call id it has charged (AlreadyCharged), which also covers a charge
- * that did land but wasn't seen to (a receipt that timed out).
+ * A charge not seen to land after its call was served: owed by the wallet. A charge can land after the server stopped
+ * waiting for it (Dec 13, 2026: a slow RPC took ~35 s), so the contract is asked whether the call id was charged
+ * before an owed charge is retried or shown, and the watch settles the ones that landed every 10 minutes. A retry is
+ * the same charge, same allowance and same call id, so it can't be charged twice: the contract refuses a call id it
+ * has charged (AlreadyCharged).
+ *
+ * `row` is the call's row in gateway_calls, marked paid once the charge is seen; `tx` the last charge sent for it, if
+ * one was. Charges owed before these were kept have neither.
  */
-export type Owed = { id: Hex; recipient: string; amount: string; callId: Hex; token: string; slug: string; at: string };
+export type Owed = { id: Hex; recipient: string; amount: string; callId: Hex; token: string; slug: string; at: string; row?: number; tx?: string };
+
+/** 32 bytes in hex: allowance ids, call ids, transaction hashes. */
+export const BYTES32 = /^0x[0-9a-f]{64}$/i;
 
 export function parseOwed(value: string | null): Owed | null {
   if (!value) return null;
   try {
-    const o = JSON.parse(value) as Owed;
-    return /^0x[0-9a-f]{64}$/i.test(o.id) && /^0x[0-9a-f]{64}$/i.test(o.callId) && /^\d+$/.test(o.amount) ? o : null;
+    const { row, tx, ...o } = JSON.parse(value) as Owed;
+    if (!BYTES32.test(o.id) || !BYTES32.test(o.callId) || !/^\d+$/.test(o.amount)) return null;
+    return { ...o, ...(Number.isSafeInteger(row) && row! > 0 ? { row } : {}), ...(typeof tx === "string" && BYTES32.test(tx) ? { tx } : {}) };
   } catch {
     return null;
   }

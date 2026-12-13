@@ -365,9 +365,11 @@ export async function getOwnedGateway(slug: string, owner: string) {
   return g ?? null;
 }
 
-export async function recordCall(row: typeof gatewayCalls.$inferInsert) {
+/** Logs a call; returns its row's id. */
+export async function recordCall(row: typeof gatewayCalls.$inferInsert): Promise<number> {
   const db = await getDb();
-  await db.insert(gatewayCalls).values(row);
+  const [{ id }] = await db.insert(gatewayCalls).values(row).returning({ id: gatewayCalls.id });
+  return id;
 }
 
 const since = (days: number) => new Date(Date.now() - days * 86_400_000);
