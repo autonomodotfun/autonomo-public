@@ -1,10 +1,14 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { notFound } from "next/navigation";
+import { TOKEN } from "@/lib/constants";
 import { allowanceEnv } from "@/lib/mcp/allowance-rules";
 import { OpenAllowance } from "./allowance";
 
 // Where a developer opens an agent allowance for the hosted MCP server (src/lib/mcp/allowance-rules.ts). It answers
 // 404 until allowance mode is on (HOSTED_MCP_ALLOWANCE=on, with the contract's address and the operator key set).
+// The caps named below are the contract's maxTotalCap as set at deploy (Dec 13, 2026); the guide (docs/mcp-hosted)
+// names them too. If the owner changes them (MaxTotalCapSet), change both texts.
 
 // The title is only given while allowance mode is on, so the not-found page shown before that names nothing.
 export function generateMetadata(): Metadata {
@@ -28,7 +32,11 @@ export default function AllowancePage() {
         For an agent that calls Autonomo&apos;s MCP server from an AI provider&apos;s servers (the Grok API, OpenAI, Claude)
         and has no wallet to pay with. You set the caps and the end date; the money stays in your wallet, and each call
         is charged from it to the API&apos;s payee, one public transaction per call. You can close the allowance at any
-        time, or set your wallet&apos;s approval to zero.
+        time, or set your wallet&apos;s approval to zero. How to give the key to Claude, OpenAI or the Grok API:{" "}
+        <Link href="/docs/mcp-hosted#allowance" className="underline">
+          the hosted MCP guide
+        </Link>
+        .
       </p>
       <p className="rounded-lg border border-line p-4 text-sm">
         <strong>Not audited yet; an outside audit is planned.</strong> The{" "}
@@ -36,7 +44,8 @@ export default function AllowancePage() {
           AgentAllowance contract
         </a>{" "}
         is public and tested, but no outside firm has reviewed it yet. Until then, keep allowances small: what an allowance
-        can ever take is its total cap, and one allowance holds at most what the contract allows for now.
+        can ever take is its total cap. The contract caps that total at 50 USDG or 360,000 {TOKEN.symbol} for now, per
+        allowance, not per wallet: a wallet can open several allowances, and what they can take adds up.
       </p>
       <OpenAllowance contract={env.contract} startBlock={process.env.AGENT_ALLOWANCE_START_BLOCK?.trim() || "0"} mcpUrl="https://autonomo.fun/mcp" />
     </main>

@@ -74,6 +74,63 @@ const result = await client.callTool("token_report", { token: "0x…", payer: ac
 console.log(result.content[0].text);
 console.log("Paid in", result.paymentResponse?.transaction);`;
 
+// With an allowance (below): the agent key goes in AUTONOMO_AGENT_KEY, and each provider's servers call this server.
+const ASK = "How risky is the token 0x… on Robinhood Chain?";
+
+const CLAUDE_ALLOWANCE = `curl https://api.anthropic.com/v1/messages \\
+  -H "content-type: application/json" \\
+  -H "x-api-key: $ANTHROPIC_API_KEY" \\
+  -H "anthropic-version: 2026-10-21" \\
+  -H "anthropic-beta: mcp-client-2025-11-20,server-side-fallback-2026-07-01" \\
+  -d @- <<EOF
+{
+  "model": "claude-opus-5-5",
+  "max_tokens": 16000,
+  "fallbacks": "default",
+  "messages": [{ "role": "user", "content": "${ASK}" }],
+  "mcp_servers": [{
+    "type": "url",
+    "url": "${MCP_URL}",
+    "name": "autonomo",
+    "authorization_token": "$AUTONOMO_AGENT_KEY"
+  }],
+  "tools": [{ "type": "mcp_toolset", "mcp_server_name": "autonomo" }]
+}
+EOF`;
+
+const OPENAI_ALLOWANCE = `curl https://api.openai.com/v1/responses \\
+  -H "Content-Type: application/json" \\
+  -H "Authorization: Bearer $OPENAI_API_KEY" \\
+  -d @- <<EOF
+{
+  "model": "gpt-6.3-astra",
+  "input": "${ASK}",
+  "tools": [{
+    "type": "mcp",
+    "server_label": "autonomo",
+    "server_url": "${MCP_URL}",
+    "authorization": "$AUTONOMO_AGENT_KEY",
+    "require_approval": "never"
+  }]
+}
+EOF`;
+
+const GROK_ALLOWANCE = `curl https://api.x.ai/v1/responses \\
+  -H "Content-Type: application/json" \\
+  -H "Authorization: Bearer $XAI_API_KEY" \\
+  -d @- <<EOF
+{
+  "model": "grok-4.7",
+  "input": [{ "role": "user", "content": "${ASK}" }],
+  "tools": [{
+    "type": "mcp",
+    "server_label": "autonomo",
+    "server_url": "${MCP_URL}",
+    "authorization": "$AUTONOMO_AGENT_KEY"
+  }]
+}
+EOF`;
+
 export default function HostedMcpPage() {
   return (
     <Page title="Hosted MCP server">
@@ -126,8 +183,9 @@ export default function HostedMcpPage() {
       </Section>
 
       {allowanceEnv().on && (
-        // Shown once allowance mode is on (src/lib/mcp/allowance-rules.ts). Before that, check each AI provider's
-        // current docs for how its remote MCP tool sends a header, and add one example per provider here.
+        // Shown once allowance mode is on (src/lib/mcp/allowance-rules.ts). The three examples follow each provider's
+        // remote MCP docs as read on Dec 13, 2026: Claude's MCP connector, and the mcp tool of OpenAI's and xAI's
+        // Responses APIs.
         <Section id="allowance" title="Without a wallet: an allowance">
           <p>
             When the AI provider&apos;s servers call this server (the Grok API, OpenAI, Claude), there is no wallet to sign
@@ -136,14 +194,30 @@ export default function HostedMcpPage() {
             key, shown once.
           </p>
           <p>
-            Give the provider this server&apos;s address and the agent key as the authorization:{" "}
-            <code>Authorization: Bearer &lt;agent key&gt;</code>. Each paid call that answers is charged from your wallet
-            to the API&apos;s payee, one public transaction per call, and the answer carries it. The{" "}
-            <code>allowance</code> tool shows what is left. Close the allowance on the same page at any time.
+            Give the provider this server&apos;s address and the agent key, as below. Each paid call that answers is
+            charged from your wallet to the API&apos;s payee, one public transaction per call. The <code>allowance</code>{" "}
+            tool shows what is left. Close the allowance on the same page at any time.
+          </p>
+          <p>
+            The caps hold per allowance, not per wallet. The contract caps each allowance&apos;s total at 50 USDG or
+            360,000 {TOKEN.symbol} for now, but a wallet can open several allowances, and what they can take adds up.
           </p>
           <p>
             The AgentAllowance contract hasn&apos;t had an outside audit yet; one is planned. Until then, keep allowances
             small: one can never take more than its total cap.
+          </p>
+          <p>Claude (Messages API, MCP connector):</p>
+          <Code code={CLAUDE_ALLOWANCE} lang="bash" />
+          <p>OpenAI (Responses API):</p>
+          <Code code={OPENAI_ALLOWANCE} lang="bash" />
+          <p>The Grok API (Responses API):</p>
+          <Code code={GROK_ALLOWANCE} lang="bash" />
+          <p>
+            Put the agent key in as it is, without &ldquo;Bearer&rdquo;: the provider sends it in the{" "}
+            <code>Authorization</code> header, and the server reads it with or without that word. From your own MCP
+            client, send <code>Authorization: Bearer &lt;agent key&gt;</code>. To let the model use only some of the
+            tools, list them in <code>allowed_tools</code> (OpenAI, Grok) or in the toolset&apos;s <code>configs</code>{" "}
+            (Claude).
           </p>
         </Section>
       )}
