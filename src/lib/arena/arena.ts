@@ -186,6 +186,33 @@ export const short = (wallet: string) => `${wallet.slice(0, 6)}…${wallet.slice
 
 // ---------------------------------------------------------------------------------------------- scoring and prizes
 
+/** A held token's market at one hourly reading, kept so open positions can be valued over the week's last hours. */
+export type Mark = { hour: Date; priceUsd: number; exitUsd: number | null };
+
+/** Where an hour's mark for a token is kept (desk_state). */
+export const markKey = (hour: Date, token: string) => `arena_mark:${hour.toISOString()}:${token.toLowerCase()}`;
+
+/** The first hour whose marks value open positions at the end: ARENA.closingHours before the week ends. */
+export const closingFrom = () => new Date(ARENA.endsAt.getTime() - ARENA.closingHours * HOUR);
+
+const median = (values: number[]) => {
+  const v = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(v.length / 2);
+  return v.length % 2 ? v[mid] : (v[mid - 1] + v[mid]) / 2;
+};
+
+/**
+ * An open position's value at the end of the week: the middle of its value at each hourly mark of the week's last
+ * ARENA.closingHours, counting only marks read after it was opened, so a pump in the last minutes can't carry it.
+ * Each mark values the position as the leaderboard does (price, less what selling that much would cost against the
+ * pool's exit side). Null when no mark falls in that window: the caller keeps its last value then.
+ */
+export function closingValue(tokens: number, openedAt: Date, marks: Mark[], value: (tokens: number, priceUsd: number, exitUsd: number | null) => number) {
+  const from = Math.max(closingFrom().getTime(), openedAt.getTime());
+  const values = marks.filter((m) => m.hour.getTime() >= from && m.hour < ARENA.endsAt).map((m) => value(tokens, m.priceUsd, m.exitUsd));
+  return values.length ? median(values) : null;
+}
+
 export type Reading = { hour: Date; valueUsd: number | null; positionsUsd: number | null };
 
 /**

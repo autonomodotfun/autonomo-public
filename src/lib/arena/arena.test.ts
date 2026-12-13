@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ARENA, arenaDay, arenaTime, cleanSettings, deskIdOf, exposurePercent, HOLDING_RAW, hourOf, mandateFor, phaseAt, prizeBlocks, rankStandings, STYLES, type Standing } from "./arena";
+import { ARENA, arenaDay, arenaTime, cleanSettings, closingFrom, closingValue, deskIdOf, exposurePercent, HOLDING_RAW, hourOf, mandateFor, markKey, phaseAt, prizeBlocks, rankStandings, STYLES, type Standing } from "./arena";
 import { LIMITS } from "@/lib/desk/mandate";
 
 const H = 3_600_000;
@@ -113,4 +113,21 @@ test("ties go to the desk with fewer trades", () => {
     ranked.map((r) => r.wallet),
     ["0xfew", "0xmany"],
   );
+});
+
+test("an open position's final value is its middle value over the week's last 12 hourly marks, from its opening on", () => {
+  assert.deepEqual(closingFrom(), at("2026-12-13T11:00:00Z"));
+  const value = (tokens: number, price: number) => tokens * price;
+  const mark = (iso: string, priceUsd: number) => ({ hour: at(iso), priceUsd, exitUsd: null });
+  const marks = [
+    mark("2026-12-13T10:00:00Z", 100), // before the window: never counts
+    ...Array.from({ length: 11 }, (_, i) => mark(`2026-12-13T${String(11 + i).padStart(2, "0")}:00:00Z`, 1)),
+    mark("2026-12-13T22:00:00Z", 50), // a pump in the last hour
+    mark("2026-12-13T23:00:00Z", 100), // after the end: never counts
+  ];
+  assert.equal(closingValue(10, at("2026-12-10T00:00:00Z"), marks, value), 10, "the pump moves the middle, not the value");
+  assert.equal(closingValue(10, at("2026-12-13T21:30:00Z"), marks, value), 500, "opened late: only the marks read after it");
+  assert.equal(closingValue(10, at("2026-12-13T20:30:00Z"), marks, value), 255, "two marks: halfway between them");
+  assert.equal(closingValue(10, at("2026-12-13T22:30:00Z"), marks, value), null, "no mark after it opened: the caller keeps its last value");
+  assert.equal(markKey(at("2026-12-13T11:00:00Z"), "0xABC"), "arena_mark:2026-12-13T11:00:00.000Z:0xabc");
 });

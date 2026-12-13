@@ -9,7 +9,7 @@ import { eq, like } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { schema, type DB } from "@/db";
-import { ARENA, deskIdOf } from "@/lib/arena/arena";
+import { ARENA, deskIdOf, hourOf, markKey } from "@/lib/arena/arena";
 import { buildBoard } from "@/lib/arena/arena-board";
 import { desksToRun, readValues, releaseArenaLock, runEngine, takeArenaLock, type Upstream } from "@/lib/arena/arena-engine";
 import { arenaAnswer, creditPack, payerOf } from "@/lib/arena/arena-paid";
@@ -197,6 +197,11 @@ test("hourly values, exposure and the leaderboard, with trades shown a day later
   assert.equal(await readValues(new Date(START - HOUR)), 0, "no readings before the week");
   assert.equal(await readValues(NOW), 6, "each entry and each house desk");
   assert.equal(await readValues(new Date(NOW.getTime() + 5 * 60_000)), 0, "once an hour");
+  const marks = await (await getDb()).select().from(schema.deskState).where(like(schema.deskState.name, "arena_mark:%"));
+  const held = new Set((await (await getDb()).select().from(deskPositions)).filter((p) => !p.closedAt).map((p) => p.token));
+  assert.ok(held.size > 0);
+  assert.deepEqual(new Set(marks.map((m) => m.name)), new Set([...held].map((t) => markKey(hourOf(NOW), t))), "one mark per held token this hour");
+  assert.ok(marks.every((m) => JSON.parse(m.value).priceUsd === PRICE));
   const later = new Date(NOW.getTime() + HOUR);
   await readValues(later);
 

@@ -1,7 +1,7 @@
 import "server-only";
 import { and, desc, eq, gt, gte, isNull, like, sql } from "drizzle-orm";
 import { getDb, schema } from "@/db";
-import { ARENA, deskIdOf, hourOf, mandateFor, phaseAt, STYLES, type Settings, type StyleId } from "@/lib/arena/arena";
+import { ARENA, deskIdOf, hourOf, mandateFor, markKey, phaseAt, STYLES, type Settings, type StyleId } from "@/lib/arena/arena";
 import type { Market, TokenReport } from "@/lib/desk/analysts";
 import { bookValue, markValue } from "@/lib/desk/decide";
 import { deskWallet } from "@/lib/desk/desk-pay";
@@ -263,9 +263,21 @@ export async function readValues(now = new Date()) {
     (await db.select({ wallet: arenaReadings.wallet }).from(arenaReadings).where(and(eq(arenaReadings.hour, hour), sql`${arenaReadings.valueUsd} is not null`))).map((r) => r.wallet),
   );
   let n = 0;
+  const marked = new Set<string>();
   for (const wallet of wallets.filter((w) => !done.has(w))) {
     const book = await readBook(deskIdOf(wallet));
     const markets = await deskIO().storedMarkets(book.positions.map((p) => p.token));
+    // Each held token's market this hour, once, for the final valuation (closingValue in arena.ts). The first one
+    // read in the hour stays.
+    for (const [token, m] of markets) {
+      if (marked.has(token) || m.priceUsd === null || !(m.priceUsd > 0)) continue;
+      marked.add(token);
+      await db
+        .insert(deskState)
+        .values({ name: markKey(hour, token), value: JSON.stringify({ priceUsd: m.priceUsd, exitUsd: m.exitUsd ?? null }) })
+        .onConflictDoNothing({ target: deskState.name })
+        .catch((e) => console.error("arena mark not kept", token, clean(e)));
+    }
     const value = bookValue(book, markets);
     const positions = book.positions.reduce((s, p) => {
       const m = markets.get(p.token);
