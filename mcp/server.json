@@ -1,10 +1,16 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.autonomodotfun/autonomo",
-  "title": "Autonomo",
-  "description": "AI agents find x402 APIs and pay per call in USDG or $AUTONOMO on Robinhood Chain or USDC on Base.",
+  "title": "Autonomo, x402 data for Robinhood",
+  "description": "Agents find x402 data APIs for Robinhood Chain and Base and pay per call. Local or hosted by URL.",
   "websiteUrl": "https://autonomo.fun",
-  "version": "0.1.6",
+  "version": "0.1.7",
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://autonomo.fun/mcp"
+    }
+  ],
   "packages": [
     {
       "registryType": "npm",

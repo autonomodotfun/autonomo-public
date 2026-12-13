@@ -5,6 +5,13 @@ repo gets a copy of each release.
 
 ## December 13, 2026
 
+- **Autonomo's MCP server by URL.** `https://autonomo.fun/mcp` (Streamable HTTP) needs nothing installed and no
+  key: `find_apis`, `get_price` and `how_to_pay` are free, and `token_report`, `holders_bundles`, `dev_wallet`,
+  `token_risk`, `new_launches` and `call_api` are paid per call with x402 over MCP. Called without a payment, a paid
+  tool answers with the API's price list; an x402 MCP client such as `@x402/mcp` signs one option and calls again.
+  The server holds no wallet: it hands the payment to the API's gateway, so prices, the holder price (`payer`) and
+  "no charge when the API fails" are the same as for a direct call. Guide:
+  [Hosted MCP server](https://autonomo.fun/docs/mcp-hosted).
 - **The Agent Arena prize wallet.** The Arena's prizes, 10,000,000 Autonomo-tokens (1% of the supply), moved on
   December 13 from the creator wallet, where the November 30 buyback sat, to a wallet that does nothing else:
   `0x28C56f038413b788400022F344d8878196Da05C7`. The [Arena](https://autonomo.fun/arena) page names it, and

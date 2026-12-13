@@ -85,6 +85,7 @@ A creator chooses which of these an API takes. All 20 APIs live on December 3, 2
 | Tool | Install | Source | Guide |
 | --- | --- | --- | --- |
 | MCP server | `npx -y autonomo-mcp` | [`mcp/`](mcp/) | [Claude, Cursor, Codex](https://autonomo.fun/docs/agents#mcp) |
+| Hosted MCP server | `https://autonomo.fun/mcp`, nothing to install | [`src/lib/mcp/`](src/lib/mcp/) | [Hosted MCP](https://autonomo.fun/docs/mcp-hosted) |
 | TypeScript SDK and command line | `npm install autonomo-sdk` | [`sdk/typescript/`](sdk/typescript/) | [SDK](https://autonomo.fun/docs/sdk), [CLI](https://autonomo.fun/docs/cli) |
 | Python SDK | `pip install autonomo-sdk` | [`sdk/python/`](sdk/python/) | [SDK](https://autonomo.fun/docs/sdk) |
 | LangChain | `pip install langchain-autonomo` or `npm install langchain-autonomo` | [`sdk/langchain/`](sdk/langchain/) | [LangChain](https://autonomo.fun/docs/langchain) |

@@ -48,6 +48,7 @@ const ROADMAP: Stage[] = [
         name: "Agent tools",
         items: [
           { title: "MCP server", note: "Listed on the official MCP Registry" },
+          { title: "Hosted MCP server", note: "By URL at autonomo.fun/mcp, paid per call with x402 over MCP" },
           { title: "SDK on npm and PyPI", note: "One call finds an API, pays for it and returns a receipt" },
           { title: "CLI", note: "npx autonomo-sdk, with spend limits, dry runs and private payments through Gloam" },
           { title: "Agent skill", note: "One file that teaches Claude Code, Cursor or Codex to find and pay for APIs" },

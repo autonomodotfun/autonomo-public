@@ -13,7 +13,8 @@ import { GITHUB, SOCIALS, Socials } from "@/components/socials";
 // people come for (the header only links the most important ones), and a bottom row with the token's contract address
 // and where the directory's data comes from. Pages that can be switched off show only while they are on.
 
-type FooterLink = { label: string; href: string; external?: boolean };
+// `file` is a plain file of the site (llms.txt, openapi.json): an ordinary link, since there is no page to load.
+type FooterLink = { label: string; href: string; external?: boolean; file?: boolean };
 
 function columns(): { title: string; links: FooterLink[] }[] {
   return [
@@ -50,6 +51,9 @@ function columns(): { title: string; links: FooterLink[] }[] {
         { label: "CLI", href: "/docs/cli" },
         { label: "Plain HTTP", href: "/docs/http" },
         { label: "Router", href: "/docs/router" },
+        { label: "Hosted MCP", href: "/docs/mcp-hosted" },
+        { label: "llms.txt", href: "/llms.txt", file: true },
+        { label: "openapi.json", href: "/openapi.json", file: true },
       ],
     },
     {
@@ -116,6 +120,10 @@ export function SiteFooter() {
                   <li key={l.href}>
                     {l.external ? (
                       <a href={l.href} target="_blank" rel="noopener noreferrer" className="text-muted hover:text-ink">
+                        {l.label}
+                      </a>
+                    ) : l.file ? (
+                      <a href={l.href} className="text-muted hover:text-ink">
                         {l.label}
                       </a>
                     ) : (

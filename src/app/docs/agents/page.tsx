@@ -94,7 +94,8 @@ export default function AgentsGuidePage() {
         <p>
           <code>autonomo-mcp</code> gives Claude, Cursor, Codex and any other MCP client access to Autonomo&apos;s APIs.
           The agent finds an API, checks the price and pays per call. It runs on your own computer, so your wallet key
-          stays there.
+          stays there. To connect by URL instead, with nothing to install, see the{" "}
+          <Link href="/docs/mcp-hosted">hosted MCP server</Link>.
         </p>
         <Table mono rows={MCP_TOOLS} />
         <Step n={1} title="Fund a wallet for your agent">
