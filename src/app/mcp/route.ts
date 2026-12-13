@@ -34,19 +34,33 @@ const withCors = (res: Response) => {
   return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 };
 
-const rpcError = (status: number, message: string, extra: Record<string, string> = {}) =>
-  withCors(Response.json({ jsonrpc: "2.0", error: { code: -32000, message }, id: null }, { status, headers: extra }));
+const rpcError = (status: number, message: string, extra: Record<string, string> = {}, code = -32000) =>
+  withCors(Response.json({ jsonrpc: "2.0", error: { code, message }, id: null }, { status, headers: extra }));
+
+/** Messages in one request. JSON-RPC allows a batch; each message in it counts toward the rate limit. */
+const MAX_BATCH = 10;
 
 async function handle(request: Request) {
   const origin = new URL(request.url).origin;
+  // The body is read here, so a batch counts as the number of calls in it, not as one request.
+  let body: unknown;
+  try {
+    body = JSON.parse(await request.text());
+  } catch {
+    return rpcError(400, "Parse error: the body should be a JSON-RPC message.", {}, -32700);
+  }
+  const messages = Array.isArray(body) ? body.length : 1;
+  if (messages > MAX_BATCH) return rpcError(400, `At most ${MAX_BATCH} messages in one request.`, {}, -32600);
   const key = allowanceEnv().on ? parseAgentKey(request.headers.get("authorization")) : null;
-  if (await mcpOverLimit(request.headers, Date.now(), key?.id)) return rpcError(429, "Too many requests. Try again in a minute.", { "Retry-After": "60" });
+  if (await mcpOverLimit(request.headers, Date.now(), key?.id, Math.max(1, messages))) {
+    return rpcError(429, "Too many requests. Try again in a minute.", { "Retry-After": "60" });
+  }
   try {
     const allowance = key ? allowancePayer({ key, origin, deps: allowanceDeps() }) : null;
     const server = hostedServer({ origin, allowance });
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     await server.connect(transport);
-    return withCors(await transport.handleRequest(request));
+    return withCors(await transport.handleRequest(request, { parsedBody: body }));
   } catch (e) {
     console.error("hosted mcp failed", e);
     return rpcError(500, "The server couldn't answer just now. Please try again.");

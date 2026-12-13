@@ -17,16 +17,19 @@ export const MCP_KEYED_PER_ADDRESS = 600;
 const MINUTE = 60_000;
 const { routerHits } = schema;
 
-/** Counts this request and says whether its address (or agent key, when given) is past the limit for this minute. */
-export async function mcpOverLimit(headers: Headers, now = Date.now(), agentKeyId?: string) {
+/**
+ * Counts this request, as `weight` calls (the messages in a JSON-RPC batch), and says whether its address (or agent
+ * key, when given) is past the limit for this minute.
+ */
+export async function mcpOverLimit(headers: Headers, now = Date.now(), agentKeyId?: string, weight = 1) {
   try {
     const db = await getDb();
     const minute = new Date(Math.floor(now / MINUTE) * MINUTE);
     const count = async (key: string) => {
       const [row] = await db
         .insert(routerHits)
-        .values({ key, minute })
-        .onConflictDoUpdate({ target: [routerHits.key, routerHits.minute], set: { n: sql`${routerHits.n} + 1` } })
+        .values({ key, minute, n: weight })
+        .onConflictDoUpdate({ target: [routerHits.key, routerHits.minute], set: { n: sql`${routerHits.n} + ${weight}` } })
         .returning({ n: routerHits.n });
       return row.n;
     };
@@ -35,7 +38,7 @@ export async function mcpOverLimit(headers: Headers, now = Date.now(), agentKeyI
       ? await Promise.all([count(`mcp:key:${agentKeyId}`), count(`mcp:keyed:${address}`)])
       : [await count(`mcp:${address}`), 0];
     // Old minutes are cleared now and then, so the table stays small without a scheduled job.
-    if (n === 1 && Math.random() < 0.05) {
+    if (n === weight && Math.random() < 0.05) {
       await db.delete(routerHits).where(and(like(routerHits.key, "mcp:%"), lt(routerHits.minute, new Date(now - 60 * MINUTE))));
     }
     return n > MCP_PER_MINUTE || byAddress > MCP_KEYED_PER_ADDRESS;

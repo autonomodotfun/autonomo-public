@@ -43,6 +43,14 @@ test("with an agent key: 60 a minute per key, many keys can share one address, m
   assert.equal(stoppedAt, MCP_KEYED_PER_ADDRESS - 62, "62 keyed requests were already counted on this address");
 });
 
+test("a batch counts as the calls in it", async () => {
+  const ip = from("192.0.2.44");
+  assert.equal(await mcpOverLimit(ip, NOW, undefined, 50), false);
+  assert.equal(await mcpOverLimit(ip, NOW, undefined, 10), false, "60 so far: at the limit, not past it");
+  assert.equal(await mcpOverLimit(ip, NOW, undefined, 1), true);
+  assert.equal(await mcpOverLimit(from("192.0.2.45"), NOW, undefined, 61), true, "one batch can't pass the limit alone");
+});
+
 test("the per-key lock: one holder at a time, released by its holder, taken over once it has ended", async () => {
   const { state } = allowanceDeps();
   const now = new Date(NOW);
