@@ -9,9 +9,10 @@ import { mcpOverLimit } from "@/lib/mcp/limit";
 // Free tools, and paid tools paid per call by x402 over MCP and passed through to the gateway (src/lib/mcp/hosted.ts).
 // It holds no wallet and settles nothing itself.
 //
-// Allowance mode (src/lib/mcp/allowance-mode.ts), OFF until the AgentAllowance contract is reviewed and deployed: with
-// it on, a request carrying an agent key in its Authorization header has its paid calls charged to that key's
-// on-chain allowance. Without the switch, the header is ignored and paid tools answer with their x402 price list.
+// Allowance mode (src/lib/mcp/allowance-mode.ts), on since Dec 13, 2026 (HOSTED_MCP_ALLOWANCE; the AgentAllowance
+// contract isn't audited yet): a request carrying an agent key in its Authorization header has its paid calls charged
+// to that key's on-chain allowance. Without the switch, the header is ignored and paid tools answer with their x402
+// price list.
 //
 // Stateless: every request gets its own server and transport and a plain JSON answer, so nothing is kept between
 // requests and any instance can answer. There are no sessions and no stream to hold open.
@@ -73,9 +74,18 @@ export { handle as POST };
 // A GET would open a stream for server messages and a DELETE would end a session. This server sends no messages of
 // its own and keeps no sessions, so both are refused at once instead of holding a connection open. MCP clients
 // expect that answer from a stateless server and carry on with POST.
-const notAllowed = () => rpcError(405, "Method not allowed. This server answers POST only.", { Allow: "POST, OPTIONS" });
+const notAllowed = () => rpcError(405, "Method not allowed. This server answers POST only.", { Allow: "POST, OPTIONS", Vary: "Accept" });
 
-export { notAllowed as GET, notAllowed as DELETE };
+// A person who opens the address in a browser asks for a web page (an MCP client's GET asks for text/event-stream):
+// they are sent to the guide instead of the JSON refusal.
+export function GET(request: Request) {
+  if (request.headers.get("accept")?.includes("text/html")) {
+    return new Response(null, { status: 307, headers: { Location: "/docs/mcp-hosted", Vary: "Accept", "Cache-Control": "no-store" } });
+  }
+  return notAllowed();
+}
+
+export { notAllowed as DELETE };
 
 export function OPTIONS() {
   return new Response(null, { status: 204, headers: CORS });
