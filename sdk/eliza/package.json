@@ -1,6 +1,6 @@
 {
   "name": "elizaos-plugin-autonomo",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "elizaOS plugin for Autonomo: an agent finds the right paid API, sees its price and pays for a call in USDG or $AUTONOMO on Robinhood Chain, or USDC on Base, within spending caps.",
   "homepage": "https://autonomo.fun/docs/eliza",
   "author": "Autonomo (https://autonomo.fun)",
@@ -41,7 +41,7 @@
     "payments"
   ],
   "dependencies": {
-    "autonomo-sdk": "^0.1.5"
+    "autonomo-sdk": "^0.2.0"
   },
   "peerDependencies": {
     "@elizaos/core": ">=1.7.0 <3.0.0"
@@ -95,6 +95,17 @@
       "AUTONOMO_BORRO_ACCOUNT": {
         "type": "string",
         "description": "Address of a Borro credit line to borrow from when the wallet is short of USDG.",
+        "required": false
+      },
+      "AUTONOMO_QUOTA": {
+        "type": "string",
+        "description": "Use the holder quota: calls to Autonomo's official APIs that the project pays for, when the wallet held 1,000,000 Autonomo-token on average the day before or a holder linked it. on or off.",
+        "required": false,
+        "default": "on"
+      },
+      "AUTONOMO_QUOTA_HOLDER": {
+        "type": "string",
+        "description": "For an agent wallet that several holders linked: whose holder quota to use.",
         "required": false
       },
       "AUTONOMO_MAX_OUTPUT_CHARS": {

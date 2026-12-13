@@ -4,7 +4,9 @@
 //   export const projectAgent = { character, plugins: [autonomoPlugin] };
 //
 // The agent's wallet key and limits are read from its settings (AUTONOMO_WALLET_KEY and the others in SETTINGS
-// below). The payments are made by the Autonomo SDK (autonomo-sdk on npm), with its per-call and daily caps.
+// below). The payments are made by the Autonomo SDK (autonomo-sdk on npm), with its per-call and daily caps. A wallet
+// with a holder quota (its own, or a holder's that linked it) gets its calls to Autonomo's official APIs covered first,
+// paying nothing, unless AUTONOMO_QUOTA is off.
 //
 // One build runs on elizaOS 1.x and 2.x. On 2.x the planner fills each action's parameters and writes the reply from
 // the result. 1.x has no action parameters, so there the action reads them from the message with the small model and
@@ -13,7 +15,7 @@
 import type { Action, ActionResult, HandlerCallback, IAgentRuntime, Memory, Plugin } from "@elizaos/core";
 import { Autonomo, AutonomoError, rankApis, type Api, type AutonomoOptions, type Receipt, type TokenName } from "autonomo-sdk";
 
-export const VERSION = "0.1.2";
+export const VERSION = "0.2.0";
 
 const DEFAULT_MAX_OUTPUT_CHARS = 8_000;
 const FIND_LIMIT = 10;
@@ -27,6 +29,8 @@ export const SETTINGS = {
   dailyUsdg: "AUTONOMO_DAILY_USDG",
   dailyAutonomo: "AUTONOMO_DAILY_AUTONOMO",
   borroAccount: "AUTONOMO_BORRO_ACCOUNT",
+  quota: "AUTONOMO_QUOTA",
+  quotaHolder: "AUTONOMO_QUOTA_HOLDER",
   maxOutputChars: "AUTONOMO_MAX_OUTPUT_CHARS",
   baseUrl: "AUTONOMO_BASE_URL",
 } as const;
@@ -38,14 +42,17 @@ export type AutonomoPluginOptions = AutonomoOptions & {
   maxOutputChars?: number;
 };
 
-/** One agent's client. `off` says why it can't pay, when a setting is wrong. */
-type Kit = { client: Autonomo; canPay: boolean; maxOutputChars: number; off?: string };
+/**
+ * One agent's client. `off` says why it can't pay, when a setting is wrong. `quotaOn`: its calls use the holder quota
+ * first (a wallet key is set and the quota isn't switched off).
+ */
+type Kit = { client: Autonomo; canPay: boolean; quotaOn: boolean; maxOutputChars: number; off?: string };
 
 type Params = { slug?: string; path?: string; query?: string; input?: string; private?: boolean };
 type Outcome = { text: string; data: Record<string, unknown> };
 type Logger = { info?: (...a: unknown[]) => void; warn?: (...a: unknown[]) => void };
 
-const NAMES = { find: "AUTONOMO_FIND_APIS", price: "AUTONOMO_GET_PRICE", call: "AUTONOMO_CALL_API" } as const;
+const NAMES = { find: "AUTONOMO_FIND_APIS", price: "AUTONOMO_GET_PRICE", call: "AUTONOMO_CALL_API", quota: "AUTONOMO_HOLDER_QUOTA" } as const;
 
 // ---------- Settings ----------
 
@@ -80,7 +87,8 @@ function buildKit(runtime: IAgentRuntime, opts: AutonomoPluginOptions): Kit {
 
   if (client) {
     const gloam = (client as unknown as { gloam?: unknown }).gloam;
-    return { client, canPay: Boolean(client.address || gloam), maxOutputChars };
+    const quotaOn = Boolean(client.address) && (client as unknown as { useQuota?: boolean }).useQuota !== false;
+    return { client, canPay: Boolean(client.address || gloam), quotaOn, maxOutputChars };
   }
 
   const amount = (key: string) => {
@@ -117,6 +125,21 @@ function buildKit(runtime: IAgentRuntime, opts: AutonomoPluginOptions): Kit {
     else wrong.push(`${SETTINGS.borroAccount} should be the credit line's address`);
   }
 
+  let quota = sdk.quota;
+  const quotaRaw = setting(runtime, SETTINGS.quota)?.toLowerCase();
+  if (quota === undefined && quotaRaw !== undefined) {
+    if (quotaRaw === "on" || quotaRaw === "true") quota = true;
+    else if (quotaRaw === "off" || quotaRaw === "false") quota = false;
+    else wrong.push(`${SETTINGS.quota} should be on or off`);
+  }
+
+  let quotaHolder = sdk.quotaHolder;
+  const holderRaw = setting(runtime, SETTINGS.quotaHolder);
+  if (quotaHolder === undefined && holderRaw !== undefined) {
+    if (/^0x[0-9a-fA-F]{40}$/.test(holderRaw)) quotaHolder = holderRaw;
+    else wrong.push(`${SETTINGS.quotaHolder} should be the holder's wallet address`);
+  }
+
   const off = wrong.length ? `Paying is off until this is fixed in the agent's settings: ${wrong.join("; ")}.` : undefined;
   const made = new Autonomo({
     ...sdk,
@@ -124,9 +147,11 @@ function buildKit(runtime: IAgentRuntime, opts: AutonomoPluginOptions): Kit {
     payWith,
     limits: { perCall, daily },
     borro: off ? undefined : borro,
+    quota,
+    quotaHolder: off ? undefined : quotaHolder,
     baseUrl: sdk.baseUrl ?? setting(runtime, SETTINGS.baseUrl),
   });
-  return { client: made, canPay: !off && Boolean(made.address || sdk.gloam), maxOutputChars, off };
+  return { client: made, canPay: !off && Boolean(made.address || sdk.gloam), quotaOn: !off && Boolean(made.address) && quota !== false, maxOutputChars, off };
 }
 
 // ---------- Parameters ----------
@@ -217,6 +242,7 @@ const apiInfo = (a: Api) => ({
   path: a.path,
   price: a.price,
   verified: a.verified,
+  official: a.official,
   successRate30d: a.successRate,
   paidCalls30d: a.paidCalls30d,
 });
@@ -237,7 +263,23 @@ function search(all: Api[], query: string, input: string | undefined): Api[] {
     .map((s) => s.a);
 }
 
-const paidLine = (r: Receipt) => `Paid ${r.amount} ${r.token} for ${r.api.name}${r.explorer ? `: ${r.explorer}` : ""}. Spent today: ${r.spentToday}.`;
+const QUOTA_WHY: Record<string, string> = {
+  used: "today's calls are used up",
+  "too-few-left": "this API counts for more calls than are left today",
+  "daily-limit": "today's limit for all holders is reached",
+};
+
+/** The line after an answer, taken from the receipt: what was paid, or that the holder quota covered the call. */
+function receiptLine(r: Receipt): string {
+  if (r.route === "quota") {
+    const linked = r.quota && r.quota.holder.toLowerCase() !== r.payer.toLowerCase();
+    const whose = linked ? `the holder quota of ${r.quota!.holder}, which linked this wallet` : "this wallet's holder quota";
+    return `Covered by ${whose}${r.quota?.left ? ` (${r.quota.left} calls left today)` : ""}, so nothing was paid. Spent today: ${r.spentToday}.`;
+  }
+  const why = r.quota && !r.quota.covered ? QUOTA_WHY[r.quota.reason ?? ""] : undefined;
+  const note = why ? ` The holder quota couldn't cover it: ${why}${r.quota!.left ? ` (${r.quota!.left} left)` : ""}.` : "";
+  return `Paid ${r.amount} ${r.token} for ${r.api.name}${r.explorer ? `: ${r.explorer}` : ""}. Spent today: ${r.spentToday}.${note}`;
+}
 
 function problem(e: unknown): { code: string; message: string } {
   if (e instanceof AutonomoError) return { code: e.code, message: e.message };
@@ -264,9 +306,12 @@ export function createAutonomoPlugin(opts: AutonomoPluginOptions = {}): Plugin {
   };
   const canGoPrivate = Boolean(opts.gloam || (opts.client as unknown as { gloam?: unknown } | undefined)?.gloam);
 
-  /** Runs an action's work and turns it into a result. Never throws: a refusal is a result the agent can read. */
+  /**
+   * Runs an action's work and turns it into a result. Never throws: a refusal is a result the agent can read. An action
+   * that takes no parameters (`reads: false`) never asks the model to read them from the message.
+   */
   const handler =
-    (name: string, work: (ctx: { kit: Kit; runtime: IAgentRuntime; params: Params; asked: string; byPlanner: boolean }) => Promise<Outcome>) =>
+    (name: string, work: (ctx: { kit: Kit; runtime: IAgentRuntime; params: Params; asked: string; byPlanner: boolean }) => Promise<Outcome>, reads = true) =>
     async (runtime: IAgentRuntime, message: Memory, _state?: unknown, options?: unknown, callback?: HandlerCallback): Promise<ActionResult> => {
       const text = typeof message?.content?.text === "string" ? message.content.text : "";
       const fromPlanner = planned(options);
@@ -274,7 +319,8 @@ export function createAutonomoPlugin(opts: AutonomoPluginOptions = {}): Plugin {
       let success = true;
       try {
         const kit = kitFor(runtime);
-        out = await work({ kit, runtime, params: fromPlanner ?? (await fromMessage(runtime, text)), asked: text, byPlanner: Boolean(fromPlanner) });
+        const params = fromPlanner ?? (reads ? await fromMessage(runtime, text) : {});
+        out = await work({ kit, runtime, params, asked: text, byPlanner: Boolean(fromPlanner) });
       } catch (e) {
         const { code, message: why } = problem(e);
         success = false;
@@ -315,7 +361,8 @@ export function createAutonomoPlugin(opts: AutonomoPluginOptions = {}): Plugin {
     description:
       "Search Autonomo's paid APIs: crypto data on Robinhood Chain (token risk and prices, wallets, transactions, new launches) " +
       "and more, such as reading web pages. Free. Returns the best matches with each API's slug, what it does, its path " +
-      "(with <placeholders> to fill), its price in USDG and $AUTONOMO, and its track record. Prefer verified APIs.",
+      "(with <placeholders> to fill), its price in USDG and $AUTONOMO, and its track record. Prefer verified APIs. " +
+      "Official marks Autonomo's own APIs, the ones a holder quota covers.",
     parameters: [
       { ...QUERY, description: `${QUERY.description} Leave out to list every API.` },
       { ...INPUT, description: `${INPUT.description} Only APIs that take it are shown.` },
@@ -325,7 +372,7 @@ export function createAutonomoPlugin(opts: AutonomoPluginOptions = {}): Plugin {
       const all = await kit.client.find();
       const apis = search(all, params.query ?? "", params.input).slice(0, FIND_LIMIT);
       if (!apis.length) return { text: "No Autonomo API matches. Try other words, or no query to list them all.", data: { apis: [] } };
-      const lines = apis.map((a) => `- ${a.name} (${a.slug})${a.verified ? ", verified" : ""}: ${a.description}. Path ${a.path}. ${priceOf(a)} per call.`);
+      const lines = apis.map((a) => `- ${a.name} (${a.slug})${a.verified ? ", verified" : ""}${a.official ? ", official" : ""}: ${a.description}. Path ${a.path}. ${priceOf(a)} per call.`);
       return { text: `Autonomo APIs${params.query ? ` for "${params.query}"` : ""}:\n${lines.join("\n")}`, data: { apis: apis.map(apiInfo) } };
     }),
     examples: [
@@ -368,7 +415,8 @@ export function createAutonomoPlugin(opts: AutonomoPluginOptions = {}): Plugin {
       "Call an Autonomo API and pay for it from this agent's wallet, then return its answer and a receipt with the " +
       `payment's transaction link. Give the slug and path from ${NAMES.find} (best), or a query and input. ` +
       "The price is checked against the spending limits before anything is signed; failed calls aren't charged. " +
-      "Each call costs money, so call only what the task needs.",
+      "When this agent's wallet has a holder quota, calls to Autonomo's official APIs use it first and cost nothing until " +
+      "today's calls are used up. Other calls cost money, so call only what the task needs.",
     parameters: [SLUG, PATH, PICK, INPUT, ...(canGoPrivate ? [PRIVATE] : [])],
     // Offered only to an agent that can pay.
     validate: async (runtime: IAgentRuntime) => {
@@ -391,14 +439,14 @@ export function createAutonomoPlugin(opts: AutonomoPluginOptions = {}): Plugin {
       const answer = raw.length > kit.maxOutputChars ? clip(raw, kit.maxOutputChars) : data;
       const shown = typeof answer === "string" ? answer : raw;
       const result = { api: receipt.api, receipt, answer };
-      if (byPlanner) return { text: `${receipt.api.name} answered:\n${shown}\n\n${paidLine(receipt)}`, data: result };
+      if (byPlanner) return { text: `${receipt.api.name} answered:\n${shown}\n\n${receiptLine(receipt)}`, data: result };
       // 1.x: the small model words the answer from the data. What was paid is always added as the receipt has it.
       const worded = await ask(
         runtime,
         `The user asked:\n"""\n${asked.slice(0, 2000)}\n"""\n\nThe API "${receipt.api.name}" returned the data below. Answer the user in a few short sentences, ` +
           `using only this data. Don't add values that aren't in it, and don't mention payments.\n\nData:\n${clip(shown, Math.min(kit.maxOutputChars, 6000))}`,
       );
-      return { text: `${worded ?? `${receipt.api.name} answered:\n${shown}`}\n\n${paidLine(receipt)}`, data: result };
+      return { text: `${worded ?? `${receipt.api.name} answered:\n${shown}`}\n\n${receiptLine(receipt)}`, data: result };
     }),
     examples: [
       [
@@ -412,6 +460,47 @@ export function createAutonomoPlugin(opts: AutonomoPluginOptions = {}): Plugin {
     ],
   };
 
+  const quota = {
+    name: NAMES.quota,
+    similes: ["CHECK_HOLDER_QUOTA", "AUTONOMO_QUOTA_LEFT"],
+    description:
+      "See this agent wallet's holder quota today: how many calls to Autonomo's official APIs the project pays for, and how " +
+      "many are left. Free, and it signs nothing. A wallet has one when it held 1,000,000 Autonomo-token on average the " +
+      "day before, or when a holder linked it as an agent.",
+    parameters: [],
+    // Offered only to an agent whose calls can use the quota: a wallet key is set and the quota isn't switched off.
+    validate: async (runtime: IAgentRuntime) => {
+      try {
+        const kit = kitFor(runtime);
+        return kit.quotaOn && kit.canPay;
+      } catch {
+        return false;
+      }
+    },
+    handler: handler(
+      NAMES.quota,
+      async ({ kit }) => {
+        if (kit.off) throw new AutonomoError(kit.off, "bad_settings");
+        if (!kit.quotaOn) throw new AutonomoError(`The holder quota is off for this agent (${SETTINGS.quota}=off, or no wallet key), so every call is paid.`, "quota_off");
+        const q = await kit.client.quota();
+        if (!q) return { text: "The holder quota is switched off on Autonomo right now, so every call is paid.", data: { quota: null } };
+        const data = { quota: { wallet: q.wallet, holder: q.holder, day: q.day, calls: q.calls, used: q.used, left: q.left } };
+        if (q.calls === 0) return { text: `${q.wallet} has no holder quota today, so every call is paid.`, data };
+        const own = q.holder.toLowerCase() === q.wallet.toLowerCase();
+        const whose = own ? "this wallet's own quota" : `the quota of ${q.holder}, which linked this wallet`;
+        const after = q.left > 0 ? "Calls to Autonomo's official APIs use them first and cost nothing." : "Calls are paid until the next UTC day.";
+        return { text: `${q.left} of ${q.calls} holder quota calls left today (${q.used} used), ${whose}. ${after}`, data };
+      },
+      false,
+    ),
+    examples: [
+      [
+        { name: "{{name1}}", content: { text: "How many holder quota calls do you have left today?" } },
+        { name: "{{name2}}", content: { text: "Let me check the holder quota.", actions: [NAMES.quota] } },
+      ],
+    ],
+  };
+
   return {
     name: "autonomo",
     description: "Find, price and pay for Autonomo's x402 APIs in USDG or $AUTONOMO on Robinhood Chain, or USDC on Base, within spending caps.",
@@ -420,13 +509,16 @@ export function createAutonomoPlugin(opts: AutonomoPluginOptions = {}): Plugin {
       try {
         const kit = kitFor(runtime);
         if (kit.off) log.warn?.(`[autonomo] ${kit.off}`);
-        else if (kit.canPay) log.info?.(`[autonomo] Ready to pay${kit.client.address ? ` from ${kit.client.address}` : " through Gloam"}.`);
+        else if (kit.canPay) {
+          log.info?.(`[autonomo] Ready to pay${kit.client.address ? ` from ${kit.client.address}` : " through Gloam"}.`);
+          if (kit.quotaOn) log.info?.(`[autonomo] Calls to Autonomo's official APIs use the wallet's holder quota first when it has one (${SETTINGS.quota}=off pays for every call).`);
+        }
         else log.info?.(`[autonomo] No ${SETTINGS.walletKey} set: the agent can find APIs and check prices, not pay.`);
       } catch (e) {
         log.warn?.(`[autonomo] ${problem(e).message}`);
       }
     },
-    actions: [find, price, call] as Action[],
+    actions: [find, price, call, quota] as Action[],
   };
 }
 

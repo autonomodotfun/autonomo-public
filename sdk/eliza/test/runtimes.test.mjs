@@ -23,6 +23,12 @@ for (const [line, mod] of [["2.x", "@elizaos/core"], ["1.x", "@elizaos/core-v1"]
 
     const withKey = await agent(mod, { AUTONOMO_WALLET_KEY: KEY });
     assert.equal(await withKey.action("AUTONOMO_CALL_API").validate(withKey.runtime, { content: { text: "" } }), true);
+
+    // The holder quota action: offered with a wallet key, unless AUTONOMO_QUOTA is off.
+    assert.equal(await without.action("AUTONOMO_HOLDER_QUOTA").validate(without.runtime, { content: { text: "" } }), false);
+    assert.equal(await withKey.action("AUTONOMO_HOLDER_QUOTA").validate(withKey.runtime, { content: { text: "" } }), true);
+    const quotaOff = await agent(mod, { AUTONOMO_WALLET_KEY: KEY, AUTONOMO_QUOTA: "off" });
+    assert.equal(await quotaOff.action("AUTONOMO_HOLDER_QUOTA").validate(quotaOff.runtime, { content: { text: "" } }), false);
   });
 }
 
@@ -34,4 +40,8 @@ test("elizaOS 2.x: each action becomes a tool the planner can call", async () =>
     assert.equal(tool.function.parameters.type, "object");
     assert.ok(Object.keys(tool.function.parameters.properties).includes("query"));
   }
+  // The holder quota action takes no parameters.
+  const quota = core.actionToTool(action("AUTONOMO_HOLDER_QUOTA"));
+  assert.equal(quota.function.name, "AUTONOMO_HOLDER_QUOTA");
+  assert.deepEqual(Object.keys(quota.function.parameters.properties ?? {}), []);
 });

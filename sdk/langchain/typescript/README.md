@@ -21,7 +21,8 @@ await agent.invoke({ messages: [{ role: "user", content: "Is this token safe? 0x
 The agent searches with `autonomo_find_apis`, picks Token Risk, pays for it with `autonomo_call_api` and answers
 from the report. No code was written for Token Risk; an API listed on Autonomo tomorrow works the same way.
 
-Use a **new wallet just for the agent**, holding only what it may spend. Most APIs cost a few cents.
+Use a **new wallet just for the agent**, holding only what it may spend. Most APIs cost a few cents. A wallet with a
+[holder quota](#holder-quota) pays nothing for its calls to Autonomo's official APIs until today's are used up.
 
 ## The tools
 
@@ -29,9 +30,11 @@ Use a **new wallet just for the agent**, holding only what it may spend. Most AP
 | --- | --- | --- |
 | `autonomo_find_apis` | The best APIs for a task, or all of them: what each does, its path, price and track record | No |
 | `autonomo_get_price` | What one call would cost, and the exact URL | No |
-| `autonomo_call_api` | Calls the API, pays for it and returns the answer with a receipt and transaction link | Yes |
+| `autonomo_holder_quota` | This wallet's holder quota today: the calls the project pays for, used and left | No |
+| `autonomo_call_api` | Calls the API, pays for it (or uses the holder quota) and returns the answer with a receipt | Yes |
 
-Without a wallet key, `getTools()` gives only the two free tools.
+Without a wallet key, `getTools()` gives only the first two. The holder quota tool comes with the key, unless
+`quota: false`.
 
 ## Limits
 
@@ -42,13 +45,33 @@ new AutonomoToolkit({
     perCall: { usdg: "0.5", autonomo: "5000" },    // the most one call may cost (the defaults)
     daily: { usdg: "5", autonomo: "10000" },       // per UTC day, kept in ~/.autonomo/spend.json
   },
-  maxCalls: 10,             // paid calls through this toolkit, then it stops (null: no limit)
+  maxCalls: 10,             // paid calls through this toolkit, then it stops (null: no limit); covered calls don't count
   maxOutputChars: 20_000,   // longer answers are cut before they reach the model
 });
 ```
 
 A call over a limit is refused before anything is signed, and the agent is told why, so it can choose a cheaper API or
 answer with what it has. If an API fails, the payment doesn't settle, so the agent isn't charged.
+
+## Holder quota
+
+A wallet that held 1,000,000 Autonomo-token on average over the previous UTC day has 10 calls a day to Autonomo's
+official APIs that the project pays for (5,000,000 or more: 50). A holder can link up to 3 agent wallets at
+[autonomo.fun/quota](https://autonomo.fun/quota), and they share the holder's calls. Most calls count as one; a
+dearer API counts for more (a Token Report counts as 5).
+
+The toolkit uses it on its own. Once a day the wallet signs a short message for a day pass (no transaction, no gas),
+and calls to the official APIs (`official: true` in `autonomo_find_apis`) use it first. A covered call comes back with
+`route: "quota"` and `amount: "0"`, and counts toward neither `maxCalls` nor the spending limits; `toolkit.coveredCalls`
+counts them. A call the quota can't cover (none left today, another creator's API) is paid as usual, and the
+receipt's `quota` says why.
+
+```ts
+new AutonomoToolkit({ privateKey: "0x…", quota: false });                // pay for every call
+new AutonomoToolkit({ privateKey: "0x…", quotaHolder: "0xHolder" });     // an agent several holders linked: whose calls to use
+```
+
+The day's pass is kept in `~/.autonomo/quota.json`, readable only by you. Private calls never use the quota.
 
 ## Gloam, Borro and other options
 

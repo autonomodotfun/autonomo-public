@@ -25,7 +25,8 @@ Ask the agent "Is this token safe? 0x86b5…ec49". It picks Token Risk, pays for
 with the payment's transaction link. No code was written for Token Risk; an API listed on Autonomo tomorrow works the
 same way.
 
-Use a **new wallet just for the agent**, holding only what it may spend. Most APIs cost a few cents.
+Use a **new wallet just for the agent**, holding only what it may spend. Most APIs cost a few cents. A wallet with a
+[holder quota](#holder-quota) pays nothing for its calls to Autonomo's official APIs until today's are used up.
 
 Works on elizaOS 1.x (1.7 or later) and 2.x, from one build.
 
@@ -35,9 +36,10 @@ Works on elizaOS 1.x (1.7 or later) and 2.x, from one build.
 | --- | --- | --- |
 | `AUTONOMO_FIND_APIS` | The best APIs for a task, or all of them: what each does, its path, price and track record | No |
 | `AUTONOMO_GET_PRICE` | What one call would cost, and the exact URL | No |
-| `AUTONOMO_CALL_API` | Calls the API, pays for it and returns the answer with a receipt and transaction link | Yes |
+| `AUTONOMO_CALL_API` | Calls the API, pays for it (or uses the holder quota) and returns the answer with a receipt | Yes |
+| `AUTONOMO_HOLDER_QUOTA` | This wallet's holder quota today: the calls the project pays for, used and left | No |
 
-Without a wallet key the agent is only offered the two free actions, so it can look but not pay.
+Without a wallet key the agent is only offered the first two, so it can look but not pay.
 
 ## Settings
 
@@ -52,6 +54,8 @@ All optional. Set them in the character's secrets or settings, or in the environ
 | `AUTONOMO_DAILY_USDG` | The most to spend per UTC day in USDG and USDC together | `5` |
 | `AUTONOMO_DAILY_AUTONOMO` | The most to spend per UTC day in $AUTONOMO | `10000` |
 | `AUTONOMO_BORRO_ACCOUNT` | A [Borro](https://borro.markets) credit line to borrow from when the wallet is short of USDG | none |
+| `AUTONOMO_QUOTA` | `off` pays for every call, even one the [holder quota](#holder-quota) would cover | `on` |
+| `AUTONOMO_QUOTA_HOLDER` | For an agent wallet several holders linked: whose holder quota to use | none |
 | `AUTONOMO_MAX_OUTPUT_CHARS` | Longer answers are cut before they reach the model or the chat | `8000` |
 
 A call over a limit is refused before anything is signed, and the agent is told why, so it can choose a cheaper API or
@@ -61,12 +65,26 @@ A setting the plugin can't read as written (a limit that isn't a number, a key o
 until it's fixed. The agent says which setting, and the free actions keep working. A typo never becomes a looser
 limit.
 
+## Holder quota
+
+A wallet that held 1,000,000 Autonomo-token on average over the previous UTC day has 10 calls a day to Autonomo's
+official APIs that the project pays for (5,000,000 or more: 50). A holder can link up to 3 agent wallets at
+[autonomo.fun/quota](https://autonomo.fun/quota), and they share the holder's calls. Most calls count as one; a
+dearer API counts for more (a Token Report counts as 5).
+
+The plugin uses it on its own. Once a day the wallet signs a short message for a day pass (no transaction, no gas),
+and calls to the official APIs (marked official by `AUTONOMO_FIND_APIS`) use it first. The answer then ends with
+"Covered by this wallet's holder quota (9/10 calls left today), so nothing was paid." instead of a payment line, and
+the call doesn't count against the daily budget. A call the quota can't cover (none left today, another creator's
+API) is paid as usual.
+
 ## Good to know
 
 - **Anyone who can talk to the agent can ask it to make a paid call.** On Discord, Telegram or X, that is every user.
   The daily budget is the most they can spend between them, so set it to what you're fine losing in a day.
 - Today's spending is kept in `~/.autonomo/spend.json`, shared with the Autonomo SDK and CLI on the same machine. On a
   host that wipes its disk on each deploy, the daily count starts again after a deploy.
+- The holder quota's day pass is kept in `~/.autonomo/quota.json`, readable only by you.
 - Each paid call is public on Robinhood Chain or Base: the wallet, the amount and the API it paid.
 - Paying in $AUTONOMO needs a little ETH once, for a Permit2 approval. USDG needs none.
 - Prefer APIs marked verified with a good track record. Autonomo lists outside creators' APIs too, and doesn't vouch

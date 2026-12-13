@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { after, before, test } from "node:test";
 import { AIMessage, ToolMessage } from "@langchain/core/messages";
-import { Autonomo, memoryStore } from "autonomo-sdk";
+import { Autonomo, memoryQuotaStore, memoryStore } from "autonomo-sdk";
 import { AutonomoToolkit } from "../dist/index.js";
 
 const KEY = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d"; // a throwaway test key
@@ -38,31 +38,66 @@ before(async () => {
 });
 after(() => rpc.close());
 
-// A fake autonomo.fun: the gateway list, a 402 price list, and an answer once a payment is sent.
-function fakeFetch({ price = "10000", answer = { score: 12 }, status = 200 } = {}) {
+// A fake autonomo.fun: the gateway list, a 402 price list, and an answer once a payment is sent. With `quota`
+// ({ calls, used }) the wallet has a holder quota: it gets a day pass, and Token Risk (the official API here) is
+// served from it while calls are left. Without it the quota is switched off (404). `upstream` is what Token Risk
+// answers a covered call with.
+function fakeFetch({ price = "10000", answer = { score: 12 }, status = 200, quota = null, upstream = 200 } = {}) {
   const calls = [];
   const f = async (url, init = {}) => {
     const headers = init.headers ?? {};
-    calls.push({ url: String(url), paid: Boolean(headers["PAYMENT-SIGNATURE"]) });
+    calls.push({ url: String(url), paid: Boolean(headers["PAYMENT-SIGNATURE"]), pass: headers["X-Autonomo-Quota"] ?? null });
     const u = new URL(String(url));
     if (u.pathname === "/api/v1/gateways") {
       return Response.json({
-        data: APIS.map(([slug, name, description, usage]) => ({ slug, name, description, usage, price: { usdg: 0.01 }, verified: true, trackRecord: { successRate: 1, paidCalls: 5 } })),
+        data: APIS.map(([slug, name, description, usage]) => ({
+          slug,
+          name,
+          description,
+          usage,
+          price: { usdg: 0.01 },
+          ...(slug === "token-risk" ? { holderPrice: { usdg: 0.005 } } : {}),
+          verified: true,
+          trackRecord: { successRate: 1, paidCalls: 5 },
+        })),
       });
+    }
+    const wallet = /^\/api\/v1\/quota\/(0x[0-9a-fA-F]{40})$/.exec(u.pathname);
+    if (wallet) {
+      if (!quota) return Response.json({ error: "not_found" }, { status: 404 });
+      const day = new Date().toISOString().slice(0, 10);
+      const data = { wallet: wallet[1].toLowerCase(), holder: wallet[1].toLowerCase(), day, calls: quota.calls, used: quota.used, left: quota.calls - quota.used, averageTokens: quota.calls ? 2_000_000 : 12, measuredDay: day, expires: new Date(Date.now() + 86_400_000).toISOString() };
+      if ((init.method ?? "GET") === "GET") return Response.json({ data });
+      if (!quota.calls) return Response.json({ error: "no_quota" }, { status: 403 });
+      return Response.json({ data: { ...data, pass: "pass-1" } });
+    }
+    const priceList = (extra = {}) => {
+      const accepts = [{ scheme: "exact", network: "eip155:4663", asset: USDG, amount: price, payTo: PAY_TO, maxTimeoutSeconds: 300, extra: { name: "Global Dollar", version: "1" } }];
+      const required = { x402Version: 2, accepts, resource: { url: String(url) } };
+      return new Response("{}", { status: 402, headers: { "payment-required": Buffer.from(JSON.stringify(required)).toString("base64"), ...extra } });
+    };
+    if (quota && headers["X-Autonomo-Quota"] === "pass-1") {
+      const left = () => `${quota.calls - quota.used}/${quota.calls}`;
+      if (!u.pathname.startsWith("/x/token-risk/")) return priceList({ "x-autonomo-quota-left": left(), "x-autonomo-quota-reason": "not-covered" });
+      if (quota.used >= quota.calls) return priceList({ "x-autonomo-quota-left": left(), "x-autonomo-quota-reason": "used" });
+      if (upstream >= 400) return Response.json({ error: "not_found", message: "No such token." }, { status: upstream, headers: { "x-autonomo-quota-left": left() } });
+      quota.used++;
+      return Response.json(answer, { headers: { "x-autonomo-quota-left": left() } });
     }
     if (headers["PAYMENT-SIGNATURE"]) {
       const settled = Buffer.from(JSON.stringify({ transaction: TX })).toString("base64");
       return Response.json(answer, { status, headers: status === 200 ? { "payment-response": settled } : {} });
     }
-    const accepts = [{ scheme: "exact", network: "eip155:4663", asset: USDG, amount: price, payTo: PAY_TO, maxTimeoutSeconds: 300, extra: { name: "Global Dollar", version: "1" } }];
-    const required = { x402Version: 2, accepts, resource: { url: String(url) } };
-    return new Response("{}", { status: 402, headers: { "payment-required": Buffer.from(JSON.stringify(required)).toString("base64") } });
+    return priceList();
   };
   f.paid = () => calls.filter((c) => c.paid).length;
+  f.withPass = () => calls.filter((c) => c.pass).length;
   return f;
 }
 
-const client = (f, opts = {}) => new Autonomo({ privateKey: KEY, payWith: "usdg", fetch: f, rpcUrl: RPC_URL, spendStore: memoryStore(), ...opts });
+// The day pass is kept in memory, so no test writes ~/.autonomo.
+const client = (f, opts = {}) =>
+  new Autonomo({ privateKey: KEY, payWith: "usdg", fetch: f, rpcUrl: RPC_URL, spendStore: memoryStore(), quotaStore: memoryQuotaStore(), ...opts });
 const byName = (kit) => Object.fromEntries(kit.getTools().map((t) => [t.name, t]));
 const run = async (t, args) => JSON.parse(await t.invoke(args));
 
@@ -162,7 +197,74 @@ test("options or a client, not both", () => {
   const f = fakeFetch();
   assert.throws(() => new AutonomoToolkit({ client: client(f), privateKey: KEY }), /not both/);
   assert.throws(() => new AutonomoToolkit({ maxCalls: -1 }), /maxCalls/);
-  assert.ok(new AutonomoToolkit({ privateKey: KEY, fetch: f, spendStore: memoryStore() }).canPay);
+  assert.ok(new AutonomoToolkit({ privateKey: KEY, fetch: f, spendStore: memoryStore(), quotaStore: memoryQuotaStore() }).canPay);
+});
+
+test("calls the holder quota covers pay nothing and don't count toward maxCalls", async () => {
+  const f = fakeFetch({ quota: { calls: 10, used: 0 } });
+  const kit = new AutonomoToolkit({ client: client(f), maxCalls: 1 });
+  const call = byName(kit).autonomo_call_api;
+  for (let i = 0; i < 2; i++) {
+    const out = await run(call, { slug: "token-risk", path: `/risk/${ADDR}` });
+    assert.deepEqual(out.data, { score: 12 });
+    assert.deepEqual([out.receipt.route, out.receipt.amount, out.receipt.tx], ["quota", "0", null]);
+    assert.deepEqual(out.receipt.quota, { covered: true, holder: kit.client.address.toLowerCase(), left: `${9 - i}/10` });
+  }
+  assert.deepEqual([kit.paidCalls, kit.coveredCalls, f.paid()], [0, 2, 0]);
+  // New Launches isn't an official API here: it's paid, says why the quota didn't cover it, and uses maxCalls up.
+  const paid = await run(call, { query: "newest launches" });
+  assert.deepEqual([paid.receipt.route, paid.receipt.amount, paid.receipt.quota.reason], ["usdg", "0.01", "not-covered"]);
+  assert.equal((await run(call, { query: "newest launches" })).error, "over_limit");
+  assert.deepEqual([kit.paidCalls, kit.coveredCalls, f.paid()], [1, 2, 1]);
+});
+
+test("once today's calls are used, calls are paid", async () => {
+  const f = fakeFetch({ quota: { calls: 10, used: 10 } });
+  const kit = new AutonomoToolkit({ client: client(f) });
+  const out = await run(byName(kit).autonomo_call_api, { slug: "token-risk", path: `/risk/${ADDR}` });
+  assert.deepEqual([out.receipt.route, out.receipt.quota.reason, out.receipt.quota.left], ["usdg", "used", "0/10"]);
+  assert.deepEqual([kit.paidCalls, kit.coveredCalls, f.paid()], [1, 0, 1]);
+});
+
+test("an API that fails on a covered call: nothing paid, nothing counted", async () => {
+  const f = fakeFetch({ quota: { calls: 10, used: 0 }, upstream: 404 });
+  const kit = new AutonomoToolkit({ client: client(f), maxCalls: 1 });
+  const out = await run(byName(kit).autonomo_call_api, { slug: "token-risk", path: `/risk/${ADDR}` });
+  assert.equal(out.error, "api_error");
+  assert.match(out.message, /nothing was paid/);
+  assert.deepEqual([kit.paidCalls, kit.coveredCalls, f.paid()], [0, 0, 0]);
+});
+
+test("the holder quota tool: free, and only for a wallet that can use the quota", async () => {
+  const f = fakeFetch({ quota: { calls: 10, used: 3 } });
+  const tools = byName(new AutonomoToolkit({ client: client(f) }));
+  const out = await run(tools.autonomo_holder_quota, {});
+  assert.deepEqual([out.quota.calls, out.quota.used, out.quota.left], [10, 3, 7]);
+  assert.match(out.note, /official/);
+  assert.equal(f.paid() + f.withPass(), 0);
+  // Not offered without a wallet, with quota: false, or when the toolkit can't call at all.
+  assert.equal(byName(new AutonomoToolkit({ fetch: f })).autonomo_holder_quota, undefined);
+  assert.equal(byName(new AutonomoToolkit({ client: client(f, { quota: false }) })).autonomo_holder_quota, undefined);
+  assert.equal(byName(new AutonomoToolkit({ privateKey: KEY, fetch: f, quota: false })).autonomo_holder_quota, undefined);
+  assert.equal(byName(new AutonomoToolkit({ client: client(f), maxCalls: 0 })).autonomo_holder_quota, undefined);
+  // A wallet with none today, and the quota switched off on Autonomo.
+  assert.match((await run(byName(new AutonomoToolkit({ client: client(fakeFetch({ quota: { calls: 0, used: 0 } })) })).autonomo_holder_quota, {})).note, /no holder quota today/);
+  const off = await run(byName(new AutonomoToolkit({ client: client(fakeFetch()) })).autonomo_holder_quota, {});
+  assert.equal(off.quota, null);
+  assert.match(off.note, /switched off/);
+});
+
+test("with quota: false, a call is paid without a day pass", async () => {
+  const f = fakeFetch({ quota: { calls: 10, used: 0 } });
+  const out = await run(byName(new AutonomoToolkit({ client: client(f, { quota: false }) })).autonomo_call_api, { slug: "token-risk", path: `/risk/${ADDR}` });
+  assert.equal(out.receipt.route, "usdg");
+  assert.equal(out.receipt.quota, undefined);
+  assert.equal(f.withPass(), 0);
+});
+
+test("finding APIs says which are official", async () => {
+  const out = await run(byName(new AutonomoToolkit({ client: client(fakeFetch()) })).autonomo_find_apis, {});
+  assert.deepEqual(Object.fromEntries(out.apis.map((a) => [a.slug, a.official])), { "new-launches": false, "token-risk": true, "wallet-portfolio": false });
 });
 
 test("a model can use the tools", async () => {

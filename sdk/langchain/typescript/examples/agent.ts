@@ -18,4 +18,4 @@ const result = await agent.invoke({
   messages: [{ role: "user", content: "Is this token safe? 0x86b57bcb9d249cf096cf8e21426c9dc9cafdec49" }],
 });
 console.log(result.messages.at(-1)?.content);
-console.log(`Paid calls: ${toolkit.paidCalls}`);
+console.log(`Paid calls: ${toolkit.paidCalls}, covered by the holder quota: ${toolkit.coveredCalls}`);

@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { after, before, test } from "node:test";
-import { Autonomo, memoryStore } from "autonomo-sdk";
+import { Autonomo, memoryQuotaStore, memoryStore } from "autonomo-sdk";
 import autonomoPlugin, { createAutonomoPlugin } from "../dist/index.js";
 
 const KEY = "0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d"; // a throwaway test key
@@ -39,31 +39,67 @@ before(async () => {
 });
 after(() => rpc.close());
 
-// A fake autonomo.fun: the API list, a 402 price list, and an answer once a payment is sent.
-function fakeFetch({ price = "10000", answer = { score: 12 }, status = 200, down = false, base = false } = {}) {
+// A fake autonomo.fun: the API list, a 402 price list, and an answer once a payment is sent. With `quota`
+// ({ calls, used, holder }) the wallet has a holder quota (a holder's, when `holder` is set): it gets a day pass, and
+// Token Risk (the official API here) is served from it while calls are left. Without it the quota is switched off.
+function fakeFetch({ price = "10000", answer = { score: 12 }, status = 200, down = false, base = false, quota = null } = {}) {
   const calls = [];
+  const posts = [];
   const f = async (url, init = {}) => {
     if (down) throw new TypeError("fetch failed");
     const headers = init.headers ?? {};
-    calls.push({ url: String(url), paid: Boolean(headers["PAYMENT-SIGNATURE"]) });
+    calls.push({ url: String(url), paid: Boolean(headers["PAYMENT-SIGNATURE"]), pass: headers["X-Autonomo-Quota"] ?? null });
     const u = new URL(String(url));
     if (u.pathname === "/api/v1/gateways") {
       return Response.json({
-        data: APIS.map(([slug, name, description, usage]) => ({ slug, name, description, usage, price: { usdg: 0.01 }, verified: true, trackRecord: { successRate: 1, paidCalls: 5 } })),
+        data: APIS.map(([slug, name, description, usage]) => ({
+          slug,
+          name,
+          description,
+          usage,
+          price: { usdg: 0.01 },
+          ...(slug === "token-risk" ? { holderPrice: { usdg: 0.005 } } : {}),
+          verified: true,
+          trackRecord: { successRate: 1, paidCalls: 5 },
+        })),
       });
+    }
+    const wallet = /^\/api\/v1\/quota\/(0x[0-9a-fA-F]{40})$/.exec(u.pathname);
+    if (wallet) {
+      if (!quota) return Response.json({ error: "not_found" }, { status: 404 });
+      const day = new Date().toISOString().slice(0, 10);
+      const me = wallet[1].toLowerCase();
+      const data = { wallet: me, holder: quota.holder ?? me, day, calls: quota.calls, used: quota.used, left: quota.calls - quota.used, averageTokens: quota.calls ? 2_000_000 : 12, measuredDay: day, expires: new Date(Date.now() + 86_400_000).toISOString() };
+      if ((init.method ?? "GET") === "GET") return Response.json({ data });
+      posts.push(JSON.parse(init.body));
+      if (!quota.calls) return Response.json({ error: "no_quota" }, { status: 403 });
+      return Response.json({ data: { ...data, pass: "pass-1" } });
+    }
+    if (quota && headers["X-Autonomo-Quota"] === "pass-1") {
+      const left = { "x-autonomo-quota-left": `${quota.calls - quota.used}/${quota.calls}` };
+      if (!u.pathname.startsWith("/x/token-risk/")) return priceList(url, price, base, { ...left, "x-autonomo-quota-reason": "not-covered" });
+      if (quota.used >= quota.calls) return priceList(url, price, base, { ...left, "x-autonomo-quota-reason": "used" });
+      quota.used++;
+      return Response.json(answer, { headers: { "x-autonomo-quota-left": `${quota.calls - quota.used}/${quota.calls}` } });
     }
     if (headers["PAYMENT-SIGNATURE"]) {
       const settled = Buffer.from(JSON.stringify({ transaction: TX })).toString("base64");
       return Response.json(answer, { status, headers: status === 200 ? { "payment-response": settled } : {} });
     }
-    const accepts = [{ scheme: "exact", network: "eip155:4663", asset: USDG, amount: price, payTo: PAY_TO, maxTimeoutSeconds: 300, extra: { name: "Global Dollar", version: "1" } }];
-    if (base) accepts.push({ scheme: "exact", network: "eip155:8453", asset: BASE_USDC, amount: price, payTo: PAY_TO, maxTimeoutSeconds: 300, extra: { name: "USD Coin", version: "2" } });
-    const required = { x402Version: 2, accepts, resource: { url: String(url) } };
-    return new Response("{}", { status: 402, headers: { "payment-required": Buffer.from(JSON.stringify(required)).toString("base64") } });
+    return priceList(url, price, base);
   };
   f.paid = () => calls.filter((c) => c.paid).length;
+  f.withPass = () => calls.filter((c) => c.pass).length;
   f.urls = () => calls.map((c) => c.url);
+  f.posts = posts;
   return f;
+}
+
+function priceList(url, price, base, extra = {}) {
+  const accepts = [{ scheme: "exact", network: "eip155:4663", asset: USDG, amount: price, payTo: PAY_TO, maxTimeoutSeconds: 300, extra: { name: "Global Dollar", version: "1" } }];
+  if (base) accepts.push({ scheme: "exact", network: "eip155:8453", asset: BASE_USDC, amount: price, payTo: PAY_TO, maxTimeoutSeconds: 300, extra: { name: "USD Coin", version: "2" } });
+  const required = { x402Version: 2, accepts, resource: { url: String(url) } };
+  return new Response("{}", { status: 402, headers: { "payment-required": Buffer.from(JSON.stringify(required)).toString("base64"), ...extra } });
 }
 
 // The part of an agent runtime the plugin uses: its settings, its small model and its logger.
@@ -84,7 +120,8 @@ function fakeRuntime(settings = {}, model) {
   };
 }
 
-const plugin = (f, opts = {}) => createAutonomoPlugin({ fetch: f, rpcUrl: RPC_URL, spendStore: memoryStore(), ...opts });
+// The day pass is kept in memory, so no test writes ~/.autonomo.
+const plugin = (f, opts = {}) => createAutonomoPlugin({ fetch: f, rpcUrl: RPC_URL, spendStore: memoryStore(), quotaStore: memoryQuotaStore(), ...opts });
 const action = (p, name) => p.actions.find((a) => a.name === name);
 const msg = (text) => ({ content: { text, source: "test" } });
 const WALLET = { AUTONOMO_WALLET_KEY: KEY, AUTONOMO_PAY_WITH: "usdg" };
@@ -104,9 +141,9 @@ const fromChat = (p, name, runtime, said) => {
     .then((result) => ({ result, replies }));
 };
 
-test("the plugin has three actions, each with a description and parameters", () => {
+test("the plugin has four actions, each with a description and parameters", () => {
   assert.equal(autonomoPlugin.name, "autonomo");
-  assert.deepEqual(autonomoPlugin.actions.map((a) => a.name), ["AUTONOMO_FIND_APIS", "AUTONOMO_GET_PRICE", "AUTONOMO_CALL_API"]);
+  assert.deepEqual(autonomoPlugin.actions.map((a) => a.name), ["AUTONOMO_FIND_APIS", "AUTONOMO_GET_PRICE", "AUTONOMO_CALL_API", "AUTONOMO_HOLDER_QUOTA"]);
   for (const a of autonomoPlugin.actions) {
     assert.ok(a.description.length > 40);
     assert.ok(a.examples.length > 0);
@@ -136,7 +173,8 @@ test("finding APIs is free and filters by the input", async () => {
   const { result, replies } = await planned(p, "AUTONOMO_FIND_APIS", fakeRuntime(WALLET), { query: "is this token safe", input: ADDR });
   assert.equal(result.success, true);
   assert.equal(result.data.apis[0].slug, "token-risk");
-  assert.match(result.text, /Token Risk \(token-risk\), verified: .*Path \/risk\/<token contract address>\. 0\.01 USDG per call\./);
+  assert.match(result.text, /Token Risk \(token-risk\), verified, official: .*Path \/risk\/<token contract address>\. 0\.01 USDG per call\./);
+  assert.equal(result.data.apis[0].official, true);
   // The planner sends null or an empty string for what it left out.
   const all = await planned(p, "AUTONOMO_FIND_APIS", fakeRuntime(WALLET), { query: null, input: "" });
   assert.equal(all.result.data.apis.length, 3);
@@ -241,7 +279,14 @@ test("limits come from the agent's settings", async () => {
 });
 
 test("a setting that can't be read turns paying off, and the key is never shown", async () => {
-  for (const bad of [{ AUTONOMO_DAILY_USDG: "one" }, { AUTONOMO_MAX_USDG_PER_CALL: "$0.05" }, { AUTONOMO_PAY_WITH: "eth" }, { AUTONOMO_BORRO_ACCOUNT: "0x12" }]) {
+  for (const bad of [
+    { AUTONOMO_DAILY_USDG: "one" },
+    { AUTONOMO_MAX_USDG_PER_CALL: "$0.05" },
+    { AUTONOMO_PAY_WITH: "eth" },
+    { AUTONOMO_BORRO_ACCOUNT: "0x12" },
+    { AUTONOMO_QUOTA: "maybe" },
+    { AUTONOMO_QUOTA_HOLDER: "0x12" },
+  ]) {
     const f = fakeFetch();
     const p = plugin(f);
     const rt = fakeRuntime({ ...WALLET, ...bad });
@@ -309,17 +354,97 @@ test("each agent has its own wallet and limits", async () => {
 
 test("a client made in code is used as it is, and Gloam adds the private option", async () => {
   const f = fakeFetch();
-  const client = new Autonomo({ privateKey: KEY, payWith: "usdg", fetch: f, rpcUrl: RPC_URL, spendStore: memoryStore() });
+  const client = new Autonomo({ privateKey: KEY, payWith: "usdg", fetch: f, rpcUrl: RPC_URL, spendStore: memoryStore(), quotaStore: memoryQuotaStore() });
   const p = createAutonomoPlugin({ client });
   const { result } = await planned(p, "AUTONOMO_CALL_API", fakeRuntime(), { slug: "token-risk", input: ADDR });
   assert.equal(result.data.receipt.tx, TX);
   // No Gloam on this client: a stray private flag from the planner is ignored, never a reason to pay another way.
   assert.equal(action(p, "AUTONOMO_CALL_API").parameters.some((x) => x.name === "private"), false);
 
-  const gloamed = createAutonomoPlugin({ fetch: f, rpcUrl: RPC_URL, spendStore: memoryStore(), gloam: { fetchPaid: async () => ({ status: "error", message: "not set up" }) } });
+  const gloamed = createAutonomoPlugin({ fetch: f, rpcUrl: RPC_URL, spendStore: memoryStore(), quotaStore: memoryQuotaStore(), gloam: { fetchPaid: async () => ({ status: "error", message: "not set up" }) } });
   assert.equal(action(gloamed, "AUTONOMO_CALL_API").parameters.some((x) => x.name === "private"), true);
   const before = f.paid();
   const priv = await planned(gloamed, "AUTONOMO_CALL_API", fakeRuntime(WALLET), { query: "newest launches", private: true });
   assert.equal(priv.result.success, false);
   assert.equal(f.paid(), before); // a private call that can't go through Gloam is never paid publicly
+});
+
+// ---------- Holder quota ----------
+
+test("2.x: a call the holder quota covers pays nothing, and says so", async () => {
+  const f = fakeFetch({ quota: { calls: 10, used: 0 } });
+  const { result } = await planned(plugin(f), "AUTONOMO_CALL_API", fakeRuntime(WALLET), { slug: "token-risk", path: `/risk/${ADDR}` });
+  assert.equal(result.success, true);
+  assert.deepEqual(result.data.answer, { score: 12 });
+  assert.deepEqual([result.data.receipt.route, result.data.receipt.amount, result.data.receipt.tx], ["quota", "0", null]);
+  assert.match(result.text, /\n\nCovered by this wallet's holder quota \(9\/10 calls left today\), so nothing was paid\. Spent today: 0 of 5 /);
+  assert.equal(f.paid(), 0);
+  // An API the quota doesn't cover is paid, as before, with no word about the quota.
+  const other = await planned(plugin(f), "AUTONOMO_CALL_API", fakeRuntime(WALLET), { query: "newest launches" });
+  assert.match(other.result.text, /Paid 0\.01 USDG for New Launches: .*efef\. Spent today: 0\.01 of 5 USDG and USDC\.$/);
+});
+
+test("1.x: a covered call's line comes from the receipt too", async () => {
+  const f = fakeFetch({ quota: { calls: 50, used: 0, holder: OTHER } });
+  const rt = fakeRuntime(WALLET, (prompt) => (prompt.startsWith("Read the user's message") ? `{"query": "token risk", "input": "${ADDR}"}` : "Risk 12."));
+  const { replies } = await fromChat(plugin(f), "AUTONOMO_CALL_API", rt, `Is this token safe? ${ADDR}`);
+  assert.equal(replies[0].text, `Risk 12.\n\nCovered by the holder quota of ${OTHER}, which linked this wallet (49/50 calls left today), so nothing was paid. Spent today: 0 of 5 USDG and USDC.`);
+  assert.equal(f.paid(), 0);
+});
+
+test("once today's calls are used, the call is paid and the line says why", async () => {
+  const f = fakeFetch({ quota: { calls: 10, used: 10 } });
+  const { result } = await planned(plugin(f), "AUTONOMO_CALL_API", fakeRuntime(WALLET), { slug: "token-risk", path: `/risk/${ADDR}` });
+  assert.equal(result.data.receipt.route, "usdg");
+  assert.match(result.text, /Paid 0\.01 USDG for Token Risk: .*\. The holder quota couldn't cover it: today's calls are used up \(0\/10 left\)\.$/);
+  assert.equal(f.paid(), 1);
+});
+
+test("AUTONOMO_QUOTA=off pays for every call, and AUTONOMO_QUOTA_HOLDER picks whose quota", async () => {
+  const f = fakeFetch({ quota: { calls: 10, used: 0 } });
+  const p = plugin(f);
+  const off = fakeRuntime({ ...WALLET, AUTONOMO_QUOTA: "OFF" });
+  const { result } = await planned(p, "AUTONOMO_CALL_API", off, { slug: "token-risk", path: `/risk/${ADDR}` });
+  assert.equal(result.data.receipt.route, "usdg");
+  assert.deepEqual([f.withPass(), f.posts.length, f.paid()], [0, 0, 1]);
+  assert.equal(await action(p, "AUTONOMO_HOLDER_QUOTA").validate(off, msg("")), false);
+
+  const g = fakeFetch({ quota: { calls: 10, used: 0, holder: OTHER } });
+  const linked = await planned(plugin(g), "AUTONOMO_CALL_API", fakeRuntime({ ...WALLET, AUTONOMO_QUOTA: "on", AUTONOMO_QUOTA_HOLDER: OTHER }), { slug: "token-risk", path: `/risk/${ADDR}` });
+  assert.equal(linked.result.data.receipt.route, "quota");
+  assert.equal(g.posts[0].holder.toLowerCase(), OTHER);
+});
+
+test("the holder quota action: free, no model needed, and only for a wallet that can use it", async () => {
+  const f = fakeFetch({ quota: { calls: 10, used: 3 } });
+  const p = plugin(f);
+  const quota = action(p, "AUTONOMO_HOLDER_QUOTA");
+  assert.equal(await quota.validate(fakeRuntime(WALLET), msg("")), true);
+  assert.equal(await quota.validate(fakeRuntime(), msg("")), false);
+
+  const planner = await planned(p, "AUTONOMO_HOLDER_QUOTA", fakeRuntime(WALLET), {});
+  assert.equal(planner.result.text, "7 of 10 holder quota calls left today (3 used), this wallet's own quota. Calls to Autonomo's official APIs use them first and cost nothing.");
+  assert.deepEqual([planner.result.data.quota.calls, planner.result.data.quota.left], [10, 7]);
+
+  // 1.x: it takes no parameters, so the model isn't asked to read any; the answer goes through the callback.
+  const rt = fakeRuntime(WALLET, () => assert.fail("no model call expected"));
+  const chat = await fromChat(p, "AUTONOMO_HOLDER_QUOTA", rt, "how many holder calls are left?");
+  assert.equal(rt.prompts.length, 0);
+  assert.match(chat.replies[0].text, /^7 of 10 holder quota calls left today/);
+  assert.equal(f.paid() + f.withPass() + f.posts.length, 0);
+
+  const none = await planned(plugin(fakeFetch({ quota: { calls: 0, used: 0 } })), "AUTONOMO_HOLDER_QUOTA", fakeRuntime(WALLET), {});
+  assert.match(none.result.text, /has no holder quota today, so every call is paid\.$/);
+  const switchedOff = await planned(plugin(fakeFetch()), "AUTONOMO_HOLDER_QUOTA", fakeRuntime(WALLET), {});
+  assert.equal(switchedOff.result.text, "The holder quota is switched off on Autonomo right now, so every call is paid.");
+  assert.equal(switchedOff.result.data.quota, null);
+});
+
+test("init says the holder quota is used, unless it's off", async () => {
+  const on = fakeRuntime(WALLET);
+  await plugin(fakeFetch()).init({}, on);
+  assert.match(on.logs.join("\n"), /holder quota first .*AUTONOMO_QUOTA=off/);
+  const off = fakeRuntime({ ...WALLET, AUTONOMO_QUOTA: "off" });
+  await plugin(fakeFetch()).init({}, off);
+  assert.ok(!off.logs.join("\n").includes("holder quota"));
 });
