@@ -14,6 +14,20 @@ export const MCP_PER_MINUTE = 60;
  * all the same, so made-up keys can't be used to get past the limit per address.
  */
 export const MCP_KEYED_PER_ADDRESS = 600;
+
+// Keys this server instance has seen open a real allowance (allowance-mode.ts calls noteKnownKey). They skip the count
+// per address: a provider's servers share their addresses among many developers, and made-up keys sent from the same
+// address shouldn't get real ones refused. Each key keeps its own limit. Kept in memory, so a new instance counts a
+// key per address until its first call or status read.
+const known = new Map<string, number>();
+const KNOWN_MS = 3_600_000;
+
+export function noteKnownKey(id: string, now = Date.now()) {
+  if (known.size > 10_000) known.clear();
+  known.set(id, now + KNOWN_MS);
+}
+
+const isKnown = (id: string, now: number) => (known.get(id) ?? 0) > now;
 const MINUTE = 60_000;
 const { routerHits } = schema;
 
@@ -35,7 +49,7 @@ export async function mcpOverLimit(headers: Headers, now = Date.now(), agentKeyI
     };
     const address = webVisitorId(headers);
     const [n, byAddress] = agentKeyId
-      ? await Promise.all([count(`mcp:key:${agentKeyId}`), count(`mcp:keyed:${address}`)])
+      ? await Promise.all([count(`mcp:key:${agentKeyId}`), isKnown(agentKeyId, now) ? 0 : count(`mcp:keyed:${address}`)])
       : [await count(`mcp:${address}`), 0];
     // Old minutes are cleared now and then, so the table stays small without a scheduled job.
     if (n === weight && Math.random() < 0.05) {
@@ -43,8 +57,9 @@ export async function mcpOverLimit(headers: Headers, now = Date.now(), agentKeyI
     }
     return n > MCP_PER_MINUTE || byAddress > MCP_KEYED_PER_ADDRESS;
   } catch (e) {
-    // The tools only read public data, so a counter that can't be reached lets the request through.
+    // Without a key the tools only read public data, so a counter that can't be reached lets the request through. With
+    // one, a call can cost the operator gas, so it waits for the counter.
     console.error("mcp rate limit failed", e);
-    return false;
+    return Boolean(agentKeyId);
   }
 }

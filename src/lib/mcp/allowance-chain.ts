@@ -1,7 +1,7 @@
 import "server-only";
 import { after } from "next/server";
 import { and, eq, lt, sql } from "drizzle-orm";
-import { createPublicClient, createWalletClient, defineChain, getAddress, http, keccak256, toHex, type Hex } from "viem";
+import { BaseError, ContractFunctionRevertedError, createPublicClient, createWalletClient, defineChain, getAddress, http, type Hex } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { getDb, schema } from "@/db";
 import { alertTeam } from "@/lib/alerts";
@@ -9,7 +9,8 @@ import { TOKEN } from "@/lib/constants";
 import { forward, getGateway, recordCall } from "@/lib/gateway/gateway";
 import { BURN_BPS, noteBurnCall } from "@/lib/payments/burn";
 import { railForAsset } from "@/lib/payments/payments";
-import { ALLOWANCE_ABI, allowanceEnv, type Allowance } from "./allowance-rules";
+import { ALLOWANCE_ABI, allowanceEnv, makeCallId, type Allowance } from "./allowance-rules";
+import { noteKnownKey } from "./limit";
 import type { AllowanceDeps } from "./allowance-mode";
 import { decodeHeader, isPaymentRequired, PAYER_HEADER } from "./x402-pass";
 
@@ -17,10 +18,12 @@ import { decodeHeader, isPaymentRequired, PAYER_HEADER } from "./x402-pass";
 //
 // Env (allowance mode stays off without all three, see allowanceEnv):
 //   HOSTED_MCP_ALLOWANCE=on            the switch
-//   AGENT_ALLOWANCE_ADDRESS            the AgentAllowance contract, once reviewed and deployed
+//   AGENT_ALLOWANCE_ADDRESS            the AgentAllowance contract (deployed Dec 13, 2026; not audited yet)
 //   AGENT_ALLOWANCE_OPERATOR_KEY       the operator's key: a wallet with a little ETH for gas and nothing else
-//   AGENT_ALLOWANCE_START_BLOCK        the deployment block, where event lookups start: set it with the address, or
-//                                      the allowance page asks the public RPC for events from block 0
+//   AGENT_ALLOWANCE_START_BLOCK        the deployment block, where event lookups start: Robinhood Chain's own block
+//                                      number, as the deploy script prints it (not block.number in a contract, which is
+//                                      the parent chain's here)
+//   CRON_SECRET                        also signs this server's call ids (allowance-rules.ts makeCallId)
 
 const robinhood = defineChain({
   id: TOKEN.chainId,
@@ -44,8 +47,39 @@ function operator() {
   return privateKeyToAccount((key.startsWith("0x") ? key : `0x${key}`) as Hex);
 }
 
-/** How far back charges are looked up when no start block is set: about a day of Robinhood Chain blocks. */
+/** How far back the allowance tool looks for charges: about 11 hours of Robinhood Chain blocks (~8.7 a second). */
 const LOOKBACK_BLOCKS = 350_000n;
+
+/** The contract's own refusal, by name ("AlreadyCharged"...), or null when the error isn't one. */
+function revertName(e: unknown): string | null {
+  if (!(e instanceof BaseError)) return null;
+  const r = e.walk((x) => x instanceof ContractFunctionRevertedError);
+  return r instanceof ContractFunctionRevertedError ? (r.data?.errorName ?? null) : null;
+}
+
+// The operator sends from one key, from any number of server instances at once. Each send takes the operator's lock
+// and the next nonce, kept in desk_state beside the RPC's own pending count, so two charges never share a nonce.
+const OPERATOR_LOCK = "mcp_allowance_operator_lock";
+const NONCE = "mcp_allowance_operator_nonce";
+/** A stored nonce counts for this long; after that the RPC's pending count alone is trusted again. */
+const NONCE_TRUST_MS = 60_000;
+
+async function withOperatorLock<T>(run: () => Promise<T>): Promise<T> {
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    const now = new Date();
+    const until = new Date(now.getTime() + 20_000);
+    if (await state.acquire(OPERATOR_LOCK, until, now)) {
+      try {
+        return await run();
+      } finally {
+        await state.release(OPERATOR_LOCK, until).catch((e) => console.error("operator lock release failed", (e as Error)?.name));
+      }
+    }
+    if (Date.now() > deadline) throw new Error("operator busy");
+    await new Promise((r) => setTimeout(r, 100 + Math.random() * 150));
+  }
+}
 
 const chain: AllowanceDeps["chain"] = {
   async allowanceOf(id) {
@@ -55,17 +89,41 @@ const chain: AllowanceDeps["chain"] = {
   isPayee: (recipient) => publicClient().readContract({ address: contract(), abi: ALLOWANCE_ABI, functionName: "isPayee", args: [getAddress(recipient)] }),
   async charge(id, recipient, amount, callId) {
     const account = operator();
-    // Simulated first, so a charge the contract would refuse costs no gas.
-    const { request } = await publicClient().simulateContract({
-      account,
-      address: contract(),
-      abi: ALLOWANCE_ABI,
-      functionName: "charge",
-      args: [id, getAddress(recipient), amount, callId],
-    });
+    // Simulated first, so a charge the contract would refuse costs no gas. A refusal is thrown under its own name.
+    let request;
+    try {
+      ({ request } = await publicClient().simulateContract({
+        account,
+        address: contract(),
+        abi: ALLOWANCE_ABI,
+        functionName: "charge",
+        args: [id, getAddress(recipient), amount, callId],
+      }));
+    } catch (e) {
+      const name = revertName(e);
+      if (name) throw Object.assign(new Error(name), { name });
+      throw e;
+    }
     const wallet = createWalletClient({ account, chain: robinhood, transport: transport() });
-    const hash = await wallet.writeContract(request);
-    const receipt = await publicClient().waitForTransactionReceipt({ hash, timeout: 30_000 });
+    const hash = await withOperatorLock(async () => {
+      const send = async () => {
+        const pending = await publicClient().getTransactionCount({ address: account.address, blockTag: "pending" });
+        const [n, at] = ((await state.get(NONCE)) ?? "0:0").split(":").map(Number);
+        const nonce = Date.now() - at < NONCE_TRUST_MS ? Math.max(pending, n) : pending;
+        const h = await wallet.writeContract({ ...request, nonce });
+        await state.set(NONCE, `${nonce + 1}:${Date.now()}`);
+        return h;
+      };
+      try {
+        return await send();
+      } catch (e) {
+        // Another sender's transaction took the nonce first: once more, with the count read again.
+        if (!/nonce too low|already known/i.test(String((e as Error)?.message))) throw e;
+        await state.remove(NONCE);
+        return send();
+      }
+    });
+    const receipt = await publicClient().waitForTransactionReceipt({ hash, timeout: 20_000 });
     if (receipt.status !== "success") throw new Error("charge reverted");
     return { tx: hash };
   },
@@ -137,13 +195,14 @@ export function allowanceDeps(doFetch: typeof fetch = fetch): AllowanceDeps {
       flush: (payee) => after(() => noteBurnCall(payee).catch((e) => console.error("burn flush failed", (e as Error)?.name))),
     },
     async quote(url, payer) {
-      const res = await doFetch(url, { headers: { [PAYER_HEADER]: payer }, signal: AbortSignal.timeout(20_000) });
+      const res = await doFetch(url, { headers: { [PAYER_HEADER]: payer }, signal: AbortSignal.timeout(10_000) });
       const required = decodeHeader(res.headers.get("payment-required"));
       await res.body?.cancel();
       return res.status === 402 && isPaymentRequired(required) ? required : null;
     },
     alert: alertTeam,
+    known: noteKnownKey,
     now: () => new Date(),
-    callId: () => keccak256(toHex(crypto.getRandomValues(new Uint8Array(32)))),
+    callId: () => makeCallId(process.env.CRON_SECRET ?? "", crypto.getRandomValues(new Uint8Array(16))),
   };
 }

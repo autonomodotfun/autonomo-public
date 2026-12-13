@@ -41,9 +41,21 @@ type TokenKey = keyof typeof TOKENS;
 
 type Open = { id: Hex; token: Hex; left: bigint; ends: Date; spent: bigint; totalCap: bigint };
 
-/** The wallet's allowances that are still open, from its Opened events. */
+/** The public RPC answers at most this many blocks of events at once (10M); the chain makes about 8.7 blocks a second. */
+const EVENT_RANGE = 9_000_000n;
+
+/** The wallet's allowances that are still open, from its Opened events, read in pieces the RPC accepts. */
 async function openAllowances(contract: Hex, owner: Hex, fromBlock: bigint): Promise<Open[]> {
-  const logs = await reader.getContractEvents({ address: contract, abi: ABI, eventName: "Opened", args: { owner }, fromBlock });
+  const latest = await reader.getBlockNumber();
+  const ranges: [bigint, bigint][] = [];
+  for (let from = fromBlock; from <= latest; from += EVENT_RANGE) ranges.push([from, from + EVENT_RANGE - 1n < latest ? from + EVENT_RANGE - 1n : latest]);
+  const logs = [];
+  for (let i = 0; i < ranges.length; i += 4) {
+    const part = await Promise.all(
+      ranges.slice(i, i + 4).map(([from, to]) => reader.getContractEvents({ address: contract, abi: ABI, eventName: "Opened", args: { owner }, fromBlock: from, toBlock: to })),
+    );
+    logs.push(...part.flat());
+  }
   const now = Date.now() / 1000;
   const rows = await Promise.all(
     logs.map(async (l) => {
@@ -179,8 +191,8 @@ export function OpenAllowance({ contract, startBlock, mcpUrl }: { contract: Hex;
         <div className="space-y-2 rounded-lg border border-accent p-4">
           <p className="font-medium">Your agent key</p>
           <p className="text-sm text-muted">
-            Shown once: it isn&apos;t kept anywhere. It can&apos;t move money; it only lets calls be charged to this allowance,
-            within its caps. Give it to your agent as the MCP server&apos;s authorization, with the address {mcpUrl}.
+            Shown once: it isn&apos;t kept anywhere. Keep it like a password: whoever has it can have calls charged to this
+            allowance, up to its caps (never more, and never to anyone but the APIs&apos; payees). Give it to your agent as the MCP server&apos;s authorization, with the address {mcpUrl}.
           </p>
           <div className="flex items-center gap-2">
             <code className="min-w-0 flex-1 truncate">{agentKey}</code>

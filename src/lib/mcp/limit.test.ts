@@ -7,7 +7,7 @@ import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { schema, type DB } from "@/db";
 import { allowanceDeps } from "./allowance-chain";
-import { MCP_KEYED_PER_ADDRESS, MCP_PER_MINUTE, mcpOverLimit } from "./limit";
+import { MCP_KEYED_PER_ADDRESS, MCP_PER_MINUTE, mcpOverLimit, noteKnownKey } from "./limit";
 
 // getDb() hands out whatever sits here: an in-memory database for this file, never ./.pglite or DATABASE_URL.
 const db = drizzle(new PGlite(), { schema }) as unknown as DB;
@@ -41,6 +41,11 @@ test("with an agent key: 60 a minute per key, many keys can share one address, m
     return null;
   })();
   assert.equal(stoppedAt, MCP_KEYED_PER_ADDRESS - 62, "62 keyed requests were already counted on this address");
+  // A key known to open a real allowance isn't held back by made-up keys from the same address, only by its own limit.
+  noteKnownKey("0xreal", NOW);
+  assert.equal(await mcpOverLimit(ip, NOW, "0xreal"), false);
+  assert.equal(await overAfter(MCP_PER_MINUTE - 1, () => mcpOverLimit(ip, NOW, "0xreal")), false);
+  assert.equal(await mcpOverLimit(ip, NOW, "0xreal"), true);
 });
 
 test("a batch counts as the calls in it", async () => {
@@ -51,13 +56,13 @@ test("a batch counts as the calls in it", async () => {
   assert.equal(await mcpOverLimit(from("192.0.2.45"), NOW, undefined, 61), true, "one batch can't pass the limit alone");
 });
 
-test("the per-key lock: one holder at a time, released by its holder, taken over once it has ended", async () => {
+test("the per-wallet lock: one holder at a time, released by its holder, taken over once it has ended", async () => {
   const { state } = allowanceDeps();
   const now = new Date(NOW);
   const until = new Date(NOW + 90_000);
   assert.equal(await state.acquire("mcp_allowance_lock:0xa", until, now), true);
   assert.equal(await state.acquire("mcp_allowance_lock:0xa", new Date(NOW + 95_000), new Date(NOW + 5_000)), false);
-  assert.equal(await state.acquire("mcp_allowance_lock:0xb", until, now), true, "another key has its own lock");
+  assert.equal(await state.acquire("mcp_allowance_lock:0xb", until, now), true, "another wallet has its own lock");
   // A release with the wrong end time (someone else's lock) leaves it.
   await state.release("mcp_allowance_lock:0xa", new Date(NOW + 1));
   assert.equal(await state.acquire("mcp_allowance_lock:0xa", until, now), false);
@@ -67,11 +72,11 @@ test("the per-key lock: one holder at a time, released by its holder, taken over
   assert.equal(await state.acquire("mcp_allowance_lock:0xa", new Date(NOW + 200_000), new Date(NOW + 91_000)), true);
 });
 
-test("the block after a failed charge: set, read and removed", async () => {
+test("a wallet's owed charge: set, read and removed", async () => {
   const { state } = allowanceDeps();
-  assert.equal(await state.get("mcp_allowance_block:0xa"), null);
-  await state.set("mcp_allowance_block:0xa", "2026-12-20T12:00:00.000Z");
-  assert.equal(await state.get("mcp_allowance_block:0xa"), "2026-12-20T12:00:00.000Z");
-  await state.remove("mcp_allowance_block:0xa");
-  assert.equal(await state.get("mcp_allowance_block:0xa"), null);
+  assert.equal(await state.get("mcp_allowance_owed:0xa"), null);
+  await state.set("mcp_allowance_owed:0xa", '{"amount":"30000"}');
+  assert.equal(await state.get("mcp_allowance_owed:0xa"), '{"amount":"30000"}');
+  await state.remove("mcp_allowance_owed:0xa");
+  assert.equal(await state.get("mcp_allowance_owed:0xa"), null);
 });
