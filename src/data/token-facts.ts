@@ -7,7 +7,7 @@
 // Amounts are whole tokens, to two decimals. token-facts.test.ts checks the totals. When a team wallet buys or burns
 // again, add its row here and move CHECKED_ON.
 
-export const CHECKED_ON = "2026-12-07";
+export const CHECKED_ON = "2026-12-13";
 
 /** The team's wallets named on /token, all on Robinhood Chain. */
 export const TOKEN_WALLETS = {
@@ -17,6 +17,8 @@ export const TOKEN_WALLETS = {
   devBudget: "0x0BeE8d2D18DF27EB08Bf5e815C5e90c46F353B51",
   /** The wallet behind the team's account on fomo, which holds 0.5% of the supply for the verified team tag. */
   fomo: "0x08C24bBe5240Ba4CB16B901b09EFc6b273D9106d",
+  /** The Agent Arena prize wallet: holds the Arena's prizes until they are paid, and does nothing else. */
+  arenaPrizes: "0x28C56f038413b788400022F344d8878196Da05C7",
 } as const;
 
 export const FOMO_PROFILE = "https://fomo.family/profile/useautonomo";
@@ -43,7 +45,7 @@ export const TEAM_BUYBACKS: TeamBuyback[] = [
     wallet: "creator",
     when: "November 30, 2026",
     buys: [{ at: "2026-11-30T16:50Z", tokens: 10_023_364.29, eth: 1.587929, tx: "0xf797322b3f937484ce884196224c2d0ea1252ed09641d0cee188f6949b5e4579" }],
-    then: "Bought with the token's creator fees in one market buy. The tokens are still in the creator wallet.",
+    then: "Bought with the token's creator fees in one market buy. On December 13, 10,000,000 of them went to the Agent Arena prize wallet for the Arena's prizes.",
   },
   {
     id: "first-buyback",
@@ -63,6 +65,11 @@ export const TEAM_BUYBACKS: TeamBuyback[] = [
 export const DEV_TO_VESTING: TokenMove[] = [
   { at: "2026-11-15T13:28Z", tokens: 1_000, tx: "0xecbafef740aa4b7eb9b3178481d76389b364076028d7abaf6cebf5f05a1406f3" },
   { at: "2026-11-15T13:31Z", tokens: 9_999_999, tx: "0x0e4247e02c535f4082be2bcedd02f305bb2fcea45122c243478fbef762e3c719" },
+];
+
+/** What the creator wallet sent to the Agent Arena prize wallet from the second buyback: the Arena's prizes, in one transfer. */
+export const CREATOR_TO_PRIZES: TokenMove[] = [
+  { at: "2026-12-13T07:46Z", tokens: 10_000_000, tx: "0xe66278a9f3e02297a36218cbed43a0197f650363a9250daa20c22758e4f1ee24" },
 ];
 
 /** The launch transaction: it created the token, and the creator wallet bought this much of it in the same step. */

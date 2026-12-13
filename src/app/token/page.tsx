@@ -9,6 +9,7 @@ import { Term } from "@/components/term";
 import {
   CHECKED_ON,
   CREATOR_BURNS,
+  CREATOR_TO_PRIZES,
   DEV_TO_VESTING,
   FOMO_BUYS,
   FOMO_PROFILE,
@@ -197,6 +198,20 @@ export default async function TokenPage() {
         </>
       ),
     },
+    {
+      who: "arenaPrizes",
+      name: "Agent Arena prize wallet",
+      address: TOKEN_WALLETS.arenaPrizes,
+      about: (
+        <>
+          Holds the{" "}
+          <Link href="/arena" className="underline hover:text-ink">
+            Agent Arena
+          </Link>
+          &apos;s prizes until they are paid, and does nothing else. A prize nobody wins stays here for the next Arena.
+        </>
+      ),
+    },
   ];
 
   return (
@@ -293,6 +308,19 @@ export default async function TokenPage() {
                   , then{" "}
                   <a href={ex("tx", DEV_TO_VESTING[1].tx)} className="underline hover:text-ink">
                     {whole(DEV_TO_VESTING[1].tokens)}
+                  </a>
+                  .
+                </p>
+              )}
+              {b.id === "second-buyback" && (
+                <p className="mt-3 text-sm text-muted">
+                  Sent to the{" "}
+                  <a href={ex("address", TOKEN_WALLETS.arenaPrizes)} className="underline hover:text-ink">
+                    Agent Arena prize wallet
+                  </a>
+                  :{" "}
+                  <a href={ex("tx", CREATOR_TO_PRIZES[0].tx)} className="underline hover:text-ink">
+                    {whole(CREATOR_TO_PRIZES[0].tokens)}
                   </a>
                   .
                 </p>
@@ -453,6 +481,7 @@ function allRows(buybacks: BurnReceipt[]) {
       b.buys.map((m) => ({ at: m.at, what: `Team buyback (${b.wallet === "creator" ? "creator wallet" : "dev budget wallet"})`, tokens: m.tokens, cost: eth(m.eth), tx: m.tx })),
     ),
     ...DEV_TO_VESTING.map((m) => ({ at: m.at, what: "Sent to the rewards vesting contract", tokens: m.tokens, tx: m.tx })),
+    ...CREATOR_TO_PRIZES.map((m) => ({ at: m.at, what: "Sent to the Agent Arena prize wallet", tokens: m.tokens, tx: m.tx })),
     ...CREATOR_BURNS.map((m) => ({ at: m.at, what: "Burned by the creator wallet", tokens: m.tokens, tx: m.tx })),
     ...FOMO_BUYS.map((m) => ({ at: m.at, what: "Bought by the fomo team account", tokens: m.tokens, tx: m.tx })),
     { at: LAUNCH_BUY.at, what: "Launch buy (creator wallet)", tokens: LAUNCH_BUY.tokens, cost: eth(LAUNCH_BUY.eth), tx: LAUNCH_BUY.tx },

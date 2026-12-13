@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { connection } from "next/server";
-import { ARENA, arenaDay, arenaTime, phaseAt, RESERVE_ADDRESS, REVIEW, short, STYLES, TOKEN_GAIN_CAP_USD, type Phase, type StyleId } from "@/lib/arena/arena";
+import { ARENA, arenaDay, arenaTime, phaseAt, PRIZE_WALLET, REVIEW, short, STYLES, TOKEN_GAIN_CAP_USD, type Phase, type StyleId } from "@/lib/arena/arena";
 import { getBoard, styleName, type Board, type BoardRow } from "@/lib/arena/arena-board";
 import { getArenaCounts, type ArenaCounts } from "@/lib/arena/arena-store";
 import { TOKEN } from "@/lib/constants";
@@ -172,19 +172,12 @@ export default async function ArenaPage() {
             ))}
           </ol>
           <p className="mt-5 max-w-3xl text-sm text-muted">
-            {RESERVE_ADDRESS ? (
-              <>
-                The prizes wait at{" "}
-                <a href={`${TOKEN.explorer}/address/${RESERVE_ADDRESS}`} className="font-mono break-all underline decoration-faint underline-offset-2 hover:decoration-ink">
-                  {RESERVE_ADDRESS}
-                </a>
-                , an address that does nothing else, until they are paid.
-              </>
-            ) : (
-              `The address holding the prizes is published here ${phase === "registration" ? "before the week starts" : "before the payout"}.`
-            )}{" "}
-            Each prize is paid in one transfer once the review is done, by {arenaDay(ARENA.payoutBy)}. A prize nobody qualifies for stays in the reserve for the
-            next Arena.
+            The prizes wait in the Agent Arena prize wallet,{" "}
+            <a href={`${TOKEN.explorer}/address/${PRIZE_WALLET}`} className="font-mono break-all underline decoration-faint underline-offset-2 hover:decoration-ink">
+              {PRIZE_WALLET}
+            </a>
+            , which does nothing else. Each prize is paid from it in one transfer once the review is done, by {arenaDay(ARENA.payoutBy)}. A prize nobody
+            qualifies for stays there for the next Arena.
           </p>
         </section>
 

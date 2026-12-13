@@ -1,3 +1,4 @@
+import { TOKEN_WALLETS } from "@/data/token-facts";
 import { CAREFUL, LIMITS, type Mandate } from "@/lib/desk/mandate";
 
 // The Agent Arena (AGENT_ARENA_SPEC.md v2, Dec 4, 2026, with the founder's Dec 5 changes): one week in which every
@@ -40,10 +41,11 @@ export const ARENA = {
 } as const;
 
 /**
- * Where the 10,000,000 prize tokens wait until the payout: one address that does nothing else, published on the
- * Arena page. Null until the founder has moved them there.
+ * The Agent Arena prize wallet: where the 10,000,000 prize tokens wait until the payout, an address that does nothing
+ * else. Named on /arena and /token (TOKEN_WALLETS in src/data/token-facts.ts). A prize nobody wins stays there for the
+ * next Arena.
  */
-export const RESERVE_ADDRESS: string | null = null;
+export const PRIZE_WALLET: string = TOKEN_WALLETS.arenaPrizes;
 
 /**
  * The Arena's two paid calls, each an official gateway answered in-process (src/lib/arena/arena-paid.ts), by slug and
