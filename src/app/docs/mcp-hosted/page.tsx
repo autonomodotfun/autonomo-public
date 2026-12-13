@@ -141,6 +141,10 @@ export default function HostedMcpPage() {
             to the API&apos;s payee, one public transaction per call, and the answer carries it. The{" "}
             <code>allowance</code> tool shows what is left. Close the allowance on the same page at any time.
           </p>
+          <p>
+            The AgentAllowance contract hasn&apos;t had an outside audit yet; one is planned. Until then, keep allowances
+            small: one can never take more than its total cap.
+          </p>
         </Section>
       )}
 
