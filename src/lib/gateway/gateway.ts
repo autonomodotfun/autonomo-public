@@ -18,6 +18,15 @@ export const RESERVED_SLUGS = new Set(["new", "api", "admin", "dashboard", "docs
 const MAX_REQUEST_BYTES = 1_000_000;
 const MAX_RESPONSE_BYTES = 5_000_000;
 const UPSTREAM_TIMEOUT_MS = 25_000;
+// Official APIs given longer: Operator Check reads up to about 150 explorer pages and answers within 48 s
+// (official-apis/tools/api/operator.js DONE_BY_MS). The /x route's maxDuration leaves room for it. Only an official
+// gateway gets it, so a creator's API under the same slug never would.
+const SLOW_UPSTREAM_MS: Record<string, number> = { "operator-check": 55_000 };
+
+/** How long forward() waits for a gateway's upstream. */
+export function upstreamTimeoutMs(g: Pick<Gateway, "owner" | "slug">) {
+  return (isOfficial(g) && SLOW_UPSTREAM_MS[g.slug]) || UPSTREAM_TIMEOUT_MS;
+}
 
 // ---------- upstream secret encryption (AES-256-GCM, key derived from GATEWAY_SECRET_KEY) ----------
 
@@ -152,7 +161,7 @@ export async function forward(g: Gateway, request: Request, path: string): Promi
       headers,
       body: body as BodyInit | undefined,
       redirect: "manual",
-      signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+      signal: AbortSignal.timeout(upstreamTimeoutMs(g)),
       cache: "no-store",
     });
   } catch (e) {

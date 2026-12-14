@@ -1549,5 +1549,57 @@
       "first_trade": null,
       "complete": true
     }
+  },
+  "operator-check": {
+    "token": "0x0f39cef0d2b0c35c01ca290a7634181169acc2d7",
+    "chain": "robinhood",
+    "symbol": "Inscribe",
+    "launch": {
+      "tx": "0x9f1c97116def65fe00a8122b1f29db71f5225429ef5c14cbee741d8150a174ce",
+      "at": "2026-12-14T12:19:00.000000Z",
+      "launcher": {
+        "address": "0xe33e9e479df8802cb0866d5d05258bec4cf62948",
+        "name": "PonsV2LaunchAndBuy"
+      },
+      "creator": "0x979276ce48e4927ee0104197261697f4c7cbf48c",
+      "people": [
+        "0x979276ce48e4927ee0104197261697f4c7cbf48c"
+      ],
+      "curve": "0xb5e85e15dba7b8ea4995e56dba5c84c4dbf4e2f2",
+      "firstBuyEth": 0.2005
+    },
+    "exemptions": {
+      "standard": [
+        "0x979276ce48e4927ee0104197261697f4c7cbf48c"
+      ],
+      "wallets": [],
+      "contracts": [],
+      "undecodedLogs": 0
+    },
+    "bundles": {
+      "blocksRead": 300,
+      "transfersRead": 26,
+      "list": []
+    },
+    "cashOut": {
+      "watched": [
+        "0x979276ce48e4927ee0104197261697f4c7cbf48c"
+      ],
+      "sinks": [],
+      "bridges": [],
+      "alsoBoughtTogether": []
+    },
+    "otherLaunches": [],
+    "twins": null,
+    "verdict": {
+      "control": "none_found",
+      "serial": "none_found",
+      "reasons": []
+    },
+    "checks": {
+      "depth": "basic",
+      "incomplete": []
+    },
+    "note": "Read from the launch transaction and public history. 'proven' is kept for wallets the launch itself exempted and launches that exempted the same wallets; a shared address and a twin are 'probable'; a same-block bundle without exemption is only 'possible'. An exempted contract (a vault, a locker) is listed apart and proves nothing. Nothing found doesn't make a launch clean: an operator who funds every wallet through an exchange and exempts none leaves little to read without depth=full."
   }
 }

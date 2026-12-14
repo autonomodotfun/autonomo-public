@@ -17,6 +17,7 @@ $AUTONOMO or USDG, and the Agent Playground and the Telegram bot use them to ans
 | Token Chart | `autonomo.fun/x/token-chart` | `tools/` → `/v1/chart/<token>` |
 | Dev Wallet Tracker | `autonomo.fun/x/dev-wallet` | `tools/` → `/v1/dev/<token>` |
 | Holders & Bundles | `autonomo.fun/x/holders-bundles` | `tools/` → `/v1/holders/<token>` |
+| Operator Check | `autonomo.fun/x/operator-check` | `tools/` → `/v1/operator/<token>` |
 | Token Report | `autonomo.fun/x/token-report` | `tools/` → `/v1/report/<token>` |
 | Payment Check | `autonomo.fun/x/payment-check` | `tools/` → `/v1/payment/<hash>` |
 | Gas Now | `autonomo.fun/x/gas-now` | `tools/` → `/v1/gas` |

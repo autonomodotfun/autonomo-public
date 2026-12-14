@@ -5,6 +5,19 @@ repo gets a copy of each release.
 
 ## December 14, 2026
 
+- **Operator Check, a new official API.** `GET /x/operator-check/operator/<token>` says who really controls a
+  launch on the Robinhood Chain launchpad, and what else they launched. It reads the wallets the launch transaction
+  exempted from the anti-snipe tax beyond its own plumbing (whoever launched chose them, so it is proof), the blocks
+  right after the launch where several wallets bought together, the wallets the creator and those wallets send ETH
+  to, and other launches that exempted the same wallets or began with the same first buy, to the wei. It ends on two
+  answers, `control` and `serial`, each proven, probable, possible or none found, with the addresses behind every
+  reason; `?depth=full` adds twins, wallets that claim creator fees and sweep to a bridge at the same moments. It
+  reads more than the other checks, so it answers in up to 50 seconds, and its gateway waits for it. Nothing found
+  never means clean. Guide: [Official APIs](https://autonomo.fun/docs/official-apis).
+- **Holders & Bundles reads the launch's exemptions.** On the Robinhood Chain launchpad, `launchExemptions` lists the
+  wallets the launch exempted from the anti-snipe tax beyond its own plumbing, with what each bought and holds now;
+  when one of them bought or holds, a `launch_exempted_wallets` flag says so, marked proven, and those wallets are
+  marked among the top holders and snipers. Token Report shows the flag with the holders; its light is unchanged.
 - **The Agent Arena's prize is paid.** On December 14 at 12:40 UTC, 5,000,000 Autonomo-tokens went from the prize
   wallet to `0xefb7…1d00`, the winner, in one
   [transfer](https://robinhoodchain.blockscout.com/tx/0x7c785b3a6459a9d9f7e51f057be1d483d6baa3dfeb83c1824558a36154d88556).

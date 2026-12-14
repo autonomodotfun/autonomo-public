@@ -44,8 +44,9 @@ import { quotaFloat } from "@/lib/quota/quota-chain";
 // A holder with a quota (src/lib/quota) sends a day pass in X-Autonomo-Quota instead of a payment. A call the quota can
 // serve is answered with no payment; any other goes on exactly as it would without the pass, its 402 at the holder price.
 
-// Upstream calls may take up to 25 s (see forward()); leave headroom for payment verification and settlement.
-export const maxDuration = 60;
+// Upstream calls may take up to 25 s, 55 s for Operator Check (see forward()); leave headroom for payment verification
+// and settlement.
+export const maxDuration = 90;
 
 const HEADERS = {
   "Access-Control-Allow-Origin": "*",

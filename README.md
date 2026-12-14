@@ -53,6 +53,7 @@ Each one is at `https://autonomo.fun/x/<address>` and costs a few cents a call. 
 | Risk Checker | `token-risk/risk/<token>` | A rug-risk score: low, medium or high | Robinhood Chain, Base |
 | Holders & Bundles | `holders-bundles/holders/<token>` | Who really holds a token, linked wallets and snipers | Robinhood Chain, Base |
 | Dev Wallet Tracker | `dev-wallet/dev/<token>` | What a token's creator bought, sold, locked and launched before | Robinhood Chain, Base |
+| Operator Check | `operator-check/operator/<token>` | Who really controls a launch, and what else they launched | Robinhood Chain launchpad |
 | Token Lookup | `token-lookup/price/<token>` | A token's live price and market cap | Robinhood Chain, Base |
 | New Launches | `new-launches/launches` | The newest token launches | Robinhood Chain, Base |
 | Safe Swap | `safe-swap/swap/quote` | Checks a token before a swap, quotes it, and builds the unsigned transactions | Robinhood Chain |

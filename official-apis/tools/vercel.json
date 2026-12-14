@@ -16,6 +16,9 @@
     "api/dev.js": {
       "maxDuration": 60
     },
+    "api/operator.js": {
+      "maxDuration": 60
+    },
     "api/*.js": {
       "maxDuration": 30
     }
@@ -48,6 +51,10 @@
     {
       "source": "/v1/chart/:token",
       "destination": "/api/chart?token=:token"
+    },
+    {
+      "source": "/v1/operator/:token",
+      "destination": "/api/operator?token=:token"
     },
     {
       "source": "/v1/gap/:token",
