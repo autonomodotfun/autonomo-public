@@ -4,7 +4,7 @@
   "title": "Autonomo, x402 data for Robinhood",
   "description": "Agents find x402 data APIs for Robinhood Chain and Base and pay per call. Local or hosted by URL.",
   "websiteUrl": "https://autonomo.fun",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "remotes": [
     {
       "type": "streamable-http",
@@ -15,7 +15,7 @@
     {
       "registryType": "npm",
       "identifier": "autonomo-mcp",
-      "version": "0.1.6",
+      "version": "0.1.7",
       "transport": {
         "type": "stdio"
       },
