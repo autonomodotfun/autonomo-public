@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { TOKEN } from "@/lib/constants";
 import { allowanceEnv } from "@/lib/mcp/allowance-rules";
+import { CLAUDE_CODE_ADD, HOSTED_TOOLS, MCP_JSON, MCP_URL } from "@/lib/mcp/hosted-info";
 import { Code, Page, Section, Step, Table } from "../ui";
 
 export const metadata: Metadata = {
@@ -10,27 +11,8 @@ export const metadata: Metadata = {
     "Autonomo's MCP server by URL, https://autonomo.fun/mcp: find APIs and read prices for free, and pay per call with x402 over MCP from an agent's own wallet. Nothing to install, no key on our side.",
 };
 
-const MCP_URL = "https://autonomo.fun/mcp";
-
-const TOOLS: [string, string][] = [
-  ["find_apis", "Free. Search the APIs on Autonomo: slug, price and the path to call."],
-  ["get_price", "Free. The price of one call, in whole tokens. With payer, the price for that wallet."],
-  ["how_to_pay", "Free. The ways to pay for a given call."],
-  ["token_report", "Paid. Everything on a token in one call, with a green, orange or red light."],
-  ["holders_bundles", "Paid. Who really holds a token: shared funders, snipers, same-block buyers."],
-  ["dev_wallet", "Paid. What a token's creator did: bought, sold, still held, funded by, launched before."],
-  ["token_risk", "Paid. Rug-risk check, scored low, medium or high."],
-  ["new_launches", "Paid. The newest token launches."],
-  ["call_api", "Paid. Any API listed on Autonomo, by slug and path."],
-];
-
-const CLAUDE_CODE = `claude mcp add --transport http autonomo ${MCP_URL}`;
-
-const MCP_JSON = `{
-  "mcpServers": {
-    "autonomo": { "url": "${MCP_URL}" }
-  }
-}`;
+// The tools and the two ways to add the server are shared with the homepage (src/lib/mcp/hosted-info.ts).
+const TOOLS: [string, string][] = HOSTED_TOOLS.map((t) => [t.name, `${t.paid ? "Paid" : "Free"}. ${t.about}`]);
 
 const X402_CLIENT = `import { createx402MCPClient } from "@x402/mcp";
 import { toClientEvmSigner } from "@x402/evm";
@@ -144,7 +126,7 @@ export default function HostedMcpPage() {
 
       <Section id="connect" title="Connect">
         <p>Claude Code:</p>
-        <Code code={CLAUDE_CODE} lang="bash" />
+        <Code code={CLAUDE_CODE_ADD} lang="bash" />
         <p>Cursor and other apps that take a server address:</p>
         <Code code={MCP_JSON} lang="json" />
         <p>

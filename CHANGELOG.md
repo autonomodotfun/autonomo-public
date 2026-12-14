@@ -5,6 +5,10 @@ repo gets a copy of each release.
 
 ## December 14, 2026
 
+- **The homepage has a tab for the hosted MCP server.** The top of [autonomo.fun](https://autonomo.fun) has two tabs
+  now. The first, Launch an API, is the launch field as before. The second, Connect an agent, gives the server's
+  address, `https://autonomo.fun/mcp`, to copy, a prompt that has a coding agent add the server itself, the setup for
+  Claude Code and Cursor, and the server's nine tools, free and paid. `autonomo.fun/#connect` opens it directly.
 - **Insider Check, a new official API.** `GET /x/insider-check/insider/<token>` says who really controls a
   launch on the Robinhood Chain launchpad, and what else they launched. It reads the wallets the launch transaction
   exempted from the anti-snipe tax beyond its own plumbing (whoever launched chose them, so it is proof), the blocks

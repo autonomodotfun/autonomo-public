@@ -6,6 +6,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { checkOfficialPath, gatewayUrl, hostedServer, PAY_TOKENS, type AllowancePayer } from "./hosted";
+import { HOSTED_TOOLS } from "./hosted-info";
 import { PAYMENT_META, PAYMENT_RESPONSE_META } from "./x402-pass";
 
 const ORIGIN = "https://autonomo.test";
@@ -97,6 +98,13 @@ test("the hosted server lists the free tools as read-only and the paid ones as p
   assert.equal(client.getServerVersion()?.title, "Autonomo, x402 data for Robinhood");
   // The allowance tool only exists in allowance mode.
   assert.ok(!tools.some((t) => t.name === "allowance"));
+});
+
+test("the homepage and the guide list the server's own tools, free and paid as it has them", async () => {
+  const client = await connect(fakeSite().doFetch);
+  const { tools } = await client.listTools();
+  assert.deepEqual(HOSTED_TOOLS.map((t) => t.name).sort(), tools.map((t) => t.name).sort());
+  for (const t of HOSTED_TOOLS) assert.equal(t.paid, PAID.includes(t.name), `${t.name} is ${t.paid ? "paid" : "free"} on the homepage`);
 });
 
 test("no tool description or server instruction tells the model what to do", async () => {

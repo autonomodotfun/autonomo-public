@@ -12,7 +12,9 @@ import { retrySoon } from "@/lib/prerender";
 import type { AutonomoApi } from "@/components/api-card";
 import { ApiShop, type ShopJob } from "@/components/home/api-shop";
 import { Commands } from "@/components/home/commands";
+import { HomeHero } from "@/components/home/home-hero";
 import { LaunchField, LaunchHero } from "@/components/home/launch-field";
+import { McpHero } from "@/components/home/mcp-hero";
 import { PartnersGrid } from "@/components/partners";
 import { compact } from "@/components/project-row";
 import { GITHUB } from "@/components/socials";
@@ -55,6 +57,7 @@ export default async function Home() {
   const site = (process.env.NEXT_PUBLIC_SITE_URL ?? "https://autonomo.fun").replace(/^https?:\/\//, "").replace(/\/$/, "");
   const burn = burnPercent();
   const base = baseCoverage();
+  const payIn = `USDG or ${TOKEN.symbol} on ${TOKEN.chainName}${base === "all" ? ", or USDC on Base" : ""}`;
   const jobs = shop(apis, records);
   const count = jobs.reduce((n, j) => n + j.apis.length, 0);
   const proof = proofItems(records, burn);
@@ -62,27 +65,28 @@ export default async function Home() {
   return (
     <>
       <section className="mx-auto max-w-6xl px-4 sm:px-6">
-        <LaunchHero
-          burn={burn}
-          host={site}
-          paidIn={`Agents pay in USDG or ${TOKEN.symbol} on ${TOKEN.chainName}${base === "all" ? ", or USDC on Base" : ""}.`}
-        >
-          {thanksBannerOn() && (
-            <Link href="/thanks" className="mb-6 inline-flex flex-wrap items-center gap-x-2 gap-y-1 rounded-full border border-accent px-3 py-1 text-sm no-underline hover:bg-surface">
-              <span className="font-mono text-xs tracking-wide text-accent uppercase">Thanksgiving</span>
-              <span className="text-ink">Thank you to everyone who paid for a call</span>
-              <span aria-hidden className="text-accent">→</span>
-            </Link>
-          )}
-          <p className="font-mono text-xs tracking-wide text-accent uppercase">The agentic x402 launchpad and directory</p>
-          <h1 className="heading page-title mt-4">
-            Paste your API. Let <span className="underline decoration-brand decoration-[0.13em] underline-offset-[0.09em]">agents</span> pay.
-          </h1>
-          <p className="mt-6 max-w-xl text-lg leading-relaxed text-muted">
-            Give us the address of an API you already run. You get a paid one back, and AI agents pay your wallet for each
-            call. No keys, accounts or invoices.
-          </p>
-        </LaunchHero>
+        {thanksBannerOn() && (
+          <Link href="/thanks" className="mt-8 inline-flex flex-wrap items-center gap-x-2 gap-y-1 rounded-full border border-accent px-3 py-1 text-sm no-underline hover:bg-surface">
+            <span className="font-mono text-xs tracking-wide text-accent uppercase">Thanksgiving</span>
+            <span className="text-ink">Thank you to everyone who paid for a call</span>
+            <span aria-hidden className="text-accent">→</span>
+          </Link>
+        )}
+        <HomeHero
+          api={
+            <LaunchHero burn={burn} host={site} paidIn={`Agents pay in ${payIn}.`}>
+              <p className="font-mono text-xs tracking-wide text-accent uppercase">The agentic x402 launchpad and directory</p>
+              <h1 className="heading page-title mt-4">
+                Paste your API. Let <span className="underline decoration-brand decoration-[0.13em] underline-offset-[0.09em]">agents</span> pay.
+              </h1>
+              <p className="mt-6 max-w-xl text-lg leading-relaxed text-muted">
+                Give us the address of an API you already run. You get a paid one back, and AI agents pay your wallet for each
+                call. No keys, accounts or invoices.
+              </p>
+            </LaunchHero>
+          }
+          agent={<McpHero payIn={payIn} />}
+        />
       </section>
 
       <section aria-label="Proof" className="border-t-4 border-brand bg-surface">

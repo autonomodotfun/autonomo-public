@@ -92,7 +92,7 @@ type HeroProps = {
   children: React.ReactNode;
 };
 
-/** The top of the homepage: the headline (children), the field, and a sign that shows what the field makes. */
+/** The homepage's first tab: the headline (children), the field, and a sign that shows what the field makes. */
 export function LaunchHero({ burn, paidIn, host, children }: HeroProps) {
   const [price, setPrice] = useState(DEFAULT_PRICE);
   const [own, setOwn] = useState("");
@@ -111,7 +111,7 @@ export function LaunchHero({ burn, paidIn, host, children }: HeroProps) {
   ];
 
   return (
-    <div className="grid gap-12 pt-14 pb-16 sm:pt-24 sm:pb-24 lg:grid-cols-[minmax(0,1fr)_26.5rem] lg:items-center lg:gap-16 lg:pt-28 lg:pb-28">
+    <div className="grid gap-12 pt-10 pb-16 sm:pt-12 sm:pb-24 lg:grid-cols-[minmax(0,1fr)_26.5rem] lg:items-center lg:gap-16 lg:pt-14 lg:pb-28">
       <div className="min-w-0">
         {children}
         <div className="mt-10">
@@ -151,12 +151,6 @@ export function LaunchHero({ burn, paidIn, host, children }: HeroProps) {
           </label>
           {own && !readPrice(own) && <span className="text-warn">From $0.000001 to $100</span>}
         </div>
-        <p className="mt-9 text-[15px] text-muted">
-          Building an agent instead?{" "}
-          <a href="#agents" className="border-b-2 border-brand font-medium text-ink">
-            Connect it in one command
-          </a>
-        </p>
       </div>
 
       <figure aria-label="What your paid address does" className="w-full max-w-xl overflow-hidden rounded-xl border border-line bg-surface text-ink">
