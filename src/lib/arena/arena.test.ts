@@ -12,16 +12,20 @@ import {
   exposurePercent,
   finalResult,
   HOLDING_RAW,
+  holdingEndsAt,
   hourOf,
+  judgeHolding,
   mandateFor,
   markKey,
   ownTokensOf,
   parseMark,
+  payoutOf,
   phaseAt,
   prizeBlocks,
   rankStandings,
   STYLES,
   TOKEN_GAIN_CAP_USD,
+  type Payout,
   type ScoredPosition,
   type Standing,
 } from "./arena";
@@ -45,6 +49,39 @@ test("dates show the same way everywhere, in UTC", () => {
   assert.equal(arenaTime(ARENA.endsAt), "Sun Dec 13, 23:00 UTC");
   assert.equal(arenaTime(at("2026-12-08T09:05:00Z")), "Tue Dec 8, 09:05 UTC");
   assert.equal(arenaDay(ARENA.payoutBy), "Tue Dec 15");
+});
+
+test("the holding counts until the wallet's payout, or the payout deadline while its prize isn't paid", () => {
+  const winner = `0x${"ab".repeat(20)}`;
+  const paidAt = at("2026-12-14T08:10:00Z");
+  const payouts: Payout[] = [{ rank: 1, wallet: winner, tx: `0x${"12".repeat(32)}`, at: paidAt }];
+  assert.equal(payoutOf(winner.toUpperCase().replace("0X", "0x"), payouts)?.at, paidAt, "found whatever the case");
+  assert.deepEqual(holdingEndsAt(winner, payouts), paidAt);
+  assert.deepEqual(holdingEndsAt(`0x${"cd".repeat(20)}`, payouts), ARENA.payoutBy, "no prize paid: the deadline");
+  assert.deepEqual(holdingEndsAt(winner, []), ARENA.payoutBy);
+  const late = [{ ...payouts[0], at: at("2026-12-16T09:00:00Z") }];
+  assert.deepEqual(holdingEndsAt(winner, late), ARENA.payoutBy, "never past the deadline");
+});
+
+test("the holding is judged on the readings before its end: one taken after a payout never counts", () => {
+  const end = at("2026-12-14T08:10:00Z");
+  const raw = (tokens: bigint) => (tokens * 10n ** 18n).toString();
+  const kept = { balanceAtEntry: raw(1_200_000n), lowestBalance: raw(1_100_000n), outAt: null, lastReadAt: at("2026-12-14T08:00:30Z") };
+  // Every reading came before the end: what the entry keeps stands, the readings aren't needed.
+  assert.deepEqual(judgeHolding(kept, [], end), { lowest: 1_100_000n * 10n ** 18n, out: false });
+  const wasOut = { ...kept, lowestBalance: raw(900_000n), outAt: at("2026-12-10T05:00:20Z"), lastReadAt: at("2026-12-10T05:00:20Z") };
+  assert.deepEqual(judgeHolding(wasOut, [], end), { lowest: 900_000n * 10n ** 18n, out: true }, "out before the end stays out");
+
+  // A reading after the end found it sold: the entry says out, the readings before the end say it held.
+  const sold = { ...kept, lowestBalance: "0", outAt: at("2026-12-14T09:00:30Z"), lastReadAt: at("2026-12-14T09:00:30Z") };
+  const readings = [
+    { balance: raw(1_100_000n), at: at("2026-12-13T05:00:20Z") },
+    { balance: null, at: at("2026-12-14T07:00:10Z") },
+    { balance: raw(1_150_000n), at: at("2026-12-14T08:00:30Z") },
+    { balance: "0", at: at("2026-12-14T09:00:30Z") },
+  ];
+  assert.deepEqual(judgeHolding(sold, readings, end), { lowest: 1_100_000n * 10n ** 18n, out: false });
+  assert.deepEqual(judgeHolding(sold, readings, ARENA.payoutBy), { lowest: 0n, out: true }, "unpaid, the same reading counts");
 });
 
 test("settings from a player: unknown styles refused, numbers kept within bounds", () => {

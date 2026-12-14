@@ -9,10 +9,11 @@ import { eq, like } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { schema, type DB } from "@/db";
-import { ARENA, deskIdOf, hourOf, markKey, REVIEW } from "@/lib/arena/arena";
+import { ARENA, deskIdOf, hourOf, markKey, REVIEW, type Payout } from "@/lib/arena/arena";
 import { buildBoard } from "@/lib/arena/arena-board";
 import { desksToRun, readValues, releaseArenaLock, runEngine, takeArenaLock, type Upstream } from "@/lib/arena/arena-engine";
 import { arenaAnswer, creditPack, payerOf } from "@/lib/arena/arena-paid";
+import { judgedHolding, readHoldings } from "@/lib/arena/arena-store";
 import { agentTrade, portfolioOf } from "@/lib/arena/arena-trade";
 import { cleanReport } from "@/lib/desk/desk-fixtures";
 import { reportFailedKey, USDG_TOKEN } from "@/lib/desk/desk-run";
@@ -271,4 +272,30 @@ test("after the end the leaderboard is final: open positions at their closing ma
   const counted = desk.lines.reduce((s, l) => s + l.countedUsd, 0);
   assert.ok(Math.abs(desk.valueUsd - (ARENA.startingCashUsd + counted)) < 0.05, "the value is the starting cash plus what each token counts");
   assert.ok(after.house.every((r) => r.lines.length > 0 || r.trades === 0), "the house desks are scored the same way");
+});
+
+test("holdings are read every hour until the payout: a paid wallet isn't read again, and a later reading never counts", async () => {
+  const end = ARENA.endsAt.getTime();
+  const paidAt = new Date(end + 30 * HOUR + 10 * 60_000); // Tue Dec 15, 05:10 UTC
+  const payouts: Payout[] = [{ rank: 1, wallet: DESK, tx: `0x${"ab".repeat(32)}`, at: paidAt }];
+  const balances = new Map([DESK, EMPTY, AGENT].map((w) => [w, BigInt(HOLDING)] as const));
+  const read = async (wallets: string[]) => new Map(wallets.map((w) => [w, balances.get(w) ?? null] as const));
+
+  const before = new Date(end + 30 * HOUR);
+  assert.deepEqual(await readHoldings(before, read, payouts), { read: 3, unread: 0, out: [] }, "everyone, before the payout");
+  assert.equal((await readHoldings(new Date(before.getTime() + 5 * 60_000), read, payouts)).read, 0, "once an hour");
+  assert.equal((await readHoldings(new Date(end + 31 * HOUR), read, payouts)).read, 2, "the paid wallet isn't read again");
+  assert.deepEqual(await readHoldings(ARENA.payoutBy, read, payouts), { read: 0, unread: 0, out: [] }, "nobody after the deadline");
+
+  // The paid wallet sells, and a reading catches it before the deploy that records its payout.
+  balances.set(DESK, 10n ** 18n);
+  assert.deepEqual((await readHoldings(new Date(end + 32 * HOUR), read, [])).out, [DESK]);
+  const held = `Held under ${ARENA.holdingTokens.toLocaleString("en")} tokens at a reading.`;
+  const deskOn = async (p: readonly Payout[]) => (await buildBoard(new Date(end + 33 * HOUR), p)).rows.find((r) => r.wallet === DESK)!;
+  assert.ok((await deskOn([])).blocks.includes(held), "with no payout recorded, the reading counts");
+  const judged = await deskOn(payouts);
+  assert.deepEqual([judged.out, judged.lowestTokens, judged.blocks.includes(held)], [false, 2_000_000, false], "after the payout, it never counts");
+  const e = await entry(DESK);
+  assert.deepEqual(await judgedHolding(e, payouts), { lowest: BigInt(HOLDING), out: false }, "the entry API judges it the same way");
+  assert.equal((await judgedHolding(e, [])).out, true);
 });

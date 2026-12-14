@@ -2,7 +2,7 @@ import "server-only";
 import { and, eq, isNotNull, isNull, sql } from "drizzle-orm";
 import { unstable_cache } from "next/cache";
 import { getDb, schema } from "@/db";
-import { ARENA, HOLDING_RAW, hourOf, phaseAt, type Kind, type Settings } from "@/lib/arena/arena";
+import { ARENA, HOLDING_RAW, holdingEndsAt, hourOf, judgeHolding, PAYOUTS, phaseAt, type Kind, type Payout, type Settings } from "@/lib/arena/arena";
 import { tokenBalance, tokenBalances } from "@/lib/arena/arena-chain";
 import { untilLocalDbIsFree } from "@/lib/prerender";
 
@@ -75,16 +75,27 @@ export async function entryOf(wallet: string) {
   return row ?? null;
 }
 
-/** What anyone may see about one entry: never more than the leaderboard will show. */
-export function publicEntry(e: Entry) {
+/** What anyone may see about one entry: never more than the leaderboard will show. `holding`: from judgedHolding(). */
+export function publicEntry(e: Entry, holding = { lowest: BigInt(e.lowestBalance), out: e.outAt !== null }) {
   return {
     wallet: e.wallet,
     kind: e.kind,
     settings: e.settings,
     enteredAt: e.enteredAt.toISOString(),
-    holding: { lowestTokens: tokensOf(e.lowestBalance), out: e.outAt !== null, lastReadAt: e.lastReadAt?.toISOString() ?? null },
+    holding: { lowestTokens: tokensOf(holding.lowest), out: holding.out, lastReadAt: e.lastReadAt?.toISOString() ?? null },
     trades: { left: e.credits, made: e.tradesMade },
   };
+}
+
+/** An entry's holding as the rules judge it (judgeHolding in arena.ts): its readings are needed only after its end. */
+export async function judgedHolding(e: Entry, payouts: readonly Payout[] = PAYOUTS) {
+  const end = holdingEndsAt(e.wallet, payouts);
+  const { arenaReadings } = schema;
+  const readings =
+    e.lastReadAt && e.lastReadAt >= end
+      ? await (await getDb()).select({ balance: arenaReadings.balance, at: arenaReadings.at }).from(arenaReadings).where(eq(arenaReadings.wallet, e.wallet))
+      : [];
+  return judgeHolding(e, readings, end);
 }
 
 export type ArenaCounts = { entries: number; desks: number; agents: number };
@@ -114,19 +125,26 @@ export async function getArenaCounts() {
 export type HoldingRun = { read: number; unread: number; out: string[] };
 
 /**
- * The hourly holding reading: every entered wallet's token balance, once per hour. The lowest balance is kept, and a
- * wallet found under the holding is out from then on. A balance that can't be read is a missed reading, never a zero.
+ * The hourly holding reading: every entered wallet's token balance, once per hour, from entry to the payout. The
+ * lowest balance is kept, and a wallet found under the holding is out from then on. A balance that can't be read is a
+ * missed reading, never a zero. A wallet whose prize is paid isn't read again, and no wallet is read after the payout
+ * deadline (holdingEndsAt in arena.ts).
  */
-export async function readHoldings(now = new Date(), read: (wallets: string[]) => Promise<Map<string, bigint | null>> = tokenBalances): Promise<HoldingRun> {
+export async function readHoldings(
+  now = new Date(),
+  read: (wallets: string[]) => Promise<Map<string, bigint | null>> = tokenBalances,
+  payouts: readonly Payout[] = PAYOUTS,
+): Promise<HoldingRun> {
+  const run: HoldingRun = { read: 0, unread: 0, out: [] };
+  if (now >= ARENA.payoutBy) return run;
   const db = await getDb();
   const { arenaEntries, arenaReadings } = schema;
   const hour = hourOf(now);
-  const entries = await db.select().from(arenaEntries).where(isNull(arenaEntries.outAt));
+  const entries = (await db.select().from(arenaEntries).where(isNull(arenaEntries.outAt))).filter((e) => now < holdingEndsAt(e.wallet, payouts));
   const done = new Set(
     (await db.select({ wallet: arenaReadings.wallet }).from(arenaReadings).where(and(eq(arenaReadings.hour, hour), isNotNull(arenaReadings.balance)))).map((r) => r.wallet),
   );
   const due = entries.filter((e) => !done.has(e.wallet));
-  const run: HoldingRun = { read: 0, unread: 0, out: [] };
   if (!due.length) return run;
 
   const balances = await read(due.map((e) => e.wallet));

@@ -42,8 +42,7 @@ export const ARENA = {
 
 /**
  * The Agent Arena prize wallet: where the 10,000,000 prize tokens wait until the payout, an address that does nothing
- * else. Named on /arena and /token (TOKEN_WALLETS in src/data/token-facts.ts). A prize nobody wins stays there for the
- * next Arena.
+ * else. Named on /arena and /token (TOKEN_WALLETS in src/data/token-facts.ts).
  */
 export const PRIZE_WALLET: string = TOKEN_WALLETS.arenaPrizes;
 
@@ -82,6 +81,53 @@ export function phaseAt(now: Date): Phase {
 /** The hour a reading belongs to: readings are taken once an hour, on the hour (UTC). */
 export function hourOf(now: Date) {
   return new Date(Math.floor(now.getTime() / HOUR) * HOUR);
+}
+
+// ----------------------------------------------------------------------------------------------------------- payout
+
+/** A prize paid: its one transfer from the prize wallet to the winning wallet (lowercase), and when it landed. */
+export type Payout = { rank: number; wallet: string; tx: `0x${string}`; at: Date };
+
+/**
+ * The prizes paid, each added here once its transfer has landed on chain (`at`: its block's time). The holding counts
+ * until the payout and no further: a paid wallet isn't read again, and no reading after its payout counts against it.
+ */
+export const PAYOUTS: readonly Payout[] = [
+  // 1st: 5,000,000 tokens on December 14, 2026, block 137856147 on Robinhood Chain.
+  {
+    rank: 1,
+    wallet: "0xefb7940e041c194b929467b5489eff547c151d00",
+    tx: "0x7c785b3a6459a9d9f7e51f057be1d483d6baa3dfeb83c1824558a36154d88556",
+    at: new Date("2026-12-14T12:40:04Z"),
+  },
+];
+
+/** The tokens a prize rank is worth. */
+export const prizeTokens = (rank: number) => ARENA.prizes.find((p) => p.rank === rank)?.tokens ?? 0;
+
+/** A wallet's payout, or null while its prize isn't paid. */
+export const payoutOf = (wallet: string, payouts: readonly Payout[] = PAYOUTS) => payouts.find((p) => p.wallet === wallet.toLowerCase()) ?? null;
+
+/** When a wallet's holding stops counting: its payout once its prize is paid, else the payout deadline. */
+export function holdingEndsAt(wallet: string, payouts: readonly Payout[] = PAYOUTS): Date {
+  const paid = payoutOf(wallet, payouts);
+  return paid && paid.at < ARENA.payoutBy ? paid.at : ARENA.payoutBy;
+}
+
+/** What an entry keeps of its holding as the readings come in (arena_entries), balances in base units. */
+export type HoldingKept = { balanceAtEntry: string; lowestBalance: string; outAt: Date | null; lastReadAt: Date | null };
+
+/**
+ * A wallet's holding as the rules judge it: its lowest balance from entry until `end` (holdingEndsAt), and whether a
+ * reading found it under the holding by then. That is what the entry keeps, unless a reading was taken after the end
+ * (between a prize's transfer and the deploy that adds it to PAYOUTS): then both are worked out again from the balance
+ * at entry and the wallet's readings before the end, so that reading never counts.
+ */
+export function judgeHolding(kept: HoldingKept, readings: { balance: string | null; at: Date }[], end: Date) {
+  if (kept.lastReadAt === null || kept.lastReadAt < end) return { lowest: BigInt(kept.lowestBalance), out: kept.outAt !== null };
+  let lowest = BigInt(kept.balanceAtEntry);
+  for (const r of readings) if (r.balance !== null && r.at < end && BigInt(r.balance) < lowest) lowest = BigInt(r.balance);
+  return { lowest, out: lowest < HOLDING_RAW };
 }
 
 // ---------------------------------------------------------------------------------------------------- desk styles

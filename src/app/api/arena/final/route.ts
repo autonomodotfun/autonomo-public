@@ -1,9 +1,10 @@
-import { ARENA, arenaTime, closingFrom, REVIEW, TOKEN_GAIN_CAP_USD } from "@/lib/arena/arena";
+import { ARENA, arenaTime, closingFrom, PAYOUTS, REVIEW, TOKEN_GAIN_CAP_USD } from "@/lib/arena/arena";
 import { getBoard } from "@/lib/arena/arena-board";
 
 // The Arena's final standings, free, once the week is over: every entered desk's final value, its place, why it can't
-// take a prize if it can't, and what each token counted for. The review of the top desks reads it, and anyone can
-// check the ranking with it. Before the end it answers 409: values then are live and trades still hidden.
+// take a prize if it can't, and what each token counted for, then each prize paid with its transfer. The review of
+// the top desks reads it, and anyone can check the ranking with it. Before the end it answers 409: values then are
+// live and trades still hidden.
 // GET /api/arena/final
 
 export async function GET() {
@@ -36,6 +37,7 @@ export async function GET() {
           blocks: r.blocks,
           lines: r.lines,
         })),
+        payouts: PAYOUTS.map((p) => ({ rank: p.rank, wallet: p.wallet, tx: p.tx, at: p.at.toISOString() })),
       },
       { headers: { "Cache-Control": "public, max-age=60" } },
     );
