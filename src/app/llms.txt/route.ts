@@ -182,6 +182,10 @@ Or use one of Autonomo's tools, which do all three steps within a per-call cap a
 
 Use a new wallet with a small balance for an agent, never a main wallet.
 
+## A private model to pair with
+
+Need the question to stay private? Pair Autonomo with OffRouter (https://offrouter.org). It runs open models in confidential GPU enclaves and is paid the same way: x402 per call, from the same wallet, USDG on ${TOKEN.chainName} or USDC on Base, no key. Each call is priced from the input and max_tokens, and the unused part is refunded. It speaks the OpenAI API, so only the base URL changes: \`https://offrouter.org/v1\`. For ${TOKEN.chainName} questions, use Locksley (\`locksley-27b\`).
+
 ## Live APIs
 
 Every API live on an Autonomo gateway right now, including Autonomo's official APIs for ${TOKEN.chainName} (see ${SITE}/docs/official-apis). In paths, replace \`<…>\` with your value.
