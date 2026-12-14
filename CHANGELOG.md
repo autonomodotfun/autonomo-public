@@ -5,7 +5,7 @@ repo gets a copy of each release.
 
 ## December 14, 2026
 
-- **Operator Check, a new official API.** `GET /x/operator-check/operator/<token>` says who really controls a
+- **Insider Check, a new official API.** `GET /x/insider-check/insider/<token>` says who really controls a
   launch on the Robinhood Chain launchpad, and what else they launched. It reads the wallets the launch transaction
   exempted from the anti-snipe tax beyond its own plumbing (whoever launched chose them, so it is proof), the blocks
   right after the launch where several wallets bought together, the wallets the creator and those wallets send ETH

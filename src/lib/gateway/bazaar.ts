@@ -176,11 +176,11 @@ export const BAZAAR_LISTINGS: Record<keyof typeof EXAMPLES, Listing> = {
       },
     },
   },
-  "operator-check": {
-    routeTemplate: "/x/operator-check/operator/:token",
+  "insider-check": {
+    routeTemplate: "/x/insider-check/insider/:token",
     description:
       "Who really controls a token's launch on the Robinhood Chain launchpad, and what else they launched: wallets the launch exempted from the anti-snipe tax beyond its plumbing (proof), with what each bought and holds; wallets buying together right after it; where the creator and those wallets move ETH; other launches that exempted the same wallets. Two answers, control and serial: proven, probable, possible or none_found, with the addresses behind each. depth=full adds fee-claim twins. Up to 50 s.",
-    tags: ["operator", "insiders", "bundles", "launch", "robinhood-chain"],
+    tags: ["insiders", "operator", "bundles", "launch", "robinhood-chain"],
     ...token("The", "on the Robinhood Chain launchpad"),
     pathParams: { token: "0x0f39cef0d2b0c35c01ca290a7634181169acc2d7" },
     query: {},

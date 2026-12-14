@@ -12,7 +12,7 @@
 // 4. Repeat snipers: whether the biggest early buyers also bought other tokens in those tokens' first 15 seconds.
 // 5. Launch exemptions (Robinhood Chain's launchpad): the wallets the launch transaction exempted from the anti-snipe
 //    tax beyond its own plumbing, what each bought and holds now. Whoever launched chose them, so a flag about them is
-//    "proven". Read the way Operator Check reads it (_operator.js launchFacts); Operator Check goes further.
+//    "proven". Read the way Insider Check reads it (_insider.js launchFacts); Insider Check goes further.
 //
 // Holders, trades and wallet histories come from the Blockscout PRO API (BLOCKSCOUT_KEY, roughly 60 to 110 requests a
 // call); balances and wallet checks from the chain. Based on the audit method in an advisor's notes (Nov 2026).
@@ -31,7 +31,7 @@ import {
   hasBlockscout, isWalletKind, logsBetween, rh, sendJson, tokenMeta, TRANSFER, transferRow,
 } from "./_lib.js";
 import { pad } from "viem";
-import { blockscoutReads, launchFacts } from "./_operator.js";
+import { blockscoutReads, launchFacts } from "./_insider.js";
 
 const ZERO = "0x0000000000000000000000000000000000000000";
 const DEAD = "0x000000000000000000000000000000000000dead";

@@ -46,7 +46,7 @@ const ASK: Record<string, string> = {
   "token-risk": `Is ${TOKEN.address} safe to buy?`,
   "holders-bundles": `Who holds ${TOKEN.address}? Any bundles or snipers?`,
   "dev-wallet": `What has the creator of ${TOKEN.address} bought and sold?`,
-  "operator-check": `Who really controls the launch of ${TOKEN.address}? Run an operator check`,
+  "insider-check": `Who really controls the launch of ${TOKEN.address}? Run an insider check`,
   "token-lookup": `What's the price of ${TOKEN.address}?`,
   "token-chart": `Show me 1-hour candles for ${TOKEN.address}`,
   "pool-depth": `How much of ${TOKEN.address} can I sell before the price moves 5%?`,

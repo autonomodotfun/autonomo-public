@@ -95,7 +95,7 @@ test("each new API's example question routes to that API, with the path it needs
     ["dev-wallet", "dev", "/dev/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96"],
     ["holders-bundles", "holders", "/holders/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96"],
     ["token-report", "report", "/report/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96"],
-    ["operator-check", "operator", "/operator/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96"],
+    ["insider-check", "insider", "/insider/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96"],
     ["address-profile", "profile", "/address/0x92a99fbd386f87277b6009bff4c56728ec5f7354"],
     ["stock-token-gap", "gap", "/gap?symbol=AAPL"],
     ["token-chart", "chart", "/chart/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96?interval=1h&limit=50&indicators=rsi,ema20"],
@@ -114,33 +114,33 @@ test("each new API's example question routes to that API, with the path it needs
   }
 });
 
-test("only Operator Check's own words lead to it, and twins or full depth ask for its deeper read", () => {
+test("only Insider Check's own words lead to it, and twins or full depth ask for its deeper read", () => {
   const A = "0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96";
-  const path = (q: string) => gatewayPath("operator-check", q);
-  assert.equal(path(`Did the launch of ${A} exempt any wallets?`), `/operator/${A}`);
-  assert.equal(path(`Which wallets were exempted at the launch of ${A}?`), `/operator/${A}`);
-  assert.equal(path(`Who is behind ${A}? Check for twins`), `/operator/${A}?depth=full`);
-  assert.equal(path(`Is the creator of ${A} a serial launcher? Full depth please`), `/operator/${A}?depth=full`);
+  const path = (q: string) => gatewayPath("insider-check", q);
+  assert.equal(path(`Did the launch of ${A} exempt any wallets?`), `/insider/${A}`);
+  assert.equal(path(`Which wallets were exempted at the launch of ${A}?`), `/insider/${A}`);
+  assert.equal(path(`Who is behind ${A}? Check for twins`), `/insider/${A}?depth=full`);
+  assert.equal(path(`Is the creator of ${A} a serial launcher? Full depth please`), `/insider/${A}?depth=full`);
   assert.equal(path(`Who holds ${A}?`), null);
-  for (const q of [`Who really controls ${A}?`, `Insiders in ${A}`, `Operator check on ${A}, full depth`]) {
+  for (const q of [`Who really controls ${A}?`, `Insiders in ${A}`, `Insider check on ${A}, full depth`]) {
     const words = intentKeywords(q);
-    assert.ok(words.includes("operator"), `${q} → ${words.join(", ")}`);
+    assert.ok(words.includes("insider"), `${q} → ${words.join(", ")}`);
     assert.ok(!words.includes("depth"), `${q}: not Pool Depth`);
   }
   // Its words don't take over the others: a report, the creator, the holders and the pool keep their own APIs.
-  assert.ok(!intentKeywords(`Full report on ${A}, operator included`).includes("operator"));
+  assert.ok(!intentKeywords(`Full report on ${A}, operator included`).includes("insider"));
   for (const [q, word] of [[`What did the creator of ${A} launch before?`, "dev"], [`Bundles and snipers of ${A}`, "holders"], [`Slippage on ${A}`, "depth"]]) {
     const words = intentKeywords(q);
-    assert.ok(words.includes(word) && !words.includes("operator"), `${q} → ${words.join(", ")}`);
+    assert.ok(words.includes(word) && !words.includes("insider"), `${q} → ${words.join(", ")}`);
   }
 });
 
-test("an Operator Check answer gives both answers, then the strongest reasons first", () => {
-  const quiet = answerFrom(EXAMPLES["operator-check"]);
+test("an Insider Check answer gives both answers, then the strongest reasons first", () => {
+  const quiet = answerFrom(EXAMPLES["insider-check"]);
   assert.match(quiet, /^\$Inscribe: does the launcher control other wallets\? none found\. Has it launched before\? none found\.\n/);
   assert.match(quiet, /None found never means clean\. Data, not financial advice\.$/);
   const loud = answerFrom({
-    ...EXAMPLES["operator-check"],
+    ...EXAMPLES["insider-check"],
     symbol: "TEST",
     verdict: {
       control: "proven",

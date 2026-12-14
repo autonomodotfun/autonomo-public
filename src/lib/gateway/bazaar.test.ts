@@ -11,7 +11,7 @@ const OFFICIAL = [
   "token-lookup", "new-launches", "token-risk", "tx-explainer", "wallet-portfolio", "dev-wallet",
   "holders-bundles", "payment-check", "gas-now", "endpoint-health", "website-check", "page-reader",
   "ostrapad-offer-finder", "tokyo-futuro-job-finder", "safe-swap", "token-report", "address-profile",
-  "stock-token-gap", "pool-depth", "tx-preview", "token-chart", "operator-check",
+  "stock-token-gap", "pool-depth", "tx-preview", "token-chart", "insider-check",
 ];
 
 test("all 22 official APIs have a listing and a real example answer", () => {

@@ -1,4 +1,4 @@
-// The work behind Operator Check (operator.js): who really controls a launch, and what else they launched.
+// The work behind Insider Check (insider.js): who really controls a launch, and what else they launched.
 // Files starting with "_" aren't routes.
 //
 // Four reads, each one a step of the audit method the Holders and Dev checks come from:
@@ -348,7 +348,7 @@ async function ethOut(io, wallet) {
  * The whole check. `kindsOf` tells wallets from contracts (the chain's code, as the Holders check reads it).
  * `deadline` is a time in ms: a step that would start after it is left out and named in `incomplete`.
  */
-export async function operatorCheck(token_, { io, kindsOf, chain = CHAINS.robinhood, full = false, deadline = Infinity } = {}) {
+export async function insiderCheck(token_, { io, kindsOf, chain = CHAINS.robinhood, full = false, deadline = Infinity } = {}) {
   const token = low(token_);
   const incomplete = [];
   const late = (step) => {

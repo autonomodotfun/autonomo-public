@@ -18,10 +18,10 @@ export const RESERVED_SLUGS = new Set(["new", "api", "admin", "dashboard", "docs
 const MAX_REQUEST_BYTES = 1_000_000;
 const MAX_RESPONSE_BYTES = 5_000_000;
 const UPSTREAM_TIMEOUT_MS = 25_000;
-// Official APIs given longer: Operator Check reads up to about 150 explorer pages and answers within 48 s
-// (official-apis/tools/api/operator.js DONE_BY_MS). The /x route's maxDuration leaves room for it. Only an official
+// Official APIs given longer: Insider Check reads up to about 150 explorer pages and answers within 48 s
+// (official-apis/tools/api/insider.js DONE_BY_MS). The /x route's maxDuration leaves room for it. Only an official
 // gateway gets it, so a creator's API under the same slug never would.
-const SLOW_UPSTREAM_MS: Record<string, number> = { "operator-check": 55_000 };
+const SLOW_UPSTREAM_MS: Record<string, number> = { "insider-check": 55_000 };
 
 /** How long forward() waits for a gateway's upstream. */
 export function upstreamTimeoutMs(g: Pick<Gateway, "owner" | "slug">) {

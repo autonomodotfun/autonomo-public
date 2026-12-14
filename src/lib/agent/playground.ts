@@ -112,10 +112,10 @@ function addressIn(q: string, allowAutonomo = true) {
 const DEV_WORDS = /\b(devs?|developers?|creators?|deployers?)\b/i;
 const HOLDER_WORDS = /\b(holders?|bundles?|bundled|snipers?|sniped|clusters?)\b/i;
 const REPORT_WORDS = /\b(reports?|everything|deep dive|full check|due diligence)\b/i;
-// Who is behind a launch: Operator Check, slower and dearer than the others, so only its own words lead to it.
-const OPERATOR_WORDS = /\b(operators?|who (really )?(controls?|runs?|is behind)|serial (launch(er|ers|es|ing)?|rugg?(er|ers)?|deployers?)|exempt(ed|ions?)?|anti-?snipe|insiders?|twins?)\b/i;
+// Who is behind a launch: Insider Check, slower and dearer than the others, so only its own words lead to it.
+const INSIDER_WORDS = /\b(operators?|who (really )?(controls?|runs?|is behind)|serial (launch(er|ers|es|ing)?|rugg?(er|ers)?|deployers?)|exempt(ed|ions?)?|anti-?snipe|insiders?|twins?)\b/i;
 // Its deeper read: fee claims and bridge deposits made at the same moments.
-const OPERATOR_FULL_WORDS = /\b(twins?|depth=full|full depth|in full)\b/i;
+const INSIDER_FULL_WORDS = /\b(twins?|depth=full|full depth|in full)\b/i;
 // What an address is. "safe" alone asks about risk, and so does "a safe token"; "a Safe" asks whether the address is
 // a Safe multisig.
 const PROFILE_WORDS =
@@ -222,9 +222,9 @@ const GATEWAY_PATHS: Record<string, (question: string) => string | null> = {
     const address = addressIn(q);
     return address && REPORT_WORDS.test(q) ? `/report/${address}` : null;
   },
-  "operator-check": (q) => {
+  "insider-check": (q) => {
     const address = addressIn(q);
-    return address && OPERATOR_WORDS.test(q) ? `/operator/${address}${OPERATOR_FULL_WORDS.test(q) ? "?depth=full" : ""}` : null;
+    return address && INSIDER_WORDS.test(q) ? `/insider/${address}${INSIDER_FULL_WORDS.test(q) ? "?depth=full" : ""}` : null;
   },
   "address-profile": (q) => {
     const address = addressIn(q);
@@ -312,7 +312,7 @@ export const GATEWAY_USAGE: Record<string, string> = {
   "address-profile": "/address/<any address> (optional: ?chain=base)",
   "stock-token-gap": "/gap?symbol=<ticker> or /gap/<Stock Token address> (Robinhood Chain only; optional: &explain=1 or ?explain=1)",
   "pool-depth": "/depth/<token contract address> (Robinhood Chain only; optional: ?sizes=<up to 6 dollar sizes, 10 to 50000, separated by commas>)",
-  "operator-check": "/operator/<token contract address> (the Robinhood Chain launchpad only; optional: ?depth=full adds twins; answers in up to 50 seconds; priced above the default per-call cap of 0.5 USDG)",
+  "insider-check": "/insider/<token contract address> (the Robinhood Chain launchpad only; optional: ?depth=full adds twins; answers in up to 50 seconds; priced above the default per-call cap of 0.5 USDG)",
   "token-chart": "/chart/<token contract address> (Robinhood Chain only; optional: ?interval=1m|5m|15m|1h|4h|1d&limit=<1 to 500>&indicators=<up to 6 of sma<n>, ema<n>, rsi, macd, atr, vwap>)",
   "tx-preview": '/preview?request=<URL-encoded JSON: {"chain":"robinhood","from":"0x…","calls":[{"to":"0x…","data":"0x…","value":"0"}]}> (1 to 3 unsigned calls, value in wei, chain robinhood or base; or POST the same JSON to /preview)',
   "payment-check": "/payment/<transaction hash> (optional: ?to=<address>&amount=<number>&asset=usdg|autonomo)",
@@ -334,7 +334,7 @@ export const MISSING_INPUT: Record<string, string> = {
   "stock-token-gap": "a ticker such as AAPL or a Stock Token's address, and the word gap",
   "pool-depth": "a token contract address, and the word depth or slippage",
   "token-chart": "a token contract address, and the word chart or candles",
-  "operator-check": "a token contract address, and the word operator or exempted",
+  "insider-check": "a token contract address, and the word insiders or exempted",
   "tx-preview": "the word preview and the transaction: its JSON (chain, from, calls), or a transfer such as 0x… sends 5 USDG to 0x…",
   "payment-check": "a transaction hash, and the word payment",
   "gas-now": "the word gas",
@@ -364,7 +364,7 @@ const EXAMPLE_QUESTIONS: Record<string, string> = {
   "stock-token-gap": "What is the price gap on the AAPL stock token?",
   "pool-depth": "What is the pool depth of $AUTONOMO? What would a $100 buy lose to slippage?",
   "token-chart": "Show me the hourly chart of $AUTONOMO with RSI and EMA 20",
-  "operator-check": "Who really controls $AUTONOMO's launch? Run an operator check",
+  "insider-check": "Who really controls $AUTONOMO's launch? Run an insider check",
   "tx-preview": "Preview this before I sign: 0x92a99FBD386F87277b6009BFF4C56728Ec5f7354 sends 0.01 USDG to 0x68aa21699247a5f0b90661c50004e426507fe9f8",
   "payment-check": "Did this payment settle? 0x01295eba2c428270708417f658d9a4a2f0fb08bfecd1d1229e0b0752c7bfd612",
   "gas-now": "What does gas cost on Robinhood Chain right now?",
@@ -403,9 +403,9 @@ export function intentKeywords(question: string) {
   if (aboutPayment || aboutSite || (hasLink && ENDPOINT_WORDS.test(question))) return extra;
   // A report covers the creator and the holders too, so asking for one wins over either. A ticker and no address is a
   // Stock Token: no other API reads tickers.
-  // Depth words name one API, so they win over every other, a report aside. Operator words come first: "full depth"
-  // there means Operator Check's deeper read, not a pool.
-  if (aboutToken && OPERATOR_WORDS.test(question) && !REPORT_WORDS.test(question)) extra.push("operator", "check", "control");
+  // Depth words name one API, so they win over every other, a report aside. Insider words come first: "full depth"
+  // there means Insider Check's deeper read, not a pool.
+  if (aboutToken && INSIDER_WORDS.test(question) && !REPORT_WORDS.test(question)) extra.push("insider", "check", "control");
   else if (aboutToken && DEPTH_WORDS.test(question) && !REPORT_WORDS.test(question)) extra.push("pool", "depth");
   else if (aboutToken && CHART_WORDS.test(question) && !REPORT_WORDS.test(question)) extra.push("token", "chart", "candles");
   else if (GAP_WORDS.test(question) && stockIn(question) && !(aboutToken && (REPORT_WORDS.test(question) || DEV_WORDS.test(question) || HOLDER_WORDS.test(question)))) extra.push("stock", "gap");
@@ -456,7 +456,7 @@ export function answerFrom(data: unknown): string {
         .filter(Boolean)
         .join("\n");
     }
-    // Operator Check: its two answers, then the reasons behind them, the strongest first.
+    // Insider Check: its two answers, then the reasons behind them, the strongest first.
     if (d.verdict && typeof d.verdict.control === "string" && typeof d.verdict.serial === "string") {
       const name = d.symbol ? `$${d.symbol}` : "This token";
       const said = (v: string) => v.replace("_", " ");

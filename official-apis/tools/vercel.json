@@ -16,7 +16,7 @@
     "api/dev.js": {
       "maxDuration": 60
     },
-    "api/operator.js": {
+    "api/insider.js": {
       "maxDuration": 60
     },
     "api/*.js": {
@@ -53,8 +53,8 @@
       "destination": "/api/chart?token=:token"
     },
     {
-      "source": "/v1/operator/:token",
-      "destination": "/api/operator?token=:token"
+      "source": "/v1/insider/:token",
+      "destination": "/api/insider?token=:token"
     },
     {
       "source": "/v1/gap/:token",

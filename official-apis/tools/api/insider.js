@@ -1,10 +1,10 @@
-// Official Autonomo API: Operator Check. Who really controls a token's launch, and what else they launched.
+// Official Autonomo API: Insider Check. Who really controls a token's launch, and what else they launched.
 //
-// GET /v1/operator/<token address>?depth=full   (header: x-api-key: <TOOLS_API_KEY>)
+// GET /v1/insider/<token address>?depth=full   (header: x-api-key: <TOOLS_API_KEY>)
 //
 // Holders & Bundles says which top holders share a first funder, and the Dev Wallet Tracker follows the creator's own
 // wallet. Both miss an operator who funds every wallet through an exchange and burns the visible buy. This check
-// reads what such an operator can't hide (the work is in _operator.js):
+// reads what such an operator can't hide (the work is in _insider.js):
 //   1. the wallets the launch transaction itself exempted from the anti-snipe tax, beyond its own plumbing: proof
 //   2. the blocks right after the launch where several wallets bought together, with their positions and gas price
 //   3. the address the creator, the exempted and the bundled wallets all send ETH to
@@ -22,7 +22,7 @@
 // when the key is missing or the launch itself can't be read. It states facts, never advice.
 
 import { addressKinds, authorized, CHAINS, hasBlockscout, sendJson } from "./_lib.js";
-import { blockscoutReads, operatorCheck } from "./_operator.js";
+import { blockscoutReads, insiderCheck } from "./_insider.js";
 
 export const DONE_BY_MS = 48_000; // the function may run 60 seconds; the gateway must wait as long
 const CACHE_MS = 10 * 60_000;
@@ -35,10 +35,10 @@ export default async function handler(req, res) {
   const token = String(req.query.token ?? "").trim().toLowerCase();
   if (!/^0x[0-9a-f]{40}$/.test(token)) return sendJson(res, 400, { error: "bad_token", message: "token must be a 0x address." });
   const chain = String(req.query.chain ?? "robinhood").trim().toLowerCase();
-  if (chain !== "robinhood") return sendJson(res, 400, { error: "bad_chain", message: "Operator Check reads Robinhood Chain's launchpad only." });
+  if (chain !== "robinhood") return sendJson(res, 400, { error: "bad_chain", message: "Insider Check reads Robinhood Chain's launchpad only." });
   const depth = String(req.query.depth ?? "basic").trim().toLowerCase();
   if (depth !== "basic" && depth !== "full") return sendJson(res, 400, { error: "bad_depth", message: "depth can be basic (the default) or full." });
-  if (!hasBlockscout()) return sendJson(res, 503, { error: "not_configured", message: "Operator Check isn't set up yet." });
+  if (!hasBlockscout()) return sendJson(res, 503, { error: "not_configured", message: "Insider Check isn't set up yet." });
 
   const key = `${token}:${depth}`;
   const hit = cache.get(key);
@@ -46,7 +46,7 @@ export default async function handler(req, res) {
 
   let run = pending.get(key);
   if (!run) {
-    run = operatorCheck(token, {
+    run = insiderCheck(token, {
       io: blockscoutReads(CHAINS.robinhood),
       kindsOf: addressKinds,
       chain: CHAINS.robinhood,

@@ -50,7 +50,7 @@ const INFO: Record<string, Info> = {
     icon: "M4 7h16v12H4zM4 7l2-3h12l2 3M15 13h2",
     show: ["supply.holdsPercent", "supply.boughtPercent", "supply.soldPercent", "supply.burnedPercent", "fees.claimedEth"],
   },
-  "operator-check": {
+  "insider-check": {
     job: "token",
     line: "Who controls a launch: wallets it exempted, bundles, and what else they launched.",
     icon: "M12 4a3 3 0 1 0 0 6 3 3 0 1 0 0-6M6 20c0-3.3 2.7-6 6-6s6 2.7 6 6M3 8l3 2M21 8l-3 2M3 15h3M21 15h-3",

@@ -1550,7 +1550,7 @@
       "complete": true
     }
   },
-  "operator-check": {
+  "insider-check": {
     "token": "0x0f39cef0d2b0c35c01ca290a7634181169acc2d7",
     "chain": "robinhood",
     "symbol": "Inscribe",

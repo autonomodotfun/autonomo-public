@@ -1,10 +1,10 @@
-// Offline tests for Operator Check (api/_operator.js): rows are given as the explorer returns them.
-// Run from official-apis/tools: node --test test/operator.test.mjs
+// Offline tests for Insider Check (api/_insider.js): rows are given as the explorer returns them.
+// Run from official-apis/tools: node --test test/insider.test.mjs
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CHAINS, FACTORY } from "../api/_lib.js";
-import { bundlesOf, compareLaunch, earlyBuys, FEE_ESCROW, launchFacts, operatorCheck, sinksOf, syncedWith, twinScore, verdictOf } from "../api/_operator.js";
+import { bundlesOf, compareLaunch, earlyBuys, FEE_ESCROW, launchFacts, insiderCheck, sinksOf, syncedWith, twinScore, verdictOf } from "../api/_insider.js";
 
 const a = (n) => `0x${n.toString(16).padStart(40, "0")}`;
 const TOKEN = a(0x70), CURVE = a(0xc7), LAUNCHER = a(0x1a), DEV = a(0xd1), POOL = CHAINS.robinhood.poolManager;
@@ -239,7 +239,7 @@ function fakeExplorer() {
 
 test("end to end: exempted wallets that bought together, and another launch that exempted the same ones", async () => {
   const { io, kindsOf, TOKEN2 } = fakeExplorer();
-  const { status, body } = await operatorCheck(TOKEN, { io, kindsOf });
+  const { status, body } = await insiderCheck(TOKEN, { io, kindsOf });
   assert.equal(status, 200);
   assert.equal(body.exemptions.wallets.length, 3);
   assert.ok(body.exemptions.wallets.every((w) => w.boughtPercent === 1 && w.holdsPercent === 0), "each bought 1% and holds none now");
@@ -260,7 +260,7 @@ test("end to end: a token the wallets merely bought together isn't called anothe
   // The other launch exempted nobody, has another creator and another first buy.
   const DEV3 = a(0xd3);
   const plain = { ...io, tx: async (h) => (h === "0xl2" ? launchTx({ hash: "0xl2", from: DEV3, value: "1000000000000000" }) : io.tx(h)), logs: async (h) => (h === "0xl2" ? launchLogs({ token: TOKEN2, curve: a(0xc8), dev: DEV3 }) : io.logs(h)) };
-  const { body } = await operatorCheck(TOKEN, { io: plain, kindsOf });
+  const { body } = await insiderCheck(TOKEN, { io: plain, kindsOf });
   assert.deepEqual(body.otherLaunches, []);
   assert.deepEqual(body.cashOut.alsoBoughtTogether.map((x) => x.token), [TOKEN2]);
   assert.deepEqual([body.verdict.control, body.verdict.serial], ["proven", "none_found"]);
@@ -268,9 +268,9 @@ test("end to end: a token the wallets merely bought together isn't called anothe
 
 test("end to end: a token with no launch on the launchpad is a 404, and a passed deadline is named, not hidden", async () => {
   const { io, kindsOf } = fakeExplorer();
-  assert.equal((await operatorCheck(a(0x99), { io: { ...io, about: async () => ({}) }, kindsOf })).status, 404);
-  assert.equal((await operatorCheck(TOKEN, { io: { ...io, logs: async () => [] }, kindsOf })).status, 404);
-  const late = await operatorCheck(TOKEN, { io, kindsOf, deadline: Date.now() - 1 });
+  assert.equal((await insiderCheck(a(0x99), { io: { ...io, about: async () => ({}) }, kindsOf })).status, 404);
+  assert.equal((await insiderCheck(TOKEN, { io: { ...io, logs: async () => [] }, kindsOf })).status, 404);
+  const late = await insiderCheck(TOKEN, { io, kindsOf, deadline: Date.now() - 1 });
   assert.equal(late.status, 200);
   assert.ok(late.body.checks.incomplete.includes("cashOut"));
   assert.equal(late.body.exemptions.wallets.length, 3, "what the launch transaction says is always read");

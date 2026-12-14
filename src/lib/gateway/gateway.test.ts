@@ -34,9 +34,9 @@ test("without the app's secret key set, no saved key is sent", () => {
   assert.deepEqual(uptimeHeaders({ upstreamAuthHeader: "x-api-key", upstreamAuthSecret: sealed }), { "user-agent": "autonomo-uptime/1" });
 });
 
-test("only the official Operator Check waits longer for its upstream; every other API keeps 25 seconds", () => {
-  assert.equal(upstreamTimeoutMs({ owner: OFFICIAL_OWNER, slug: "operator-check" }), 55_000);
+test("only the official Insider Check waits longer for its upstream; every other API keeps 25 seconds", () => {
+  assert.equal(upstreamTimeoutMs({ owner: OFFICIAL_OWNER, slug: "insider-check" }), 55_000);
   assert.equal(upstreamTimeoutMs({ owner: OFFICIAL_OWNER, slug: "holders-bundles" }), 25_000);
   // A creator's API under the same slug gets no more than any other.
-  assert.equal(upstreamTimeoutMs({ owner: "0x00000000000000000000000000000000000000c1", slug: "operator-check" }), 25_000);
+  assert.equal(upstreamTimeoutMs({ owner: "0x00000000000000000000000000000000000000c1", slug: "insider-check" }), 25_000);
 });
