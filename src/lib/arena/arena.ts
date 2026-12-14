@@ -287,7 +287,11 @@ export type Review = {
   disqualified: Record<string, string>;
 };
 
-export const REVIEW: Review = { done: false, ownTokens: {}, clusters: [], disqualified: {} };
+/**
+ * Done Dec 14, 2026: of the three entries, only 0xefb7…1d00 met the prize conditions. No team link, funding cluster
+ * or own token was found, so nothing is excluded.
+ */
+export const REVIEW: Review = { done: true, ownTokens: {}, clusters: [], disqualified: {} };
 
 /** A wallet's own tokens, from the review. */
 export const ownTokensOf = (wallet: string, review: Review = REVIEW) => new Set((review.ownTokens[wallet.toLowerCase()] ?? []).map((t) => t.toLowerCase()));

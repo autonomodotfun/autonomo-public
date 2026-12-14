@@ -9,7 +9,7 @@ import { eq, like } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { schema, type DB } from "@/db";
-import { ARENA, deskIdOf, hourOf, markKey } from "@/lib/arena/arena";
+import { ARENA, deskIdOf, hourOf, markKey, REVIEW } from "@/lib/arena/arena";
 import { buildBoard } from "@/lib/arena/arena-board";
 import { desksToRun, readValues, releaseArenaLock, runEngine, takeArenaLock, type Upstream } from "@/lib/arena/arena-engine";
 import { arenaAnswer, creditPack, payerOf } from "@/lib/arena/arena-paid";
@@ -260,7 +260,7 @@ test("after the end the leaderboard is final: open positions at their closing ma
   assert.ok(during.rows.every((r) => r.lines.length === 0), "live values during the week");
 
   const after = await buildBoard(new Date(ARENA.endsAt.getTime() + HOUR));
-  assert.deepEqual([after.final, after.reviewed], [true, false]);
+  assert.deepEqual([after.final, after.reviewed], [true, REVIEW.done], "final after the end, reviewed once the review is done");
   const desk = after.rows.find((r) => r.wallet === DESK)!;
   for (const t of tokens) {
     const line = desk.lines.find((l) => l.token === t.toLowerCase())!;
