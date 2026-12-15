@@ -42,7 +42,7 @@ const EARLY_ROWS = 1000; // first transfers read when looking for snipers
 const SNIPERS_LISTED = 40; // snipers whose current balance is read
 const REPEAT_CHECKED = 10; // biggest early buyers checked against other launches
 const REPEAT_TOKENS = 5; // other tokens looked at for each of them, newest first
-const SERVICE_TXS = 5000; // a funder that has sent more than this is an exchange or a service
+const SERVICE_TXS = 5000; // a funder busier than this (busyCount) is an exchange or a service
 const REPEAT_DEADLINE_MS = 14_000; // past this, the repeat-sniper step is skipped so the answer stays in time
 const REPEAT_END_MS = 20_000; // and past this it's given up (the gateway waits 25 seconds)
 const EXEMPT_BALANCES = 40; // exempted wallets whose current balance is read
@@ -82,14 +82,27 @@ async function firstFunder(wallet, chain) {
   return { funder: low(first.from), eth: Number(first.value) / 1e18, time: iso(first.timeStamp), at: Number(first.timeStamp), tx: first.transactionHash ?? first.hash ?? null };
 }
 
+/**
+ * How busy an address is: the higher of the transactions it sent and, when the explorer's counters were read, its
+ * transactions and token transfers. An address that mostly sends tokens, or is paid through contracts, sends few
+ * transactions of its own, so the sent count alone can leave an exchange looking like a person.
+ */
+export function busyCount(sent, counters = null) {
+  const n = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+  return Math.max(n(sent), n(counters?.transactions_count), n(counters?.token_transfers_count));
+}
+
 /** Whether an address funds so many wallets that sharing it means nothing: a contract, or a very busy wallet. A smart
- * wallet is a wallet here: only how much it has sent can make it a service. */
-async function isService(address, chain) {
-  const [sent, kinds] = await Promise.all([
+ * wallet is a wallet here: only how busy it is can make it a service. `counted` reads the explorer's counters too: one
+ * more request, made only for a funder two holders or more share, since only those can make a group. */
+async function isService(address, chain, counted = false) {
+  const [sent, kinds, counters] = await Promise.all([
     chain.client.getTransactionCount({ address }).catch(() => 0),
     addressKinds([address], chain),
+    // One try with a short wait: when the counters don't come back, the sent count decides, as before.
+    counted ? blockscout(`/api/v2/addresses/${address}/counters`, {}, chain, { waitMs: 5_000, tries: 1 }).catch(() => null) : null,
   ]);
-  return kinds.get(address)?.kind === "contract" || sent > SERVICE_TXS;
+  return kinds.get(address)?.kind === "contract" || busyCount(sent, counters) > SERVICE_TXS;
 }
 
 /** A holder as Blockscout lists it, with what it says about the address kept as a hint for when the chain can't be read. */
@@ -349,8 +362,10 @@ async function report({ chain, token, started, meta, supply, dev, launchSource, 
   // Started here and collected after the sniper steps, so the two run side by side.
   const linking = (async () => {
   await Promise.all(wallets.map(async (r) => { r.funding = await firstFunder(r.address, chain).catch(() => null); }));
-  const funders = [...new Set(wallets.map((r) => r.funding?.funder).filter(Boolean))];
-  const service = new Map(await Promise.all(funders.map(async (f) => [f, await isService(f, chain)])));
+  const funded = new Map();
+  for (const r of wallets) if (r.funding?.funder) funded.set(r.funding.funder, (funded.get(r.funding.funder) ?? 0) + 1);
+  const funders = [...funded.keys()];
+  const service = new Map(await Promise.all(funders.map(async (f) => [f, await isService(f, chain, funded.get(f) >= 2)])));
   const byFunder = new Map();
   for (const r of wallets) {
     const f = r.funding?.funder;

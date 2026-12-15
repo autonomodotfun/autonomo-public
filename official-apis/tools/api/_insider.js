@@ -51,7 +51,7 @@ const EXEMPTION = /exempt|whitelist|allowlist|excludefrom/i; // events that set 
 const LAUNCH_EVENT = /^(TokenLaunched|Launched|AgentLaunched)$/;
 const PEOPLE = new Set(["deployer", "launcher", "recipient", "owner", "receiver", "creator"]); // who a launch event names
 const VENUE = /curve|pool|router|pair|launch|escrow|locker|splitter|permit|wrapped|weth/i; // not a place to cash out
-const BRIDGE = /depository|spokepool|bridge|inbox|gateway/i;
+export const BRIDGE = /depository|spokepool|bridge|inbox|gateway/i; // a contract by these names takes ETH off the chain
 const BLOCKS_PER_SECOND = 8; // ~0.125 s blocks
 
 const low = (a) => String(a ?? "").toLowerCase();

@@ -148,11 +148,20 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
   real contracts only; `smartWalletsPercent` and `namedContractsPercent` are given beside it. Measured on $AUTONOMO
   on Dec 1, 2026: 17 of the top 30 holders were smart wallets, and the top 10 wallets went from 15.0% to 27.3%.
   Linking now reads the smart wallets' first funders too, about 2 more Blockscout requests per smart wallet.
+- A funder busier than 5,000 is a service (an exchange, a bridge), and sharing it links nobody. Busy is the higher of
+  the transactions it sent and, for a funder two holders or more share, the explorer's transaction and token transfer
+  counts (`busyCount`, one `/addresses/<a>/counters` request each, one try): an address that mostly sends tokens, or
+  is paid through contracts, sends few transactions itself. Without the counters, the sent count decides (Dec 2026).
 - Quiet answers say what they rest on. Dev Wallet Tracker and Holders & Bundles answer `nothing_stands_out` only
   when every step ran; otherwise `partly_checked`, naming what wasn't checked. Dev Wallet Tracker and the Risk
   Checker add `checks: { ran, notRun }`. Flags about a link between wallets carry `strength` (`proven` for a direct
   transfer, `probable` for a shared funder). `creator_burned` is `info`, not `good`: a burned dev buy is shown, never
-  counted in the token's favour.
+  counted in the token's favour, and its sentence says that burning the visible buy says nothing about other wallets.
+- Dev Wallet Tracker names the four biggest receivers of the creator's ETH (`ethSent.recipients[].name`, with
+  `bridge: true` when the name is a bridge's, as Insider Check reads them). ETH sent to a bridge left the chain:
+  `ethSent.bridgedEth` totals it, and the `info` flag `fees_left_by_bridge` gives the total (`totalEth`) and the
+  transactions. It is the pattern Insider Check's twins step looks for. With depth=basic, or when the names weren't
+  read in time, no receiver is named and `incomplete` has `ethSent.names`.
 - A Risk Checker score counts warning signs (3 points for a heavy one, 2, 1; medium from 3, high from 6), so a 0
   means none was found, not that the token is safe. Every answer says so in `risk.meaning`, next to the score, and
   the flag of a token with no flag reads "No scam pattern found in the checks that ran" (`api/_riskscore.js`). Token
@@ -174,8 +183,9 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
   launchpad's own launch locker gets its tokens from the launchpad at graduation, never from the creator.
 - Dev Wallet Tracker's further reads share 9 seconds, and end 17 seconds after the check began at the latest (they
   aren't started with less than 1 second left), so the check answers inside Token Report's 21 s even when the
-  creator's own lists were slow. They cost up to about 27 more Blockscout requests: 2 per step
-  of the funding trail, 3 per earlier launch (five at most), 4 name lookups and, on Base, 1 for WETH. A read that
+  creator's own lists were slow. They cost up to about 31 more Blockscout requests: 2 per step
+  of the funding trail, 3 per earlier launch (five at most), 8 name lookups (4 senders, 4 receivers) and, on Base,
+  1 for WETH. A read that
   doesn't finish is null and named in `incomplete`. Safe Swap asks for `depth=basic`, so its quotes are as fast as before.
 - Dev Wallet Tracker's function may run 60 s (`vercel.json`), like Token Report's; the other checks keep 30 s. The
   gateway still waits 25 s, but in a slow Blockscout spell a creator with a long history takes about 35 s: at 30 s
@@ -388,12 +398,19 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
   from the chain: the upstream cost is the three checks' own.
   - **Verdict.** Safe Swap's flags (`assessToken` in `api/swap.js`, same thresholds), plus its own cautions: under
     $1,000 a seller could get out (`thin_liquidity`), down 30% or more in 24 h (`price_crash`), a Website Check
-    caution of high (`site_warning`) and a listed site that doesn't show the token (`site_does_not_show_token`).
-    Any block is red. The last three are things that already happened, and one of them alone turns the light orange
+    caution of high (`site_warning`), a listed site that doesn't show the token (`site_does_not_show_token`) and
+    wallets the launch exempted from its own anti-snipe tax that used it (`launch_exempted_wallets`, from Holders'
+    `launchExemptions`; a block while they still hold 5% of the supply or more, `EXEMPT_HOLD_BLOCK_PERCENT`).
+    Any block is red. The last four are things that already happened, and one of them alone turns the light orange
     (`HARD_CAUTIONS`, `lightOf`). The softer cautions (thin liquidity, the holders, the age, the round trip) need
     company: two cautions of any kind are orange, one soft one alone stays green, as in Safe Swap, which keeps its
     own rule. The `line` is the flags' sentences first (blocks, then the cautions that turn the light, then the
     rest), then plain facts (exit liquidity, concentration, the creator, holders, age), three in all.
+  - **Insider Check pointer.** `holders.exemptedAtLaunch` counts the exempted wallets, those that used it, what they
+    bought and what they hold (null with no launch to read), and top holders carry `exemptedAtLaunch`. When Holders
+    finds exempted wallets that used it, a bundle or same-block buys at a launchpad launch, `insiderCheck` gives the
+    paid Insider Check address for the token and why; it adds no flag. Insider Check reads launchpad launches only, so
+    a token Holders read no launch for never gets it.
   - **Cost.** `cost` is what buying $100 of the token and selling it straight back would lose: `forUsd`,
     `roundTripLossPercent`, `roundTripLossUsd`, `paidIn` (USDG on Robinhood Chain, USDC on Base), `source` and
     `measuredAt`. It is two KyberSwap routes (`roundTrip` in `api/swap.js`), the same measure as a Safe Swap quote's

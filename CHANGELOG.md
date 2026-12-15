@@ -5,6 +5,15 @@ repo gets a copy of each release.
 
 ## December 15, 2026
 
+- **Token Report reads the launch's exemptions.** Wallets the launch exempted from its own anti-snipe tax, and that
+  used it, turn the light orange on their own (`launch_exempted_wallets`), and red while they still hold 5% of the
+  supply or more. `holders.exemptedAtLaunch` gives the counts, and top holders carry `exemptedAtLaunch`. When Holders
+  finds such wallets, a bundle or same-block buys at a launch, the report points to Insider Check (`insiderCheck`).
+- **Dev Wallet Tracker sees ETH leave by bridge.** The biggest receivers of the creator's ETH are named, a bridge is
+  marked, and ETH sent to one gets the flag `fees_left_by_bridge` with its total. `creator_burned` now says that
+  burning the visible buy says nothing about other wallets.
+- **Holders & Bundles tells services apart better.** A funder two holders share counts as a service by the higher of
+  its transactions and its token transfers, so an exchange that mostly sends tokens no longer links its customers.
 - **OffRouter is a partner.** They're on the [Partners](https://autonomo.fun/partners) page and the homepage.
   OffRouter, a private AI gateway for agents, pays for Autonomo's data one call at a time: every quote on its Private
   Swap (in beta) carries our Token Risk check, and its own model, Locksley, has Token Risk, Holders & Bundles and New

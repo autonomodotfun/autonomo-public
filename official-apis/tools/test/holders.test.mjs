@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { exemptionsOf } from "../api/holders.js";
+import { busyCount, exemptionsOf } from "../api/holders.js";
 
 const CURVE = "0x00000000000000000000000000000000000000c7";
 const POOL = "0x00000000000000000000000000000000000000f1";
@@ -75,4 +75,15 @@ test("the launch transaction's own buy isn't an exempted wallet buying, and an u
 test("a launch that exempted only its plumbing gives an empty block", () => {
   const x = exemptionsOf({ tx: LAUNCH_TX, beyond: [], undecodedLogs: 2 }, new Map(), [row(CURVE, W1, 10)], { venues, pct });
   assert.deepEqual([x.wallets, x.contracts, x.unread, x.used, x.undecodedLogs], [[], [], [], 0, 2]);
+});
+
+test("how busy a funder is: the higher of what it sent and the explorer's transactions and token transfers", () => {
+  // A wallet that mostly moves tokens sends few transactions of its own: its token transfers make it a service.
+  assert.equal(busyCount(120, { transactions_count: "300", token_transfers_count: "48210" }), 48210);
+  assert.equal(busyCount(9000, { transactions_count: "8800", token_transfers_count: "12" }), 9000);
+  assert.equal(busyCount(40, { transactions_count: "6100", token_transfers_count: null }), 6100);
+  // Counters not read, or unreadable: the sent count alone, as before.
+  assert.equal(busyCount(4200, null), 4200);
+  assert.equal(busyCount(4200, { transactions_count: "n/a" }), 4200);
+  assert.equal(busyCount(0), 0);
 });

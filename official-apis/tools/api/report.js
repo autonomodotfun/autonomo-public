@@ -20,7 +20,10 @@
 //
 // The verdict starts from Safe Swap's thresholds (swap.js assessToken), so a token Safe Swap would block is red here.
 // It is stricter than Safe Swap on what already happened: a price down 30% in a day, or a listed website that warns
-// or doesn't show the token, turns the light orange on its own (lightOf).
+// or doesn't show the token, turns the light orange on its own (lightOf). So does a launch that exempted wallets from
+// its own anti-snipe tax when they used it (Holders reads the launch transaction); while they still hold 5% of the
+// supply or more, the light is red. When Holders finds such wallets, or wallets bought together, the report points to
+// Insider Check (insiderCheck), the paid API that asks who controls them and what else they launched.
 // Like Safe Swap, it fails closed: when the risk, holders or dev check can't run, it answers 503 (the caller isn't
 // charged) rather than a report with holes in it. The site, price, cost and builder blocks are best effort: null, with
 // the reason.
@@ -65,7 +68,13 @@ export const DISCLAIMER = "Data, not financial advice. Do your own research.";
 // These cautions turn the light orange on their own: each is something that already happened to the token, or to the
 // website it lists. The softer ones (thin liquidity, the holders, the age, the round trip) say what could happen, and
 // one of them alone keeps the light green, as in Safe Swap.
-export const HARD_CAUTIONS = new Set(["price_crash", "site_warning", "site_does_not_show_token"]);
+export const HARD_CAUTIONS = new Set(["price_crash", "site_warning", "site_does_not_show_token", "launch_exempted_wallets"]);
+
+// Wallets the launch exempted from its own anti-snipe tax bought before everyone, without paying it. Holding this
+// share of the supply or more, they can still sell it into the buyers who paid: the light is red.
+export const EXEMPT_HOLD_BLOCK_PERCENT = 5;
+// Where an agent asks the deeper question: who is behind those wallets, and what else they launched.
+export const INSIDER_CHECK_URL = "https://autonomo.fun/x/insider-check/insider/";
 
 /** The light for a list of flags: any block is red; one hard caution, or two cautions of any kind, is orange. */
 export function lightOf(flags) {
@@ -446,10 +455,13 @@ export function buildReport({ token, risk, holders, dev, site, siteUrl, page = n
   const ageHours = Number.isFinite(launched) ? Math.max(0, (now - launched) / 3_600_000) : null;
 
   const price = priceBlock({ pairs, risk, ethPrice });
+  const exempted = h.launchExemptions ?? null;
   const holdersBlock = {
     count: num(h.token?.holders),
     ...h.summary,
-    top: (h.topHolders ?? []).slice(0, SHOWN_HOLDERS).map(({ address, name, percent, kind, isCreator }) => ({ address, name, percent, kind, ...(isCreator ? { isCreator } : {}) })),
+    top: (h.topHolders ?? [])
+      .slice(0, SHOWN_HOLDERS)
+      .map(({ address, name, percent, kind, isCreator, exemptedAtLaunch }) => ({ address, name, percent, kind, ...(isCreator ? { isCreator } : {}), ...(exemptedAtLaunch ? { exemptedAtLaunch } : {}) })),
     bundles: (h.linkedGroups ?? []).map((g) => ({
       funder: g.funder,
       funderIsCreator: g.funderIsCreator,
@@ -458,6 +470,9 @@ export function buildReport({ token, risk, holders, dev, site, siteUrl, page = n
     })),
     snipers: h.snipers ? { count: h.snipers.count, boughtPercent: h.snipers.boughtPercent, stillHoldPercent: h.snipers.stillHoldPercent } : null,
     sameBlockBuys: (h.sameBlockBuyers ?? []).length,
+    // The wallets the launch exempted from its anti-snipe tax beyond its own plumbing, and the ones that used it. Null
+    // when there was no launch to read (Base, a token not launched on the launchpad) or its transaction couldn't be read.
+    exemptedAtLaunch: exempted ? { wallets: exempted.wallets.length, used: exempted.used, boughtPercent: exempted.boughtPercent, holdPercent: exempted.holdPercent } : null,
     flags: h.flags ?? [],
   };
   const devBlock = d && {
@@ -488,6 +503,15 @@ export function buildReport({ token, risk, holders, dev, site, siteUrl, page = n
   if (siteBlock?.caution === "high") flags.push({ level: "caution", code: "site_warning", message: siteBlock.summary });
   // Some honest projects don't print their address on the page, so this is a caution, never a block.
   if (showsToken === false) flags.push({ level: "caution", code: "site_does_not_show_token", message: "The listed website doesn't show this token's address." });
+  if (exempted?.used) {
+    const wallets = exempted.used === 1 ? "1 wallet" : `${exempted.used} wallets`;
+    const held = exempted.holdPercent >= EXEMPT_HOLD_BLOCK_PERCENT;
+    flags.push({
+      level: held ? "block" : "caution",
+      code: "launch_exempted_wallets",
+      message: `The launch exempted ${wallets} from its own anti-snipe tax: ${exempted.used === 1 ? "it" : "they"} bought ${pct(exempted.boughtPercent)} of the supply and still ${exempted.used === 1 ? "holds" : "hold"} ${pct(exempted.holdPercent)}${held ? ", which can still be sold into buyers who paid the tax" : ""}.`,
+    });
+  }
   // The trading cost, judged as Safe Swap judges a quote's round trip: no way back out blocks, a heavy loss cautions.
   const { cost: costBlock, costNote } = costOf(cost, price);
   if (cost?.noRoute === "sell") flags.push({ level: "block", code: "no_sell_route", message: "No route to sell this token back: you might not be able to get out." });
@@ -505,6 +529,8 @@ export function buildReport({ token, risk, holders, dev, site, siteUrl, page = n
   // The Risk Checker's own sentence, quoted in its flag, can already say what the pool holds to sell into.
   if (flags.some((f) => /to sell into/.test(f.message ?? ""))) said.add("thin_liquidity");
   const facts = [...ranked, ...plainFacts({ price, holders: holdersBlock, dev: devBlock, ageHours, said })].slice(0, 3);
+  // Insider Check reads launchpad launches only, so the pointer needs a launch Holders could read.
+  const insiderSigns = exempted && (exempted.used > 0 || holdersBlock.bundles.length > 0 || holdersBlock.sameBlockBuys > 0);
 
   return {
     status: 200,
@@ -530,6 +556,14 @@ export function buildReport({ token, risk, holders, dev, site, siteUrl, page = n
       ...(siteNote ? { siteNote } : {}),
       builder,
       ...(builderNote ? { builderNote } : {}),
+      ...(insiderSigns
+        ? {
+            insiderCheck: {
+              url: `${INSIDER_CHECK_URL}${token}`,
+              why: "Wallets were set apart or bought together at this launch. Insider Check, a separate paid API, asks who controls them and what else they launched.",
+            },
+          }
+        : {}),
       links: { explorer: h.explorer ?? null, chart: price?.url ?? null },
       disclaimer: DISCLAIMER,
       updatedAt: new Date(now).toISOString(),

@@ -559,3 +559,62 @@ test("HEY's 404 is no page, kept a minute; a 429, a 5xx or a thrown fetch is not
   }
   assert.equal(await heyCard("solana", "0xhey5", notFound, NOW), null); // a chain HEY isn't asked about
 });
+
+// The launch's exemptions as Holders reads them (holders.js exemptionsOf): wallets beyond the launch's own plumbing.
+const exempt = (used, boughtPercent, holdPercent) => ({
+  launchExemptions: {
+    wallets: Array.from({ length: Math.max(used, 1) }, (_, i) => ({ address: `0x${String(i + 1).padStart(40, "e")}`, kind: "wallet", boughtPercent: boughtPercent / Math.max(used, 1), holdsPercent: holdPercent / Math.max(used, 1) })),
+    contracts: [],
+    unread: [],
+    boughtPercent,
+    holdPercent,
+    used,
+    undecodedLogs: 0,
+    launchTx: "0xlaunch",
+  },
+});
+
+test("wallets the launch exempted and that used it turn the light orange on their own, and red while they hold 5%", () => {
+  const used = report({ holders: holders({}, exempt(10, 17.9, 0.4)) }).body;
+  assert.equal(used.verdict.light, "orange");
+  assert.deepEqual(used.verdict.flags.map((f) => [f.code, f.level]), [["launch_exempted_wallets", "caution"]]);
+  assert.match(used.verdict.facts[0], /^The launch exempted 10 wallets from its own anti-snipe tax: they bought 17\.9% of the supply and still hold 0\.4%\.$/);
+  assert.deepEqual(used.holders.exemptedAtLaunch, { wallets: 10, used: 10, boughtPercent: 17.9, holdPercent: 0.4 });
+
+  const held = report({ holders: holders({}, exempt(1, 6, 5)) }).body.verdict;
+  assert.equal(held.light, "red");
+  assert.deepEqual(held.flags.map((f) => [f.code, f.level]), [["launch_exempted_wallets", "block"]]);
+  assert.match(held.facts[0], /exempted 1 wallet from .*: it bought 6\.0% of the supply and still holds 5\.0%, which can still be sold into buyers who paid the tax\.$/);
+  // Just under the line stays orange.
+  assert.equal(report({ holders: holders({}, exempt(2, 6, 4.99)) }).body.verdict.light, "orange");
+});
+
+test("an exemption nobody used, or none at all, moves nothing", () => {
+  const unused = report({ holders: holders({}, exempt(0, 0, 0)) }).body;
+  assert.equal(unused.verdict.light, "green");
+  assert.deepEqual(unused.verdict.flags, []);
+  assert.deepEqual(unused.holders.exemptedAtLaunch, { wallets: 1, used: 0, boughtPercent: 0, holdPercent: 0 });
+  assert.equal(unused.insiderCheck, undefined);
+  // Base, a token not launched on the launchpad, or a launch transaction that couldn't be read: no block.
+  assert.equal(report().body.holders.exemptedAtLaunch, null);
+});
+
+test("the report points to Insider Check when Holders finds exempted wallets, bundles or same-block buys at a launch", () => {
+  const url = `https://autonomo.fun/x/insider-check/insider/${TOKEN}`;
+  assert.equal(report({ holders: holders({}, exempt(3, 2, 0)) }).body.insiderCheck.url, url);
+  const bundle = [{ funder: "0xf00", funderIsCreator: false, percent: 4, wallets: [{ address: "0xa1", percent: 2 }, { address: "0xa2", percent: 2 }] }];
+  assert.equal(report({ holders: holders({}, { ...exempt(0, 0, 0), linkedGroups: bundle }) }).body.insiderCheck.url, url);
+  assert.equal(report({ holders: holders({}, { ...exempt(0, 0, 0), sameBlockBuyers: [{ address: "0xb1" }] }) }).body.insiderCheck.url, url);
+  assert.match(report({ holders: holders({}, exempt(3, 2, 0)) }).body.insiderCheck.why, /separate paid API/);
+  // Nothing found at the launch: no pointer.
+  assert.equal(report({ holders: holders({}, exempt(0, 0, 0)) }).body.insiderCheck, undefined);
+  // Insider Check reads launchpad launches only: bundles without a launch to read get no pointer.
+  assert.equal(report({ holders: holders({}, { linkedGroups: bundle }) }).body.insiderCheck, undefined);
+});
+
+test("a top holder the launch exempted says so in the report", () => {
+  const h = holders({}, { ...exempt(1, 3, 3), topHolders: [{ address: "0xe1", name: null, percent: 3, kind: "wallet", exemptedAtLaunch: true }, { address: CREATOR, name: null, percent: 1, kind: "wallet", isCreator: true }] });
+  const top = report({ holders: h }).body.holders.top;
+  assert.equal(top[0].exemptedAtLaunch, true);
+  assert.equal(top[1].exemptedAtLaunch, undefined);
+});
