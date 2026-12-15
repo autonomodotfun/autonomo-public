@@ -135,6 +135,7 @@ def test_the_borro_path_signs_nothing_when_the_answer_is_hostile():
         return httpx.Response(402, json={}, headers={"payment-required": base64.b64encode(json.dumps(required).encode()).decode()})
 
     a = Autonomo(
+        quota=False,
         private_key=KEY,
         pay_with="usdg",
         borro_account=LINE,
@@ -171,7 +172,7 @@ def _fake(accepts, on_paid=None):
 
 def test_refuses_over_the_per_call_cap_before_signing():
     client, sent = _fake([_exact(USDG, "600000", {"name": "Global Dollar", "version": "1"})])  # 0.60 USDG
-    a = Autonomo(private_key=KEY, pay_with="usdg", http=client, spend_store=MemoryStore())
+    a = Autonomo(quota=False, private_key=KEY, pay_with="usdg", http=client, spend_store=MemoryStore())
     with pytest.raises(AutonomoError) as e:
         a.call("newest launches")
     assert e.value.code == "cannot_pay" and "per-call cap" in str(e.value)
@@ -182,7 +183,7 @@ def test_refuses_when_todays_budget_is_used():
     store = MemoryStore()
     store.add(datetime.now(timezone.utc).strftime("%Y-%m-%d"), "usdg", 4_995_000)
     client, _ = _fake([_exact(USDG, "10000", {"name": "Global Dollar", "version": "1"})])
-    a = Autonomo(private_key=KEY, pay_with="usdg", http=client, spend_store=store)
+    a = Autonomo(quota=False, private_key=KEY, pay_with="usdg", http=client, spend_store=store)
     with pytest.raises(AutonomoError) as e:
         a.call("newest launches")
     assert e.value.code == "cannot_pay" and "budget" in str(e.value)
@@ -190,11 +191,11 @@ def test_refuses_when_todays_budget_is_used():
 
 def test_private_never_falls_back_to_public():
     client, _ = _fake([_exact(USDG, "10000", {"name": "Global Dollar", "version": "1"})])
-    a = Autonomo(private_key=KEY, http=client, spend_store=MemoryStore(), gloam_fetch_paid=lambda args: pytest.fail("no Gloam option"))
+    a = Autonomo(quota=False, private_key=KEY, http=client, spend_store=MemoryStore(), gloam_fetch_paid=lambda args: pytest.fail("no Gloam option"))
     with pytest.raises(AutonomoError) as e:
         a.call("newest launches", private=True)
     assert e.value.code == "no_private_option"
-    b = Autonomo(private_key=KEY, http=client, spend_store=MemoryStore())
+    b = Autonomo(quota=False, private_key=KEY, http=client, spend_store=MemoryStore())
     with pytest.raises(AutonomoError) as e:
         b.call("newest launches", private=True)
     assert e.value.code == "no_gloam"
@@ -211,7 +212,7 @@ def test_pays_privately_through_gloam():
         calls.append(args)
         return {"status": "ok", "hash": h, "httpStatus": 200, "body": json.dumps({"ok": True})}
 
-    a = Autonomo(http=client, spend_store=store, gloam_fetch_paid=fetch_paid)  # no wallet key needed
+    a = Autonomo(quota=False, http=client, spend_store=store, gloam_fetch_paid=fetch_paid)  # no wallet key needed
     result = a.call("newest launches", private=True)
     assert result.data == {"ok": True}
     assert calls[0] == {"url": "https://autonomo.fun/x/new-launches/launches?limit=10", "maxAmount": 0.011051, "prefer": "gloam-cashout"}
@@ -224,7 +225,7 @@ def test_gloam_refusal_pays_and_records_nothing():
     gloam = {"scheme": "gloam-cashout", "network": "eip155:4663", "asset": USDG, "amount": "10051", "payTo": PAY_TO, "extra": {"quoteId": "q1"}}
     client, _ = _fake([gloam])
     store = MemoryStore()
-    a = Autonomo(private_key=KEY, http=client, spend_store=store, gloam_fetch_paid=lambda args: {"status": "refused", "code": "over_daily", "message": "over the daily limit"})
+    a = Autonomo(quota=False, private_key=KEY, http=client, spend_store=store, gloam_fetch_paid=lambda args: {"status": "refused", "code": "over_daily", "message": "over the daily limit"})
     with pytest.raises(AutonomoError) as e:
         a.call("newest launches", private=True)
     assert e.value.code == "payment_refused" and "over the daily limit" in str(e.value)
@@ -241,7 +242,7 @@ def test_signed_usdg_payment_header():
         return httpx.Response(200, json={"ok": 1}, headers={"payment-response": settled})
 
     client, _ = _fake([_exact(USDG, "10000", {"name": "Global Dollar", "version": "1"})], on_paid=paid)
-    a = Autonomo(private_key=KEY, pay_with="usdg", http=client, spend_store=MemoryStore())
+    a = Autonomo(quota=False, private_key=KEY, pay_with="usdg", http=client, spend_store=MemoryStore())
     a._balance = lambda token, owner: 10**9
     result = a.call("newest launches")
     env = seen["env"]
@@ -288,7 +289,7 @@ def test_pays_with_usdc_on_base_signed_for_base():
     seen = {}
     client, _ = _fake([_exact(USDG, "10000", {"name": "Global Dollar", "version": "1"}), _usdc()], on_paid=_paid_capture(seen))
     store = MemoryStore()
-    a = Autonomo(private_key=KEY, pay_with="usdc", http=client, spend_store=store)
+    a = Autonomo(quota=False, private_key=KEY, pay_with="usdc", http=client, spend_store=store)
     a._base_balance = lambda token, owner: 50_000
     a._balance = lambda token, owner: pytest.fail("Robinhood Chain isn't read when paying with USDC on Base")
     result = a.call("newest launches")
@@ -307,7 +308,7 @@ def test_auto_falls_back_to_usdc_on_base():
     seen = {}
     offers = [_exact(USDG, "10000", {"name": "Global Dollar", "version": "1"}), _exact(AUTONOMO, "36000000000000000000", {"assetTransferMethod": "permit2"}), _usdc()]
     client, _ = _fake(offers, on_paid=_paid_capture(seen))
-    a = Autonomo(private_key=KEY, http=client, spend_store=MemoryStore())
+    a = Autonomo(quota=False, private_key=KEY, http=client, spend_store=MemoryStore())
     a._balance = lambda token, owner: 0
     a._base_balance = lambda token, owner: 10_000
     assert a.call("newest launches").receipt.route == "usdc"
@@ -317,7 +318,7 @@ def test_auto_falls_back_to_usdc_on_base():
 def test_auto_still_prefers_usdg():
     seen = {}
     client, _ = _fake([_exact(USDG, "10000", {"name": "Global Dollar", "version": "1"}), _usdc()], on_paid=_paid_capture(seen))
-    a = Autonomo(private_key=KEY, http=client, spend_store=MemoryStore())
+    a = Autonomo(quota=False, private_key=KEY, http=client, spend_store=MemoryStore())
     a._balance = lambda token, owner: 10_000
     a._base_balance = lambda token, owner: 10_000
     assert a.call("newest launches").receipt.route == "usdg"
@@ -328,7 +329,7 @@ def test_usdc_on_base_shares_the_dollar_budget():
     store = MemoryStore()
     store.add(_today(), "usdg", 4_995_000)
     client, sent = _fake([_usdc()])
-    a = Autonomo(private_key=KEY, pay_with="usdc", http=client, spend_store=store)
+    a = Autonomo(quota=False, private_key=KEY, pay_with="usdc", http=client, spend_store=store)
     a._base_balance = lambda token, owner: 50_000
     with pytest.raises(AutonomoError) as e:
         a.call("newest launches")
@@ -338,7 +339,7 @@ def test_usdc_on_base_shares_the_dollar_budget():
 
 def test_usdc_on_base_is_held_to_the_dollar_cap():
     client, sent = _fake([_usdc("600000")])
-    a = Autonomo(private_key=KEY, pay_with="usdc", http=client, spend_store=MemoryStore())
+    a = Autonomo(quota=False, private_key=KEY, pay_with="usdc", http=client, spend_store=MemoryStore())
     a._base_balance = lambda token, owner: 10**9
     with pytest.raises(AutonomoError) as e:
         a.call("newest launches")
@@ -348,17 +349,17 @@ def test_usdc_on_base_is_held_to_the_dollar_cap():
 
 def test_quote_labels_usdc_on_base():
     client, _ = _fake([_exact(USDG, "10000", {"name": "Global Dollar", "version": "1"}), _usdc()])
-    q = Autonomo(http=client).quote("newest launches")
+    q = Autonomo(quota=False, http=client).quote("newest launches")
     assert [o["token"] for o in q["offers"]] == ["USDG", "USDC on Base"]
 
 
 def test_pay_with_is_checked():
     with pytest.raises(AutonomoError):
-        Autonomo(pay_with="usdt")
+        Autonomo(quota=False, pay_with="usdt")
 
 
 def test_balances_reads_both_chains_and_signs_nothing():
-    a = Autonomo(private_key=KEY, http=httpx.Client(transport=httpx.MockTransport(lambda r: pytest.fail("no request expected"))))
+    a = Autonomo(quota=False, private_key=KEY, http=httpx.Client(transport=httpx.MockTransport(lambda r: pytest.fail("no request expected"))))
     held = {USDG.lower(): 1_250_000, AUTONOMO.lower(): 4_500 * 10**18}
     a._balance = lambda token, owner: held.get(token.lower(), 0)
     a._base_balance = lambda token, owner: 500_000
@@ -372,14 +373,14 @@ def test_balances_reads_both_chains_and_signs_nothing():
     a._base_balance = down
     assert a.balances()["base"] is None and a.balances()["robinhood"]["usdg"] == "1.25"
     with pytest.raises(AutonomoError) as e:
-        Autonomo().balances()
+        Autonomo(quota=False).balances()
     assert e.value.code == "no_wallet"
 
 
 def test_receipts_say_which_chain_was_paid_on():
     seen = {}
     client, _ = _fake([_exact(USDG, "10000", {"name": "Global Dollar", "version": "1"}), _usdc()], on_paid=_paid_capture(seen))
-    a = Autonomo(private_key=KEY, http=client, spend_store=MemoryStore())
+    a = Autonomo(quota=False, private_key=KEY, http=client, spend_store=MemoryStore())
     a._balance = lambda token, owner: 10_000
     a._base_balance = lambda token, owner: 10_000
     assert a.call("newest launches").receipt.chain == "Robinhood Chain"
@@ -416,7 +417,7 @@ def _holder_fake(holders):
 def test_a_holder_is_priced_and_pays_half():
     me = Account.from_key(KEY).address
     client, named, seen = _holder_fake({me.lower()})
-    a = Autonomo(private_key=KEY, pay_with="usdg", http=client, spend_store=MemoryStore())
+    a = Autonomo(quota=False, private_key=KEY, pay_with="usdg", http=client, spend_store=MemoryStore())
     a._balance = lambda token, owner: 10**9
     result = a.call("newest launches")
     assert named[0] == me
@@ -427,7 +428,7 @@ def test_a_holder_is_priced_and_pays_half():
 
 def test_a_wallet_without_it_pays_the_list_price():
     client, _, seen = _holder_fake(set())
-    a = Autonomo(private_key=KEY, pay_with="usdg", http=client, spend_store=MemoryStore())
+    a = Autonomo(quota=False, private_key=KEY, pay_with="usdg", http=client, spend_store=MemoryStore())
     a._balance = lambda token, owner: 10**9
     result = a.call("newest launches")
     assert seen["env"]["accepted"]["amount"] == "30000" and result.receipt.holder_price is False
@@ -436,7 +437,7 @@ def test_a_wallet_without_it_pays_the_list_price():
 def test_a_keyless_quote_can_name_a_wallet():
     holder = "0x1111111111111111111111111111111111111111"
     client, named, _ = _holder_fake({holder})
-    a = Autonomo(http=client, spend_store=MemoryStore())
+    a = Autonomo(quota=False, http=client, spend_store=MemoryStore())
     q = a.quote("newest launches", payer=holder)
     assert q["holder_price"] is True and [o["amount"] for o in q["offers"]] == ["0.015"]
     q = a.quote("newest launches")

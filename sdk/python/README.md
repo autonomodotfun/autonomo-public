@@ -4,11 +4,12 @@ One call for AI agents. Say what you need, and the SDK:
 
 1. **Finds the right API** on [Autonomo](https://autonomo.fun), from your words and the kind of input you give
    (a token or wallet address, a transaction hash, a link).
-2. **Pays for it** with x402, in USDG or $AUTONOMO on Robinhood Chain, or USDC on Base, whichever the wallet can afford.
-3. **Pays privately through [Gloam](https://gloam.trade)** when you ask, so the payment doesn't link to your wallet.
-4. **Borrows from a [Borro](https://borro.markets) credit line** when the wallet is short of USDG.
-5. **Keeps to your caps**: a most-per-call and a daily budget, checked before anything is signed.
-6. **Returns the answer and a receipt**: which API, how it was paid, the amount and the transaction link.
+2. **Uses the holder quota** when the wallet has one: calls to Autonomo's official APIs that the project pays for.
+3. **Pays for it** with x402, in USDG or $AUTONOMO on Robinhood Chain, or USDC on Base, whichever the wallet can afford.
+4. **Pays privately through [Gloam](https://gloam.trade)** when you ask, so the payment doesn't link to your wallet.
+5. **Borrows from a [Borro](https://borro.markets) credit line** when the wallet is short of USDG.
+6. **Keeps to your caps**: a most-per-call and a daily budget, checked before anything is signed.
+7. **Returns the answer and a receipt**: which API, how it was paid, the amount and the transaction link.
 
 ```bash
 pip install autonomo-sdk
@@ -60,6 +61,29 @@ A call over a limit is refused before anything is signed, with the reason. Spend
 `~/.autonomo/spend.json` (shared with the TypeScript SDK); pass `spend_store=MemoryStore()` or your own store to change
 that.
 
+## Holder quota
+
+A wallet that held 1,000,000 Autonomo-token on average over the previous UTC day has 10 calls a day to Autonomo's
+official APIs that the project pays for (5,000,000 or more: 50). A holder can link up to 3 agent wallets at
+[autonomo.fun/quota](https://autonomo.fun/quota), and they share the holder's calls. Most calls count as one; a
+dearer API counts for more (a Token Report counts as 5).
+
+The SDK uses it on its own. Once a day the wallet signs a short message for a day pass (no transaction, no gas), and
+each call carries the pass. A call the quota covers comes back with `route == "quota"` and `amount == "0"`, and doesn't
+count against your limits. A call it can't cover (none left today, another provider's API) is paid as usual, and the
+receipt's `quota` says why. Nothing about the quota can stop a call a payment would make.
+
+```python
+autonomo.quota()   # {"calls": 10, "used": 3, "left": 7, "holder": "0x…", …}: free, signs nothing
+
+Autonomo(private_key=..., quota=False)               # pay for every call
+Autonomo(private_key=..., quota_holder="0xHolder")   # an agent several holders linked: whose calls to use
+```
+
+The day's pass is kept in `~/.autonomo/quota.json`, readable only by you and shared with the TypeScript SDK; pass
+`quota_store=MemoryQuotaStore()` to keep it in memory instead. Private calls (`private=True`) never use the quota,
+since the pass names the wallet. `find()` marks the APIs it covers with `official`.
+
 ## Private payments with Gloam
 
 `private=True` pays from a private Gloam balance through Gloam's own MCP server, `@gloamtrade/mcp`, running on your
@@ -100,12 +124,14 @@ still checked against your caps first.
 | Field | |
 | --- | --- |
 | `api` | The API's slug and name |
-| `route` | `usdg`, `autonomo`, `usdc`, `gloam` or `borro` |
+| `route` | `usdg`, `autonomo`, `usdc`, `gloam`, `borro`, or `quota` when the holder quota covered the call |
 | `amount`, `token`, `chain` | What was paid, and on which chain: `Robinhood Chain` or `Base` |
 | `payer`, `pay_to` | The wallet (or "private (Gloam)") and the API's payment address |
 | `tx`, `explorer` | The payment transaction and its link on Blockscout, or on Basescan for Base |
 | `borrow_txs`, `approve_tx` | Borro borrows and the one-time Permit2 approval, when there were any |
 | `spent_today` | Today's total against the daily budget |
+| `quota` | When a day pass went with the call: `covered`, whose quota (`holder`), the calls `left`, and the `reason` it didn't cover the call |
 
-Errors are `AutonomoError` with a `code` such as `cannot_pay`, `over_limit`, `no_private_option` or `payment_refused`.
+Errors are `AutonomoError` with a `code` such as `cannot_pay`, `over_limit`, `no_private_option`, `payment_refused`
+or `api_error` (an API that failed on a call the holder quota covered: nothing paid, and the call doesn't count).
 If an API fails after a payment is signed, the payment doesn't settle, so you aren't charged.

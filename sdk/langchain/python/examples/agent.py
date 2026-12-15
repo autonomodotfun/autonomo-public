@@ -19,4 +19,4 @@ agent = create_agent(
 
 result = agent.invoke({"messages": [("user", "Is this token safe? 0x86b57bcb9d249cf096cf8e21426c9dc9cafdec49")]})
 print(result["messages"][-1].content)
-print(f"Paid calls: {toolkit.paid_calls}")
+print(f"Paid calls: {toolkit.paid_calls}, covered by the holder quota: {toolkit.covered_calls}")
