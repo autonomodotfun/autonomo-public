@@ -4,7 +4,7 @@ import { getGatewayBonds, getTrackRecords, getVerifiedGateways, listAutonomoGate
 import { retrySoon } from "@/lib/prerender";
 import { AUTONOMO_DISCOUNT } from "@/lib/gateway/gateway-rules";
 import { holderEligible, offersBase } from "@/lib/gateway/gateway";
-import { HOLDER_SHARE, holderAtomic, holderMinUsd } from "@/lib/payments/holder-rules";
+import { HOLDER_SHARE, holderAtomic, holderMinUsd, partnerPasses } from "@/lib/payments/holder-rules";
 import { formatUnits, parseUnits } from "viem";
 
 // Cached whole (see cachedRoute): one stored answer for every caller, whatever query is added to the address. It has
@@ -43,6 +43,8 @@ export const GET = cachedRoute(async () => {
         ? {
             share: HOLDER_SHARE,
             minUsd: holderMinUsd(),
+            // Or a partner's token, in whole tokens on average the day before (the Partner Pass).
+            partnerPass: partnerPasses().map((p) => ({ token: p.symbol, address: p.address, minTokens: p.minTokens })),
             usdg: g.acceptUsdg ? half(g.priceUsd, 6) : null,
             usdcBase: offersBase(g) ? half(g.priceUsd, 6) : null,
             autonomo: g.autonomoAmount === null ? null : half(g.autonomoAmount, 18),

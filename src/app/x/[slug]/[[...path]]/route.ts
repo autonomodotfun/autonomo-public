@@ -36,7 +36,7 @@ import { quotaFloat } from "@/lib/quota/quota-chain";
 // A Token Report that is sold leaves a row for the public scorecard (src/lib/scorecard): the light it gave and the
 // price then, read from a copy of the answer after it is sent. Who paid isn't kept.
 // Official APIs have a holder price (src/lib/payments/holder-rules.ts): half, for a wallet that held $20 of the token on
-// average the day before. A client asks for it by naming its wallet in X-Autonomo-Payer on the unpaid request, and the
+// average the day before, or a partner's token by a Partner Pass (1,000,000 PAPA). A client asks for it by naming its wallet in X-Autonomo-Payer on the unpaid request, and the
 // 402 then lists the halved amounts. A payment at a halved amount is only taken from a wallet that qualifies: the
 // wallet checked is the one that signed it, never the header.
 // The Agent Arena's two paid calls (arena-pack, arena-trade) are ordinary official gateways answered here, in-process,

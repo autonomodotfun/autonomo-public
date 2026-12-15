@@ -3,7 +3,7 @@ import Link from "next/link";
 import { shelve } from "@/lib/directory/api-shelves";
 import { TOKEN } from "@/lib/constants";
 import { baseCoverage } from "@/lib/gateway/gateway";
-import { holderMinUsd, holderPriceEnabled } from "@/lib/payments/holder-rules";
+import { holderMinUsd, holderPriceEnabled, partnerPassText } from "@/lib/payments/holder-rules";
 import { Page, Section, Table } from "../ui";
 
 export const metadata: Metadata = {
@@ -99,7 +99,8 @@ export default function OfficialApisPage() {
       </p>
       {holderPriceEnabled() && (
         <p>
-          <b>Holder price:</b> a wallet that held ${holderMinUsd()} of {TOKEN.symbol} on average the day before pays half
+          <b>Holder price:</b> a wallet that held ${holderMinUsd()} of {TOKEN.symbol}
+          {partnerPassText() ? ` (or ${partnerPassText()}, by the Partner Pass)` : ""} on average the day before pays half
           for every official API, in every token they take. The SDK, CLI and MCP server ask for it by themselves. See{" "}
           <Link href="/docs/token#holder-price">how it works</Link>.
         </p>

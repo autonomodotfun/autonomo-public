@@ -3,7 +3,7 @@ import { shelve } from "@/lib/directory/api-shelves";
 import { bondEnabled } from "@/lib/trust/bond";
 import { BURN_BPS, burnFactory } from "@/lib/payments/burn";
 import { baseCoverage } from "@/lib/gateway/gateway";
-import { holderMinUsd, holderPriceEnabled } from "@/lib/payments/holder-rules";
+import { holderMinUsd, holderPriceEnabled, partnerPasses } from "@/lib/payments/holder-rules";
 import { TOKEN } from "@/lib/constants";
 import { GATEWAY_USAGE } from "@/lib/agent/playground";
 import { listAutonomoGateways } from "@/lib/directory/queries";
@@ -142,7 +142,9 @@ export const GET = cachedRoute(async () => {
     ? `- ${BURN_BPS / 100}% of every payment through a hosted gateway buys back and burns ${TOKEN.symbol}. Every burn is listed at ${SITE}/burn.\n`
     : "";
   const holderLine = holderPriceEnabled()
-    ? `- Holder price: a wallet that held $${holderMinUsd()} of ${TOKEN.symbol} on average the previous UTC day pays half for every official API, in every token they take. Send \`X-Autonomo-Payer: <wallet>\` with the unpaid request and the 402 lists the halved amounts; the gateway checks the wallet that signs. \`GET ${SITE}/api/v1/holder/<wallet>\` says whether a wallet has it today.\n`
+    ? `- Holder price: a wallet that held $${holderMinUsd()} of ${TOKEN.symbol} on average the previous UTC day pays half for every official API, in every token they take.${partnerPasses()
+        .map((p) => ` A wallet that held ${p.minTokens.toLocaleString("en-US")} ${p.symbol} (${p.partner}'s token, \`${p.address}\`) on average the previous UTC day gets it too, by the Partner Pass.`)
+        .join("")} Send \`X-Autonomo-Payer: <wallet>\` with the unpaid request and the 402 lists the halved amounts; the gateway checks the wallet that signs. \`GET ${SITE}/api/v1/holder/<wallet>\` says whether a wallet has it today.\n`
     : "";
   const base = baseCoverage();
   const baseLine =

@@ -5,6 +5,11 @@ repo gets a copy of each release.
 
 ## December 15, 2026
 
+- **The Partner Pass with Paparazzi.** A wallet that held 1,000,000 PAPA, Paparazzi's token (0.1% of its supply), on
+  average over the previous UTC day pays half for Autonomo's official APIs the next day, like a wallet with $20 of
+  Autonomo-token. It is counted the same way, in the wallet that pays, and gives the price only, not the holder quota.
+  [`/api/v1/holder/<wallet>`](https://autonomo.fun/api-docs) now says which one a wallet has it by. In return, Paparazzi
+  gives its own perks to wallets holding 1,000,000 Autonomo-tokens. See the [token docs](https://autonomo.fun/docs/token#holder-price).
 - **Paparazzi is a partner.** They're on the [Partners](https://autonomo.fun/partners) page and the homepage.
   Paparazzi, a reader-run newsroom on Robinhood Chain, sells its news API through an Autonomo gateway, paid per call
   over x402. The card links to [its page](https://autonomo.fun/projects/paparazzi).

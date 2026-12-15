@@ -10,7 +10,7 @@ import { offersBase } from "@/lib/gateway/gateway";
 import { fmtAutonomo, shortAddr, txUrl } from "@/lib/gateway/gateway-format";
 import { AUTONOMO_DISCOUNT_LABEL } from "@/lib/gateway/gateway-rules";
 import { burnPercent } from "@/lib/payments/burn";
-import { HOLDER_LABEL, holderMinUsd, holderPriceEnabled } from "@/lib/payments/holder-rules";
+import { HOLDER_LABEL, holderMinUsd, holderPriceEnabled, partnerPasses } from "@/lib/payments/holder-rules";
 import { formatUsd } from "@/lib/payments/networks";
 import type { AutonomoApi } from "@/components/api-card";
 import { BondedBadge } from "@/components/bonded";
@@ -162,6 +162,12 @@ export function ApiProduct({
               </Row>
             )}
             {official && holderPriceEnabled() && <Row label={`Hold $${holderMinUsd()} of the token`}>{HOLDER_LABEL}</Row>}
+            {official &&
+              partnerPasses().map((p) => (
+                <Row key={p.symbol} label={`Or hold ${p.minTokens.toLocaleString("en-US")} ${p.symbol}`}>
+                  {HOLDER_LABEL}
+                </Row>
+              ))}
             <Row label="Pay with">
               {g.acceptUsdg && (
                 <>

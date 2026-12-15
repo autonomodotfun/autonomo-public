@@ -4,7 +4,7 @@ import { CopyButton } from "@/components/copy-button";
 import { BURN_BPS, BURN_DEAD, burnFactory, buybackBurner } from "@/lib/payments/burn";
 import { TOKEN } from "@/lib/constants";
 import { bondEnabled } from "@/lib/trust/bond";
-import { HOLDER_SHARE, holderMinUsd, holderPriceEnabled } from "@/lib/payments/holder-rules";
+import { HOLDER_SHARE, holderMinUsd, holderPriceEnabled, partnerPasses } from "@/lib/payments/holder-rules";
 import { verifiedAmount, verifiedEnabled } from "@/lib/trust/verified";
 import { Page, Section } from "../ui";
 
@@ -66,9 +66,18 @@ export default function TokenPage() {
               amounts and says <code>X-Autonomo-Holder-Price: half</code>. The header only asks; the gateway checks the
               wallet that signs the payment.
             </li>
+            {partnerPasses().map((p) => (
+              <li key={p.symbol}>
+                <b>Partner Pass:</b> a wallet that held {p.minTokens.toLocaleString("en-US")} {p.symbol},{" "}
+                {p.partner}&apos;s token, on average over the previous UTC day gets the same half price, counted the same
+                way and in tokens, not dollars. It is the price only: the{" "}
+                <Link href="/quota">holder quota</Link> stays with {TOKEN.symbol}. In return, {p.partner} gives its own
+                Partner Pass perks to wallets holding 1,000,000 {TOKEN.symbol}.
+              </li>
+            ))}
             <li>
               <b>Checking a wallet:</b> <code>GET /api/v1/holder/&lt;wallet&gt;</code> answers whether it has the holder price
-              today, its average and the minimum in tokens. Free, no key.
+              today, its average and the minimum in tokens, and where it stands on each Partner Pass. Free, no key.
             </li>
             <li>
               <b>On Base:</b> a payment in USDC on Base gets it when it comes from a plain wallet, whose key holds the same

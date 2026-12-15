@@ -150,8 +150,11 @@ export const PARTNERS: Partner[] = [
     href: "https://paparazzi.fun",
     what: "Agent news",
     about:
-      "Paparazzi is a reader-run newsroom on Robinhood Chain. Its news API is on an Autonomo gateway, paid per call over x402: each story with a headline, a summary, importance and trust scores, how many sources it has, a link back and the projects it is about. An agent reads the news the same way it pays for any other API here.",
-    guides: [{ href: "/projects/paparazzi", label: "Paparazzi's news API" }],
+      "Paparazzi is a reader-run newsroom on Robinhood Chain. Its news API is on an Autonomo gateway, paid per call over x402: each story with a headline, a summary, importance and trust scores, how many sources it has, a link back and the projects it is about. An agent reads the news the same way it pays for any other API here. With the Partner Pass, a wallet holding 1,000,000 PAPA, Paparazzi's token, pays half for Autonomo's official APIs, and a wallet holding 1,000,000 Autonomo-tokens gets Paparazzi's own perks.",
+    guides: [
+      { href: "/projects/paparazzi", label: "Paparazzi's news API" },
+      { href: "/docs/token#holder-price", label: "The Partner Pass" },
+    ],
   },
   {
     // HEY's rules: their name in full, and only next to the builder card, never the risk or holder checks.
