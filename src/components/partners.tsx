@@ -7,6 +7,7 @@ import { NomadLogo } from "@/components/nomad-logo";
 import { OakLogo } from "@/components/oak-logo";
 import { OffRouterLogo } from "@/components/offrouter-logo";
 import { OrbioLogo } from "@/components/orbio-logo";
+import { PaparazziLogo } from "@/components/paparazzi-logo";
 import { PriorsLogo } from "@/components/priors-logo";
 import { QHooksLogo } from "@/components/qhooks-logo";
 import { RaetoLogo } from "@/components/raeto-logo";
@@ -141,6 +142,16 @@ export const PARTNERS: Partner[] = [
       { href: "/projects/offrouter-org", label: "OffRouter in our directory" },
       { href: "/projects/token-risk", label: "The Token Risk check" },
     ],
+  },
+  {
+    // Worded from the gateway's own description. Their gateway isn't Verified: never call the news "verified".
+    name: "Paparazzi",
+    Logo: PaparazziLogo,
+    href: "https://paparazzi.fun",
+    what: "Agent news",
+    about:
+      "Paparazzi is a reader-run newsroom on Robinhood Chain. Its news API is on an Autonomo gateway, paid per call over x402: each story with a headline, a summary, importance and trust scores, how many sources it has, a link back and the projects it is about. An agent reads the news the same way it pays for any other API here.",
+    guides: [{ href: "/projects/paparazzi", label: "Paparazzi's news API" }],
   },
   {
     // HEY's rules: their name in full, and only next to the builder card, never the risk or holder checks.

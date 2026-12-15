@@ -5,6 +5,9 @@ repo gets a copy of each release.
 
 ## December 15, 2026
 
+- **Paparazzi is a partner.** They're on the [Partners](https://autonomo.fun/partners) page and the homepage.
+  Paparazzi, a reader-run newsroom on Robinhood Chain, sells its news API through an Autonomo gateway, paid per call
+  over x402. The card links to [its page](https://autonomo.fun/projects/paparazzi).
 - **Token Report reads the launch's exemptions.** Wallets the launch exempted from its own anti-snipe tax, and that
   used it, turn the light orange on their own (`launch_exempted_wallets`), and red while they still hold 5% of the
   supply or more. `holders.exemptedAtLaunch` gives the counts, and top holders carry `exemptedAtLaunch`. When Holders
