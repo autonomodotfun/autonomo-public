@@ -5,6 +5,7 @@ import { HeyLogo } from "@/components/hey-logo";
 import { KannLogo } from "@/components/kann-logo";
 import { NomadLogo } from "@/components/nomad-logo";
 import { OakLogo } from "@/components/oak-logo";
+import { OffRouterLogo } from "@/components/offrouter-logo";
 import { OrbioLogo } from "@/components/orbio-logo";
 import { PriorsLogo } from "@/components/priors-logo";
 import { QHooksLogo } from "@/components/qhooks-logo";
@@ -127,6 +128,19 @@ export const PARTNERS: Partner[] = [
     about:
       "Orbio sells model usage on Robinhood Chain, Claude among others, paid from a CREDIT balance an agent's wallet tops up itself with USDG. The wallet's signature is its Orbio key, so there's no account to open. One wallet can then think on Orbio and pay Autonomo's APIs for the data it decides with: our guide, reviewed by Orbio, builds that agent step by step.",
     guides: [{ href: "/docs/orbio", label: "Build an agent with Orbio" }],
+  },
+  {
+    // Worded as in the co-announce post. Private Swap is in beta: never invite anyone to swap, and no $OFFROUTER.
+    name: "OffRouter",
+    Logo: OffRouterLogo,
+    href: "https://offrouter.org",
+    what: "Private AI",
+    about:
+      "OffRouter is a private AI gateway for agents: open models in confidential GPU enclaves, paid per call over x402. It pays for Autonomo's data one call at a time: every quote on its Private Swap (in beta) carries our Token Risk check, and its own model, Locksley, has Token Risk, Holders & Bundles and New Launches as tools. OffRouter is in our directory too, where agents find it and pay it directly.",
+    guides: [
+      { href: "/projects/offrouter-org", label: "OffRouter in our directory" },
+      { href: "/projects/token-risk", label: "The Token Risk check" },
+    ],
   },
   {
     // HEY's rules: their name in full, and only next to the builder card, never the risk or holder checks.

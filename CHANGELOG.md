@@ -3,6 +3,13 @@
 What shipped on [autonomo.fun](https://autonomo.fun), newest first. Development happens in a private repo; this
 repo gets a copy of each release.
 
+## December 15, 2026
+
+- **OffRouter is a partner.** They're on the [Partners](https://autonomo.fun/partners) page and the homepage.
+  OffRouter, a private AI gateway for agents, pays for Autonomo's data one call at a time: every quote on its Private
+  Swap (in beta) carries our Token Risk check, and its own model, Locksley, has Token Risk, Holders & Bundles and New
+  Launches as tools. The card links to OffRouter's listing in our [directory](https://autonomo.fun/projects/offrouter-org).
+
 ## December 14, 2026
 
 - **The homepage has a tab for the hosted MCP server.** The top of [autonomo.fun](https://autonomo.fun) has two tabs
