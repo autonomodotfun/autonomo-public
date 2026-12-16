@@ -12,6 +12,7 @@ All gateways use the same upstream base, `https://tools.autonomo.fun/v1`, and th
 | `tx-explainer` | `/v1/tx/<hash>?chain=robinhood\|base` | A transaction in plain English: launches, curve buys and sells (router and bundled buys grouped), buys and sells in Uniswap v4 pools (who traded, what reached the pool, what a hook kept), tokens created and burned with their share of the supply, spending permissions, ownership changes, pauses and code changes, the function called, transfers, fee. Each action has `details` with the amounts as numbers, and `flags` gives each finding a fixed `code`. On Base: Clanker and Zora launches with where the supply went, swaps as one line, and the fee including the L1 part. Finds a Base transaction on its own |
 | `tx-preview` | `POST /v1/preview` `{chain, from, calls: [{to, data, value}]}`, or `/v1/preview?request=<the same JSON, base64url or URL-encoded>` | What 1 to 3 unsigned calls would do if they were sent now, in order on the latest block, stopping at the first that reverts. `outcome` (each call's status, gas and the decoded reason), `gas` (with the fee in ETH and USD, and whether the sender holds it), `balance_changes` for `from` (measured, not taken from events), `approvals` (ERC-20, NFTs, Permit2; `unlimited`, and what's left after the calls), `other_recipients`, `touched` (contracts with verified or not, age and proxy), `warnings` with fixed codes, and an `explanation`. Never takes a key, a signature or a signed transaction. No fallback between chains |
 | `wallet-portfolio` | `/v1/portfolio/<wallet>?days=2&chain=robinhood\|base` | ETH, USDG, WETH and $AUTONOMO, plus tokens received in the last 1–7 days, valued in USD; copies of known symbols are flagged as likely impostors. On Base: ETH, USDC, WETH and every token Alchemy lists, priced from DexScreener pools of at least $1,000; used when the wallet holds nothing on Robinhood Chain |
+| `trader-profile` | `/v1/trader/<wallet>` | Beta. One wallet's trading record on Robinhood Chain, read from the Smart Money index (`api/_smprofile.js`, needs `SM_DATABASE_URL`): tokens traded, bought and sold in USD and ETH, realized gains at average cost (counted only on tokens the index saw it buy), closed and open positions, median hold, its 20 newest trades. Covers the time since the index started, at most 30 days. 503 `index_behind` when the index is more than 30 minutes behind, with `indexed_to` |
 | `address-profile` | `/v1/address/<address>?chain=robinhood\|base` | What an address is: a `wallet`, a `smart_wallet` (EIP-7702, with the contract it delegates to, its name and whether it's verified) or a `contract`; for a contract, verified or not, creator, creation time and age, proxy type and implementation, Safe version, threshold, owners, modules, guard and fallback handler, token standard, symbol, supply and holders; activity (first and last transaction, counts, ETH balance); `labels` from Autonomo's own list; and `flags` with fixed codes. No fallback between chains: every address exists on both |
 | `stock-token-gap` | `/v1/gap/<token>` or `/v1/gap?symbol=AAPL` (`explain=1`) | How far a Robinhood Stock Token's pool price is from its reference: its Chainlink feed, or the middle of Robinhood's token bid and ask for tokens without one (`reference.source` names it). `gap_pct`, both prices, the reference's age, the pool's fee and what it could pay out, the largest buy and sell under 2% impact, up to two more pools, the multiplier now and pending, Robinhood's quote, and a `state`: `live`, `reference_stale`, `oracle_paused`, `trading_halt` or `sequencer_down`. Robinhood Chain only, and only tokens on Robinhood's list |
 | `pool-depth` | `/v1/depth/<token>` (`sizes=100,500,1000`) | What a buy or a sell of each size (dollars) would really cost, quoted on chain at one block in the token's own pools or launchpad curve: what comes out, `avgPrice`, `impact_pct` (the size's effect alone), `cost_pct` (with fees and what a hook takes), `round_trip` losses, `max_size` (the largest buy and sell under 2% and 5% impact), each pool's price, fee, hook and liquidity, and `sell: "unavailable"` when no pool takes one. `transfer_tax_pct` is 0 for launchpad tokens and null, "not checked", for the rest. Robinhood Chain only |
@@ -65,6 +66,9 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
   the index does nothing. `SM_RPC_URL` is optional: a Robinhood Chain RPC for the index alone, which otherwise reads the
   public one, never `ROBINHOOD_RPC_URL` (following every block all day would use up that provider's monthly allowance).
   It also reads `CHART_DATABASE_URL` for ETH's price at each trade's time, and runs with the same `CRON_SECRET`.
+- `ALERT_TELEGRAM_CHAT_ID` and `TELEGRAM_BOT_TOKEN` (alerts, `api/_alert.js`): the team chat that hears when the Smart
+  Money index starts failing or falls behind, and when it is back, and the bot that sends it. Without both, alerts only
+  reach the log.
 - `chain=base` (Dev Wallet Tracker and Holders & Bundles): a Robinhood Chain token gets exactly the answer it got
   before, with the chain left out or `chain=robinhood`. On Base the creator comes from the Clanker (v4, v3.1) or Zora launch event in the transaction that
   minted the token, otherwise from whoever sent it. Base's Blockscout misses many new tokens (Nov 2026: about 93% of
@@ -327,7 +331,8 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
     logs with exact block times: 295 of 295 trades, volume within 0.001% (0.034% in the worst hour), opens and closes
     equal. A 404 `no_pool` or `not_found` and a 503 aren't charged.
 - The Smart Money index (`api/sm-index.js`, run in `api/_smindex.js`, who traded in `api/_smtrades.js`, the database in
-  `api/_smstore.js`). No API answers from it yet: Wallet Profile, Token Flows and the Smart Money Feed will. It keeps every
+  `api/_smstore.js`). Trader Profile answers from it (`api/trader.js`, `api/_smprofile.js`); Token Flows and the Smart
+  Money Feed will. It keeps every
   trade on Robinhood Chain attached to the wallet that really made it, in its own Neon database, `SM_DATABASE_URL`.
   - **The run.** Vercel's cron calls `/api/sm-index` every minute (`CRON_SECRET`; anyone else gets 401). It reads up to
     1,000 blocks to a page (about 2 minutes): the PoolManager's Swap events, the launchpad curves' Buy and Sell events,
@@ -342,6 +347,9 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
     page. A failure is logged with its blocks. Why: a burst at 04:00 UTC Dec 7, 2026 (23,024 Transfer events, 14.5 MB, in
     300 blocks) failed every run on the same page until Dec 11. Measured Dec 11, 2026 on the public RPC: about 8,000
     blocks a run when behind (the chain makes about 535 a minute).
+  - **Watched.** After each run `api/_smwatch.js` tells the team (`api/_alert.js`) when 3 runs in a row have failed or
+    the index is more than 10 minutes behind, and again when it is back: one message per change, kept in `sm_state`
+    (`watch`, `fails`). Trader Profile refuses to answer (503 `index_behind`) once the index is 30 minutes behind.
   - **Who traded.** One ERC-4337 user operation in the transaction: its account, when it takes part in the transfers;
     with several, the account that received or paid the token. Otherwise whoever ended the transaction with the token
     (a buy) or without it (a sell), as the Tx Explainer reads it, passing over the PoolManager, the launchpad's router and

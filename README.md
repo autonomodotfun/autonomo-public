@@ -61,6 +61,7 @@ Each one is at `https://autonomo.fun/x/<address>` and costs a few cents a call. 
 | Stock Token Gap | `stock-token-gap/gap?symbol=<ticker>` | How far a Robinhood Stock Token's pool price is from its reference price | Robinhood Chain |
 | Address Profile | `address-profile/address/<address>` | What an address is: wallet, smart wallet, Safe, token or other contract | Robinhood Chain, Base |
 | Wallet Portfolio | `wallet-portfolio/portfolio/<wallet>` | What a wallet holds, in dollars | Robinhood Chain, Base |
+| Trader Profile (beta) | `trader-profile/trader/<wallet>` | A wallet's trading record: what it traded and what it made | Robinhood Chain |
 | Tx Explainer | `tx-explainer/tx/<hash>` | A transaction in plain English | Robinhood Chain, Base |
 | Payment Check | `payment-check/payment/<hash>` | Whether an x402 payment settled, and who paid whom. | Robinhood Chain, Base |
 | Gas Now | `gas-now/gas` | The gas price, and what common actions cost. | Robinhood Chain, Base |

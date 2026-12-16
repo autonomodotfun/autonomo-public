@@ -33,6 +33,7 @@ const SHELF_OF: Record<string, ShelfId> = {
   "stock-token-gap": "tokens",
   "address-profile": "wallets",
   "wallet-portfolio": "wallets",
+  "trader-profile": "wallets",
   "dev-wallet": "wallets",
   "tx-preview": "transactions",
   "tx-explainer": "transactions",

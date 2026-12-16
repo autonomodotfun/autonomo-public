@@ -5,6 +5,14 @@ repo gets a copy of each release.
 
 ## December 16, 2026
 
+- **Trader Profile (beta): a wallet's trading record, as a new official API.** `autonomo.fun/x/trader-profile/trader/<wallet>`,
+  $0.03 a call ($0.015 at the holder price). It reads a new index of every trade on Robinhood Chain, each attached to
+  the wallet that really made it, smart wallets and ERC-4337 accounts included. For any wallet: the tokens it traded,
+  what it paid and got back in dollars and ETH, what it realized at average cost, its closed and open positions, how
+  long it held, and its 20 newest trades. It covers the time since the index started on December 6, at most 30 days,
+  and a gain counts only on tokens the index saw the wallet buy. When the index is more than 30 minutes behind the
+  chain, it answers 503 rather than old data. Labels such as smart money come later, once they have been checked.
+
 - **Latens is a partner.** They're on the [Partners](https://autonomo.fun/partners) page and the homepage. Latens
   brings live GPU offers together on Robinhood Chain. Its Model Sizer is in our directory, paid per call over x402
   ([its page](https://autonomo.fun/projects/latens-model-sizer)), and Latens' SDK and MCP server can simulate an

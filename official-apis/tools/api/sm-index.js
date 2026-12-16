@@ -4,12 +4,32 @@
 // Env: SM_DATABASE_URL (the index's own Neon database), CRON_SECRET, and optionally SM_RPC_URL (a Robinhood Chain RPC of
 // its own; the public one otherwise) and CHART_DATABASE_URL (Token Chart's database, for ETH's price at each trade's
 // time). Vercel calls it with `Authorization: Bearer $CRON_SECRET`; anyone else gets 401.
+//
+// After each run the team is told when the index starts failing or falls behind, and when it is back (_smwatch.js),
+// through ALERT_TELEGRAM_CHAT_ID and TELEGRAM_BOT_TOKEN (_alert.js; without them, only the log).
 
 import { timingSafeEqual } from "node:crypto";
 import { neonDb } from "./_chartstore.js";
+import { alertTeam } from "./_alert.js";
 import { sendJson } from "./_lib.js";
 import { runSmIndex } from "./_smindex.js";
 import { smDb } from "./_smstore.js";
+import { watchSmRun } from "./_smwatch.js";
+
+const DB_ALERT_MS = 30 * 60_000;
+let dbAlertAt = 0; // when this instance last said the database couldn't be read
+
+/** The watch after a run. When the database itself can't be read, the state can't be kept either: this instance then
+ * says so at most every 30 minutes. */
+async function watch(db, outcome) {
+  try {
+    await watchSmRun(db, outcome);
+  } catch {
+    if (Date.now() - dbAlertAt < DB_ALERT_MS) return;
+    dbAlertAt = Date.now();
+    await alertTeam("Smart Money index can't reach its database", ["The index and Trader Profile are stopped until it answers."]);
+  }
+}
 
 function fromCron(req) {
   const secret = process.env.CRON_SECRET;
@@ -26,10 +46,12 @@ export default async function handler(req, res) {
   try {
     const run = await runSmIndex(db, { chartDb: neonDb(), budgetMs: 45_000 });
     console.log("smart money index", JSON.stringify(run));
+    await watch(db, { ok: true, run });
     return sendJson(res, 200, { ok: true, ...run });
   } catch (e) {
     // shortMessage leaves out the RPC address, which can carry a provider key.
     console.error(`smart money index failed${e?.smPage ? ` at blocks ${e.smPage}` : ""}:`, e?.shortMessage ?? e?.name ?? "error");
+    await watch(db, { ok: false, error: e?.shortMessage ?? e?.name ?? "error", page: e?.smPage ?? null });
     return sendJson(res, 500, { ok: false, error: e?.shortMessage ?? e?.name ?? "error" });
   }
 }

@@ -106,6 +106,12 @@ const INFO: Record<string, Info> = {
     icon: "M3 7h16v13H3zM3 7l13-3v3M15 13h4v3h-4z",
     show: ["totalUsd", "tokens[].symbol", "tokens[].valueUsd", "unpriced"],
   },
+  "trader-profile": {
+    job: "address",
+    line: "A wallet's trading record: what it traded, what it made and how long it held.",
+    icon: "M4 19h16M5 15l4-4 3 3 6-7M15 7h3v3",
+    show: ["stats.trades", "stats.tokens", "stats.realized_usd", "positions[].symbol"],
+  },
   "tx-explainer": {
     job: "address",
     line: "What a past transaction did, in one plain sentence.",

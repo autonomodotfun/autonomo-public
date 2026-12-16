@@ -97,6 +97,7 @@ test("each new API's example question routes to that API, with the path it needs
     ["token-report", "report", "/report/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96"],
     ["insider-check", "insider", "/insider/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96"],
     ["address-profile", "profile", "/address/0x92a99fbd386f87277b6009bff4c56728ec5f7354"],
+    ["trader-profile", "trader", "/trader/0x992fa058ee0285461c262491626ec9f2d897436e"],
     ["stock-token-gap", "gap", "/gap?symbol=AAPL"],
     ["token-chart", "chart", "/chart/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96?interval=1h&limit=50&indicators=rsi,ema20"],
     ["pool-depth", "depth", "/depth/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96?sizes=100"],

@@ -122,6 +122,16 @@ export const BAZAAR_LISTINGS: Record<keyof typeof EXAMPLES, Listing> = {
     query: {},
     querySchema: { properties: { chain: chainInput("the wallet holds nothing on Robinhood Chain") } },
   },
+  "trader-profile": {
+    routeTemplate: "/x/trader-profile/trader/:wallet",
+    description:
+      "Beta. One wallet's trading record on Robinhood Chain, from Autonomo's index of every trade on the chain: the tokens it traded, what it paid and got back in USD and ETH, what it realized at average cost, closed and open positions, how long it held, and its last 20 trades. Covers the time since the index started, at most 30 days; answers 503 when the index is more than 30 minutes behind.",
+    tags: ["wallet", "trader", "pnl", "trading", "robinhood-chain"],
+    pathParams: { wallet: "0x992fa058ee0285461c262491626ec9f2d897436e" },
+    pathParamsSchema: { properties: { wallet: { ...ADDRESS, description: "The wallet address" } }, required: ["wallet"] },
+    query: {},
+    querySchema: { properties: {} },
+  },
   "address-profile": {
     routeTemplate: "/x/address-profile/address/:address",
     description:

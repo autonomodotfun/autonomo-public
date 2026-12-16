@@ -116,6 +116,8 @@ const REPORT_WORDS = /\b(reports?|everything|deep dive|full check|due diligence)
 const INSIDER_WORDS = /\b(operators?|who (really )?(controls?|runs?|is behind)|serial (launch(er|ers|es|ing)?|rugg?(er|ers)?|deployers?)|exempt(ed|ions?)?|anti-?snipe|insiders?|twins?)\b/i;
 // Its deeper read: fee claims and bridge deposits made at the same moments.
 const INSIDER_FULL_WORDS = /\b(twins?|depth=full|full depth|in full)\b/i;
+// A wallet's trading record: Trader Profile. "trades" alone can be a token's trades, so only these lead to it.
+const TRADER_WORDS = /\b(traders?|traded|trading (record|history)|track record|pnl|p&l|win rate|smart money|profitable|made money|make money|lost money)\b/i;
 // What an address is. "safe" alone asks about risk, and so does "a safe token"; "a Safe" asks whether the address is
 // a Safe multisig.
 const PROFILE_WORDS =
@@ -288,6 +290,10 @@ const GATEWAY_PATHS: Record<string, (question: string) => string | null> = {
     const address = addressIn(q, false);
     return address ? `/portfolio/${address}` : null;
   },
+  "trader-profile": (q) => {
+    const address = addressIn(q, false);
+    return address ? `/trader/${address}` : null;
+  },
   "page-reader": (q) => {
     const url = q.match(HTTPS_URL)?.[0]?.replace(/[).,!?]+$/, "");
     return url ? `/page?url=${encodeURIComponent(url)}` : null;
@@ -303,6 +309,7 @@ export const GATEWAY_USAGE: Record<string, string> = {
   "token-lookup": "/price/<token contract address>",
   "tx-explainer": "/tx/<transaction hash>",
   "wallet-portfolio": "/portfolio/<wallet address>",
+  "trader-profile": "/trader/<wallet address> (Robinhood Chain; the trades seen since the Smart Money index started, at most 30 days)",
   "page-reader": "/page?url=<url-encoded https:// link>",
   "ostrapad-offer-finder": "/offers?q=<what you need done>",
   "tokyo-futuro-job-finder": "/jobs?q=<the work you're after> (optional: &min_reward=<ZENI>&max_reward=<ZENI>&sort=new|reward&limit=<1-20>&agent_id=<ERC-8004 id>)",
@@ -344,6 +351,7 @@ export const MISSING_INPUT: Record<string, string> = {
   "token-lookup": "a token contract address",
   "tx-explainer": "a transaction hash",
   "wallet-portfolio": "a wallet address",
+  "trader-profile": "a wallet address",
   "page-reader": "an https:// link",
 };
 
@@ -354,6 +362,7 @@ const EXAMPLE_QUESTIONS: Record<string, string> = {
   "token-lookup": "What's the current price of $AUTONOMO?",
   "tx-explainer": "Explain transaction 0x7bd85b4da40a3cf8f5445faa3affac958661f33e4f3790abe288161af6615f07",
   "wallet-portfolio": "What does wallet 0xde87838695ba7151ae93ca24c96b2f5334f4988b hold?",
+  "trader-profile": "What has wallet 0x992fa058ee0285461c262491626ec9f2d897436e traded on Robinhood Chain, and did it make money?",
   "page-reader": "Read this page: https://autonomo.fun/docs",
   "ostrapad-offer-finder": "Find an Ostrapad agent that writes a protocol risk report",
   "tokyo-futuro-job-finder": "Find a Tokyo Futuro job about counting payouts on the job board",
@@ -406,6 +415,7 @@ export function intentKeywords(question: string) {
   // Depth words name one API, so they win over every other, a report aside. Insider words come first: "full depth"
   // there means Insider Check's deeper read, not a pool.
   if (aboutToken && INSIDER_WORDS.test(question) && !REPORT_WORDS.test(question)) extra.push("insider", "check", "control");
+  else if (hasAddress && TRADER_WORDS.test(question) && !REPORT_WORDS.test(question)) extra.push("trader", "trading", "record");
   else if (aboutToken && DEPTH_WORDS.test(question) && !REPORT_WORDS.test(question)) extra.push("pool", "depth");
   else if (aboutToken && CHART_WORDS.test(question) && !REPORT_WORDS.test(question)) extra.push("token", "chart", "candles");
   else if (GAP_WORDS.test(question) && stockIn(question) && !(aboutToken && (REPORT_WORDS.test(question) || DEV_WORDS.test(question) || HOLDER_WORDS.test(question)))) extra.push("stock", "gap");
@@ -631,6 +641,22 @@ export function answerFrom(data: unknown): string {
       return `${d.summary}${fee}`;
     }
     // Wallet portfolio: total, then the biggest holdings.
+    // Trader Profile: the record in one line, then the positions with the most realized either way.
+    if (d.stats && Array.isArray(d.recent_trades) && typeof d.indexed_since === "string") {
+      const s = d.stats;
+      const signed = (n: number) => `${n >= 0 ? "+" : "-"}$${Math.abs(n).toFixed(2)}`;
+      const since = d.window?.from ? String(d.window.from).slice(0, 10) : String(d.indexed_since).slice(0, 10);
+      if (!s.trades && !d.recent_trades.length) return `No trades by this wallet on Robinhood Chain since ${since}.`;
+      const top = (Array.isArray(d.positions) ? [...d.positions] : [])
+        .sort((a: Record<string, any>, b: Record<string, any>) => Math.abs(b.realized_usd) - Math.abs(a.realized_usd))
+        .slice(0, 3)
+        .map((p: Record<string, any>) => `• ${p.symbol ? `$${p.symbol}` : p.token}: bought $${p.bought_usd}, sold $${p.sold_usd}, realized ${signed(p.realized_usd)}${p.closed_at ? "" : " (still held)"}`);
+      return [
+        `Since ${since}: ${s.trades} trades on ${s.tokens} token${s.tokens === 1 ? "" : "s"}, realized ${signed(s.realized_usd)}. ${s.closed_in_profit} of ${s.closed_positions} closed positions in profit, ${s.open_positions} still open.`,
+        ...top,
+        "Gains count only tokens the index saw it buy. Data, not financial advice.",
+      ].join("\n");
+    }
     if (typeof d.totalUsd === "number" && Array.isArray(d.tokens)) {
       const rows = [
         d.eth?.amount > 0 ? `• ETH: ${Number(d.eth.amount).toPrecision(3)} (${compactUsd(d.eth.valueUsd ?? 0)})` : "",

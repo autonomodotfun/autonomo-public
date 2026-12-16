@@ -33,6 +33,10 @@
       "destination": "/api/tx?hash=:hash"
     },
     {
+      "source": "/v1/trader/:wallet",
+      "destination": "/api/trader?wallet=:wallet"
+    },
+    {
       "source": "/v1/portfolio/:wallet",
       "destination": "/api/portfolio?wallet=:wallet"
     },

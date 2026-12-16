@@ -54,6 +54,7 @@ const ASK: Record<string, string> = {
   "gas-now": `What does gas cost on ${TOKEN.chainName} right now?`,
   "website-check": "Is example.com a real, safe site?",
   "page-reader": "Read https://example.com and sum it up",
+  "trader-profile": "What has wallet 0xWALLET_ADDRESS traded on Robinhood Chain, and did it make money?",
 };
 
 /** The SDK's shortcut for an API (see SHORTCUTS in sdk/typescript/src/cli.ts), with an example argument. */
