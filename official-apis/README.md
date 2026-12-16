@@ -11,7 +11,7 @@ $AUTONOMO or USDG, and the Agent Playground and the Telegram bot use them to ans
 | Tx Explainer | `autonomo.fun/x/tx-explainer` | `tools/` → `/v1/tx/<hash>` |
 | Tx Preview | `autonomo.fun/x/tx-preview` | `tools/` → `POST /v1/preview`, `/v1/preview?request=…` |
 | Wallet Portfolio | `autonomo.fun/x/wallet-portfolio` | `tools/` → `/v1/portfolio/<wallet>` |
-| Trader Profile (beta) | `autonomo.fun/x/trader-profile` | `tools/` → `/v1/trader/<wallet>` |
+| Trader Profile | `autonomo.fun/x/trader-profile` | `tools/` → `/v1/trader/<wallet>` |
 | Address Profile | `autonomo.fun/x/address-profile` | `tools/` → `/v1/address/<address>` |
 | Stock Token Gap | `autonomo.fun/x/stock-token-gap` | `tools/` → `/v1/gap/<token>`, `/v1/gap?symbol=<ticker>` |
 | Pool Depth | `autonomo.fun/x/pool-depth` | `tools/` → `/v1/depth/<token>` |
