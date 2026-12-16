@@ -3,6 +3,7 @@ import { BorroLogo } from "@/components/borro-logo";
 import { GloamLogo } from "@/components/gloam-logo";
 import { HeyLogo } from "@/components/hey-logo";
 import { KannLogo } from "@/components/kann-logo";
+import { LatensLogo } from "@/components/latens-logo";
 import { NomadLogo } from "@/components/nomad-logo";
 import { OakLogo } from "@/components/oak-logo";
 import { OffRouterLogo } from "@/components/offrouter-logo";
@@ -154,6 +155,20 @@ export const PARTNERS: Partner[] = [
     guides: [
       { href: "/projects/paparazzi", label: "Paparazzi's news API" },
       { href: "/docs/token#holder-price", label: "The Partner Pass" },
+    ],
+  },
+  {
+    // Worded from what both sides shipped. Latens' own claims (private, ZK proofs, audited arithmetic, confidential
+    // computing, a count of clouds) stay on their site, not here. Tx Preview only simulates: never "secured" or "checked".
+    name: "Latens",
+    Logo: LatensLogo,
+    href: "https://latens.trade",
+    what: "GPU compute",
+    about:
+      "Latens brings live GPU offers from many clouds together on Robinhood Chain, for people and for agents. Its Model Sizer is in our directory, paid per call over x402: an agent names a model and gets back the GPU memory it needs and the live offers that fit, each with its hourly price and the total for the rental. The other way, Latens' SDK and MCP server can run the approve and the escrow lock through our Tx Preview before an agent signs: it simulates both, and signs or sends nothing.",
+    guides: [
+      { href: "/projects/latens-model-sizer", label: "The Model Sizer" },
+      { href: "/projects/tx-preview", label: "Our Tx Preview" },
     ],
   },
   {

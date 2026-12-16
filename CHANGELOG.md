@@ -3,6 +3,13 @@
 What shipped on [autonomo.fun](https://autonomo.fun), newest first. Development happens in a private repo; this
 repo gets a copy of each release.
 
+## December 16, 2026
+
+- **Latens is a partner.** They're on the [Partners](https://autonomo.fun/partners) page and the homepage. Latens
+  brings live GPU offers together on Robinhood Chain. Its Model Sizer is in our directory, paid per call over x402
+  ([its page](https://autonomo.fun/projects/latens-model-sizer)), and Latens' SDK and MCP server can simulate an
+  escrow lock with our [Tx Preview](https://autonomo.fun/projects/tx-preview) before an agent signs.
+
 ## December 15, 2026
 
 - **The Partner Pass with Paparazzi.** A wallet that held 1,000,000 PAPA, Paparazzi's token (0.1% of its supply), on
