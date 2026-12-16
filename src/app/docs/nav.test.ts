@@ -37,9 +37,9 @@ test("every guide in the menu is a page that exists", () => {
 });
 
 test("the groups the docs home is built from are there", () => {
-  for (const title of ["Build an agent", "Frameworks", "Launch an API", "Reference"]) assert.ok(group(title).length > 0, `${title} has guides`);
+  for (const title of ["Build an agent", "Frameworks", "List your API", "Reference"]) assert.ok(group(title).length > 0, `${title} has guides`);
   assert.ok(group("Build an agent").some((i) => i.href === "/docs/agents"), "the agents' door links to the overview");
-  assert.ok(group("Launch an API").some((i) => i.href === "/docs/launch") && group("Launch an API").some((i) => i.href === "/docs/self-hosted"));
+  assert.ok(group("List your API").some((i) => i.href === "/docs/launch") && group("List your API").some((i) => i.href === "/docs/self-hosted"));
 });
 
 test("a piece of an example is cut by its first and last lines, with the indent taken off", () => {

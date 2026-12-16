@@ -16,7 +16,7 @@ export const JOBS: Job[] = [
   { id: "now", title: "What's happening", about: "New launches, gas and open jobs." },
   { id: "web", title: "Check the web", about: "Websites, pages and other paid APIs." },
 ];
-const MORE: Job = { id: "more", title: "More", about: "Other APIs launched on Autonomo." };
+const MORE: Job = { id: "more", title: "More", about: "Other APIs listed on Autonomo." };
 
 /** A 24 by 24 line drawing. */
 export const MORE_ICON = "M5 5h5v5H5zM14 5h5v5h-5zM5 14h5v5H5zM14 14h5v5h-5z";
@@ -202,6 +202,24 @@ export function exampleOf(slug: string): Json {
   const answer = (examples as unknown as Record<string, Json>)[slug];
   const show = INFO[slug]?.show;
   return answer && show ? pickFields(answer, show) : null;
+}
+
+export type ReportExample = { address: string; symbol: string; light: "green" | "orange" | "red"; facts: string[]; updatedAt: string; disclaimer: string };
+
+const field = (o: unknown, key: string): unknown => (o && typeof o === "object" && !Array.isArray(o) ? (o as Record<string, unknown>)[key] : undefined);
+
+/** The homepage's example answer (src/components/home/mcp-hero.tsx): Token Report's saved one, the same as its Bazaar
+ * listing carries, cut to its light and first three facts. Null when the answer lacks any of it, so the example is left
+ * out rather than shown wrong; api-jobs.test.ts checks the saved answer has it all. */
+export function reportExample(answer: unknown = (examples as unknown as Record<string, unknown>)["token-report"]): ReportExample | null {
+  const token = field(answer, "token");
+  const verdict = field(answer, "verdict");
+  const [address, symbol, light, facts] = [field(token, "address"), field(token, "symbol"), field(verdict, "light"), field(verdict, "facts")];
+  const [updatedAt, disclaimer] = [field(answer, "updatedAt"), field(answer, "disclaimer")];
+  if (typeof address !== "string" || typeof symbol !== "string" || typeof updatedAt !== "string" || typeof disclaimer !== "string") return null;
+  if (light !== "green" && light !== "orange" && light !== "red") return null;
+  if (!Array.isArray(facts) || !facts.length || !facts.every((f) => typeof f === "string" && f.length > 0)) return null;
+  return { address, symbol, light, facts: facts.slice(0, 3), updatedAt, disclaimer };
 }
 
 export const apiInfo = (slug: string): Info | null => INFO[slug] ?? null;

@@ -35,7 +35,7 @@ const when = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", hou
 const speed = (ms: number) => (ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`);
 /** "Risk Checker (Robinhood Chain)" is shown as "Risk Checker", as on the homepage. */
 const shortName = (name: string) => name.replace(/ \([^)]*\)$/, "");
-const LIGHT_DOT: Record<string, string> = { green: "bg-green-600 dark:bg-green-400", orange: "bg-orange-500 dark:bg-orange-400", red: "bg-red-600 dark:bg-red-400" };
+export const LIGHT_DOT: Record<string, string> = { green: "bg-green-600 dark:bg-green-400", orange: "bg-orange-500 dark:bg-orange-400", red: "bg-red-600 dark:bg-red-400" };
 
 function Icon({ d }: { d: string }) {
   return (

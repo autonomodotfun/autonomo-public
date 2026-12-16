@@ -422,9 +422,9 @@ export function Playground({
             </div>
             <div className="border-t border-line px-4 py-4">
               <p className="font-semibold">Want the agent to pick your API?</p>
-              <p className="mt-1 text-sm text-muted">Launch it on Autonomo and accept $AUTONOMO.</p>
+              <p className="mt-1 text-sm text-muted">List it on Autonomo and accept $AUTONOMO.</p>
               <Link href="/dashboard" className="mt-2 inline-block text-sm text-accent underline">
-                Launch your API
+                List your API
               </Link>
             </div>
           </aside>

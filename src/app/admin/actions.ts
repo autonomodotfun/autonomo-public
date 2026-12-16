@@ -217,7 +217,7 @@ async function listGateway(id: number): Promise<{ name: string; project: string 
       .values({
         slug,
         name: g.name,
-        description: g.description || `${g.name}, launched on Autonomo.`,
+        description: g.description || `${g.name}, listed on Autonomo.`,
         category: "service",
         website: url,
         tags: ["autonomo-gateway"],

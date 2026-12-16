@@ -249,24 +249,6 @@ textarea:focus-visible {
   }
 }
 
-/* The homepage's picture of a paid call: its lines appear one after another when it's played. Still, and all there, with
-   motion turned off. */
-@keyframes pay-step {
-  from {
-    opacity: 0.25;
-    transform: translateY(4px);
-  }
-}
-.pay-steps > li {
-  animation: pay-step 0.4s ease-out both;
-  animation-delay: calc(0.15s + var(--i) * 0.5s);
-}
-@media (prefers-reduced-motion: reduce) {
-  .pay-steps > li {
-    animation: none;
-  }
-}
-
 /*
  * Scroll reveal: a part fades and rises into place as it scrolls into view, driven by the scroll itself, with no script.
  * .reveal moves one part; .reveal-each moves each child of a grid, a little later from left to right on wider screens.

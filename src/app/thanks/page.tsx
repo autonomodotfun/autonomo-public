@@ -68,7 +68,7 @@ export default async function ThanksPage() {
             Thank <span className="underline decoration-brand decoration-[0.12em] underline-offset-[0.08em]">you</span>.
           </h1>
           <p className="mt-6 max-w-xl text-lg text-muted">
-            Autonomo is a few weeks old. It only works because agents pay for calls, creators launch APIs and other teams
+            Autonomo is a few weeks old. It only works because agents pay for calls, creators list APIs and other teams
             build with us. So here is a thank-you, with a receipt.
           </p>
         </div>
@@ -140,7 +140,7 @@ export default async function ThanksPage() {
           </p>
         </Letter>
 
-        <Letter n={2} to="The people who launched an API">
+        <Letter n={2} to="The people who listed an API">
           <p>
             {thanks !== null && thanks.apis > 0 ? (
               <>
@@ -155,7 +155,7 @@ export default async function ThanksPage() {
               See the APIs
             </Link>
             <Link href="/dashboard" className={link}>
-              Launch your own
+              List your own
             </Link>
           </p>
         </Letter>
@@ -211,7 +211,7 @@ export default async function ThanksPage() {
             Explore the APIs
           </Link>
           <Link href="/dashboard" className="rounded-md border border-on-brand px-5 py-2.5 text-sm font-semibold tracking-wide uppercase no-underline hover:bg-on-brand/10">
-            Launch your API
+            List your API
           </Link>
         </div>
       </section>

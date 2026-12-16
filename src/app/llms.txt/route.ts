@@ -156,7 +156,7 @@ export const GET = cachedRoute(async () => {
 
   const text = `# Autonomo
 
-> Autonomo is the agentic x402 launchpad and directory. API creators put a price on an API and AI agents pay for each call over x402, in USDG or ${TOKEN.symbol} on ${TOKEN.chainName}, with no API keys or accounts: just a wallet. Autonomo also lists x402 APIs from across the ecosystem and runs its own official APIs for ${TOKEN.chainName}.
+> Autonomo is the agentic x402 marketplace and directory. API creators put a price on an API and AI agents pay for each call over x402, in USDG or ${TOKEN.symbol} on ${TOKEN.chainName}, with no API keys or accounts: just a wallet. Autonomo also lists x402 APIs from across the ecosystem and runs its own official APIs for ${TOKEN.chainName}.
 
 Key facts:
 

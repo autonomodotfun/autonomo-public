@@ -64,7 +64,7 @@ export default async function GatewayDashboard({
       )}
       {flags.launched === "1" && (
         <section role="status" aria-label="Your API is live" className="mt-4 rounded-lg border border-accent p-5">
-          <p className="font-mono text-xs tracking-wide text-accent uppercase">Launched</p>
+          <p className="font-mono text-xs tracking-wide text-accent uppercase">Done</p>
           <h2 className="heading mt-1 text-3xl">Your API is live</h2>
           <p className="mt-2 text-sm text-muted">
             Agents can pay for it right now at your paid address. It&apos;s hidden for now, so only people you give the
@@ -96,7 +96,7 @@ export default async function GatewayDashboard({
             </li>
             <li className="rounded-lg border border-line p-4">
               <p className="font-mono text-xs text-accent">2</p>
-              <p className="mt-1 font-medium">Ask to be listed</p>
+              <p className="mt-1 font-medium">Show it in the directory</p>
               <p className="mt-1 text-sm text-muted">
                 {g.listing === "pending"
                   ? "You've asked. We review each API by hand, and it appears in the directory once approved."
@@ -107,7 +107,7 @@ export default async function GatewayDashboard({
               {(g.listing === "unlisted" || g.listing === "rejected") && (
                 <form action={requestListing} className="mt-3">
                   <input type="hidden" name="id" value={g.id} />
-                  <button className="btn-brand px-3 py-1.5 text-xs">Ask to be listed</button>
+                  <button className="btn-brand px-3 py-1.5 text-xs">Ask to show it</button>
                 </form>
               )}
             </li>
@@ -130,7 +130,7 @@ export default async function GatewayDashboard({
             {verified && <VerifiedBadge />}
             {bonds[payeeOf(g).toLowerCase()]?.bonded && <BondedBadge />}
             <Badge tone={g.status === "active" ? "ok" : "muted"}>{g.status}</Badge>
-            {g.listing !== "unlisted" && <Badge tone={g.listing === "listed" ? "ok" : g.listing === "rejected" ? "warn" : "muted"}>{g.listing}</Badge>}
+            {g.listing !== "unlisted" && <Badge tone={g.listing === "listed" ? "ok" : g.listing === "rejected" ? "warn" : "muted"}>{g.listing === "listed" ? "in the directory" : g.listing}</Badge>}
           </div>
           {g.description && <p className="mt-1 text-muted">{g.description}</p>}
         </div>
@@ -284,14 +284,14 @@ export default async function GatewayDashboard({
         </div>
         <aside className="space-y-6">
           <div className="rounded-lg border border-line p-4">
-            <h3 className="font-medium">Catalog listing</h3>
+            <h3 className="font-medium">Directory</h3>
             <p className="mt-1 text-sm text-muted">
               {
                 {
-                  unlisted: "List this API in the Autonomo catalog so agents can discover it.",
+                  unlisted: "Show this API in the directory so agents can find it.",
                   pending: "Waiting for review.",
-                  listed: "Listed in the catalog.",
-                  rejected: "The listing wasn't approved. Update the details and request again.",
+                  listed: "In the directory.",
+                  rejected: "It wasn't approved for the directory. Update the details and ask again.",
                 }[g.listing]
               }
             </p>
@@ -303,7 +303,7 @@ export default async function GatewayDashboard({
             {(g.listing === "unlisted" || g.listing === "rejected") && (
               <form action={requestListing} className="mt-3">
                 <input type="hidden" name="id" value={g.id} />
-                <button className="btn-brand px-3 py-1.5 text-xs">Request listing</button>
+                <button className="btn-brand px-3 py-1.5 text-xs">Ask to show it</button>
               </form>
             )}
           </div>

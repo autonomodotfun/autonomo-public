@@ -5,6 +5,18 @@ repo gets a copy of each release.
 
 ## December 16, 2026
 
+- **The homepage shows both ways in, side by side.** The top of [autonomo.fun](https://autonomo.fun) now has two
+  cards instead of two tabs: List your API, with the address field, and Connect your agent, with the hosted MCP
+  server's address. Each says in three short lines how it works, so neither side is a click away. The APIs, by job,
+  come right after, and the proof strip's audit item names the contracts the audit covered. The "Two ways in"
+  section further down is gone, since the cards now do its job, and the agent guide has the wallet setup.
+  `autonomo.fun/#list` lands on the listing card, and `autonomo.fun/#connect` on the agent card.
+
+- **List your API, not launch it.** Across the site, the dashboard and the docs, putting an API on Autonomo is now
+  called listing it, and Autonomo is the agentic x402 marketplace and directory, so it isn't mistaken for a token
+  launchpad. Asking to appear in the directory is now "Show it in the directory". Page addresses are unchanged, and
+  links to `autonomo.fun/#launch` still open the tab.
+
 - **Trader Profile: a wallet's trading record, as a new official API.** `autonomo.fun/x/trader-profile/trader/<wallet>`,
   $0.03 a call ($0.015 at the holder price). It reads a new index of every trade on Robinhood Chain, each attached to
   the wallet that really made it, smart wallets and ERC-4337 accounts included. For any wallet: the tokens it traded,

@@ -28,7 +28,7 @@ const MODEL_TIMEOUT_MS = 75_000;
 // Haiku has no server-side fallback, so asking for one would be rejected.
 const HAS_FALLBACK = (model: string) => !model.startsWith("claude-haiku");
 
-const RULES = `You are the docs agent on the search page of Autonomo's docs. Visitors ask how to use Autonomo: paying for APIs from an agent, the SDK, CLI, MCP server and other tools, launching an API, and the rest of what the docs cover. The docs are below, every page, and they are all you know about Autonomo.
+const RULES = `You are the docs agent on the search page of Autonomo's docs. Visitors ask how to use Autonomo: paying for APIs from an agent, the SDK, CLI, MCP server and other tools, listing an API, and the rest of what the docs cover. The docs are below, every page, and they are all you know about Autonomo.
 
 Answer from the docs only. If they don't cover something, say so plainly and point to the guide that comes closest. Never guess a command, flag, package name, price, limit, address or URL: copy them exactly as the docs give them.
 

@@ -10,8 +10,8 @@ import { NAV } from "../nav";
 import { Section, Shot, Step } from "../ui";
 
 export const metadata: Metadata = {
-  title: "Launch an API from the dashboard",
-  description: "Step by step: put your API behind an Autonomo gateway, set a price per call, test it and get it listed so AI agents find it.",
+  title: "List your API from the dashboard",
+  description: "Step by step: put your API behind an Autonomo gateway, set a price per call, test it and get it into the directory so AI agents find it.",
 };
 
 // The share a creator's splitter on Base keeps for the burn, fixed in contracts/base/src/BaseSplitter.sol (RESERVE_BPS).
@@ -29,18 +29,18 @@ export default function LaunchGuidePage() {
       <p className="font-mono text-xs tracking-wide text-accent uppercase">
         <GroupLabel groups={NAV} fallback="Guide" />
       </p>
-      <h1 className="heading page-title mt-2">Launch an API from the dashboard</h1>
+      <h1 className="heading page-title mt-2">List your API from the dashboard</h1>
 
       <div className="docs-body mt-6 space-y-4">
         <p>
           You already have an API. Autonomo puts a gateway in front of it: agents call the gateway, pay per call in USDG
           or {TOKEN.symbol} on {TOKEN.chainName}{base ? ", or in USDC on Base" : ""}, and the gateway forwards each paid
-          request to your API. You don&apos;t change your code, and launching is free.
+          request to your API. You don&apos;t change your code, and listing is free.
         </p>
         <div className="grid gap-px overflow-hidden rounded-lg border border-line bg-line sm:grid-cols-3">
-          <Card title="Launch" body="Sign in, paste your API's URL and set a price. Takes a few minutes." />
+          <Card title="List" body="Sign in, paste your API's URL and set a price. Takes a few minutes." />
           <Card title="Test" body="Check the gateway answers 402 with your price, then watch paid calls arrive." />
-          <Card title="Get listed" body="Request a listing so agents find your API in the directory and in searches." />
+          <Card title="Get found" body="Ask to show it in the directory, so agents find your API in searches." />
         </div>
 
         <Section title="Before you start">
@@ -60,7 +60,7 @@ export default function LaunchGuidePage() {
           </ul>
         </Section>
 
-        <Section title="Launch it">
+        <Section title="List it">
           <Step n={1} title="Sign in to the dashboard">
             <p>
               Open the <Link href="/dashboard">dashboard</Link> and sign in
@@ -69,12 +69,12 @@ export default function LaunchGuidePage() {
             </p>
             <Shot src="/docs/launch/1-sign-in.png" width={1100} height={496} alt="The dashboard sign-in screen with a Sign in button" caption="The dashboard before you sign in." />
           </Step>
-          <Step n={2} title="Choose Launch an API">
+          <Step n={2} title="Choose List your API">
             <p>
-              Choose <b>Launch an API</b> at the top of the dashboard. The form has three short steps: your API, your
-              price, then a review before you launch.
+              Choose <b>List your API</b> at the top of the dashboard. The form has three short steps: your API, your
+              price, then a review before you list it.
             </p>
-            <Shot src="/docs/launch/2-dashboard.png" width={1100} height={612} alt="The dashboard listing your APIs, with a Launch an API button" caption="Your dashboard. Launch an API is at the top right; your APIs are listed below." />
+            <Shot src="/docs/launch/2-dashboard.png" width={1100} height={612} alt="The dashboard showing your APIs, with a List your API button" caption="Your dashboard. List your API is at the top right; your APIs are below." />
           </Step>
           <Step n={3} title="Step 1: name it and pick its paid address">
             <ul className="list-disc space-y-1 pl-5">
@@ -138,23 +138,24 @@ export default function LaunchGuidePage() {
               width={704}
               height={577}
               narrow
-              alt="The price step of the launch form: $0.005 per call, with USDG and $AUTONOMO ticked under Robinhood Chain and USDC ticked under Base"
+              alt="The price step of the form: $0.005 per call, with USDG and $AUTONOMO ticked under Robinhood Chain and USDC ticked under Base"
               caption="The price step, filled in for an example API at $0.005 a call."
             />
           </Step>
-          <Step n={6} title="Step 3: review and choose Launch API">
+          <Step n={6} title="Step 3: review and choose List API">
             <p>
               It takes a few seconds while the URL is checked. Then you land on your API&apos;s page with &ldquo;Your API is
               live&rdquo;, your paid address ready to copy, what you earn from each call, and the three things to do next:
-              see what an agent sees, ask to be listed, and choose where you get paid. If something needs fixing, the form says what next to the field.
+              see what an agent sees, show it in the directory, and choose where you get paid. If something needs fixing, the form says what next to the field.
             </p>
-            <Shot src="/docs/launch/4-live.png" width={1008} height={447} alt="The API page after launch, showing Your API is live, the gateway URL and earnings" caption="Right after launch: the gateway URL to share, and your earnings so far." />
+            <Shot src="/docs/launch/4-live.png" width={1008} height={447} alt="The API page right after listing, showing Your API is live, the gateway URL and earnings" caption="Right after listing: the gateway URL to share, and your earnings so far." />
           </Step>
           <p>
-            <strong>Several APIs at one address?</strong> Use <Link href="/dashboard/bulk">Launch several at once</Link>.
+            <strong>Several APIs at one address?</strong> Use <Link href="/dashboard/bulk">List several at once</Link>.
             You enter the address and key once, then list the APIs, each with its own paid address and price: type them
             in, or paste a list. &ldquo;Check all&rdquo; applies the same rules as above and makes one free test call to
-            each. Nothing launches unless all of them pass, and you can ask for all of them to be listed in the same go.
+            each. Nothing is listed unless all of them pass, and you can ask to show all of them in the directory in the same
+            go.
             {base ? " USDC on Base is switched on for each API that takes USDG; change it in that API's Settings." : ""}
           </p>
         </Section>
@@ -184,22 +185,22 @@ export default function LaunchGuidePage() {
           </Step>
         </Section>
 
-        <Section title="Get listed">
-          <Step n={9} title="Request a listing">
+        <Section title="Get found">
+          <Step n={9} title="Ask for the directory">
             <p>
-              Your gateway works as soon as it&apos;s launched, but only people you give the URL to can find it. To be
-              found, choose <b>Request listing</b> under <b>Catalog listing</b> on your API&apos;s page. Once approved, it
+              Your gateway works straight away, but only people you give the URL to can find it. To be found, choose{" "}
+              <b>Ask to show it</b> under <b>Directory</b> on your API&apos;s page. Once approved, it
               gets a project page in the <Link href="/projects">directory</Link> and appears in{" "}
               <Link href="/api-docs">/api/v1/gateways</Link>, which agents and the Autonomo MCP server search.
             </p>
-            <Shot src="/docs/launch/6-listing.png" width={288} height={143} narrow alt="The Catalog listing box with a Request listing button" caption="Catalog listing, on the right of your API's page." />
+            <Shot src="/docs/launch/6-listing.png" width={288} height={143} narrow alt="The Directory box with an Ask to show it button" caption="The Directory box, on the right of your API's page." />
           </Step>
           <Step n={10} title="Wait for review">
-            <p>Listings are reviewed by hand. The box on your API&apos;s page shows where it&apos;s at:</p>
+            <p>Requests are reviewed by hand. The box on your API&apos;s page shows where it&apos;s at:</p>
             <ul className="list-disc space-y-1 pl-5">
               <li><b>Waiting for review:</b> your request is in the queue.</li>
-              <li><b>Listed:</b> agents can now find your API.</li>
-              <li><b>Not approved:</b> update the name, description or API, then request again.</li>
+              <li><b>In the directory:</b> agents can now find your API.</li>
+              <li><b>Not approved:</b> update the name, description or API, then ask again.</li>
             </ul>
             <p>
               What helps: a working API, a clear name, and a description that says exactly what an agent gets for its
@@ -332,13 +333,13 @@ export default function LaunchGuidePage() {
 }
 
 const FAQ: [string, React.ReactNode][] = [
-  ["Does launching cost anything?", <>No. Launching a gateway and getting listed are free.</>],
+  ["Does listing cost anything?", <>No. Listing your API and showing it in the directory are both free.</>],
   [
     "Do I need to change my API?",
     <>No. Agents pay the gateway, and your API receives normal requests with your key added. It never handles payments.</>,
   ],
   [
-    "Can I launch more than one API?",
+    "Can I list more than one API?",
     <>Yes. Each gets its own gateway URL, price and page, and they all show on your dashboard.</>,
   ],
   [

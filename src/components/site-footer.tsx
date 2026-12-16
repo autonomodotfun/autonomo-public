@@ -31,10 +31,10 @@ function columns(): { title: string; links: FooterLink[] }[] {
       ],
     },
     {
-      title: "Launch an API",
+      title: "List your API",
       links: [
         { label: "Dashboard", href: "/dashboard" },
-        { label: "Launch guide", href: "/docs/launch" },
+        { label: "Listing guide", href: "/docs/launch" },
         { label: "Get paid at a Safe", href: "/docs/safe" },
         { label: "Run x402 yourself", href: "/docs/self-hosted" },
         { label: "Add a project", href: "/submit" },
@@ -107,7 +107,7 @@ export function SiteFooter() {
             <Link href="/" aria-label="Autonomo home" className="inline-block">
               <Logo className="h-6 w-auto" />
             </Link>
-            <p className="mt-3 max-w-sm text-muted">Paid APIs for AI agents. Launch an API, set a price per call, and agents pay as they go.</p>
+            <p className="mt-3 max-w-sm text-muted">Paid APIs for AI agents. List your API, set a price per call, and agents pay as they go.</p>
           </div>
           <Socials className="-ml-1.5 sm:ml-0" />
         </div>

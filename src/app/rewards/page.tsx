@@ -61,11 +61,11 @@ export default async function RewardsPage() {
           eyebrow="API creators"
           title={`Up to ${pct(REWARDS.creatorRate)} of what outside agents paid you`}
           points={[
-            "Your API is launched through Autonomo, so its payments pass through a gateway. Directory-only APIs don't count.",
+            "Your API is listed through the dashboard, so its payments pass through a gateway. Directory-only APIs don't count.",
             `At least ${REWARDS.creatorMinPayers} different outside wallets paid it that month, for ${REWARDS.creatorMinCalls} calls or more.`,
             "Calls from your own wallets, and from wallets linked to them, are left out.",
           ]}
-          action={{ href: "/dashboard", label: "Launch an API" }}
+          action={{ href: "/dashboard", label: "List your API" }}
         />
         <Card
           eyebrow="Integrators"

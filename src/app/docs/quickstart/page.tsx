@@ -146,7 +146,7 @@ export default function QuickstartPage() {
           ))}
         </Cards>
         <p>
-          Have an API of your own? <Link href="/docs/launch">Launch it from the dashboard</Link> and get paid per call.
+          Have an API of your own? <Link href="/docs/launch">List it from the dashboard</Link> and get paid per call.
         </p>
       </Section>
     </Page>

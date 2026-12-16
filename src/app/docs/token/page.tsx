@@ -134,7 +134,7 @@ export default function TokenPage() {
       {verifiedEnabled() && (
         <Section id="verified" title="Verified for API providers">
           <p>
-            Launching an API is free. Hold about {verifiedAmount()} of {TOKEN.symbol} in the wallet your APIs pay, and they
+            Listing an API is free. Hold about {verifiedAmount()} of {TOKEN.symbol} in the wallet your APIs pay, and they
             show a Verified badge in the directory, on the dashboard and in <code>/api/v1/gateways</code>.
           </p>
           <ul className="list-disc space-y-1 pl-5">

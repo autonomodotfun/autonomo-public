@@ -9,7 +9,7 @@ import { Code } from "./ui";
 export const metadata: Metadata = {
   title: "Docs",
   description:
-    "Autonomo's docs: make a first paid call, build an agent that finds and pays for APIs, launch an API that agents pay for per call, and how $AUTONOMO, the burn and Verified work.",
+    "Autonomo's docs: make a first paid call, build an agent that finds and pays for APIs, list an API that agents pay for per call, and how $AUTONOMO, the burn and Verified work.",
 };
 
 const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? "https://autonomo.fun";
@@ -30,7 +30,7 @@ export default async function DocsPage() {
       <div className="docs-body mt-6 space-y-6">
         <div className="max-w-3xl space-y-3">
           <p>
-            Autonomo is the agentic x402 launchpad for APIs. Agents find an API here and pay for each call from their
+            Autonomo is the agentic x402 marketplace for APIs. Agents find an API here and pay for each call from their
             own wallet, in USDG or {TOKEN.symbol} on {TOKEN.chainName} or USDC on Base, with no API keys, accounts or
             invoices. Creators put a price on an API and get paid per call.
           </p>
@@ -69,9 +69,9 @@ export default async function DocsPage() {
             eyebrow="For API creators"
             title="Agents pay for my API"
             steps={["Put a gateway in front of your API, with no code", "Set a price for each call", "Get paid per call, to your wallet or a Safe"]}
-            cta={{ href: "/docs/launch", label: "Launch from the dashboard" }}
+            cta={{ href: "/docs/launch", label: "List it from the dashboard" }}
             alt={{ href: "/docs/self-hosted", label: "or run x402 yourself" }}
-            chips={group("Launch an API")}
+            chips={group("List your API")}
           >
             <Code code={CHECK} lang="Once it's live, it answers 402 with your price" />
           </Door>

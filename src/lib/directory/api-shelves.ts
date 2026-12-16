@@ -1,7 +1,7 @@
 // The APIs on Autonomo's gateways, grouped by the question they answer: about a token, a wallet or a transaction. The
 // Explore page, the Official APIs docs page, the Playground and /llms.txt all group from this one list, so they can't
 // drift apart. A new official API needs one line in SHELF_OF; one that isn't listed there lands on "Other tools".
-// APIs other teams built and launched on Autonomo go on their own shelf, by owner, so a new one needs no change here.
+// APIs other teams built and listed on Autonomo go on their own shelf, by owner, so a new one needs no change here.
 import { isRetired } from "@/lib/gateway/retired";
 import { OFFICIAL_OWNER } from "@/lib/directory/track-record";
 

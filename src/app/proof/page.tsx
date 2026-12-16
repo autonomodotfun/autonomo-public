@@ -68,7 +68,7 @@ export default async function ProofPage() {
         link={{ href: "/numbers", label: "Every number, as tables" }}
         live={
           rows.length
-            ? { kicker: `Last ${TRACK_RECORD_DAYS} days`, value: fmt.format(paid), note: `paid calls on Autonomo's own APIs. ${fmt.format(sum("settledAllTime"))} since they launched.` }
+            ? { kicker: `Last ${TRACK_RECORD_DAYS} days`, value: fmt.format(paid), note: `paid calls on Autonomo's own APIs. ${fmt.format(sum("settledAllTime"))} since they went live.` }
             : undefined
         }
       >

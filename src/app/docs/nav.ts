@@ -78,7 +78,7 @@ export const NAV: NavGroup[] = [
     items: [{ href: "/docs/qhooks", label: "QHooks' MCP server", about: "Let an agent trade, signing on its own machine." }],
   },
   {
-    title: "Launch an API",
+    title: "List your API",
     side: "creators",
     items: [
       { href: "/docs/launch", label: "From the dashboard", about: "No code: a hosted gateway in front of your API." },

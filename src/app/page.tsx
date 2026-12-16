@@ -6,15 +6,14 @@ import { getStats, getTopServices, getTrackRecords, listAutonomoGateways } from 
 import { thanksBannerOn } from "@/lib/directory/thanks";
 import { OFFICIAL_OWNER, TRACK_RECORD_DAYS } from "@/lib/directory/track-record";
 import { baseCoverage } from "@/lib/gateway/gateway";
+import { allowanceEnv } from "@/lib/mcp/allowance-rules";
 import { burnPercent } from "@/lib/payments/burn";
 import { formatUsd } from "@/lib/payments/networks";
 import { retrySoon } from "@/lib/prerender";
 import type { AutonomoApi } from "@/components/api-card";
 import { ApiShop, type ShopJob } from "@/components/home/api-shop";
-import { Commands } from "@/components/home/commands";
-import { HomeHero } from "@/components/home/home-hero";
-import { LaunchField, LaunchHero } from "@/components/home/launch-field";
-import { McpHero } from "@/components/home/mcp-hero";
+import { LaunchField } from "@/components/home/launch-field";
+import { StartHere } from "@/components/home/start-here";
 import { PartnersGrid } from "@/components/partners";
 import { compact } from "@/components/project-row";
 import { GITHUB } from "@/components/socials";
@@ -23,26 +22,6 @@ const AUTONOMO_APIS = "/projects?view=autonomo";
 const SERVICES_SHOWN = 7;
 /** How long an API is marked New. */
 const NEW_DAYS = 14;
-
-// What it says matches /docs/launch and /dashboard: a launched API starts hidden and is listed on request.
-const CREATOR_STEPS = [
-  { title: "Paste its address", body: "Any public https API. If it needs a key, add it once: agents never see it." },
-  { title: "Set a price and try a call", body: "You choose the dollars. One free test call checks that your API answers." },
-  { title: "Agents pay per call", body: "Share your paid address, or ask to be listed in the directory." },
-];
-
-// What it says matches /docs/agents: a dedicated wallet, the MCP server or the SDK, and daily limits.
-const AGENT_STEPS = [
-  { title: "Give it its own wallet", body: `A new one, with a little USDG or ${TOKEN.symbol} on ${TOKEN.chainName}, or USDC on Base.` },
-  { title: "Connect it", body: "It finds APIs, reads live prices and pays within the daily limits you set. No API keys or accounts." },
-];
-
-const COMMANDS = [
-  { name: "Claude Code", command: "claude mcp add autonomo -e AUTONOMO_WALLET_KEY=0xYOUR_AGENT_WALLET_KEY -- npx -y autonomo-mcp" },
-  { name: "Codex", command: "codex mcp add autonomo --env AUTONOMO_WALLET_KEY=0xYOUR_AGENT_WALLET_KEY -- npx -y autonomo-mcp" },
-  { name: "Skill", command: "npx skills add autonomodotfun/autonomo-public" },
-  { name: "SDK", command: "npm install autonomo-sdk" },
-];
 
 type Records = Awaited<ReturnType<typeof getTrackRecords>>;
 
@@ -72,24 +51,21 @@ export default async function Home() {
             <span aria-hidden className="text-accent">→</span>
           </Link>
         )}
-        <HomeHero
-          api={
-            <LaunchHero burn={burn} host={site} paidIn={`Agents pay in ${payIn}.`}>
-              <p className="font-mono text-xs tracking-wide text-accent uppercase">The agentic x402 launchpad and directory</p>
-              <h1 className="heading page-title mt-4">
-                Paste your API. Let <span className="underline decoration-brand decoration-[0.13em] underline-offset-[0.09em]">agents</span> pay.
-              </h1>
-              <p className="mt-6 max-w-xl text-lg leading-relaxed text-muted">
-                Give us the address of an API you already run. You get a paid one back, and AI agents pay your wallet for each
-                call. No keys, accounts or invoices.
-              </p>
-            </LaunchHero>
-          }
-          agent={<McpHero payIn={payIn} />}
-        />
+        <StartHere burn={burn} payIn={payIn} allowance={allowanceEnv().on} />
       </section>
 
-      <section aria-label="Proof" className="border-t-4 border-brand bg-surface">
+      {count > 0 && (
+        <section id="apis" className="mx-auto max-w-6xl scroll-mt-6 px-4 sm:px-6">
+          <Head title="What does your agent need to know?" more={<More href={AUTONOMO_APIS}>{`All ${count} in the directory`}</More>}>
+            {count} APIs ready to pay for, sorted by the job. Pick one to see what comes back.
+          </Head>
+          <div className="reveal">
+            <ApiShop jobs={jobs} host={site} />
+          </div>
+        </section>
+      )}
+
+      <section aria-label="Proof" className={`border-t-4 border-brand bg-surface${count > 0 ? " mt-20 sm:mt-28" : ""}`}>
         <ul className="reveal-each mx-auto grid max-w-6xl grid-cols-2 px-4 max-lg:gap-x-6 max-lg:py-5 sm:px-6 md:grid-cols-3 lg:auto-cols-fr lg:grid-flow-col lg:grid-cols-none">
           {proof.map((p) => (
             <li key={p.title} className="flex flex-col py-5 max-md:last:odd:col-span-2 lg:border-l lg:border-line lg:px-6 lg:py-10 lg:first:border-l-0 lg:first:pl-0 lg:last:pr-0">
@@ -112,45 +88,6 @@ export default async function Home() {
           </div>
           <div className="reveal">
             <PartnersGrid />
-          </div>
-        </section>
-
-        {count > 0 && (
-          <section className="pt-20 sm:pt-28">
-            <Head title="What does your agent need to know?" more={<More href={AUTONOMO_APIS}>{`All ${count} in the directory`}</More>}>
-              {count} APIs ready to pay for, sorted by the job. Pick one to see what comes back.
-            </Head>
-            <div className="reveal">
-              <ApiShop jobs={jobs} host={site} />
-            </div>
-          </section>
-        )}
-
-        <section id="agents" className="scroll-mt-6 pt-20 sm:pt-28">
-          <Head title="Two ways in" />
-          <div className="reveal-each grid gap-6 lg:grid-cols-2">
-            <Way who="You have an API" title="Get paid for it" steps={CREATOR_STEPS}>
-              <p className="px-5 text-sm text-muted sm:px-6">
-                {burn ? `You keep ${100 - burn}% of every payment. The other ${burn}% is burned, and Autonomo keeps none of it.` : "Payments go straight to your wallet. Autonomo takes no cut."}
-              </p>
-              <div className="mt-auto flex flex-wrap items-center gap-4 p-5 sm:p-6">
-                <Link href="/dashboard" className="btn-brand flex h-10 items-center px-4 text-sm">
-                  Launch your API
-                </Link>
-                <More href="/docs/launch">Read the launch guide</More>
-              </div>
-            </Way>
-            <Way who="You have an agent" title="Let it pay" steps={AGENT_STEPS}>
-              <div className="px-5 sm:px-6">
-                <Commands commands={COMMANDS} />
-              </div>
-              <div className="mt-auto flex flex-wrap items-center gap-4 p-5 sm:p-6">
-                <Link href="/docs/agents" className="flex h-10 items-center rounded-md border border-line px-4 text-sm hover:border-faint">
-                  Agent guide
-                </Link>
-                <More href="/playground">Try it in the Playground first</More>
-              </div>
-            </Way>
           </div>
         </section>
 
@@ -281,7 +218,7 @@ function proofItems(records: Records | null, burn: number | undefined): Proof[] 
   // The middle API's own median, so no single slow or fast API sets it.
   const typical = speeds.length ? (speeds[(speeds.length - 1) >> 1] + speeds[speeds.length >> 1]) / 2 : 0;
   return [
-    { title: "Audited", body: "Kann Audits found 5 contract issues: 2 low, 3 informational. 3 are fixed, 2 acknowledged.", href: AUDIT_REPORT, link: "Read the report" },
+    { title: "Audited by Kann", body: "The provider bond, burn and rewards contracts. 5 findings, 2 low and 3 informational: 3 fixed, 2 acknowledged.", href: AUDIT_REPORT, link: "Read the report" },
     ...(paid > 0
       ? [{ title: `${paid.toLocaleString("en")} paid calls`, body: `On Autonomo's own APIs in the last ${TRACK_RECORD_DAYS} days.`, href: "/proof", link: "See the proof" }]
       : []),
@@ -331,31 +268,6 @@ function Stat({ value, label }: { value: string; label: string }) {
     <div>
       <dt className="heading text-3xl leading-none">{value}</dt>
       <dd className="mt-1 text-[13px] text-muted">{label}</dd>
-    </div>
-  );
-}
-
-type WayProps = { who: string; title: string; steps: { title: string; body: string }[]; children: React.ReactNode };
-
-function Way({ who, title, steps, children }: WayProps) {
-  return (
-    <div className="flex min-w-0 flex-col rounded-lg border border-line bg-surface">
-      <div className="px-5 pt-5 sm:px-6 sm:pt-6">
-        <p className="font-mono text-xs tracking-wide text-accent uppercase">{who}</p>
-        <h3 className="heading mt-2.5 text-3xl leading-none">{title}</h3>
-      </div>
-      <ol className="px-5 py-4 sm:px-6">
-        {steps.map((s, i) => (
-          <li key={s.title} className="grid grid-cols-[2rem_minmax(0,1fr)] border-b border-line py-4 last:border-b-0">
-            <span className="heading text-2xl leading-none text-accent">{i + 1}</span>
-            <span>
-              <span className="block text-[17px] leading-tight font-semibold">{s.title}</span>
-              <span className="mt-1 block text-[15px] text-muted">{s.body}</span>
-            </span>
-          </li>
-        ))}
-      </ol>
-      {children}
     </div>
   );
 }

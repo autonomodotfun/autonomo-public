@@ -15,9 +15,9 @@ const barlow = Barlow({ subsets: ["latin"], weight: ["700"], variable: "--font-b
 
 export const metadata: Metadata = {
   metadataBase: new URL(process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000"),
-  title: { default: "Autonomo: the agentic x402 launchpad and directory", template: "%s · Autonomo" },
+  title: { default: "Autonomo: the agentic x402 marketplace and directory", template: "%s · Autonomo" },
   description:
-    "Launch your API with x402 and let AI agents pay for it per call. Discover thousands of paid endpoints, facilitators and SDKs, with live pricing and usage from facilitator discovery data.",
+    "List your API with x402 and let AI agents pay for it per call. Discover thousands of paid endpoints, facilitators and SDKs, with live pricing and usage from facilitator discovery data.",
   twitter: { site: "@useautonomo", creator: "@useautonomo" },
 };
 
@@ -62,8 +62,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                 </svg>
               </a>
               <Link href="/dashboard" className="btn-brand flex h-9 items-center px-3 text-sm whitespace-nowrap sm:px-4">
-                <span className="sm:hidden">Launch</span>
-                <span className="hidden sm:inline">Launch your API</span>
+                <span className="sm:hidden">List API</span>
+                <span className="hidden sm:inline">List your API</span>
               </Link>
             </div>
           </div>

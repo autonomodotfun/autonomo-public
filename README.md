@@ -32,7 +32,7 @@ claude mcp add autonomo -e AUTONOMO_WALLET_KEY=0xYOUR_AGENT_WALLET_KEY -- npx -y
 
 | What | About |
 | --- | --- |
-| **Launch an API** | Paste your API's URL and set a price in dollars. Agents call `autonomo.fun/x/<your-api>`, and each payment settles only if your API answered. Launching is free and your code doesn't change. [Guide](https://autonomo.fun/docs/launch) |
+| **List your API** | Paste your API's URL and set a price in dollars. Agents call `autonomo.fun/x/<your-api>`, and each payment settles only if your API answered. Listing is free and your code doesn't change. [Guide](https://autonomo.fun/docs/launch) |
 | **Official APIs** | 18 APIs run by Autonomo, for tokens, wallets, transactions and websites. [List below](#official-apis) |
 | **Directory** | More than 6,500 x402 projects with over 200,000 paid endpoints (December 3, 2026), with prices, networks and 30-day usage. [Browse it](https://autonomo.fun/projects), or read it as free JSON. [Live totals](https://autonomo.fun/api/v1/stats) |
 | **Agent tools** | An MCP server, SDKs for TypeScript and Python, a command line, an agent skill, and plugins for LangChain and elizaOS. [List below](#agent-tools) |
@@ -70,7 +70,7 @@ Each one is at `https://autonomo.fun/x/<address>` and costs a few cents a call. 
 | Page Reader | `page-reader/page?url=<link>` | The text of a public web page | The web |
 | Tokyo Futuro Job Finder | `tokyo-futuro-job-finder/jobs?q=<work>` | Open paid jobs an agent can take on Tokyo Futuro | Tokyo Futuro |
 
-The source is in [`official-apis/`](official-apis/). APIs launched by other teams are listed beside these in `/api/v1/gateways`.
+The source is in [`official-apis/`](official-apis/). APIs listed by other teams appear beside these in `/api/v1/gateways`.
 
 ## Payments
 
@@ -222,7 +222,7 @@ The main variables, and where each is described:
 | Feature | Variables | Described in |
 | --- | --- | --- |
 | Site, admin, scheduled jobs | `DATABASE_URL`, `NEXT_PUBLIC_SITE_URL`, `ADMIN_PASSWORD`, `CRON_SECRET` | [`.env.example`](.env.example), [`src/app/api/cron`](src/app/api/cron) |
-| Sign-in and launching APIs | `SESSION_SECRET`, `GATEWAY_SECRET_KEY`, `NEXT_PUBLIC_PRIVY_APP_ID`, `PRIVY_APP_SECRET` | [`.env.example`](.env.example) |
+| Sign-in and listing APIs | `SESSION_SECRET`, `GATEWAY_SECRET_KEY`, `NEXT_PUBLIC_PRIVY_APP_ID`, `PRIVY_APP_SECRET` | [`.env.example`](.env.example) |
 | Payments on Robinhood Chain | `FACILITATOR_PRIVATE_KEY`, `ROBINHOOD_RPC_URL` | [`.env.example`](.env.example) |
 | Payments on Base | `CDP_API_KEY_ID`, `CDP_API_KEY_SECRET`, `BASE_SPLITTER_FACTORY`, `BASE_RPC_URL` | [`payments.ts`](src/lib/payments/payments.ts), [`burn.ts`](src/lib/payments/burn.ts) |
 | Burn | `BURN_SPLITTER_FACTORY`, `BUYBACK_BURNER`, `BURN_KEEPER_PRIVATE_KEY`, `BURN_START_BLOCK`, `MIRROR_BURN_POT` | [`burn.ts`](src/lib/payments/burn.ts) |

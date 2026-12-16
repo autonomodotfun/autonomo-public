@@ -35,7 +35,7 @@ export const EMPTY: GatewayDefaults = {
 const BASE_RESERVE_PERCENT = 5;
 
 // A new API is launched in three steps. Editing one shows every field at once.
-const STEPS = ["Your API", "Your price", "Review and launch"];
+const STEPS = ["Your API", "Your price", "Review and list"];
 // Which step each field is on, so an error from the server opens the step it belongs to.
 const STEP_OF: Record<string, number> = {
   name: 0,
@@ -475,7 +475,7 @@ export function GatewayForm({
         <div className={shown(2)}>
           {!pending && launchProblems.length > 0 && (
             <div className="rounded-lg border border-warn p-4 text-sm" role="alert">
-              <p className="font-medium text-warn">Not launched yet. {launchProblems.length === 1 ? "One thing needs fixing:" : "A few things need fixing:"}</p>
+              <p className="font-medium text-warn">Not listed yet. {launchProblems.length === 1 ? "One thing needs fixing:" : "A few things need fixing:"}</p>
               <ul className="mt-2 list-disc space-y-1 pl-5 text-muted">
                 {launchProblems.map(([field, message]) => (
                   <li key={field}>
@@ -512,9 +512,9 @@ export function GatewayForm({
             ) : null}
           </dl>
           <p className="text-sm text-muted">
-            Launching checks that your API&apos;s address answers, then switches your paid address on. Your API starts
-            hidden: it works for anyone who has the address, and you can ask to be listed afterwards. You can change
-            everything here later.
+            Listing checks that your API&apos;s address answers, then switches your paid address on. Your API starts
+            hidden: it works for anyone who has the address, and you can ask to show it in the directory afterwards.
+            You can change everything here later.
           </p>
         </div>
       )}
@@ -537,7 +537,7 @@ export function GatewayForm({
                 <path d="M21 12a9 9 0 0 0-9-9" fill="none" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
               </svg>
             )}
-            {pending ? (defaults.id ? "Saving changes…" : "Launching…") : defaults.id ? "Save changes" : "Launch API"}
+            {pending ? (defaults.id ? "Saving changes…" : "Listing…") : defaults.id ? "Save changes" : "List API"}
           </button>
         )}
         {pending ? (

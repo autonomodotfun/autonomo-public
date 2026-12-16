@@ -114,5 +114,5 @@ export function nextStep(apis: DashboardApi[], bond: { on: boolean; bonded: bool
   if (bond.on && !bond.bonded && apis.some((a) => a.everPaid)) {
     return { title: "Add a bond", body: "Lock a bond to show agents you stand behind your APIs. Bonded APIs carry a badge in the directory.", href: "#bond", label: "See how it works" };
   }
-  return { title: "Launch another API", body: "Each one gets its own paid address and its own price.", href: "/dashboard/new", label: "Launch an API" };
+  return { title: "List another API", body: "Each one gets its own paid address and its own price.", href: "/dashboard/new", label: "List an API" };
 }

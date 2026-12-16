@@ -110,11 +110,11 @@ export default async function DashboardPage({
     <div className="mx-auto max-w-6xl px-4 sm:px-6">
       <ResumeLaunch />
       {rows.length === 0 ? (
-        <PageHead label="Your dashboard" title="Launch your first API" action={{ href: "/dashboard/new", label: "Launch an API" }} link={{ href: "/dashboard/bulk", label: "Launch several at once" }} below={signedIn}>
+        <PageHead label="Your dashboard" title="List your first API" action={{ href: "/dashboard/new", label: "List your API" }} link={{ href: "/dashboard/bulk", label: "Launch several at once" }} below={signedIn}>
           Paste the address of an API you run and set a price. Agents then pay your wallet for each call.
         </PageHead>
       ) : (
-        <PageHead label="Your dashboard" title="What your APIs earned" action={{ href: "/dashboard/new", label: "Launch an API" }} link={{ href: "/dashboard/bulk", label: "Launch several at once" }} below={signedIn}>
+        <PageHead label="Your dashboard" title="What your APIs earned" action={{ href: "/dashboard/new", label: "List your API" }} link={{ href: "/dashboard/bulk", label: "Launch several at once" }} below={signedIn}>
           {burn ? `Your share after the ${burn}% burn, ` : "What agents paid you, "}in dollars and {TOKEN.symbol}. Days run on UTC.
         </PageHead>
       )}
@@ -195,7 +195,7 @@ export default async function DashboardPage({
           </div>
 
           <section className="mt-16 sm:mt-20">
-            <SectionHead title="Your APIs" link={{ href: "/dashboard/new", label: "Launch another" }}>
+            <SectionHead title="Your APIs" link={{ href: "/dashboard/new", label: "List another" }}>
               A light for each: green earns, orange waits for calls, red fails, grey is paused. Numbers cover the last 30 days.
             </SectionHead>
             <ul className="reveal mt-6 divide-y divide-line overflow-hidden rounded-lg border border-line">
@@ -207,7 +207,7 @@ export default async function DashboardPage({
                         <span className="font-medium">{g.name}</span>
                         {verified.get(payeeOf(g)) && <VerifiedBadge />}
                         {bonds[payeeOf(g).toLowerCase()]?.bonded && !carriedHidden[g.slug]?.hiddenUntil && <BondedBadge />}
-                        {g.listing !== "unlisted" && <Badge tone={g.listing === "listed" ? "ok" : g.listing === "rejected" ? "warn" : "muted"}>{g.listing}</Badge>}
+                        {g.listing !== "unlisted" && <Badge tone={g.listing === "listed" ? "ok" : g.listing === "rejected" ? "warn" : "muted"}>{g.listing === "listed" ? "in the directory" : g.listing}</Badge>}
                       </div>
                       <p className="mt-1.5 flex items-start gap-2 text-sm">
                         <span aria-hidden className={`mt-1.5 size-2 shrink-0 rounded-full ${LIGHT_DOT[light.tone]}`} />
