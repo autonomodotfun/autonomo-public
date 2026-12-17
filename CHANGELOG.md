@@ -9,6 +9,7 @@ repo gets a copy of each release.
   [autonomo.fun/mcp/allowance](https://autonomo.fun/mcp/allowance), next to the server its keys are for; the old
   address under the Playground leads there. It lists the keys your wallet has open, with what each has left in all and
   today, its cap per call, its end date and a Close button; with none yet, it shows how a key works in three steps.
+  Connect wallet sits next to New agent key and brings up your keys.
   New agent key opens a short form: pick a size or set your own limits, create it in your wallet and copy the key,
   shown once. In $AUTONOMO, the sizes follow today's API prices. The page is in the footer as Agent keys, and it, the
   homepage and the guide now say the contract's audit is in progress.

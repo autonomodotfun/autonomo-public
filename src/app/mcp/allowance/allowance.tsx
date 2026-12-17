@@ -8,7 +8,8 @@ import { TOKEN } from "@/lib/constants";
 
 // Agent keys: each is an agent allowance (src/lib/mcp/allowance-rules.ts), opened from the developer's own browser
 // wallet. The page lists the wallet's open ones, with what each has left and a way to close it (with none, it shows how
-// a key works in three steps); "New agent key" opens a dialog that makes one.
+// a key works in three steps); "New agent key" opens a dialog that makes one, and "Connect wallet" beside it lists the
+// keys of a wallet that hasn't shown this site its account yet.
 //
 // 1. A random secret is made here, in the browser. Only its hash goes on chain; the agent key is shown once and never
 //    leaves the page except to the clipboard. The list names each key by the end of that hash.
@@ -248,6 +249,9 @@ export function AgentKeys({
   const letGo = useRef(false);
   /** A press that started on the dimmed page behind the dialog, so a click there closes it (a drag out of a field doesn't). */
   const pressedOutside = useRef(false);
+  const keysTitle = useRef<HTMLHeadingElement>(null);
+  /** Connect wallet or Refresh was pressed: once the list is read, the focus they lost goes to the list's heading. */
+  const refocus = useRef(false);
 
   const t = TOKENS[token];
   const busy = phase !== "idle" && phase !== "done";
@@ -306,6 +310,14 @@ export function AgentKeys({
       eth.removeListener?.("accountsChanged", changed);
     };
   }, [contract, startBlock]);
+
+  // Connect wallet goes away once the keys are read, and Refresh gives way to "Reading your keys…" while they are: the
+  // focus either had moves to the list's heading, rather than back to the top of the page.
+  useEffect(() => {
+    if (listBusy || !refocus.current) return;
+    refocus.current = false;
+    if (document.activeElement === document.body) keysTitle.current?.focus();
+  }, [listBusy]);
 
   // Once the key is ready, it's shown: the dialog opens again if it was closed while the wallet was busy, and the
   // key's heading gets the focus, so it's what is read out and seen next.
@@ -394,10 +406,12 @@ export function AgentKeys({
   }
 
   async function showMine() {
+    if (listBusy) return;
     setListError(null);
     try {
       const eth = wallet();
       if (!eth) throw new Error("No browser wallet found. Open this page in a browser with a wallet.");
+      refocus.current = true;
       setListBusy("Connecting…");
       // Reading needs only the account: the keys are read from the chain here, so the wallet's network doesn't matter.
       const [account] = (await eth.request({ method: "eth_requestAccounts" })) as Hex[];
@@ -476,40 +490,59 @@ export function AgentKeys({
       <section id="yours" aria-labelledby="keys-title" className="max-w-4xl scroll-mt-24">
         <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
           <div className="min-w-0">
-            <h2 id="keys-title" className="heading text-2xl">
+            <h2 id="keys-title" ref={keysTitle} tabIndex={-1} className="heading text-2xl outline-none">
               Your keys
             </h2>
-            {(mine || listBusy) && (
-              <p className="mt-1 text-sm text-muted" aria-live="polite">
-                {listBusy ??
-                  (mine && (
-                    <>
-                      Wallet <span className="font-mono text-ink">{short(mine.owner)}</span>
-                      <span aria-hidden className="px-2 text-faint">
-                        ·
-                      </span>
-                      <button
-                        type="button"
-                        onClick={showMine}
-                        disabled={rowsBusy}
-                        className="cursor-pointer underline decoration-faint underline-offset-2 hover:text-ink hover:decoration-ink disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        Refresh
-                      </button>
-                    </>
-                  ))}
-              </p>
-            )}
+            <p className="mt-1 text-sm text-muted" aria-live="polite">
+              {listBusy ??
+                (mine ? (
+                  <>
+                    Wallet <span className="font-mono text-ink">{short(mine.owner)}</span>
+                    <span aria-hidden className="px-2 text-faint">
+                      ·
+                    </span>
+                    <button
+                      type="button"
+                      onClick={showMine}
+                      disabled={rowsBusy}
+                      className="cursor-pointer underline decoration-faint underline-offset-2 hover:text-ink hover:decoration-ink disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      Refresh
+                    </button>
+                  </>
+                ) : (
+                  "Connect your wallet to see your open keys."
+                ))}
+            </p>
           </div>
-          <button type="button" aria-haspopup="dialog" onClick={openDialog} className="btn-brand flex h-11 shrink-0 cursor-pointer items-center gap-2 px-5 text-xs">
-            {busy ? (
-              "Creating key…"
-            ) : (
-              <>
-                <Plus /> New agent key
-              </>
+          {/* Side by side, or one above the other on a narrow phone. Connect wallet is marked unavailable rather than
+              disabled while the wallet answers, so a refusal leaves the focus on it. */}
+          <div className="flex w-full flex-wrap gap-3 sm:w-auto">
+            {!mine && (
+              <button
+                type="button"
+                onClick={showMine}
+                aria-disabled={listBusy !== null}
+                className="flex h-11 flex-1 cursor-pointer items-center justify-center whitespace-nowrap rounded-md border border-line px-5 text-xs font-semibold tracking-wide text-ink uppercase hover:border-faint aria-disabled:cursor-not-allowed aria-disabled:opacity-50 sm:flex-none"
+              >
+                Connect wallet
+              </button>
             )}
-          </button>
+            <button
+              type="button"
+              aria-haspopup="dialog"
+              onClick={openDialog}
+              className="btn-brand flex h-11 flex-1 cursor-pointer items-center justify-center gap-2 whitespace-nowrap px-5 text-xs sm:flex-none"
+            >
+              {busy ? (
+                "Creating key…"
+              ) : (
+                <>
+                  <Plus /> New agent key
+                </>
+              )}
+            </button>
+          </div>
         </div>
 
         {agentKey && !dialogOpen && (
@@ -540,8 +573,8 @@ export function AgentKeys({
             </ul>
           </div>
         ) : (
-          // No keys to show: how a key works and a way to make the first one; before the wallet is connected, also a
-          // way to see the keys it made before. While the list is read, the line under "Your keys" says so.
+          // No keys to show: how a key works and a way to make the first one. The keys a wallet made before come up with
+          // Connect wallet, by New agent key; while they're read, the line under "Your keys" says so.
           <div className="mt-6 rounded-xl border border-dashed border-line px-5 py-7 sm:px-7">
             <p className="font-semibold text-ink">{mine ? "No keys yet. Here's how one works" : "How a key works"}</p>
             <ol className="mt-5 grid gap-5 sm:grid-cols-3 sm:gap-6">
@@ -565,23 +598,7 @@ export function AgentKeys({
               >
                 Create your first key
               </button>
-              {mine ? (
-                <p className="text-sm text-faint">Closed and ended keys aren&apos;t listed.</p>
-              ) : (
-                !listBusy && (
-                  <p className="text-sm text-muted">
-                    Made keys before?{" "}
-                    <button
-                      type="button"
-                      onClick={showMine}
-                      className="cursor-pointer text-ink underline decoration-faint underline-offset-2 hover:decoration-ink"
-                    >
-                      Connect wallet
-                    </button>{" "}
-                    to see them.
-                  </p>
-                )
-              )}
+              {mine && <p className="text-sm text-faint">Closed and ended keys aren&apos;t listed.</p>}
             </div>
           </div>
         )}
