@@ -179,8 +179,10 @@ export default function HostedMcpPage() {
             Give the provider this server&apos;s address and the agent key, as below. Each paid call that answers is
             charged from your wallet to the API&apos;s payee, one public transaction per call, and the agent gets the
             answer once that charge has landed. If a charge is slow to confirm, the answer waits in the{" "}
-            <code>allowance</code> tool for an hour; if it never lands, nothing is charged. The <code>allowance</code>{" "}
-            tool also shows what is left. Close the allowance on the same page at any time.
+            <code>allowance</code> tool for an hour; if it never lands, nothing is charged. The same call again from the
+            same key within two minutes of its answer gets that answer back, not a second charge, so an agent that gave
+            up on a slow call and asked again pays once. The <code>allowance</code> tool also shows what is left. Close
+            the allowance on the same page at any time.
           </p>
           <p>
             The caps hold per allowance, not per wallet. The contract caps each allowance&apos;s total at 50 USDG or

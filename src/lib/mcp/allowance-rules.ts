@@ -32,6 +32,12 @@ export const LOCK_MS = 180_000;
 export const HELD_MS = 3_600_000;
 /** How long a charge owed under the old rules (before Dec 17, 2026) was kept: the reach of the lookup for its transaction. */
 export const OWED_MAX_MS = 30 * 86_400_000;
+/**
+ * How long a key's last paid call is kept, so the same call again gets its answer without a second charge. A client
+ * can deliver a call late: on Dec 17, 2026 Claude Code gave up on a call after 60 s and asked again; the first request
+ * reached us only 77 s after it was sent, after the second had been answered and charged, and was charged too.
+ */
+export const REPEAT_MS = 120_000;
 /** A sent charge not seen to land is looked at this many times, this far apart, before its answer is held. */
 export const PENDING_LOOKS = 8;
 export const PENDING_STEP_MS = 3_000;
@@ -159,6 +165,9 @@ export const pendingName = (owner: string) => `${PENDING_PREFIX}${owner.toLowerC
 export const HELD_PREFIX = "mcp_allowance_held:";
 export const heldPrefixOf = (owner: string) => `${HELD_PREFIX}${owner.toLowerCase()}:`;
 export const heldName = (owner: string, callId: string) => `${heldPrefixOf(owner)}${callId.toLowerCase()}`;
+/** A key's last paid call, by the allowance id (see LastCall). */
+export const LAST_PREFIX = "mcp_allowance_last:";
+export const lastName = (id: string) => `${LAST_PREFIX}${id.toLowerCase()}`;
 /** Charges owed under the old rules, before Dec 17, 2026: the watch settles or drops any left (allowance-mode.ts). */
 export const OWED_PREFIX = "mcp_allowance_owed:";
 
@@ -199,6 +208,24 @@ export function parseHeld(value: string | null): Held | null {
     const h = JSON.parse(value) as Held;
     if (!BYTES32.test(h.id) || !BYTES32.test(h.callId) || typeof h.answer !== "string" || Number.isNaN(Date.parse(h.at))) return null;
     return h;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A key's last paid call: the same API and path from the same key within REPEAT_MS gets this answer again, not a
+ * second charge. `charged` is the amount as the agent was told it, `tx` the charge's transaction.
+ */
+export type LastCall = { id: Hex; slug: string; path: string; at: string; tx: string; charged: string; answer: string };
+
+export function parseLast(value: string | null): LastCall | null {
+  if (!value) return null;
+  try {
+    const l = JSON.parse(value) as LastCall;
+    if (!BYTES32.test(l.id) || typeof l.slug !== "string" || typeof l.path !== "string" || typeof l.tx !== "string") return null;
+    if (typeof l.charged !== "string" || typeof l.answer !== "string" || Number.isNaN(Date.parse(l.at))) return null;
+    return l;
   } catch {
     return null;
   }

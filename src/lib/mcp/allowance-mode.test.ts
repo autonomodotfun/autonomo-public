@@ -8,10 +8,12 @@ import {
   heldName,
   HELD_MS,
   isOurCallId,
+  lastName,
   lockName,
   makeCallId,
   OWED_PREFIX,
   parseAgentKey,
+  parseLast,
   parsePending,
   pendingName,
   PENDING_LOOKS,
@@ -219,6 +221,7 @@ test("a call the allowance covers: key checked, priced as the owner, served, cha
     `known ${key.id.slice(0, 6)}`,
     "acquire mcp_allowance_lock",
     "get mcp_allowance_pending",
+    "get mcp_allowance_last",
     `quote /x/token-risk/risk/0xabc as ${OWNER}`,
     `isPayee ${SAFE}`,
     "forward /x/token-risk/risk/0xabc /risk/0xabc",
@@ -231,7 +234,16 @@ test("a call the allowance covers: key checked, priced as the owner, served, cha
     f.recorded.map((r) => [r.settled, r.tx, r.amount, r.payer]),
     [[true, "0xtx1", "30000", OWNER]],
   );
-  assert.equal(f.kv.size, 0, "the lock is released");
+  assert.deepEqual([...f.kv.keys()], [lastName(key.id)], "the lock is released; only the call kept for a repeat is left");
+  assert.deepEqual(parseLast(f.kv.get(lastName(key.id))!), {
+    id: key.id,
+    slug: "token-risk",
+    path: "/risk/0xabc?chain=base",
+    at: NOW.toISOString(),
+    tx: "0xtx1",
+    charged: "0.03 USDG",
+    answer: textOf(result),
+  });
 });
 
 test("no call is served when the allowance can't cover it", async () => {
@@ -298,9 +310,103 @@ test("a charge sent and seen to land while the call waits gives the answer", asy
   assert.deepEqual(JSON.parse(textOf(result)), { score: "low" });
   assert.deepEqual(result._meta?.[CHARGE_META], { charged: "0.03 USDG", network: "eip155:4663", transaction: hash(1) });
   assert.deepEqual(f.recorded.map((r) => [r.settled, r.tx]), [[true, hash(1)]]);
-  assert.equal(f.kv.size, 0);
+  assert.deepEqual([...f.kv.keys()], [lastName(key.id)], "nothing pending or held: only the call kept for a repeat");
   assert.ok(f.log.includes(`flush ${SAFE}`));
   assert.ok(!f.log.some((l) => l.startsWith("alert")));
+});
+
+// ---------- The same call again soon after: its answer again, not a second charge
+
+test("the same call again from the key within two minutes gets the answer it paid for, not a second charge", async () => {
+  // Dec 17, 2026: Claude Code gave up on a call after 60 s and asked again; the first request reached us after the
+  // second had been answered and charged, and was charged too.
+  const f = fakes();
+  const payer = allowancePayer({ key, origin: ORIGIN, deps: f.deps });
+  const first = await payer.call("token-risk", "/risk/0xabc?chain=robinhood");
+  f.deps.now = () => new Date(NOW.getTime() + 15_000);
+  const again = await payer.call("token-risk", "/risk/0xabc?chain=robinhood");
+  assert.equal(again.isError, undefined);
+  assert.equal(textOf(again), textOf(first), "the same answer");
+  assert.equal(
+    again.content[1].text,
+    "The same call as 15 s ago from this agent key: its answer again, not charged again (it was paid 0.03 USDG in 0xtx1).",
+  );
+  assert.deepEqual(again._meta?.[CHARGE_META], { charged: null, repeatOf: "0xtx1", network: "eip155:4663" });
+  assert.equal(f.log.filter((l) => l.startsWith("charge ")).length, 1, "charged once");
+  assert.equal(f.log.filter((l) => l.startsWith("forward")).length, 1, "the API was called once");
+  assert.equal(f.recorded.length, 1, "logged once");
+  assert.ok(!f.kv.has(lockName(OWNER)), "the lock is released");
+});
+
+test("another path, another API, another key or past two minutes: a new call, charged as usual", async () => {
+  const f = fakes();
+  const payer = allowancePayer({ key, origin: ORIGIN, deps: f.deps });
+  await payer.call("token-risk", "/risk/0xabc");
+  for (const [p, label] of [
+    [payer, "/risk/0xdef"],
+    [payer, "/risk/0xabc?chain=base"],
+  ] as const) {
+    const r = await p.call("token-risk", label);
+    assert.equal(r.isError, undefined, label);
+    assert.equal(r.content.length, 1, `${label}: no repeat note`);
+  }
+  // Another key of the same wallet: another agent, so its own call.
+  const other = await allowancePayer({ key: otherKey, origin: ORIGIN, deps: f.deps }).call("token-risk", "/risk/0xdef");
+  assert.equal(other.content.length, 1);
+  // Back to the first path, past two minutes after the last paid call of the key.
+  await payer.call("token-risk", "/risk/0xabc");
+  f.deps.now = () => new Date(NOW.getTime() + 120_001);
+  const late = await payer.call("token-risk", "/risk/0xabc");
+  assert.equal(late.content.length, 1);
+  assert.equal(f.log.filter((l) => l.startsWith("charge ")).length, 6, "every one of them charged, the first path twice in a row only after two minutes");
+});
+
+test("a call that wasn't charged leaves nothing to repeat", async () => {
+  const f = fakes({ upstream: 502 });
+  const payer = allowancePayer({ key, origin: ORIGIN, deps: f.deps });
+  await payer.call("token-risk", "/risk/0xabc");
+  assert.ok(!f.kv.has(lastName(key.id)), "the API failed: nothing kept");
+
+  const g = fakes();
+  g.fail("TransferFailed");
+  await allowancePayer({ key, origin: ORIGIN, deps: g.deps }).call("token-risk", "/risk/0xabc");
+  assert.ok(!g.kv.has(lastName(key.id)), "the charge was refused: nothing kept");
+  g.fail("");
+  const r = await allowancePayer({ key, origin: ORIGIN, deps: g.deps }).call("token-risk", "/risk/0xabc");
+  assert.equal(r.content.length, 1, "asked again, it is a new call");
+  assert.deepEqual(r._meta?.[CHARGE_META], { charged: "0.03 USDG", network: "eip155:4663", transaction: "0xtx1" });
+});
+
+test("a call kept for a repeat that the database didn't take still answers", async () => {
+  const f = fakes();
+  const set = f.deps.state.set;
+  f.deps.state.set = async (name, value) => {
+    if (name.startsWith("mcp_allowance_last:")) throw Object.assign(new Error("down"), { name: "NeonDbError" });
+    return set(name, value);
+  };
+  const r = await allowancePayer({ key, origin: ORIGIN, deps: f.deps }).call("token-risk", "/risk/0xabc");
+  assert.equal(r.isError, undefined);
+  assert.deepEqual(JSON.parse(textOf(r)), { score: "low" });
+});
+
+test("the watch clears calls kept for a repeat once their two minutes are over", async () => {
+  const f = fakes();
+  await allowancePayer({ key, origin: ORIGIN, deps: f.deps }).call("token-risk", "/risk/0xabc");
+  f.kv.set("mcp_allowance_last:0xbroken", "{");
+  await settlePending(f.deps);
+  assert.ok(f.kv.has(lastName(key.id)), "still within its two minutes");
+  assert.ok(!f.kv.has("mcp_allowance_last:0xbroken"), "unreadable: removed");
+  f.deps.now = () => new Date(NOW.getTime() + 120_001);
+  await settlePending(f.deps);
+  assert.ok(!f.kv.has(lastName(key.id)));
+});
+
+test("a kept call is read only when it is whole", () => {
+  const ok = { id: key.id, slug: "token-risk", path: "/risk/0xabc", at: NOW.toISOString(), tx: "0xtx1", charged: "0.03 USDG", answer: "{}" };
+  assert.deepEqual(parseLast(JSON.stringify(ok)), ok);
+  for (const bad of [null, "", "{", JSON.stringify({ ...ok, id: "0x12" }), JSON.stringify({ ...ok, at: "never" }), JSON.stringify({ ...ok, answer: 1 }), JSON.stringify({ ...ok, path: null })]) {
+    assert.equal(parseLast(bad), null, String(bad));
+  }
 });
 
 test("a charge sent that can't land any more, seen while the call waits: answer withheld, nothing owed", async () => {

@@ -131,7 +131,9 @@ Used on Dec 13, 2026 (checked on chain after the deploy, and the code on chain i
    doesn't fit: a charge made with the operator key from somewhere else, even one reusing a real call id. Without the
    secret the watch says so instead of skipping the check.
 8. An allowance ending in less than two minutes serves no more calls. A key that opens nothing costs one read. Answers
-   are cut at 400,000 characters, as on the x402 path.
+   are cut at 400,000 characters, as on the x402 path. The same call (API, path and query) from the same key within two
+   minutes of its paid answer gets that answer again, not a second charge: a client can deliver a request late (Dec 17,
+   2026: one reached us 77 s after it was sent, after the client had given up on it, asked again and been answered).
 9. The watch reports a `PayeeSet` that removes an address only as "Payee removed" when the address was listed just
    before; the contract also emits it for an address that never was, which changes nothing.
 

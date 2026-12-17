@@ -6,17 +6,21 @@ import {
   BYTES32,
   HELD_MS,
   HELD_PREFIX,
+  LAST_PREFIX,
   LOCK_MS,
   MIN_CHARGE_USDG,
   OWED_PREFIX,
   PENDING_LOOKS,
   PENDING_PREFIX,
   PENDING_STEP_MS,
+  REPEAT_MS,
   USDG_ADDRESS,
   heldName,
   heldPrefixOf,
+  lastName,
   lockName,
   parseHeld,
+  parseLast,
   parseOwed,
   parsePending,
   pendingName,
@@ -25,6 +29,7 @@ import {
   type AgentKey,
   type Allowance,
   type Held,
+  type LastCall,
   type Pending,
   type Sent,
 } from "./allowance-rules";
@@ -45,6 +50,10 @@ import { answerText, text, type ToolResult } from "./x402-pass";
 // sent for the call (sent again as it is if the node lost it), so it can't be charged twice. The wallet's next call
 // waits until it has landed (the call is marked paid and the allowance tool gives its answer for an hour) or can no
 // longer land (nothing is charged). The watch settles these every 10 minutes too (settlePending).
+//
+// A key's last paid call is kept for two minutes (REPEAT_MS): the same call again from that key in that time gets the
+// answer it paid for, not a second charge. A client that gave up on a call and asked again, or whose request reached
+// us late, so pays once.
 //
 // Everything that touches the chain, the database or the API comes in `deps`, so the order of things is tested
 // without them (allowance-mode.test.ts). allowance-chain.ts gives the real ones.
@@ -186,7 +195,7 @@ async function dropped(deps: AllowanceDeps, wallet: string, p: Pending): Promise
  * Run by the allowance watch every 10 minutes (/api/cron/allowance-watch), so a pending charge is settled without
  * waiting for its wallet's next call: one that landed is settled, one that can no longer land is dropped, one not known
  * yet stays (sent again as it is if the node lost it). Also settles or drops charges owed under the old rules (before
- * Dec 17, 2026), and removes held answers past their hour.
+ * Dec 17, 2026), and removes held answers past their hour and last paid calls past their two minutes.
  */
 export async function settlePending(deps: AllowanceDeps): Promise<{ settled: number; dropped: number }> {
   const out = { settled: 0, dropped: 0 };
@@ -256,6 +265,12 @@ export async function settlePending(deps: AllowanceDeps): Promise<{ settled: num
     if (h && waiting.has(h.callId.toLowerCase())) continue;
     if (!h || now - Date.parse(h.at) > HELD_MS) await deps.state.remove(name);
   }
+
+  // Last paid calls past their two minutes.
+  for (const { name, value } of await deps.state.list(LAST_PREFIX)) {
+    const l = parseLast(value);
+    if (!l || now - Date.parse(l.at) > REPEAT_MS) await deps.state.remove(name);
+  }
   return out;
 }
 
@@ -285,6 +300,19 @@ export function allowancePayer({ key, origin, deps }: { key: AgentKey; origin: s
     try {
       const waiting = await resolvePending();
       if (waiting) return text(waiting, true);
+
+      // The same call from this key again, soon after it was paid: its answer again, not charged again.
+      const last = parseLast(await deps.state.get(lastName(key.id)));
+      const ago = last ? now.getTime() - Date.parse(last.at) : Infinity;
+      if (last && last.id.toLowerCase() === key.id.toLowerCase() && last.slug === slug && last.path === pathAndQuery && ago >= 0 && ago <= REPEAT_MS) {
+        return {
+          content: [
+            { type: "text", text: last.answer },
+            { type: "text", text: `The same call as ${Math.round(ago / 1000)} s ago from this agent key: its answer again, not charged again (it was paid ${last.charged} in ${last.tx}).` },
+          ],
+          _meta: { [CHARGE_META]: { charged: null, repeatOf: last.tx, network: "eip155:4663" } },
+        };
+      }
 
       // Read again inside the lock: a call of this wallet that just ended may have spent from it.
       const a = await deps.chain.allowanceOf(key.id);
@@ -325,8 +353,12 @@ export function allowancePayer({ key, origin, deps }: { key: AgentKey; origin: s
 
       if (paid.tx) {
         await record(true, paid.tx);
+        const answer = answerText(body);
+        // Kept inside the wallet's lock, so the same call right after this one finds it.
+        const kept: LastCall = { id: key.id, slug, path: pathAndQuery, at: deps.now().toISOString(), tx: paid.tx, charged: charge, answer };
+        await deps.state.set(lastName(key.id), JSON.stringify(kept)).catch((e) => console.error("allowance last call not kept", (e as Error)?.name));
         deps.gateway.flush(recipient);
-        return { content: [{ type: "text", text: answerText(body) }], _meta: { [CHARGE_META]: { charged: charge, network: "eip155:4663", transaction: paid.tx } } };
+        return { content: [{ type: "text", text: answer }], _meta: { [CHARGE_META]: { charged: charge, network: "eip155:4663", transaction: paid.tx } } };
       }
 
       const rowId = await record(false, null);

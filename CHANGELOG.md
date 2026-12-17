@@ -5,6 +5,11 @@ repo gets a copy of each release.
 
 ## December 17, 2026
 
+- **Agent keys: the same call twice is paid once.** If an agent asks for the same thing again with the same
+  [agent key](https://autonomo.fun/mcp/allowance) within two minutes of a paid answer, it gets that answer back with a
+  note, and nothing is charged again. An agent that gives up on a slow call and asks again pays once, even if its
+  first request reaches the server later.
+
 - **The allowance page moved to the hosted MCP server, and is now a page of agent keys.** It is now at
   [autonomo.fun/mcp/allowance](https://autonomo.fun/mcp/allowance), next to the server its keys are for; the old
   address under the Playground leads there. It lists the keys your wallet has open, with what each has left in all and
