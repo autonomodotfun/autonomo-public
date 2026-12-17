@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { TOKEN } from "@/lib/constants";
 import { allowanceEnv } from "@/lib/mcp/allowance-rules";
-import { CLAUDE_CODE_ADD, HOSTED_TOOLS, MCP_JSON, MCP_URL } from "@/lib/mcp/hosted-info";
+import { ALLOWANCE_PAGE, CLAUDE_CODE_ADD, HOSTED_TOOLS, MCP_JSON, MCP_URL } from "@/lib/mcp/hosted-info";
 import { Code, Page, Section, Step, Table } from "../ui";
 
 export const metadata: Metadata = {
@@ -171,7 +171,7 @@ export default function HostedMcpPage() {
         <Section id="allowance" title="Without a wallet: an allowance">
           <p>
             When the AI provider&apos;s servers call this server (the Grok API, OpenAI, Claude), there is no wallet to sign
-            with. Open an allowance on the <Link href="/playground/allowance">allowance page</Link> instead: you set a
+            with. Open an allowance on the <Link href={ALLOWANCE_PAGE}>allowance page</Link> instead: you set a
             total, a cap per call, a cap per day and an end date, and the money stays in your wallet. You get an agent
             key, shown once.
           </p>
@@ -187,7 +187,7 @@ export default function HostedMcpPage() {
             360,000 {TOKEN.symbol} for now, but a wallet can open several allowances, and what they can take adds up.
           </p>
           <p>
-            The AgentAllowance contract hasn&apos;t had an outside audit yet; one is planned. Until then, keep allowances
+            The AgentAllowance contract&apos;s outside audit is in progress. Until it&apos;s done, keep allowances
             small: one can never take more than its total cap.
           </p>
           <p>Claude (Messages API, MCP connector):</p>

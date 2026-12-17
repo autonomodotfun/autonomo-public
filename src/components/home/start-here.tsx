@@ -2,16 +2,15 @@ import Link from "next/link";
 import type { ReactNode } from "react";
 import { CopyButton } from "@/components/copy-button";
 import { LaunchField } from "@/components/home/launch-field";
-import { CLAUDE_CODE_ADD, MCP_URL } from "@/lib/mcp/hosted-info";
+import { ALLOWANCE_PAGE, CLAUDE_CODE_ADD, MCP_URL } from "@/lib/mcp/hosted-info";
 
 // The top of the homepage: what Autonomo is in one line, then the two ways in side by side (one above the other on a
 // phone), listing an API first. A link with #list, or #launch (its name from before), lands on the listing card, and
 // #connect on the agent card. What the agent card says matches /docs/mcp-hosted and, while allowance mode is on, the
-// allowance page (which answers 404 while it's off): an agent with no wallet pays from its owner's wallet within caps,
-// charged only once the API has answered (allowance-mode.ts), and the contract isn't audited yet.
+// agent keys page (which answers 404 while it's off): an agent with no wallet pays from its owner's wallet within caps,
+// charged only once the API has answered (allowance-mode.ts), and the contract's audit is in progress.
 
 const GUIDE = new URL("/docs/mcp-hosted", MCP_URL).href;
-const ALLOWANCE_PAGE = "/playground/allowance";
 /** Where an agent with a wallet of its own is set up: the local MCP server or the SDK, with daily limits. */
 const WALLET_GUIDE = "/docs/agents";
 const INLINE = "border-b border-brand font-medium text-ink";
@@ -106,7 +105,7 @@ export function StartHere({ burn, payIn, allowance }: Props) {
                 <Link href={ALLOWANCE_PAGE} className={INLINE}>
                   Open an allowance
                 </Link>
-                : it pays from yours, within limits you set. <strong className="font-semibold text-ink">Not audited yet,</strong> so keep
+                : it pays from yours, within limits you set. <strong className="font-semibold text-ink">Audit in progress,</strong> so keep
                 it small.
               </Check>
             )}

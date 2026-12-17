@@ -260,7 +260,7 @@ developer's wallet. The developer opens an allowance (a total cap, a cap per cal
 USDG or $AUTONOMO) and approves the contract; the server's operator key charges each call that answered, straight to the
 burn splitter of a payee the owner listed. The contract holds no funds and can't be upgraded. A guardian key can pause.
 
-**Status: not audited; an outside audit is planned.** No outside firm has reviewed it yet; it is tested (63 tests with fuzzing, 4 on a fork of the
+**Status: audit in progress.** An outside audit is under way and not finished yet; it is tested (63 tests with fuzzing, 4 on a fork of the
 chain) and one allowance can hold at most `maxTotalCap` for its token. Deployed on Dec 13, 2026 with `script/DeployAgentAllowance.s.sol`, at [`0xa0840302E0aAC4d5b357e882c1625D9dE67cbf28`](https://robinhoodchain.blockscout.com/address/0xa0840302E0aAC4d5b357e882c1625D9dE67cbf28) (block 137142515). Design, what each role
 can do, the standards checked first and the questions for a reviewer: [`AGENT_ALLOWANCE.md`](AGENT_ALLOWANCE.md).
 

@@ -1,9 +1,9 @@
 # AgentAllowance: notes for the review
 
-**Status: deployed, not audited.** Deployed on Dec 13, 2026 at 14:49 UTC, at
+**Status: deployed, audit in progress.** Deployed on Dec 13, 2026 at 14:49 UTC, at
 [`0xa0840302E0aAC4d5b357e882c1625D9dE67cbf28`](https://robinhoodchain.blockscout.com/address/0xa0840302E0aAC4d5b357e882c1625D9dE67cbf28)
-(block 137142515). The founder chose to launch it before an outside audit, with small caps and a "not audited yet" note
-on the allowance page and in the guide. An outside review stays planned.
+(block 137142515). The founder chose to launch it before an outside audit, with small caps and a note on the
+allowance page and in the guide. The outside audit is now in progress.
 
 `src/AgentAllowance.sol` lets an agent with no wallet (one called by Grok, OpenAI or Claude's servers through the
 hosted MCP server) pay per API call from its developer's wallet. The developer opens an allowance once: a total cap, a

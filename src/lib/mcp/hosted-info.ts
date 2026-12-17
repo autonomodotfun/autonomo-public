@@ -25,3 +25,6 @@ export const MCP_JSON = `{
     "autonomo": { "url": "${MCP_URL}" }
   }
 }`;
+
+/** The agent keys page, where a developer opens an allowance (an agent key) for an agent with no wallet. */
+export const ALLOWANCE_PAGE = "/mcp/allowance";

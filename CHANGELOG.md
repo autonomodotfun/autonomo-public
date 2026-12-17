@@ -5,8 +5,16 @@ repo gets a copy of each release.
 
 ## December 17, 2026
 
+- **The allowance page moved to the hosted MCP server, and is now a page of agent keys.** It is now at
+  [autonomo.fun/mcp/allowance](https://autonomo.fun/mcp/allowance), next to the server its keys are for; the old
+  address under the Playground leads there. It lists the keys your wallet has open, with what each has left in all and
+  today, its cap per call, its end date and a Close button; with none yet, it shows how a key works in three steps.
+  New agent key opens a short form: pick a size or set your own limits, create it in your wallet and copy the key,
+  shown once. In $AUTONOMO, the sizes follow today's API prices. The page is in the footer as Agent keys, and it, the
+  homepage and the guide now say the contract's audit is in progress.
+
 - **Allowances: the answer comes once its payment has landed.** An agent paying from an
-  [allowance](https://autonomo.fun/playground/allowance) now gets the API's answer only after the charge for it has
+  [allowance](https://autonomo.fun/mcp/allowance) now gets the API's answer only after the charge for it has
   landed on chain, the way an x402 payment works. If the charge can't go through (the allowance was closed, the
   approval revoked, or the wallet ran short), the agent gets a payment error, the answer is withheld and nothing is
   charged or owed, so the wallet's next calls aren't blocked. If a charge is slow to confirm, the answer waits: the

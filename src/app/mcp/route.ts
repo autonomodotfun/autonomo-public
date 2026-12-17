@@ -10,9 +10,9 @@ import { mcpOverLimit } from "@/lib/mcp/limit";
 // It holds no wallet and settles nothing itself.
 //
 // Allowance mode (src/lib/mcp/allowance-mode.ts), on since Dec 13, 2026 (HOSTED_MCP_ALLOWANCE; the AgentAllowance
-// contract isn't audited yet): a request carrying an agent key in its Authorization header has its paid calls charged
-// to that key's on-chain allowance. Without the switch, the header is ignored and paid tools answer with their x402
-// price list.
+// contract's audit is in progress): a request carrying an agent key in its Authorization header has its paid calls
+// charged to that key's on-chain allowance. Without the switch, the header is ignored and paid tools answer with their
+// x402 price list.
 //
 // Stateless: every request gets its own server and transport and a plain JSON answer, so nothing is kept between
 // requests and any instance can answer. There are no sessions and no stream to hold open.

@@ -50,6 +50,8 @@ const nextConfig: NextConfig = {
   async redirects() {
     return [
       { source: "/projects/token-price", destination: "/projects/token-lookup", permanent: true },
+      // The allowance page lived under the Playground until Dec 17, 2026; it belongs to the hosted MCP server.
+      { source: "/playground/allowance", destination: "/mcp/allowance", permanent: true },
       { source: "/dashboard/:path+", missing: [signedIn], destination: "/dashboard", permanent: false },
     ];
   },

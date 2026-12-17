@@ -4,6 +4,8 @@ import { burnFactory } from "@/lib/payments/burn";
 import { holderPriceEnabled } from "@/lib/payments/holder-rules";
 import { rewardsEnabled } from "@/lib/rewards/rewards";
 import { quotaEnabled } from "@/lib/quota/quota-rules";
+import { allowanceEnv } from "@/lib/mcp/allowance-rules";
+import { ALLOWANCE_PAGE } from "@/lib/mcp/hosted-info";
 import { TOKEN } from "@/lib/constants";
 import { CopyButton } from "@/components/copy-button";
 import { Logo } from "@/components/logo";
@@ -52,6 +54,7 @@ function columns(): { title: string; links: FooterLink[] }[] {
         { label: "Plain HTTP", href: "/docs/http" },
         { label: "Router", href: "/docs/router" },
         { label: "Hosted MCP", href: "/docs/mcp-hosted" },
+        ...(allowanceEnv().on ? [{ label: "Agent keys", href: ALLOWANCE_PAGE }] : []),
         { label: "llms.txt", href: "/llms.txt", file: true },
         { label: "openapi.json", href: "/openapi.json", file: true },
       ],
