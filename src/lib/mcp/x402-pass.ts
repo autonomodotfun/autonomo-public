@@ -20,6 +20,17 @@ export const PAYER_HEADER = "X-Autonomo-Payer";
 
 /** An API's answer larger than this is cut, so one call can't fill a model's context. */
 export const MAX_ANSWER_CHARS = 400_000;
+
+/** An API's answer as a tool gives it: JSON laid out, anything else as text, cut at MAX_ANSWER_CHARS with a notice. */
+export function answerText(body: string): string {
+  let out = body;
+  try {
+    out = JSON.stringify(JSON.parse(body), null, 1);
+  } catch {
+    // Not JSON: passed on as text.
+  }
+  return out.length > MAX_ANSWER_CHARS ? `${out.slice(0, MAX_ANSWER_CHARS)}\n[The answer was cut at ${MAX_ANSWER_CHARS.toLocaleString("en-US")} characters.]` : out;
+}
 /** A payment payload is a few hundred bytes; anything far bigger isn't one. */
 const MAX_PAYMENT_CHARS = 16_000;
 
@@ -122,14 +133,7 @@ export async function passThrough({
 
   const body = await res.text();
   if (res.status >= 200 && res.status < 300) {
-    let out = body;
-    try {
-      out = JSON.stringify(JSON.parse(body), null, 1);
-    } catch {
-      // Not JSON: passed on as text.
-    }
-    if (out.length > MAX_ANSWER_CHARS) out = `${out.slice(0, MAX_ANSWER_CHARS)}\n[The answer was cut at ${MAX_ANSWER_CHARS.toLocaleString("en-US")} characters.]`;
-    return { content: [{ type: "text", text: out }], ...(meta ? { _meta: meta } : {}) };
+    return { content: [{ type: "text", text: answerText(body) }], ...(meta ? { _meta: meta } : {}) };
   }
 
   if (res.status === 503 && res.headers.get("retry-after")) return { ...text(UPDATING, true), ...(meta ? { _meta: meta } : {}) };

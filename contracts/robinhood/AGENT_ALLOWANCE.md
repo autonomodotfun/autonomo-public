@@ -75,10 +75,19 @@ AgentAllowance(factory, owner, operator, guardian, maxUsdg, maxAutonomo, payees)
 
 - `factory`: `BurnSplitterFactoryV2` `0x8691b73eBE4064FbAaeF05Ea893cD2e5584b2C37`. The app uses it: the Safe's USDG
   payments went to its v2 splitter on Dec 13 (the v1 splitter's last payment was Nov 19).
-- `owner`: the Safe. `operator`: a new hot wallet with a little ETH, nothing else. `guardian`: a third key, not the
+- `owner`: a Safe. `operator`: a new hot wallet with a little ETH, nothing else. `guardian`: a third key, not the
   operator's.
 - `maxUsdg` 50e6 ($50) to start; `maxAutonomo` the same in tokens at the day's price.
-- `payees`: the official APIs' payee (the Safe). Outside payees later, bonded ones first.
+- `payees`: the official APIs' payee, a different Safe from the owner. No outside payee on this deployment (see
+  "Payees listed later" below).
+
+**Two Safes, not one.** The owner and the payee are different 2-of-2 Safes with different signers: the owner
+(`0x99a6…62a9`) runs this contract and the `BuybackBurner` and holds no money; the payee (`0x92a9…7354`) receives the
+official APIs' payments. The trust-model comment in `AgentAllowance.sol` analyses an owner that is also a listed payee
+("as the Safe is for the official APIs"); that isn't this deployment, which is safer: a stolen owner Safe would first
+have to list a payee it controls, which waits the same one-day delay and emits `PayeeSet`, and also become the
+operator. The comment stays as deployed so the source keeps matching the verified contract; the next version corrects
+it.
 
 Used on Dec 13, 2026 (checked on chain after the deploy, and the code on chain is this build):
 
@@ -92,26 +101,39 @@ Used on Dec 13, 2026 (checked on chain after the deploy, and the code on chain i
 | `maxAutonomo` | `360000000000000000000000` (360,000 tokens: $0.03 was 216 tokens on Dec 13) |
 | `payees` | `[0x92a99FBD386F87277b6009BFF4C56728Ec5f7354]`; charges go to its splitter `0xc5675fD446E280BD0e5bC51C9D33B6CA66e0789E` |
 
-## What the server does (on main since Dec 13, switched off until the settings below are set)
+## What the server does (allowance mode, on since Dec 13; reworked Dec 17)
 
-1. Reads the key from the `Authorization` header (with or without `Bearer`), computes the id, reads the allowance and
-   `chargeable(id)`.
+1. Reads the key from the `Authorization` header (with or without `Bearer`) and computes the id. The allowance under it
+   must exist and belong to the wallet the key names: the id is `keccak256(owner, keccak256(secret))`, so that proves
+   the secret. Any other key gets the same short refusal, before anything of the wallet is locked, read or charged.
+   Then, inside the wallet's lock, it reads the allowance again and `chargeable(id)`.
 2. Prices the call from the gateway's own 402, for the allowance's owner (so the holder price applies) and token. Calls
    under $0.01 aren't paid from an allowance: a charge costs about that in gas.
 3. Calls the API; charges only if it answered below 400. The recipient is the API's payee as the gateway knows it,
    never a value from the request.
-4. Everything goes by wallet, since a wallet's allowances share its balance and approval: its calls run one at a time
-   (across all its keys), and a charge not seen to land after the call was served is owed by the wallet. A charge can
-   land after the server stopped waiting for it (Dec 13, 2026: a send timed out at the RPC and landed ~20 s later), so
-   the server signs each charge itself and keeps its hash, and asks the contract (`charged`) whether the call id was
-   charged before it calls a charge owed, retries it or shows it as owed. One that landed is settled, its call marked
-   paid, before the wallet's next call or by the watch within 10 minutes. One that didn't is retried, same allowance
-   and same call id, before any of the wallet's keys is served again; the contract refuses a call id it has charged,
-   so a retry can't charge twice.
-5. The operator's transactions go out one at a time, each with the next nonce, so parallel charges don't collide.
-6. Call ids carry an HMAC made with the server's `CRON_SECRET`. The watch (every 10 minutes) alerts on a `Charged`
-   event whose call id isn't signed: a charge made with the operator key from somewhere else.
-7. An allowance ending in less than two minutes serves no more calls. A key that opens nothing costs one read.
+4. **The answer is given only once its charge has landed**, as x402 withholds an answer whose payment doesn't settle
+   (`@x402/next`'s `handleSettlement`). A charge the contract refuses, or one that reverted or lost its nonce to
+   another transaction, gets a payment error: the answer is withheld and nothing is owed. A charge can land after the
+   server stopped waiting for it (Dec 13, 2026: a send timed out at the RPC and landed ~20 s later), so the server
+   signs each charge itself and keeps the signed transaction. One sent and not seen to land is looked at again for
+   about 25 s; if it is still unknown, the answer is held and the charge is pending. Only that one signed transaction
+   is ever sent for the call (sent again as it is if the node lost it), so it can't be charged twice. A pending charge
+   always ends: it lands (the call is marked paid, and the allowance tool gives the held answer for an hour after the
+   call), or its nonce goes to another transaction and it can never land (nothing is charged, the answer is dropped).
+   The wallet's next call settles it first, and the watch every 10 minutes.
+5. Everything goes by wallet, since a wallet's allowances share its balance and approval: its calls run one at a time
+   (across all its keys), and while a charge of the wallet is pending its calls wait. Closing an allowance, its end or
+   a payee's removal can't keep a wallet waiting: nothing is owed after a failed charge.
+6. The operator's transactions go out one at a time, each with the next nonce, so parallel charges don't collide.
+7. Call ids are 16 random bytes and an HMAC, with `AGENT_ALLOWANCE_CALL_SECRET` (its own secret, at least 32
+   characters; without it allowance mode stays off), over the chain, the contract, the allowance id, the payee, the
+   amount and the random bytes. The watch (every 10 minutes) recomputes it from each `Charged` event and alerts when it
+   doesn't fit: a charge made with the operator key from somewhere else, even one reusing a real call id. Without the
+   secret the watch says so instead of skipping the check.
+8. An allowance ending in less than two minutes serves no more calls. A key that opens nothing costs one read. Answers
+   are cut at 400,000 characters, as on the x402 path.
+9. The watch reports a `PayeeSet` that removes an address only as "Payee removed" when the address was listed just
+   before; the contract also emits it for an address that never was, which changes nothing.
 
 ## Internal review (Dec 13, 2026)
 
@@ -138,10 +160,30 @@ Accepted, and said here so a later audit can weigh them:
   contract code; left for the audit.
 - **The day cap is per UTC day**, so up to twice `dailyCap` can be charged around 00:00 UTC.
 - **A client that retries a call** gets a new call id, so it is charged again, as with any paid API.
-- **One unpaid call per wallet** remains possible: revoking the approval while the API answers. The wallet's next call
-  charges it first. x402 payments carry the same risk between verification and settlement.
-- **A stolen operator key** can charge allowances up to their caps, only to listed payees (Autonomo's Safe): refundable,
-  except the 5% the splitter burns.
+- **A call the API answered and that isn't paid** stays possible: revoking the approval or closing the allowance while
+  the API answers. Since Dec 17 the answer is then withheld, as with x402, so the payee bears the API's cost of that
+  one call and nothing more.
+- **A stolen operator key** can charge allowances up to their caps, only to listed payees: refundable, except the 5%
+  the splitter burns, **only while every listed payee is Autonomo's own** (see the next section).
+
+## Payees listed later
+
+`open` takes no payee, and `charge` pays any payee that is payable when the charge is made, including one listed after
+the allowance was opened. While the only payee is Autonomo's payment Safe, a charge made with a stolen operator key is
+refundable. Once an outside payee is listed, the operator key could send the remaining caps of every open allowance to
+that payee's splitter, 95% of it to the outside payee, and a refund would depend on them; a developer who opened an
+allowance for the official APIs could only avoid it by watching `PayeeSet` and closing within the one-day delay.
+
+So no outside payee is listed on this deployment. Before the first one, a new version: each allowance stores when it
+was opened, and `charge` requires `payeeFrom[recipient] <= openedAt`, so an allowance only pays payees that were
+payable when it was opened (a payee still in its delay then, or removed and listed again later, isn't).
+
+## For the next version
+
+- Payees per allowance: `payeeFrom[recipient] <= openedAt` (above).
+- `setPayee(x, false)` returns early when `x` isn't listed, as listing does when it is, so a removal that changes
+  nothing emits nothing.
+- The trust-model comment names the owner Safe and the payee Safe separately.
 
 ## For the reviewer
 
@@ -176,7 +218,8 @@ Accepted, and said here so a later audit can weigh them:
 3. **Vercel (site):** `AGENT_ALLOWANCE_ADDRESS` (`0xa0840302E0aAC4d5b357e882c1625D9dE67cbf28`), `AGENT_ALLOWANCE_START_BLOCK` (`137142515`, the
    deployment block), `AGENT_ALLOWANCE_OPERATOR_KEY`, and
    `ALERT_TELEGRAM_CHAT_ID` if it isn't set yet (the watch and failed charges alert there; without it they only log).
-   `CRON_SECRET`, already set, also signs the call ids.
+   `AGENT_ALLOWANCE_CALL_SECRET` (since Dec 17: a random value of at least 32 characters, used for nothing else) signs
+   the call ids; without it allowance mode stays off.
    Leave `HOSTED_MCP_ALLOWANCE` off.
 4. **One small test:** turn `HOSTED_MCP_ALLOWANCE=on`, open a $1 allowance from a team wallet, make one paid call with
    its key, check the charge on chain and the `allowance` tool, close it.

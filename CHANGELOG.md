@@ -3,6 +3,18 @@
 What shipped on [autonomo.fun](https://autonomo.fun), newest first. Development happens in a private repo; this
 repo gets a copy of each release.
 
+## December 17, 2026
+
+- **Allowances: the answer comes once its payment has landed.** An agent paying from an
+  [allowance](https://autonomo.fun/playground/allowance) now gets the API's answer only after the charge for it has
+  landed on chain, the way an x402 payment works. If the charge can't go through (the allowance was closed, the
+  approval revoked, or the wallet ran short), the agent gets a payment error, the answer is withheld and nothing is
+  charged or owed, so the wallet's next calls aren't blocked. If a charge is slow to confirm, the answer waits: the
+  `allowance` tool gives it for an hour once the charge lands, and if it never lands, nothing is charged. The agent
+  key is now checked before anything else, so a key that opens nothing can't hold up a wallet's calls. Answers paid
+  from an allowance are cut at 400,000 characters, as other answers are, and the team's watch on the contract checks
+  each charge against the exact allowance, payee and amount it was made for.
+
 ## December 16, 2026
 
 - **The homepage shows both ways in, side by side.** The top of [autonomo.fun](https://autonomo.fun) now has two

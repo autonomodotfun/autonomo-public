@@ -9,11 +9,14 @@ import { ALLOWANCE_ABI, allowanceEnv, isOurCallId } from "./allowance-rules";
 // The watch on the AgentAllowance contract, run by /api/cron/allowance-watch. Every change of who can charge or be
 // paid is a public event; this reads them and tells the team, so a change nobody planned is seen within minutes. The
 // payee and operator changes only take effect a day later, which leaves time to pause (the guardian can) and to warn
-// developers. It also says when the operator is low on gas, since then calls are served and can't be charged, and
-// when a charge carries a call id this server didn't sign: the operator key is then being used by someone else, and
-// the guardian should pause.
+// developers. It also says when the operator is low on gas, since then calls can't be charged, and when a charge
+// carries a call id this server didn't sign for exactly that charge (allowance, payee and amount): the operator key is
+// then being used by someone else, and the guardian should pause. Without the call-id secret it says so on every run.
 //
 // Runs whenever AGENT_ALLOWANCE_ADDRESS is set, with allowance mode on or off.
+
+/** Past PayeeSet events are read in pieces this size, under the RPC's 10M-block limit. */
+const HISTORY_RANGE = 5_000_000n;
 
 const WATCHED = ["OperatorSet", "PayeeSet", "GuardianSet", "MaxTotalCapSet", "Paused", "Unpaused", "OwnershipTransferStarted", "OwnershipTransferred"] as const;
 const LAST_BLOCK = "mcp_allowance_watch_block";
@@ -29,17 +32,19 @@ const robinhood = defineChain({
   rpcUrls: { default: { http: [TOKEN.rpcUrl] } },
 });
 
-/** One line for the team per event. */
-export function describe(event: { eventName: string; args: Record<string, unknown>; transactionHash: string | null }): string {
+/**
+ * One line for the team per event. `listedBefore` says, for a PayeeSet that removes, whether the address was listed
+ * just before: the contract also emits it for an address that never was, which changes nothing.
+ */
+export function describe(event: { eventName: string; args: Record<string, unknown>; transactionHash: string | null }, listedBefore = true): string {
   const a = event.args;
   const tx = event.transactionHash ? ` (tx ${event.transactionHash})` : "";
   switch (event.eventName) {
     case "OperatorSet":
       return `New operator ${a.operator}, able to charge from ${new Date(Number(a.activeFrom) * 1000).toISOString()}${tx}`;
     case "PayeeSet":
-      return Number(a.payableFrom) === 0
-        ? `Payee removed: ${a.recipient}${tx}`
-        : `Payee listed: ${a.recipient}, payable from ${new Date(Number(a.payableFrom) * 1000).toISOString()}${tx}`;
+      if (Number(a.payableFrom) !== 0) return `Payee listed: ${a.recipient}, payable from ${new Date(Number(a.payableFrom) * 1000).toISOString()}${tx}`;
+      return listedBefore ? `Payee removed: ${a.recipient}${tx}` : `Removal of an address that wasn't listed, which changes nothing: ${a.recipient}${tx}`;
     case "GuardianSet":
       return `Guardian set to ${a.guardian}${tx}`;
     case "MaxTotalCapSet":
@@ -53,15 +58,33 @@ export function describe(event: { eventName: string; args: Record<string, unknow
     case "OwnershipTransferred":
       return `Ownership transferred to ${a.newOwner}${tx}`;
     case "Charged":
-      return `A charge this server didn't make: ${a.amount} of ${a.token} from ${a.owner} to ${a.recipient}. The operator key may be in other hands: pause the contract (guardian), then replace the operator${tx}`;
+      return `A charge this server didn't sign for: ${a.amount} of ${a.token} from ${a.owner} to ${a.recipient}. The operator key may be in other hands: pause the contract (guardian), then replace the operator${tx}`;
     default:
       return `${event.eventName}${tx}`;
   }
 }
 
+type Client = ReturnType<typeof createPublicClient>;
+
+/** Whether `recipient` was listed just before the PayeeSet at (block, logIndex): its last PayeeSet before that one listed it. */
+async function listedBefore(client: Client, address: Hex, recipient: Hex, block: bigint, logIndex: number, start: bigint): Promise<boolean> {
+  let last: { block: bigint; index: number; payableFrom: bigint } | null = null;
+  for (let from = start; from <= block; from += HISTORY_RANGE) {
+    const to = from + HISTORY_RANGE - 1n < block ? from + HISTORY_RANGE - 1n : block;
+    const logs = await client.getContractEvents({ address, abi: ALLOWANCE_ABI, eventName: "PayeeSet", args: { recipient }, fromBlock: from, toBlock: to });
+    for (const l of logs) {
+      const at = { block: l.blockNumber, index: l.logIndex };
+      if (at.block > block || (at.block === block && at.index >= logIndex)) continue;
+      if (!last || at.block > last.block || (at.block === last.block && at.index > last.index)) last = { ...at, payableFrom: BigInt(l.args.payableFrom ?? 0) };
+    }
+  }
+  return last !== null && last.payableFrom !== 0n;
+}
+
 /** Reads the events since the last run and returns the lines to alert, or null when there is no contract to watch. */
 export async function watchAllowance(): Promise<{ from: string; to: string; lines: string[] } | null> {
-  const address = allowanceEnv().contract;
+  const env = allowanceEnv();
+  const address = env.contract;
   if (!address) return null;
   const client = createPublicClient({ chain: robinhood, transport: http(process.env.ROBINHOOD_RPC_URL?.trim() || TOKEN.rpcUrl, { timeout: 15_000 }) });
   const db = await getDb();
@@ -72,12 +95,22 @@ export async function watchAllowance(): Promise<{ from: string; to: string; line
   const from = row ? BigInt(row.value) + 1n : start > 0n ? start : latest - MAX_RANGE;
   const to = from + MAX_RANGE < latest ? from + MAX_RANGE : latest;
   const lines: string[] = [];
+  const secret = env.callSecret;
+  if (!secret && process.env.HOSTED_MCP_ALLOWANCE?.trim() === "on") {
+    lines.push("AGENT_ALLOWANCE_CALL_SECRET isn't set (or is shorter than 32 characters): allowance mode is off, and charges can't be checked.");
+  }
   if (from <= to) {
     const logs = await client.getContractEvents({ address, abi: ALLOWANCE_ABI, fromBlock: from, toBlock: to });
-    const secret = process.env.CRON_SECRET ?? "";
     for (const l of logs) {
-      const foreign = l.eventName === "Charged" && secret !== "" && !isOurCallId(secret, String((l.args as { callId?: string }).callId));
-      if (foreign || (WATCHED as readonly string[]).includes(l.eventName)) lines.push(describe(l as unknown as Parameters<typeof describe>[0]));
+      const event = l as unknown as Parameters<typeof describe>[0];
+      if (l.eventName === "Charged") {
+        const c = l.args as { id: Hex; recipient: Hex; amount: bigint; callId: Hex };
+        if (!secret) lines.push(`A charge couldn't be checked, with no call-id secret: ${c.amount} to ${c.recipient} (tx ${l.transactionHash})`);
+        else if (!isOurCallId(secret, { contract: address, id: c.id, recipient: c.recipient, amount: c.amount, callId: c.callId })) lines.push(describe(event));
+      } else if (l.eventName === "PayeeSet" && BigInt((l.args as { payableFrom?: bigint }).payableFrom ?? 0) === 0n) {
+        const recipient = (l.args as { recipient: Hex }).recipient;
+        lines.push(describe(event, await listedBefore(client, address, recipient, l.blockNumber, l.logIndex, start)));
+      } else if ((WATCHED as readonly string[]).includes(l.eventName)) lines.push(describe(event));
     }
   }
   if (latest - to > MAX_RANGE) {

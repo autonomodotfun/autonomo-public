@@ -14,11 +14,12 @@ import { encodeAbiParameters, keccak256, parseAbi, toHex, type Hex } from "viem"
 // of it.
 //
 // One wallet can open several allowances, but its balance and its approval are shared by all of them. So the rules
-// below go by wallet, not by key: one call at a time per wallet, and a charge that failed after its call was served is
-// owed by the wallet and retried before any of its keys is served again.
+// below go by wallet, not by key: one call at a time per wallet. An answer is only given once its charge has landed;
+// a charge sent and not yet seen to land holds the answer, and the wallet's next call waits until that charge has
+// landed or can no longer land (allowance-mode.ts).
 //
-// OFF unless HOSTED_MCP_ALLOWANCE=on and both AGENT_ALLOWANCE_ADDRESS and AGENT_ALLOWANCE_OPERATOR_KEY are set. The
-// contract isn't audited yet (contracts/robinhood/AGENT_ALLOWANCE.md).
+// OFF unless HOSTED_MCP_ALLOWANCE=on and AGENT_ALLOWANCE_ADDRESS, AGENT_ALLOWANCE_OPERATOR_KEY and
+// AGENT_ALLOWANCE_CALL_SECRET are all set. The contract's review: contracts/robinhood/AGENT_ALLOWANCE.md.
 
 export const ALLOWANCE_NETWORK = "eip155:4663";
 
@@ -27,8 +28,15 @@ export const ALLOWANCE_NETWORK = "eip155:4663";
  * together. Longer than /mcp's maxDuration, so a lock never ends while its call still runs.
  */
 export const LOCK_MS = 180_000;
-/** A charge still owed after this long is dropped (the team was told when it failed). */
+/** How long an answer held for a charge that landed late can still be fetched with the allowance tool. */
+export const HELD_MS = 3_600_000;
+/** How long a charge owed under the old rules (before Dec 17, 2026) was kept: the reach of the lookup for its transaction. */
 export const OWED_MAX_MS = 30 * 86_400_000;
+/** A sent charge not seen to land is looked at this many times, this far apart, before its answer is held. */
+export const PENDING_LOOKS = 8;
+export const PENDING_STEP_MS = 3_000;
+/** The call-id secret must be at least this long. */
+export const MIN_CALL_SECRET = 32;
 /** An allowance ending sooner than this serves no more calls: the charge after the call could come too late. */
 export const EXPIRY_MARGIN_S = 120n;
 /**
@@ -70,16 +78,22 @@ export const ALLOWANCE_ABI = parseAbi([
   "event OwnershipTransferred(address indexed previousOwner, address indexed newOwner)",
 ]);
 
-export type AllowanceEnv = { on: boolean; contract: Hex | null; operatorKey: boolean };
+export type AllowanceEnv = { on: boolean; contract: Hex | null; operatorKey: boolean; callSecret: string | null };
 
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 
-/** Whether allowance mode is on: the switch, a contract address and an operator key. */
+/**
+ * Whether allowance mode is on: the switch, a contract address, an operator key and the call-id secret
+ * (AGENT_ALLOWANCE_CALL_SECRET, its own, at least 32 characters). Without the secret no charge is made, and the watch
+ * reports it (allowance-watch.ts).
+ */
 export function allowanceEnv(env: Record<string, string | undefined> = process.env): AllowanceEnv {
   const contract = env.AGENT_ALLOWANCE_ADDRESS?.trim() ?? "";
   const valid = ADDRESS.test(contract) ? (contract as Hex) : null;
   const operatorKey = Boolean(env.AGENT_ALLOWANCE_OPERATOR_KEY?.trim());
-  return { on: env.HOSTED_MCP_ALLOWANCE?.trim() === "on" && valid !== null && operatorKey, contract: valid, operatorKey };
+  const secret = env.AGENT_ALLOWANCE_CALL_SECRET?.trim() ?? "";
+  const callSecret = secret.length >= MIN_CALL_SECRET ? secret : null;
+  return { on: env.HOSTED_MCP_ALLOWANCE?.trim() === "on" && valid !== null && operatorKey && callSecret !== null, contract: valid, operatorKey, callSecret };
 }
 
 export type AgentKey = { owner: Hex; keyHash: Hex; id: Hex };
@@ -138,25 +152,60 @@ export function refusal(a: Allowance | null, chargeable: bigint, price: bigint, 
   return null;
 }
 
-/** The names of a wallet's lock and owed charge in desk_state (src/db/schema.ts), the database's small named values. */
+/** The names of a wallet's lock, pending charge and held answer in desk_state (src/db/schema.ts), the database's small named values. */
 export const lockName = (owner: string) => `mcp_allowance_lock:${owner.toLowerCase()}`;
+export const PENDING_PREFIX = "mcp_allowance_pending:";
+export const pendingName = (owner: string) => `${PENDING_PREFIX}${owner.toLowerCase()}`;
+export const HELD_PREFIX = "mcp_allowance_held:";
+export const heldPrefixOf = (owner: string) => `${HELD_PREFIX}${owner.toLowerCase()}:`;
+export const heldName = (owner: string, callId: string) => `${heldPrefixOf(owner)}${callId.toLowerCase()}`;
+/** Charges owed under the old rules, before Dec 17, 2026: the watch settles or drops any left (allowance-mode.ts). */
 export const OWED_PREFIX = "mcp_allowance_owed:";
-export const owedName = (owner: string) => `${OWED_PREFIX}${owner.toLowerCase()}`;
-
-/**
- * A charge not seen to land after its call was served: owed by the wallet. A charge can land after the server stopped
- * waiting for it (Dec 13, 2026: a slow RPC took ~35 s), so the contract is asked whether the call id was charged
- * before an owed charge is retried or shown, and the watch settles the ones that landed every 10 minutes. A retry is
- * the same charge, same allowance and same call id, so it can't be charged twice: the contract refuses a call id it
- * has charged (AlreadyCharged).
- *
- * `row` is the call's row in gateway_calls, marked paid once the charge is seen; `tx` the last charge sent for it, if
- * one was. Charges owed before these were kept have neither.
- */
-export type Owed = { id: Hex; recipient: string; amount: string; callId: Hex; token: string; slug: string; at: string; row?: number; tx?: string };
 
 /** 32 bytes in hex: allowance ids, call ids, transaction hashes. */
 export const BYTES32 = /^0x[0-9a-f]{64}$/i;
+const HEX = /^0x[0-9a-f]+$/i;
+
+/** A charge's signed transaction: its hash, its nonce and its bytes, so it can be looked for, and sent again as it is. */
+export type Sent = { tx: Hex; nonce: number; raw: Hex };
+
+/**
+ * A charge sent and not seen to land when its call ended: its answer is held (Held) and the wallet's next call waits
+ * until the charge has landed or can no longer land. Only this one signed transaction is ever sent for the call, so it
+ * can't be charged twice; the contract also refuses a call id it has charged (AlreadyCharged).
+ *
+ * `row` is the call's row in gateway_calls, marked paid once the charge is seen.
+ */
+export type Pending = Sent & { id: Hex; recipient: string; amount: string; callId: Hex; token: string; slug: string; at: string; row?: number };
+
+export function parsePending(value: string | null): Pending | null {
+  if (!value) return null;
+  try {
+    const { row, ...p } = JSON.parse(value) as Pending;
+    if (!BYTES32.test(p.id) || !BYTES32.test(p.callId) || !BYTES32.test(p.tx) || !/^\d+$/.test(p.amount)) return null;
+    if (!Number.isSafeInteger(p.nonce) || p.nonce < 0 || typeof p.raw !== "string" || !HEX.test(p.raw)) return null;
+    return { ...p, ...(Number.isSafeInteger(row) && row! > 0 ? { row } : {}) };
+  } catch {
+    return null;
+  }
+}
+
+/** The answer of a call whose charge was sent and not seen to land: given by the allowance tool once it lands, for HELD_MS. */
+export type Held = { id: Hex; callId: Hex; slug: string; at: string; answer: string };
+
+export function parseHeld(value: string | null): Held | null {
+  if (!value) return null;
+  try {
+    const h = JSON.parse(value) as Held;
+    if (!BYTES32.test(h.id) || !BYTES32.test(h.callId) || typeof h.answer !== "string" || Number.isNaN(Date.parse(h.at))) return null;
+    return h;
+  } catch {
+    return null;
+  }
+}
+
+/** A charge owed under the old rules (before Dec 17, 2026), when an answer was given before its charge landed. */
+export type Owed = { id: Hex; recipient: string; amount: string; callId: Hex; token: string; slug: string; at: string; row?: number; tx?: string };
 
 export function parseOwed(value: string | null): Owed | null {
   if (!value) return null;
@@ -169,17 +218,28 @@ export function parseOwed(value: string | null): Owed | null {
   }
 }
 
-// Call ids: 16 random bytes, then 16 bytes of an HMAC of them with a server secret. Every charge this server makes
-// carries one, so the watch (allowance-watch.ts) can tell a charge made with a stolen operator key: it can't sign its
-// call ids without the secret too.
-const tag = (secret: string, random: string) => createHmac("sha256", secret).update(`autonomo-allowance-call:${random}`).digest("hex").slice(0, 32);
+// Call ids: 16 random bytes, then 16 bytes of an HMAC with the call-id secret over the chain, the contract, the
+// allowance, the payee, the amount and those random bytes. Every charge this server makes carries one, so the watch
+// (allowance-watch.ts) can tell a charge made with a stolen operator key: it can't sign a call id for a charge without
+// the secret too, and a call id copied from another charge doesn't fit this one's allowance, payee or amount.
+export type CallFields = { contract: string; id: string; recipient: string; amount: bigint | string };
 
-export function makeCallId(secret: string, random: Uint8Array): Hex {
+const CHAIN_ID = ALLOWANCE_NETWORK.split(":")[1];
+const tag = (secret: string, f: CallFields, random: string) =>
+  createHmac("sha256", secret)
+    .update(`autonomo-allowance-call:v2:${CHAIN_ID}:${f.contract.toLowerCase()}:${f.id.toLowerCase()}:${f.recipient.toLowerCase()}:${String(f.amount)}:${random}`)
+    .digest("hex")
+    .slice(0, 32);
+
+export function makeCallId(secret: string, f: CallFields, random: Uint8Array): Hex {
+  if (secret.length < MIN_CALL_SECRET) throw new Error("AGENT_ALLOWANCE_CALL_SECRET isn't set");
   const r = toHex(random).slice(2, 34).padEnd(32, "0");
-  return `0x${r}${tag(secret, r)}`;
+  return `0x${r}${tag(secret, f, r)}`;
 }
 
-export function isOurCallId(secret: string, callId: string): boolean {
-  const m = /^0x([0-9a-f]{32})([0-9a-f]{32})$/i.exec(callId);
-  return m !== null && tag(secret, m[1].toLowerCase()) === m[2].toLowerCase();
+/** Whether a charge's call id was signed by this server for exactly this charge. */
+export function isOurCallId(secret: string, f: CallFields & { callId: string }): boolean {
+  if (secret.length < MIN_CALL_SECRET) return false;
+  const m = /^0x([0-9a-f]{32})([0-9a-f]{32})$/i.exec(f.callId);
+  return m !== null && tag(secret, f, m[1].toLowerCase()) === m[2].toLowerCase();
 }

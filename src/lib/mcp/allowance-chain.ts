@@ -9,21 +9,22 @@ import { TOKEN } from "@/lib/constants";
 import { forward, getGateway, recordCall } from "@/lib/gateway/gateway";
 import { BURN_BPS, noteBurnCall } from "@/lib/payments/burn";
 import { railForAsset } from "@/lib/payments/payments";
-import { ALLOWANCE_ABI, LOCK_MS, OWED_MAX_MS, allowanceEnv, makeCallId, type Allowance } from "./allowance-rules";
+import { ALLOWANCE_ABI, LOCK_MS, OWED_MAX_MS, allowanceEnv, makeCallId, type Allowance, type Sent } from "./allowance-rules";
 import { noteKnownKey } from "./limit";
 import type { AllowanceDeps } from "./allowance-mode";
 import { decodeHeader, isPaymentRequired, PAYER_HEADER } from "./x402-pass";
 
 // The real chain, database and gateway parts of allowance mode (allowance-mode.ts).
 //
-// Env (allowance mode stays off without all three, see allowanceEnv):
+// Env (allowance mode stays off without the first four, see allowanceEnv):
 //   HOSTED_MCP_ALLOWANCE=on            the switch
-//   AGENT_ALLOWANCE_ADDRESS            the AgentAllowance contract (deployed Dec 13, 2026; not audited yet)
+//   AGENT_ALLOWANCE_ADDRESS            the AgentAllowance contract (deployed Dec 13, 2026)
 //   AGENT_ALLOWANCE_OPERATOR_KEY       the operator's key: a wallet with a little ETH for gas and nothing else
+//   AGENT_ALLOWANCE_CALL_SECRET        signs this server's call ids (allowance-rules.ts makeCallId): its own random
+//                                      value, at least 32 characters, used for nothing else
 //   AGENT_ALLOWANCE_START_BLOCK        the deployment block, where event lookups start: Robinhood Chain's own block
 //                                      number, as the deploy script prints it (not block.number in a contract, which is
 //                                      the parent chain's here)
-//   CRON_SECRET                        also signs this server's call ids (allowance-rules.ts makeCallId)
 
 const robinhood = defineChain({
   id: TOKEN.chainId,
@@ -53,7 +54,7 @@ function operator() {
 
 /** How far back the allowance tool looks for charges: about 11 hours of Robinhood Chain blocks (~8.7 a second). */
 const LOOKBACK_BLOCKS = 350_000n;
-/** How far back a charge being settled is looked for: as long as a charge stays owed, at up to 10 blocks a second. */
+/** How far back the transaction of a charge owed under the old rules is looked for: as long as one stayed owed, at up to 10 blocks a second. */
 const OWED_LOOKBACK_BLOCKS = BigInt((OWED_MAX_MS / 1000) * 10);
 
 /** The contract's own refusal, by name ("AlreadyCharged"...), or null when the error isn't one. */
@@ -106,30 +107,30 @@ const chain: AllowanceDeps["chain"] = {
     }
     const data = encodeFunctionData({ abi: ALLOWANCE_ABI, functionName: "charge", args });
     const wallet = createWalletClient({ account, chain: robinhood, transport: transport() });
-    // Signed here, the way viem's own send does it, so the transaction's hash is known even when sending it fails: an
-    // RPC that times out may have taken it all the same (Dec 13, 2026: a charge whose send timed out landed ~20 s
-    // later). An error after signing carries the hash in `tx`, and allowance-mode.ts asks the chain before calling the
-    // charge owed.
-    const hash = await withOperatorLock(async () => {
-      const send = async () => {
+    // Signed here, the way viem's own send does it, so the transaction is known even when sending it fails: an RPC
+    // that times out may have taken it all the same (Dec 13, 2026: a charge whose send timed out landed ~20 s later).
+    // An error after signing carries it in `sent` (hash, nonce, bytes), and allowance-mode.ts holds the answer until
+    // chargeState says whether it landed.
+    const sent = await withOperatorLock(async () => {
+      const send = async (): Promise<Sent> => {
         const pending = await publicClient().getTransactionCount({ address: account.address, blockTag: "pending" });
         const [n, at] = ((await state.get(NONCE)) ?? "0:0").split(":").map(Number);
         const nonce = Date.now() - at < NONCE_TRUST_MS ? Math.max(pending, n) : pending;
         const prepared = await wallet.prepareTransactionRequest({ account, chain: robinhood, to: contract(), data, nonce });
-        const signed = await account.signTransaction(prepared as never);
-        const h = keccak256(signed);
+        const raw = (await account.signTransaction(prepared as never)) as Hex;
+        const signed: Sent = { tx: keccak256(raw), nonce, raw };
         try {
-          await wallet.sendRawTransaction({ serializedTransaction: signed });
+          await wallet.sendRawTransaction({ serializedTransaction: raw });
         } catch (e) {
           const message = String((e as Error)?.message);
           // Refused for its nonce, so it can't land: sent again below, with the count read again.
           if (/nonce too low/i.test(message)) throw e;
           // "already known": this very transaction is with the node already. Anything else, a timeout first, may
           // have reached it.
-          if (!/already known/i.test(message)) throw Object.assign(e as Error, { tx: h });
+          if (!/already known/i.test(message)) throw Object.assign(e as Error, { sent: signed });
         }
         await state.set(NONCE, `${nonce + 1}:${Date.now()}`);
-        return h;
+        return signed;
       };
       try {
         return await send();
@@ -142,14 +143,41 @@ const chain: AllowanceDeps["chain"] = {
     });
     let receipt;
     try {
-      receipt = await publicClient().waitForTransactionReceipt({ hash, timeout: 20_000 });
+      receipt = await publicClient().waitForTransactionReceipt({ hash: sent.tx, timeout: 20_000 });
     } catch (e) {
-      throw Object.assign(e as Error, { tx: hash });
+      throw Object.assign(e as Error, { sent });
     }
     // viem answers with another transaction's receipt when that one took the nonce: then this charge can't land.
-    if (receipt.transactionHash.toLowerCase() !== hash.toLowerCase()) throw Object.assign(new Error("charge replaced"), { name: "ChargeReplaced" });
+    if (receipt.transactionHash.toLowerCase() !== sent.tx.toLowerCase()) throw Object.assign(new Error("charge replaced"), { name: "ChargeReplaced" });
     if (receipt.status !== "success") throw Object.assign(new Error("charge reverted"), { name: "ChargeReverted" });
-    return { tx: hash };
+    return { tx: sent.tx };
+  },
+  async chargeState(p) {
+    const client = quickClient();
+    const charged = () => client.readContract({ address: contract(), abi: ALLOWANCE_ABI, functionName: "charged", args: [p.id, p.callId] });
+    try {
+      if (await charged()) return "charged";
+      const receipt = await client.getTransactionReceipt({ hash: p.tx }).catch(() => null);
+      // Mined and reverted: its nonce is spent, so it can never land.
+      if (receipt) return receipt.status === "success" ? ((await charged()) ? "charged" : "unknown") : "failed";
+      // Its nonce went to another transaction: it can never land. Asked again after, in case it was this one.
+      const mined = await client.getTransactionCount({ address: operator().address, blockTag: "latest" });
+      if (mined > p.nonce) return (await charged()) ? "charged" : "failed";
+      // Its nonce is still free. If the node has lost it, the same signed transaction goes again: never a new charge.
+      const known = await client.getTransaction({ hash: p.tx }).then(
+        () => true,
+        () => false,
+      );
+      if (!known) {
+        await createWalletClient({ chain: robinhood, transport: transport() })
+          .sendRawTransaction({ serializedTransaction: p.raw })
+          .catch((e) => console.error("allowance charge resend failed", (e as Error)?.name));
+      }
+      return "unknown";
+    } catch (e) {
+      console.error("allowance charge state lookup failed", (e as Error)?.name);
+      return "unknown";
+    }
   },
   async wasCharged(id, callId) {
     try {
@@ -233,12 +261,12 @@ const state: AllowanceDeps["state"] = {
 
 const { gatewayCalls } = schema;
 
-/** Marks an owed call paid by its charge (allowance-mode.ts). */
+/** Marks a call paid by its charge (allowance-mode.ts): by its row, or for a charge owed under the old rules by a match. */
 const settle: AllowanceDeps["gateway"]["settle"] = async (wallet, owed, tx) => {
   const db = await getDb();
   let row = owed.row ?? null;
   if (row === null) {
-    // Owed before its row was kept with it: the wallet's unpaid row of that call. A wallet's calls run one at a time,
+    // Owed before rows were kept with it (Dec 13, 2026): the wallet's unpaid row of that call. A wallet's calls run one at a time,
     // so its first such row between the call's start and the end of its lock is that call's.
     const g = await getGateway(owed.slug);
     if (!g) return false;
@@ -298,6 +326,7 @@ export function allowanceDeps(doFetch: typeof fetch = fetch): AllowanceDeps {
     alert: alertTeam,
     known: noteKnownKey,
     now: () => new Date(),
-    callId: () => makeCallId(process.env.CRON_SECRET ?? "", crypto.getRandomValues(new Uint8Array(16))),
+    callId: (f) => makeCallId(allowanceEnv().callSecret ?? "", { contract: contract(), ...f }, crypto.getRandomValues(new Uint8Array(16))),
+    sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
   };
 }

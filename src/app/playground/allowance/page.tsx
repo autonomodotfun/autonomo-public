@@ -85,7 +85,8 @@ export default function AllowancePage() {
         </li>
         <li>
           Each paid call is checked against your caps first. Only when the API has answered is its price charged, from your
-          wallet to the API&apos;s payee: one public transaction per call. A call the API fails isn&apos;t charged.
+          wallet to the API&apos;s payee: one public transaction per call. The agent gets the answer once that charge has
+          landed. A call the API fails isn&apos;t charged.
         </li>
         <li>
           Calls paid from one wallet run one at a time, so two can&apos;t slip past a cap together. Calls cheaper than 0.01
