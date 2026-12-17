@@ -5,6 +5,13 @@ repo gets a copy of each release.
 
 ## December 17, 2026
 
+- **Token Risk scores tokens the launchpad didn't launch.** Bridged tokens, partners' tokens and tokens from other
+  launchers on Robinhood Chain used to get "no launch found". Their contract is now checked instead: whether its code is
+  verified, whether it can be upgraded, its owner and whether it's paused, its top holders with pools and lockers set
+  apart, and what a seller could get out of its deepest pool. The launch checks that can't run are named in the answer
+  (`risk.checks.notRun`). Token Report shows the score, with `launchpad: false` and the contract's facts, instead of a
+  caution that there was none.
+
 - **Agent keys: the same call twice is paid once.** If an agent asks for the same thing again with the same
   [agent key](https://autonomo.fun/mcp/allowance) within two minutes of a paid answer, it gets that answer back with a
   note, and nothing is charged again. An agent that gives up on a slow call and asks again pays once, even if its

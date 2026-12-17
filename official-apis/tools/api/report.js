@@ -549,7 +549,17 @@ export function buildReport({ token, risk, holders, dev, site, siteUrl, page = n
       price,
       cost: costBlock,
       ...(costNote ? { costNote } : {}),
-      risk: r ? { level: r.risk?.level ?? null, score: r.risk?.score ?? null, meaning: r.risk?.meaning ?? null, flags: r.risk?.flags ?? [] } : null,
+      risk: r
+        ? {
+            level: r.risk?.level ?? null,
+            score: r.risk?.score ?? null,
+            meaning: r.risk?.meaning ?? null,
+            flags: r.risk?.flags ?? [],
+            // A token the launchpad didn't launch was scored from its contract: what that says, and the launch checks
+            // that couldn't run.
+            ...(r.history?.launchpad === false ? { launchpad: false, contract: r.contract ?? null, notRun: r.risk?.checks?.notRun ?? [] } : {}),
+          }
+        : null,
       holders: holdersBlock,
       dev: devBlock,
       site: siteBlock,

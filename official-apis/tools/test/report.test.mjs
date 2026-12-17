@@ -618,3 +618,18 @@ test("a top holder the launch exempted says so in the report", () => {
   assert.equal(top[0].exemptedAtLaunch, true);
   assert.equal(top[1].exemptedAtLaunch, undefined);
 });
+
+test("a token the launchpad didn't launch is scored from its contract, and the report says so", () => {
+  const contract = { name: "Token", verified: true, scam: false, proxy: null, owner: null, ownerRenounced: null, paused: null };
+  const r = risk("low");
+  r.body.history = { transfers: null, launchpad: false, note: "Not launched on the Robinhood Chain launchpad." };
+  r.body.contract = contract;
+  r.body.risk.checks = { ran: ["holderConcentration", "contract"], notRun: ["creatorSales", "launchBlockBuyers", "botVolume"] };
+  const body = report({ risk: r }).body;
+  assert.equal(body.risk.launchpad, false);
+  assert.deepEqual(body.risk.contract, contract);
+  assert.deepEqual(body.risk.notRun, ["creatorSales", "launchBlockBuyers", "botVolume"]);
+  assert.equal(body.verdict.flags.some((f) => f.code === "not_launchpad"), false);
+  // A launchpad token's risk block is as before.
+  assert.equal(report().body.risk.launchpad, undefined);
+});

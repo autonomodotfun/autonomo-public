@@ -7,7 +7,7 @@ All gateways use the same upstream base, `https://tools.autonomo.fun/v1`, and th
 | --- | --- | --- |
 | `token-price` (retired) | `/v1/price/autonomo` | The live $AUTONOMO price. Retired Nov 23, 2026: use `token-lookup` with $AUTONOMO's address, `0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96`. Its gateway is paused; the route stays so it can be turned back on |
 | `new-launches` | `/v1/launches?limit=10&chain=robinhood\|base` | The newest Robinhood Chain launchpad tokens: age, buys, sells, market cap, curve progress. With `chain=base`: the newest Clanker and Zora launches, with price, market cap, main pool and 24 h trades from DexScreener |
-| `token-risk` | `/v1/risk/<token>?chain=robinhood\|base` | Rug-risk score: holder concentration, creator, launch-block buyers, bot volume and what a seller could get out of the pool or curve. The score counts warning signs, and `risk.meaning` says what it means (a 0 is "no scam pattern found", not "safe"). Reads Base too: with `chain=base`, or on its own when the token is only there |
+| `token-risk` | `/v1/risk/<token>?chain=robinhood\|base` | Rug-risk score: holder concentration, creator, launch-block buyers, bot volume and what a seller could get out of the pool or curve. The score counts warning signs, and `risk.meaning` says what it means (a 0 is "no scam pattern found", not "safe"). A Robinhood Chain token the launchpad didn't launch is scored from its contract instead (verified, upgradeable, owner, paused) and Blockscout's top holders, with `history.launchpad: false`. Reads Base too: with `chain=base`, or on its own when the token is only there |
 | `token-lookup` | `/v1/price/<token>?chain=robinhood\|base` | Live price and market cap of any Robinhood Chain launchpad token, from its bonding curve or, once it has graduated, its launchpad Uniswap v4 pool (USDG and WETH too). On Base: its deepest DexScreener pool, with what the pool holds in ETH or USDC; finds a Base token on its own |
 | `tx-explainer` | `/v1/tx/<hash>?chain=robinhood\|base` | A transaction in plain English: launches, curve buys and sells (router and bundled buys grouped), buys and sells in Uniswap v4 pools (who traded, what reached the pool, what a hook kept), tokens created and burned with their share of the supply, spending permissions, ownership changes, pauses and code changes, the function called, transfers, fee. Each action has `details` with the amounts as numbers, and `flags` gives each finding a fixed `code`. On Base: Clanker and Zora launches with where the supply went, swaps as one line, and the fee including the L1 part. Finds a Base transaction on its own |
 | `tx-preview` | `POST /v1/preview` `{chain, from, calls: [{to, data, value}]}`, or `/v1/preview?request=<the same JSON, base64url or URL-encoded>` | What 1 to 3 unsigned calls would do if they were sent now, in order on the latest block, stopping at the first that reverts. `outcome` (each call's status, gas and the decoded reason), `gas` (with the fee in ETH and USD, and whether the sender holds it), `balance_changes` for `from` (measured, not taken from events), `approvals` (ERC-20, NFTs, Permit2; `unlimited`, and what's left after the calls), `other_recipients`, `touched` (contracts with verified or not, age and proxy), `warnings` with fixed codes, and an `explanation`. Never takes a key, a signature or a signed transaction. No fallback between chains |
@@ -101,6 +101,24 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
   `uniqueBuyers`, `volumeEth`) are then null, the bot volume check doesn't run (`risk.checks.notRun`), and `history`
   says so. Checked Dec 11, 2026 on a token with 156,000 transfers: every figure the same as the replay, the holder
   count one higher. A token with 1.2 million transfers took longer than 30 s to replay before.
+- Token Risk on a Robinhood Chain token the launchpad didn't launch (`api/_riskcontract.js`): bridged tokens,
+  partners' tokens, other launchers'. Until Dec 17, 2026 these answered 404, and Token Report and Safe Swap cautioned
+  that there was no score. There's no curve, launch block or curve trades, so creator sales, launch-block buyers and
+  bot volume are in `risk.checks.notRun`, and `history.launchpad` is false. Read instead, in `contract`: whether the
+  source is verified, the proxy type and whether it can be upgraded (a minimal clone can't), the implementation and an
+  EIP-1967 admin, Blockscout's scam mark, `owner()` and whether it's renounced (zero or dead), and `paused()`. Holders
+  are Blockscout's top 50 with pools, lockers, vesting and launch contracts (by name) and burns set apart, as on Base
+  but without vaults, which here are lending and yield vaults. Concentration counts wallets only, smart wallets, Safes
+  and contracts named as a treasury, reserve or escrow included: an established token is held mostly by lending
+  markets, vaults and bridges (on Dec 17, 57% of USDG's circulating supply), which aren't one owner. Other contracts
+  are `holders.contractsPercent`, named and unnamed. Flags: the launchpad thresholds for concentration, the creator's
+  holding, the holder count, 24 hour sells and liquidity, plus unnamed contracts (2 points from 40%, 1 from 20%),
+  paused or marked as a scam (3 each), unverified source (2), an upgradeable proxy or an owner that hasn't renounced
+  (1 each). A `PonsV2LauncherToken` with no launch found is a launchpad token whose launch couldn't be read: 503, never
+  a score without its launch checks. An address that isn't a token on Robinhood Chain is still a 404, so a Base token
+  is still found on Base. About 4 Blockscout requests and a DexScreener request; 5.6 to 7.5 s locally on the public RPC
+  (Dec 17, 2026), PONS 0, CASHCAT 2, AI 1, HOOKR 1, USDG 2, WETH 2, STONKBROKER 6 (an escrow reserve holds 52% of
+  circulating supply), Little John 8 (unverified, one wallet 38%, no pool).
 - `BLOCKSCOUT_RPS` (optional, default 13): requests a second sent to Blockscout. The Builder plan allows 15; set 4
   on the free plan.
 - Portfolio discovery scans incoming transfers within a time budget so answers stay well inside the gateway's 25 s.
@@ -201,7 +219,7 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
     top 10 wallets 25% / 40%, wallets with a shared funder 5% / 15%, snipers still holding 3% / 10%, price impact 10% /
     25%, round-trip loss 15% / 35%. A high Risk Checker score blocks and a medium one cautions. No route back blocks.
     Cautions only: unnamed contracts from 20% (real contracts only: smart wallets are wallets), under 50 holders, under an hour old, a creator
-    who sold or sent at least half of what they bought, and a token that isn't a launchpad token. Any block blocks; two
+    who sold or sent at least half of what they bought, and a token the Risk Checker couldn't score. Any block blocks; two
     cautions make a caution.
   - **Quote id.** The quote, signed with `SWAP_QUOTE_SECRET`, which must be set: a random value of its own, never the
     gateway key, so nobody who can call the API can sign a verdict. Without it the API answers 503. Nothing is kept
@@ -462,7 +480,9 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
   - **Fails closed.** A risk, holders or dev check that can't run answers 503 with `Retry-After`, so the caller isn't
     charged; the checks it did finish stay in their caches, and asking again a minute later is quick. The report
     stops waiting at 21 s, inside the gateway's 25. A token none of the checks finds is a 404. No creator found, no
-    Risk Checker score (not a launchpad token) and no website still make a report, with those blocks null.
+    Risk Checker score and no website still make a report, with those blocks null. A token the launchpad didn't launch
+    is scored from its contract: the risk block then carries `launchpad: false`, the `contract` facts and the checks
+    that couldn't run (`notRun`).
   - **Measured Dec 1, 2026** on this PC (public RPC): about 8 to 10 s for a token none of the checks had cached,
     $AUTONOMO included. The public RPC can answer 429 on a long curve history, and the report is then a 503.
 

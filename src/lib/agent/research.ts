@@ -562,10 +562,10 @@ export async function researchToken(token: string, send: (e: ResearchEvent) => v
   if (!paid.ok) {
     // Token Risk answers 404 for tokens it doesn't cover, and the gateway takes no payment for that.
     const notCovered = /\b404\b/.test(paid.error);
-    send({ type: "step", step: "risk", state: "fail", detail: notCovered ? "No launch found" : paid.error });
+    send({ type: "step", step: "risk", state: "fail", detail: notCovered ? "No token found" : paid.error });
     send({
       type: "error",
-      message: notCovered ? "No launch found for this token. Reports cover tokens launched on the Robinhood Chain launchpad." : paid.error,
+      message: notCovered ? "No token found at this address on Robinhood Chain or Base." : paid.error,
     });
     return { ok: false, refund: true };
   }

@@ -1,4 +1,5 @@
-// Official Autonomo API: a rug-risk check for tokens launched on the Robinhood Chain launchpad.
+// Official Autonomo API: a rug-risk check for tokens on Robinhood Chain, read most deeply for tokens launched on its
+// launchpad.
 //
 // GET /v1/risk/<token address>   (header: x-api-key: <TOOLS_API_KEY>)
 //
@@ -13,6 +14,11 @@
 // count come from Blockscout's list, the balances that matter from the chain, and its trades from the last day. The
 // all-time trade counts are then null, the bot volume check doesn't run (checks.notRun), and `history` says so.
 //
+// A token the launchpad didn't launch (bridged in, a partner's, another launcher's) has no curve or launch block to
+// read: its contract is checked instead (_riskcontract.js): verified or not, upgradeable or not, owner, paused,
+// Blockscout's top holders with pools and lockers set apart, and the deepest DexScreener pool. The launch checks are
+// named in `checks.notRun`, and `history.launchpad` is false.
+//
 // This is a heuristic, not advice: a low score doesn't make a token safe. The score counts warning signs, so a 0
 // means none was found, and `risk.meaning` says so in words next to it (_riskscore.js).
 //
@@ -25,6 +31,7 @@ import { base } from "viem/chains";
 import { addressKinds, badChain, blockscout, chainNotReady, chainReady, chainRequest, checkOnChain, findPool, findsOldLaunches, hasBlockscout, launchLog } from "./_lib.js";
 import { fetchPairs, poolsFrom } from "./_pools.js";
 import { checkBaseRisk } from "./_riskbase.js";
+import { checkContractRisk } from "./_riskcontract.js";
 import { liquidityFlag, meaningOf, NOTHING_FOUND } from "./_riskscore.js";
 
 const TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
@@ -175,6 +182,11 @@ async function check(token) {
     hasBlockscout() ? blockscout(`/api/v2/tokens/${token}/counters`).catch(() => null) : null,
   ]);
   if (!launch) {
+    // A token from anywhere else gets the contract-level check, which reads Blockscout. An address that isn't a token
+    // here (a Base token, say) is a 404, so checkOnChain still looks for it on Base.
+    if (hasBlockscout()) {
+      return (await checkContractRisk(token)) ?? { status: 404, body: { error: "not_found", message: "No token found at this address on Robinhood Chain." } };
+    }
     return {
       status: 404,
       body: { error: "not_found", message: findsOldLaunches() ? "No launch found for this token on the Robinhood Chain launchpad." : "No launch found for this token on the Robinhood Chain launchpad in the last ~13 days." },

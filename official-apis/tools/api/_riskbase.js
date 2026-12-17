@@ -65,22 +65,37 @@ export async function dexPools(token, ethPrice) {
   }
 }
 
-/** What a big holder is when it isn't a person: "pool", "launch" (a launchpad contract), or null. */
-async function kindOf(address, token, known, client) {
+/** What a big holder is when it isn't a person: "pool", "launch" (a launchpad contract), or null. Also used for
+ * Robinhood Chain tokens that weren't launched on the launchpad (_riskcontract.js), with that chain and its names. */
+export async function kindOf(address, token, known, client, { chain = CHAINS.base, launchName = LAUNCH_NAME } = {}) {
   if (known.pools.has(address)) return "pool";
   if (known.launch.has(address)) return "launch";
   if (known.people.has(address)) return null;
   if (known.unnamed.has(address)) return (await isPoolOf(address, token, client)) ? "pool" : null;
   // A wallet or an EIP-7702 smart wallet is a holder; only a real contract can be a pool or a launch contract.
-  const kind = (await addressKinds([address], CHAINS.base)).get(address)?.kind ?? "wallet";
+  const kind = (await addressKinds([address], chain)).get(address)?.kind ?? "wallet";
   if (kind !== "contract") return null;
   // Launch contracts got their supply in the launch transaction itself (vaults, lockers, airdrops).
   if (known.launchRecipients.has(address)) return (await isPoolOf(address, token, client)) ? "pool" : "launch";
   // Blockscout can take seconds to name a contract; past 3 s it counts as unnamed.
-  const name = await Promise.race([contractName(address, CHAINS.base), new Promise((r) => setTimeout(() => r(null), 3_000))]);
+  const name = await Promise.race([contractName(address, chain), new Promise((r) => setTimeout(() => r(null), 3_000))]);
   if (/pool|pair/i.test(name ?? "") || (await isPoolOf(address, token, client))) return "pool";
-  if (LAUNCH_NAME.test(name ?? "")) return "launch";
+  if (launchName.test(name ?? "")) return "launch";
   return null;
+}
+
+/** Sorts the holders Blockscout lists into `known`: wallets (smart wallets too) are people, a named contract is a
+ * pool, a launch contract or a person by its name, and an unnamed contract is left for the pool check alone. */
+export function sortListed(items, known, launchName = LAUNCH_NAME) {
+  for (const h of items) {
+    const a = low(h.address?.hash);
+    const n = h.address?.name ?? "";
+    if (!h.address?.is_contract || h.address?.proxy_type === "eip7702") known.people.add(a);
+    else if (/pool|pair/i.test(n)) known.pools.add(a);
+    else if (launchName.test(n)) known.launch.add(a);
+    else if (n) known.people.add(a);
+    else known.unnamed.add(a);
+  }
 }
 
 export async function checkBaseRisk(token) {
@@ -143,15 +158,7 @@ export async function checkBaseRisk(token) {
     balances = new Map(page.items.map((h) => [low(h.address.hash), BigInt(h.value)]));
     holderCount = Number(counters?.token_holders_count ?? 0) || null;
     // Blockscout already says which holders are contracts and their names, so only unnamed contracts get a pool check.
-    for (const h of page.items) {
-      const a = low(h.address.hash);
-      const n = h.address.name ?? "";
-      if (!h.address.is_contract) known.people.add(a);
-      else if (/pool|pair/i.test(n)) known.pools.add(a);
-      else if (LAUNCH_NAME.test(n)) known.launch.add(a);
-      else if (n) known.people.add(a);
-      else known.unnamed.add(a);
-    }
+    sortListed(page.items, known);
   }
 
   // The biggest balances get checked for being a pool or a launch contract.
