@@ -34,7 +34,7 @@ export function SignedOut() {
           <ol className="mt-4 list-decimal space-y-1.5 pl-5 text-sm text-muted">
             <li>Sign in. If you don&apos;t have a wallet, we create one for you.</li>
             <li>Paste your API&apos;s address and set a price.</li>
-            <li>Share your paid address with agents, or ask to be listed.</li>
+            <li>Share your paid address with agents, or ask to show it in the directory.</li>
           </ol>
           <p className="mt-3 text-sm text-muted">
             {burnPercent()
@@ -61,7 +61,7 @@ export function SignedOut() {
             )}
           </div>
           <p className="mt-4 text-sm text-muted">
-            New to this? Follow the <Link href="/docs/launch" className="underline hover:text-ink">step-by-step launch guide</Link>.
+            New to this? Follow the <Link href="/docs/launch" className="underline hover:text-ink">step-by-step guide</Link>.
           </p>
         </section>
 
@@ -90,8 +90,8 @@ export function SignedOut() {
           <thead className="border-b border-line font-mono text-xs tracking-wide text-faint uppercase">
             <tr>
               <th className="p-3 font-normal" />
-              <th className="p-3 font-normal text-accent">Launch through us</th>
-              <th className="p-3 font-normal">List your project</th>
+              <th className="p-3 font-normal text-accent">With our paid address</th>
+              <th className="p-3 font-normal">Directory only</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-line text-muted">
@@ -114,14 +114,14 @@ export function SignedOut() {
       </div>
       <p className="mt-4 text-sm text-muted">
         Both end up in the same <Link href="/projects" className="underline hover:text-ink">directory</Link> that agents
-        search. An API launched through us starts hidden, so only people with its address can call it. You ask to be
-        listed from your dashboard once it works.
+        search. An API with our paid address starts hidden, so only people with the address can call it. Once it works,
+        you ask from your dashboard to show it in the directory.
       </p>
     </div>
   );
 }
 
-// The two ways in, row by row: [what, launching through a gateway, listing only].
+// The two ways in, row by row: [what, with our paid address, directory only].
 const COMPARE: [string, string, string][] = [
   ["Who it's for", "An API that doesn't take crypto payments yet", "An API that already takes x402 payments, or a tool, SDK, wallet or agent"],
   ["What we do", "Run a paid address for your API", "Add your project to the directory"],

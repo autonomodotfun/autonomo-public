@@ -16,6 +16,9 @@
     "api/dev.js": {
       "maxDuration": 60
     },
+    "api/insider.js": {
+      "maxDuration": 60
+    },
     "api/*.js": {
       "maxDuration": 30
     }
@@ -28,6 +31,10 @@
     {
       "source": "/v1/tx/:hash",
       "destination": "/api/tx?hash=:hash"
+    },
+    {
+      "source": "/v1/trader/:wallet",
+      "destination": "/api/trader?wallet=:wallet"
     },
     {
       "source": "/v1/portfolio/:wallet",
@@ -48,6 +55,10 @@
     {
       "source": "/v1/chart/:token",
       "destination": "/api/chart?token=:token"
+    },
+    {
+      "source": "/v1/insider/:token",
+      "destination": "/api/insider?token=:token"
     },
     {
       "source": "/v1/gap/:token",

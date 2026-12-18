@@ -56,8 +56,9 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-/* The page behind the Explore page's filter sheet stays still. */
-html:has(dialog.filter-sheet[open]) {
+/* The page behind the Explore page's filter sheet, or the agent keys page's dialog, stays still. */
+html:has(dialog.filter-sheet[open]),
+html:has(dialog.key-sheet[open]) {
   overflow: hidden;
 }
 
@@ -246,24 +247,6 @@ textarea:focus-visible {
     max-width: 100%;
     margin-bottom: 0;
     align-self: start;
-  }
-}
-
-/* The homepage's picture of a paid call: its lines appear one after another when it's played. Still, and all there, with
-   motion turned off. */
-@keyframes pay-step {
-  from {
-    opacity: 0.25;
-    transform: translateY(4px);
-  }
-}
-.pay-steps > li {
-  animation: pay-step 0.4s ease-out both;
-  animation-delay: calc(0.15s + var(--i) * 0.5s);
-}
-@media (prefers-reduced-motion: reduce) {
-  .pay-steps > li {
-    animation: none;
   }
 }
 

@@ -20,6 +20,34 @@ export function holderMinUsd(raw = process.env.HOLDER_PRICE_USD) {
 
 export const holderPriceEnabled = () => holderMinUsd() > 0;
 
+/**
+ * A Partner Pass: a partner's holders get the holder price too, measured the same way (the average over the previous
+ * full UTC day, in the wallet that pays) but against a number of whole tokens, not dollars. Agreed with Paparazzi on
+ * Dec 15, 2026: 1,000,000 PAPA, 0.1% of its supply. In return Paparazzi gives its own perks to wallets that hold
+ * 1,000,000 Autonomo-tokens. A pass gives the half price only, never the holder quota.
+ */
+export type PartnerPass = { symbol: string; partner: string; address: `0x${string}`; decimals: number; minTokens: number };
+
+const PAPA_DEFAULT = 1_000_000;
+
+/** The PAPA a wallet must hold on average. PAPA_HOLDER_MIN overrides it; 0 turns PAPA's pass off. */
+export function papaMinTokens(raw = process.env.PAPA_HOLDER_MIN) {
+  const v = raw?.trim();
+  return v && /^\d+$/.test(v) ? Number(v) : PAPA_DEFAULT;
+}
+
+/** The Partner Passes in force. None while the holder price itself is off. */
+export function partnerPasses(): PartnerPass[] {
+  const papa = papaMinTokens();
+  if (!holderPriceEnabled() || !(papa > 0)) return [];
+  return [{ symbol: "PAPA", partner: "Paparazzi", address: "0x8adB88F79c991d572D82144aE6CA8516df2420FC", decimals: 18, minTokens: papa }];
+}
+
+/** "1,000,000 PAPA or 2,000 XYZ": what the passes ask for, for a sentence. Empty when there are none. */
+export function partnerPassText(passes = partnerPasses()) {
+  return passes.map((p) => `${p.minTokens.toLocaleString("en-US")} ${p.symbol}`).join(" or ");
+}
+
 /** Half of an amount in a token's smallest unit, rounded up, so a holder never pays less than one unit. */
 export function holderAtomic(atomic: bigint) {
   if (atomic <= 0n) throw new Error("a price must be above zero");

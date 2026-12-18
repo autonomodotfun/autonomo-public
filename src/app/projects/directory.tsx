@@ -205,7 +205,7 @@ export async function Directory({ params }: { params: Params }) {
         ) : (
           <>
             {compact(stats.projects)} projects and {compact(stats.endpoints)} paid endpoints across {stats.networks.length} chains.
-            From the Coinbase CDP and PayAI catalogs, plus every API launched on Autonomo.
+            From the Coinbase CDP and PayAI catalogs, plus every API listed on Autonomo.
           </>
         )}
       </PageHead>
@@ -531,7 +531,7 @@ function Results({
           <p>Nothing matches these filters.</p>
           <p className="mt-2 text-sm">
             <Link href={clear ?? "/projects"} className="underline">Clear filters</Link> or{" "}
-            <Link href="/dashboard" className="underline">launch your API</Link>.
+            <Link href="/dashboard" className="underline">list your API</Link>.
           </p>
         </div>
       )}

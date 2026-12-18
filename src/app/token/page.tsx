@@ -20,7 +20,7 @@ import {
   sumTokens,
   type TokenMove,
 } from "@/data/token-facts";
-import { ARENA } from "@/lib/arena/arena";
+import { ARENA, PAYOUTS, prizeTokens } from "@/lib/arena/arena";
 import { TOKEN } from "@/lib/constants";
 import { AUTONOMO_DISCOUNT } from "@/lib/gateway/gateway-rules";
 import { BURN_BPS, BURN_DEAD, burnEnabled, getBuybacks, type BurnReceipt } from "@/lib/payments/burn";
@@ -204,11 +204,21 @@ export default async function TokenPage() {
       address: TOKEN_WALLETS.arenaPrizes,
       about: (
         <>
-          Holds the{" "}
+          Holds what is left of the{" "}
           <Link href="/arena" className="underline hover:text-ink">
             Agent Arena
           </Link>
-          &apos;s prizes until they are paid, and does nothing else. A prize nobody wins stays here for the next Arena.
+          &apos;s prizes, and does nothing else.
+          {PAYOUTS.map((p) => (
+            <span key={p.tx}>
+              {" "}
+              The winner&apos;s {whole(prizeTokens(p.rank))} were paid from it on {day(p.at.toISOString())}, in{" "}
+              <a href={ex("tx", p.tx)} className="underline hover:text-ink">
+                one transfer
+              </a>
+              .
+            </span>
+          ))}
         </>
       ),
     },
@@ -482,6 +492,7 @@ function allRows(buybacks: BurnReceipt[]) {
     ),
     ...DEV_TO_VESTING.map((m) => ({ at: m.at, what: "Sent to the rewards vesting contract", tokens: m.tokens, tx: m.tx })),
     ...CREATOR_TO_PRIZES.map((m) => ({ at: m.at, what: "Sent to the Agent Arena prize wallet", tokens: m.tokens, tx: m.tx })),
+    ...PAYOUTS.map((p) => ({ at: p.at.toISOString(), what: "Paid to the Agent Arena winner", tokens: prizeTokens(p.rank), tx: p.tx })),
     ...CREATOR_BURNS.map((m) => ({ at: m.at, what: "Burned by the creator wallet", tokens: m.tokens, tx: m.tx })),
     ...FOMO_BUYS.map((m) => ({ at: m.at, what: "Bought by the fomo team account", tokens: m.tokens, tx: m.tx })),
     { at: LAUNCH_BUY.at, what: "Launch buy (creator wallet)", tokens: LAUNCH_BUY.tokens, cost: eth(LAUNCH_BUY.eth), tx: LAUNCH_BUY.tx },

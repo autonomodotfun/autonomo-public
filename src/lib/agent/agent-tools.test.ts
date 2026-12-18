@@ -95,7 +95,9 @@ test("each new API's example question routes to that API, with the path it needs
     ["dev-wallet", "dev", "/dev/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96"],
     ["holders-bundles", "holders", "/holders/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96"],
     ["token-report", "report", "/report/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96"],
+    ["insider-check", "insider", "/insider/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96"],
     ["address-profile", "profile", "/address/0x92a99fbd386f87277b6009bff4c56728ec5f7354"],
+    ["trader-profile", "trader", "/trader/0x992fa058ee0285461c262491626ec9f2d897436e"],
     ["stock-token-gap", "gap", "/gap?symbol=AAPL"],
     ["token-chart", "chart", "/chart/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96?interval=1h&limit=50&indicators=rsi,ema20"],
     ["pool-depth", "depth", "/depth/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96?sizes=100"],
@@ -111,6 +113,49 @@ test("each new API's example question routes to that API, with the path it needs
     assert.ok(intentKeywords(question).includes(keyword), `${slug}: "${question}" → ${intentKeywords(question).join(", ")}`);
     assert.equal(gatewayPath(slug, question), path, slug);
   }
+});
+
+test("only Insider Check's own words lead to it, and twins or full depth ask for its deeper read", () => {
+  const A = "0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96";
+  const path = (q: string) => gatewayPath("insider-check", q);
+  assert.equal(path(`Did the launch of ${A} exempt any wallets?`), `/insider/${A}`);
+  assert.equal(path(`Which wallets were exempted at the launch of ${A}?`), `/insider/${A}`);
+  assert.equal(path(`Who is behind ${A}? Check for twins`), `/insider/${A}?depth=full`);
+  assert.equal(path(`Is the creator of ${A} a serial launcher? Full depth please`), `/insider/${A}?depth=full`);
+  assert.equal(path(`Who holds ${A}?`), null);
+  for (const q of [`Who really controls ${A}?`, `Insiders in ${A}`, `Insider check on ${A}, full depth`]) {
+    const words = intentKeywords(q);
+    assert.ok(words.includes("insider"), `${q} → ${words.join(", ")}`);
+    assert.ok(!words.includes("depth"), `${q}: not Pool Depth`);
+  }
+  // Its words don't take over the others: a report, the creator, the holders and the pool keep their own APIs.
+  assert.ok(!intentKeywords(`Full report on ${A}, operator included`).includes("insider"));
+  for (const [q, word] of [[`What did the creator of ${A} launch before?`, "dev"], [`Bundles and snipers of ${A}`, "holders"], [`Slippage on ${A}`, "depth"]]) {
+    const words = intentKeywords(q);
+    assert.ok(words.includes(word) && !words.includes("insider"), `${q} → ${words.join(", ")}`);
+  }
+});
+
+test("an Insider Check answer gives both answers, then the strongest reasons first", () => {
+  const quiet = answerFrom(EXAMPLES["insider-check"]);
+  assert.match(quiet, /^\$Inscribe: does the launcher control other wallets\? none found\. Has it launched before\? none found\.\n/);
+  assert.match(quiet, /None found never means clean\. Data, not financial advice\.$/);
+  const loud = answerFrom({
+    ...EXAMPLES["insider-check"],
+    symbol: "TEST",
+    verdict: {
+      control: "proven",
+      serial: "probable",
+      reasons: [
+        { code: "same_block_buys", strength: "possible", text: "3 wallets bought 2.00% in block 9.", evidence: ["9"] },
+        { code: "same_first_buy", strength: "probable", text: "1 other launch began with the same first buy, to the wei.", evidence: [] },
+        { code: "exempted_wallets", strength: "proven", text: "The launch exempted 2 wallets from the anti-snipe tax beyond its own plumbing, and they bought 5.00% of the supply.", evidence: [] },
+      ],
+    },
+    checks: { depth: "basic", incomplete: ["cashOut.names"] },
+  });
+  assert.match(loud, /^\$TEST: does the launcher control other wallets\? proven\. Has it launched before\? probable\.\n• proven: The launch exempted 2 wallets/);
+  assert.match(loud, /\n• probable: 1 other launch began[^\n]*\n• possible: 3 wallets bought[^\n]*\nNot read in time: cashOut\.names\.\n/);
 });
 
 test("a Token Report is answered with its light and facts, not as a Risk Checker answer; asking for one wins over creator words", () => {

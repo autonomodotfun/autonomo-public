@@ -3,7 +3,7 @@ import { unstable_cache } from "next/cache";
 import { erc20Abi, formatUnits, pad, toHex, type Hex } from "viem";
 import { TOKEN } from "@/lib/constants";
 import { blockAt, client, dayPriceUsd } from "@/lib/payments/pool-price";
-import { averageBalance, dayName, dayOf, dayStart, holderMinUsd, holderVerdict, type BalanceChange } from "@/lib/payments/holder-rules";
+import { averageBalance, dayName, dayOf, dayStart, holderMinUsd, holderVerdict, partnerPasses, type BalanceChange } from "@/lib/payments/holder-rules";
 
 // Reads what the holder price needs from Robinhood Chain: a wallet's average Autonomo-token balance over the previous
 // full UTC day, worked back from its balance now and its token transfers since that day began. The rules are in
@@ -13,24 +13,28 @@ import { averageBalance, dayName, dayOf, dayStart, holderMinUsd, holderVerdict, 
 // A wallet that can't be read (the chain is slow, it moved tokens more than MAX_CHANGES times, the token price isn't
 // known) gets no holder price: it pays the list price, and is never refused for it.
 //
+// A Partner Pass (holder-rules.ts) is read the same way from the partner's token, at the same time, and cached the same
+// way. A pass that can't be read is left out: the wallet can still qualify by its Autonomo-token.
+//
 // Env: HOLDER_PRICE_USD   the dollar value to hold on average (default 20; 0 turns the holder price off).
 
 const TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 const DAY_S = 86_400;
 /** More token moves than this since the day began, and the average isn't worked out: no holder price. */
 const MAX_CHANGES = 5_000;
-/** Fresh reads one server may start in a minute, so random addresses in a header can't run up the RPC bill. */
-const FRESH_PER_MINUTE = 60;
+/** Fresh reads one server may start in a minute, so random addresses in a header can't run up the RPC bill. Each wallet
+ * takes one read per token: the Autonomo-token and each Partner Pass. */
+const FRESH_PER_MINUTE = 120;
 /** How long a paid call waits for a fresh read before going ahead at the list price. */
 export const HOLDER_WAIT_MS = 4_000;
 
 type Log = { blockNumber: Hex; data: Hex; topics: Hex[] };
 
-async function logsBetween(topics: (Hex | null)[], from: bigint, to: bigint, seen = { n: 0 }): Promise<Log[]> {
+async function logsBetween(token: Hex, topics: (Hex | null)[], from: bigint, to: bigint, seen = { n: 0 }): Promise<Log[]> {
   try {
     const logs = (await client.request({
       method: "eth_getLogs",
-      params: [{ address: TOKEN.address as Hex, topics, fromBlock: toHex(from), toBlock: toHex(to) }],
+      params: [{ address: token, topics, fromBlock: toHex(from), toBlock: toHex(to) }],
     })) as unknown as Log[];
     seen.n += logs.length;
     if (seen.n > MAX_CHANGES) throw new Error("too many token moves to average");
@@ -40,7 +44,7 @@ async function logsBetween(topics: (Hex | null)[], from: bigint, to: bigint, see
     if ((e as { status?: number }).status === 429 || /too many requests|rate.?limit|too many token moves/i.test(message)) throw e;
     if (to - from < 500n || !/exceed|limit|too many|spans|allowed/i.test(message)) throw e;
     const mid = from + (to - from) / 2n;
-    return [...(await logsBetween(topics, from, mid, seen)), ...(await logsBetween(topics, mid + 1n, to, seen))];
+    return [...(await logsBetween(token, topics, from, mid, seen)), ...(await logsBetween(token, topics, mid + 1n, to, seen))];
   }
 }
 
@@ -60,8 +64,12 @@ function blocksOf(day: number) {
 let freshMinute = 0;
 let freshCount = 0;
 
-/** What a wallet held on average over a day that is over, in whole tokens (a decimal string), and whether it has code. */
-async function measureDay(wallet: string, day: number) {
+type Token = { address: Hex; decimals: number };
+const OWN: Token = { address: TOKEN.address as Hex, decimals: TOKEN.decimals };
+
+/** What a wallet held of a token on average over a day that is over, in whole tokens (a decimal string), and whether it
+ * has code. */
+async function measureDay(token: Token, wallet: string, day: number) {
   const minute = Math.floor(Date.now() / 60_000);
   if (minute !== freshMinute) [freshMinute, freshCount] = [minute, 0];
   if (++freshCount > FRESH_PER_MINUTE) throw new Error("too many fresh holder reads this minute");
@@ -72,9 +80,9 @@ async function measureDay(wallet: string, day: number) {
   const { from, to } = await blocksOf(day);
   const owner = pad(wallet as Hex);
   const [balance, out, into, code] = await Promise.all([
-    client.readContract({ address: TOKEN.address as Hex, abi: erc20Abi, functionName: "balanceOf", args: [wallet as Hex], blockNumber: latest.number }),
-    logsBetween([TRANSFER, owner], from, latest.number),
-    logsBetween([TRANSFER, null, owner], from, latest.number),
+    client.readContract({ address: token.address, abi: erc20Abi, functionName: "balanceOf", args: [wallet as Hex], blockNumber: latest.number }),
+    logsBetween(token.address, [TRANSFER, owner], from, latest.number),
+    logsBetween(token.address, [TRANSFER, null, owner], from, latest.number),
     client.getCode({ address: wallet as Hex, blockNumber: latest.number }),
   ]);
   const changes: BalanceChange[] = [
@@ -84,14 +92,22 @@ async function measureDay(wallet: string, day: number) {
   const average = averageBalance(balance, changes, from, to, latest.number);
   const c = (code ?? "0x").toLowerCase();
   return {
-    averageTokens: formatUnits(average, TOKEN.decimals),
+    averageTokens: formatUnits(average, token.decimals),
     // A plain wallet, or one with an EIP-7702 delegation: the same key holds it on Base. Anything else is a contract.
     plainWallet: c === "0x" || c.startsWith("0xef0100"),
     moves: changes.length,
   };
 }
 
-const cachedDay = unstable_cache(measureDay, ["holder-day-v1"], { revalidate: 2 * DAY_S });
+const cachedDay = unstable_cache((wallet: string, day: number) => measureDay(OWN, wallet, day), ["holder-day-v1"], { revalidate: 2 * DAY_S });
+const cachedPartnerDay = unstable_cache(
+  (address: string, decimals: number, wallet: string, day: number) => measureDay({ address: address as Hex, decimals }, wallet, day),
+  ["partner-day-v1"],
+  { revalidate: 2 * DAY_S },
+);
+
+/** Where a wallet stands on one Partner Pass. */
+export type PartnerStanding = { symbol: string; partner: string; averageTokens: number; minTokens: number; qualifies: boolean };
 
 export type HolderStatus = {
   wallet: string;
@@ -105,7 +121,12 @@ export type HolderStatus = {
   minTokens: number;
   /** The token price it was valued at: the measured day's average, the one API prices follow today. */
   tokenUsd: number;
+  /** It gets the holder price today: by its Autonomo-token, or by a Partner Pass. */
   qualifies: boolean;
+  /** What it qualifies by: "autonomo", a pass's symbol ("PAPA"), or null when it doesn't. */
+  via: string | null;
+  /** Its standing on each Partner Pass that could be read. */
+  partners: PartnerStanding[];
   /** Not a contract: the holder price also applies to its payments in USDC on Base. */
   plainWallet: boolean;
 };
@@ -115,10 +136,26 @@ export async function holderStatus(wallet: string, now = Date.now()): Promise<Ho
   const minUsd = holderMinUsd();
   if (!(minUsd > 0) || !/^0x[0-9a-fA-F]{40}$/.test(wallet)) return null;
   const today = dayOf(now / 1000);
+  const w = wallet.toLowerCase();
+  // Read at the same time as the Autonomo-token, so a pass adds no wait. A pass that fails is only left out.
+  const passReads = partnerPasses().map((p) =>
+    cachedPartnerDay(p.address.toLowerCase(), p.decimals, w, today - 1).then(
+      (m): PartnerStanding => {
+        const averageTokens = Number(m.averageTokens);
+        return { symbol: p.symbol, partner: p.partner, averageTokens, minTokens: p.minTokens, qualifies: averageTokens >= p.minTokens };
+      },
+      (e) => {
+        console.error(`${p.symbol} holder check failed`, e instanceof Error ? e.message : e);
+        return null;
+      },
+    ),
+  );
   try {
-    const [measured, tokenUsd] = await Promise.all([cachedDay(wallet.toLowerCase(), today - 1), dayPriceUsd(now)]);
+    const [measured, tokenUsd] = await Promise.all([cachedDay(w, today - 1), dayPriceUsd(now)]);
     const averageTokens = Number(measured.averageTokens);
     const verdict = holderVerdict(averageTokens, tokenUsd, minUsd);
+    const partners = (await Promise.all(passReads)).filter((p): p is PartnerStanding => p !== null);
+    const pass = partners.find((p) => p.qualifies);
     return {
       wallet: wallet.toLowerCase(),
       day: dayName(today - 1),
@@ -128,7 +165,9 @@ export async function holderStatus(wallet: string, now = Date.now()): Promise<Ho
       minUsd,
       minTokens: verdict.minTokens,
       tokenUsd,
-      qualifies: verdict.qualifies,
+      qualifies: verdict.qualifies || !!pass,
+      via: verdict.qualifies ? "autonomo" : (pass?.symbol ?? null),
+      partners,
       plainWallet: measured.plainWallet,
     };
   } catch (e) {

@@ -28,7 +28,7 @@ const creator = { ...official, owner: "0x222222222222222222222222222222222222222
 
 const status = (qualifies: boolean, plainWallet = true): HolderStatus => ({
   wallet: HOLDER, day: "2026-12-04", validOn: "2026-12-05", averageTokens: qualifies ? 150_000 : 10_000, averageUsd: qualifies ? 20.4 : 1.36,
-  minUsd: 20, minTokens: 147_059, tokenUsd: 0.000136, qualifies, plainWallet,
+  minUsd: 20, minTokens: 147_059, tokenUsd: 0.000136, qualifies, via: qualifies ? "autonomo" : null, partners: [], plainWallet,
 });
 const asked: string[] = [];
 const holding = (s: HolderStatus | null) => async (wallet: string) => (asked.push(wallet), s);
@@ -66,6 +66,17 @@ test("creator APIs never get the holder price", async () => {
 test("the unpaid request names a wallet that qualifies: the 402 is at half", async () => {
   assert.deepEqual(await holderPricingFor(hinted(), official, SAFE, holding(status(true))), { pricing: { robinhood: true, base: true }, asked: true });
   assert.deepEqual(await holderPricingFor(hinted(), official, SAFE, holding(status(true, false))), { pricing: { robinhood: true, base: false }, asked: true });
+});
+
+test("a wallet with the Partner Pass only (PAPA, not the Autonomo-token) gets the same half price", async () => {
+  const papaOnly: HolderStatus = {
+    ...status(false),
+    qualifies: true,
+    via: "PAPA",
+    partners: [{ symbol: "PAPA", partner: "Paparazzi", averageTokens: 1_200_000, minTokens: 1_000_000, qualifies: true }],
+  };
+  assert.deepEqual(await holderPricingFor(hinted(), official, SAFE, holding(papaOnly)), { pricing: { robinhood: true, base: true }, asked: true });
+  assert.deepEqual(await holderPricingFor(hinted(), creator, null, holding(papaOnly)), { pricing: null, asked: false }, "official APIs only");
 });
 
 test("a wallet that doesn't qualify, or can't be read, sees the list price", async () => {

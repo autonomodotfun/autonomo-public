@@ -176,7 +176,7 @@ test("a token Token Risk doesn't cover is refunded and pays nothing else", async
   assert.deepEqual(outcome, { ok: false, refund: true });
   assert.equal(paid.length, 1);
   const error = events.find((e) => e.type === "error");
-  assert.ok(error && error.type === "error" && /No launch found/.test(error.message));
+  assert.ok(error && error.type === "error" && /No token found/.test(error.message));
 });
 
 test("an unreadable Token Risk answer was paid for, so the free report isn't refunded", async () => {

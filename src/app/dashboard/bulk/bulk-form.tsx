@@ -31,7 +31,7 @@ function readPaste(raw: string): { apis: BulkApi[]; address?: string; header?: s
   const top = data as { apis?: unknown; address?: unknown; header?: unknown };
   const list = Array.isArray(data) ? data : Array.isArray(top?.apis) ? top.apis : null;
   if (!list || !list.length) return "The list is empty.";
-  if (list.length > MAX_APIS) return `That's more than ${MAX_APIS} APIs. Launch them in two goes.`;
+  if (list.length > MAX_APIS) return `That's more than ${MAX_APIS} APIs. List them in two goes.`;
   const s = (v: unknown) => (v === undefined || v === null ? "" : String(v).trim());
   // A coin is accepted unless it's left out or set to false. Older lists put the dollar price in "usdg".
   const on = (v: unknown) => v !== undefined && v !== null && v !== false && v !== "";
@@ -100,7 +100,7 @@ export function BulkForm({ site, secretsEnabled, tokenUsd }: { site: string; sec
           Agents can pay for them now.{" "}
           {result.listingAsked
             ? "Each one is waiting for review, and shows in the directory once it's approved."
-            : "They are hidden from the directory until you ask to be listed, on each API's page."}
+            : "They stay out of the directory until you ask for it, on each API's page."}
         </p>
         <ul className="mt-4 space-y-2 text-sm">
           {apis.map((a) => (
@@ -132,7 +132,7 @@ export function BulkForm({ site, secretsEnabled, tokenUsd }: { site: string; sec
       <fieldset className="space-y-4">
         <legend className="heading text-xl">1. What they share</legend>
         <p className="text-sm text-muted">
-          This is for APIs that live at one address and use one key. APIs at different addresses are launched one at a
+          This is for APIs that live at one address and use one key. APIs at different addresses are listed one at a
           time.
         </p>
         <div>
@@ -283,12 +283,12 @@ export function BulkForm({ site, secretsEnabled, tokenUsd }: { site: string; sec
       </fieldset>
 
       <fieldset className="space-y-4">
-        <legend className="heading text-xl">3. Check and launch</legend>
+        <legend className="heading text-xl">3. Check and list</legend>
         <label className="flex items-start gap-3 text-sm">
           <input type="checkbox" checked={askListing} onChange={(e) => setAskListing(e.target.checked)} className="mt-1" />
           <span>
-            <span className="font-medium">Ask for each one to be listed</span>
-            <span className="block text-muted">Agents can pay either way. Listed APIs show in the directory once we&apos;ve reviewed them.</span>
+            <span className="font-medium">Ask to show each one in the directory</span>
+            <span className="block text-muted">Agents can pay either way. They show in the directory once we&apos;ve reviewed them.</span>
           </span>
         </label>
         {result?.error && (
@@ -299,8 +299,8 @@ export function BulkForm({ site, secretsEnabled, tokenUsd }: { site: string; sec
         {result && !result.error && (
           <p className={`text-sm ${allPass ? "text-accent" : "text-warn"}`} role="status">
             {allPass
-              ? `All ${apis.length === 1 ? "good" : `${apis.length} are ready`}. Nothing is launched until you press the button.`
-              : `${problems} of ${apis.length} need${problems === 1 ? "s" : ""} fixing. Nothing launches until all of them pass.`}
+              ? `All ${apis.length === 1 ? "good" : `${apis.length} are ready`}. Nothing is listed until you press the button.`
+              : `${problems} of ${apis.length} need${problems === 1 ? "s" : ""} fixing. Nothing is listed until all of them pass.`}
           </p>
         )}
         <div className="flex flex-wrap gap-3">
@@ -308,7 +308,7 @@ export function BulkForm({ site, secretsEnabled, tokenUsd }: { site: string; sec
             {busy === "check" ? "Checking…" : "Check all"}
           </button>
           <button type="button" onClick={() => run("launch")} disabled={busy !== null || !allPass} aria-busy={busy === "launch"} className="btn-brand px-5 py-2.5 text-sm">
-            {busy === "launch" ? "Launching…" : apis.length === 1 ? "Launch it" : `Launch all ${apis.length}`}
+            {busy === "launch" ? "Listing…" : apis.length === 1 ? "List it" : `List all ${apis.length}`}
           </button>
         </div>
         <p className="text-xs text-faint">Checking makes one free call to each API, the way a paid call would reach it.</p>

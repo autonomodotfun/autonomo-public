@@ -104,6 +104,14 @@ env = { AUTONOMO_WALLET_KEY = "0xYOUR_AGENT_WALLET_KEY" }
 - Your MCP client asks before each tool call, so you approve every payment unless you choose to allow it always.
 - Use a dedicated wallet with a small balance, never your main wallet.
 
+## A private model
+
+Need the question to stay private? Pair Autonomo with OffRouter (https://offrouter.org). It runs open models in
+confidential GPU enclaves and is paid the same way: x402 per call, from the same wallet, USDG on Robinhood Chain or
+USDC on Base, no key. Each call is priced from the input and max_tokens, and the unused part is refunded. It speaks
+the OpenAI API, so only the base URL changes: `https://offrouter.org/v1`. For Robinhood Chain questions, use
+Locksley (`locksley-27b`). This server doesn't call it: point your agent's model client at it.
+
 ## Develop
 
 ```bash

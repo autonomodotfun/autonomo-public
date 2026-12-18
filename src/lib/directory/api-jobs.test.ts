@@ -3,7 +3,7 @@ import { test } from "node:test";
 import examples from "@/lib/gateway/bazaar-examples.json";
 import { OFFICIAL_PATHS } from "@/lib/gateway/official-paths";
 import { isRetired } from "@/lib/gateway/retired";
-import { apiInfo, byJob, exampleOf, JOBS, LISTED, pickFields } from "./api-jobs";
+import { apiInfo, byJob, exampleOf, JOBS, LISTED, pickFields, reportExample } from "./api-jobs";
 
 // Served, but not listed in the directory, so the homepage doesn't show it.
 const UNLISTED = new Set(["ostrapad-offer-finder"]);
@@ -46,4 +46,18 @@ test("APIs go under their job, retired ones nowhere, and unknown ones under More
       ["more", ["somebody-new"]],
     ],
   );
+});
+
+test("the homepage's example is Token Report's saved answer: its light, its first facts, its date", () => {
+  const saved = (examples as unknown as Record<string, { verdict: { light: string; facts: string[] } }>)["token-report"];
+  const r = reportExample();
+  assert.ok(r, "the saved Token Report answer has a token, a light, facts, a date and a disclaimer");
+  assert.equal(r.light, saved.verdict.light);
+  assert.deepEqual(r.facts, saved.verdict.facts.slice(0, 3));
+  assert.match(r.address, /^0x[0-9a-f]{40}$/i);
+  assert.ok(!Number.isNaN(Date.parse(r.updatedAt)));
+  // Anything missing or odd leaves the example out instead of showing it wrong.
+  assert.equal(reportExample({ ...saved, verdict: { ...saved.verdict, light: "blue" } }), null);
+  assert.equal(reportExample({ ...saved, verdict: { ...saved.verdict, facts: [] } }), null);
+  assert.equal(reportExample(null), null);
 });

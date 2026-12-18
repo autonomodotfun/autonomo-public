@@ -16,7 +16,7 @@ export const JOBS: Job[] = [
   { id: "now", title: "What's happening", about: "New launches, gas and open jobs." },
   { id: "web", title: "Check the web", about: "Websites, pages and other paid APIs." },
 ];
-const MORE: Job = { id: "more", title: "More", about: "Other APIs launched on Autonomo." };
+const MORE: Job = { id: "more", title: "More", about: "Other APIs listed on Autonomo." };
 
 /** A 24 by 24 line drawing. */
 export const MORE_ICON = "M5 5h5v5H5zM14 5h5v5h-5zM5 14h5v5H5zM14 14h5v5h-5z";
@@ -49,6 +49,12 @@ const INFO: Record<string, Info> = {
     line: "What the creator bought, sold, burned and claimed.",
     icon: "M4 7h16v12H4zM4 7l2-3h12l2 3M15 13h2",
     show: ["supply.holdsPercent", "supply.boughtPercent", "supply.soldPercent", "supply.burnedPercent", "fees.claimedEth"],
+  },
+  "insider-check": {
+    job: "token",
+    line: "Who controls a launch: wallets it exempted, bundles, and what else they launched.",
+    icon: "M12 4a3 3 0 1 0 0 6 3 3 0 1 0 0-6M6 20c0-3.3 2.7-6 6-6s6 2.7 6 6M3 8l3 2M21 8l-3 2M3 15h3M21 15h-3",
+    show: ["verdict.control", "verdict.serial", "launch.firstBuyEth", "bundles.blocksRead"],
   },
   "token-lookup": {
     job: "token",
@@ -99,6 +105,12 @@ const INFO: Record<string, Info> = {
     line: "Everything a wallet holds, in dollars.",
     icon: "M3 7h16v13H3zM3 7l13-3v3M15 13h4v3h-4z",
     show: ["totalUsd", "tokens[].symbol", "tokens[].valueUsd", "unpriced"],
+  },
+  "trader-profile": {
+    job: "address",
+    line: "A wallet's trading record: what it traded, what it made and how long it held.",
+    icon: "M4 19h16M5 15l4-4 3 3 6-7M15 7h3v3",
+    show: ["stats.trades", "stats.tokens", "stats.realized_usd", "positions[].symbol"],
   },
   "tx-explainer": {
     job: "address",
@@ -190,6 +202,24 @@ export function exampleOf(slug: string): Json {
   const answer = (examples as unknown as Record<string, Json>)[slug];
   const show = INFO[slug]?.show;
   return answer && show ? pickFields(answer, show) : null;
+}
+
+export type ReportExample = { address: string; symbol: string; light: "green" | "orange" | "red"; facts: string[]; updatedAt: string; disclaimer: string };
+
+const field = (o: unknown, key: string): unknown => (o && typeof o === "object" && !Array.isArray(o) ? (o as Record<string, unknown>)[key] : undefined);
+
+/** The homepage's example answer (src/components/home/mcp-hero.tsx): Token Report's saved one, the same as its Bazaar
+ * listing carries, cut to its light and first three facts. Null when the answer lacks any of it, so the example is left
+ * out rather than shown wrong; api-jobs.test.ts checks the saved answer has it all. */
+export function reportExample(answer: unknown = (examples as unknown as Record<string, unknown>)["token-report"]): ReportExample | null {
+  const token = field(answer, "token");
+  const verdict = field(answer, "verdict");
+  const [address, symbol, light, facts] = [field(token, "address"), field(token, "symbol"), field(verdict, "light"), field(verdict, "facts")];
+  const [updatedAt, disclaimer] = [field(answer, "updatedAt"), field(answer, "disclaimer")];
+  if (typeof address !== "string" || typeof symbol !== "string" || typeof updatedAt !== "string" || typeof disclaimer !== "string") return null;
+  if (light !== "green" && light !== "orange" && light !== "red") return null;
+  if (!Array.isArray(facts) || !facts.length || !facts.every((f) => typeof f === "string" && f.length > 0)) return null;
+  return { address, symbol, light, facts: facts.slice(0, 3), updatedAt, disclaimer };
 }
 
 export const apiInfo = (slug: string): Info | null => INFO[slug] ?? null;

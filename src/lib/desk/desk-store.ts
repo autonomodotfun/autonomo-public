@@ -16,15 +16,18 @@ import { scanGraduations } from "@/lib/desk/universe";
 
 const { deskTokens, deskPositions, deskDecisions, deskReports, deskState } = schema;
 
-const client = createPublicClient({
-  chain: defineChain({
-    id: TOKEN.chainId,
-    name: TOKEN.chainName,
-    nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
-    rpcUrls: { default: { http: [TOKEN.rpcUrl] } },
-  }),
-  transport: http(process.env.ROBINHOOD_RPC_URL || undefined, { timeout: 20_000, retryCount: 1 }),
+const robinhood = defineChain({
+  id: TOKEN.chainId,
+  name: TOKEN.chainName,
+  nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
+  rpcUrls: { default: { http: [TOKEN.rpcUrl] } },
 });
+// The universe scan (the newest block and new graduations, every 5 minutes) reads the public RPC, not our provider
+// (ROBINHOOD_RPC_URL), which bills every read: a scan the public RPC refuses is noted, and the next run carries on.
+// A token's decimals, read in the middle of a buy that's already paid for, stay on the provider, as do the desk's
+// payments (desk-pay.ts) and the APIs it pays for.
+const scanClient = createPublicClient({ chain: robinhood, transport: http(undefined, { timeout: 20_000, retryCount: 1 }) });
+const client = createPublicClient({ chain: robinhood, transport: http(process.env.ROBINHOOD_RPC_URL || undefined, { timeout: 20_000, retryCount: 1 }) });
 
 const site = () => (process.env.NEXT_PUBLIC_SITE_URL || "https://autonomo.fun").replace(/\/$/, "");
 const HOUR = 3_600_000;
@@ -71,8 +74,8 @@ export function deskIO(): DeskIO {
       await db.update(deskState).set({ value: "0" }).where(eq(deskState.name, "lock"));
     },
 
-    latestBlock: () => client.getBlockNumber(),
-    scan: (from, to) => scanGraduations(client as never, from, to),
+    latestBlock: () => scanClient.getBlockNumber(),
+    scan: (from, to) => scanGraduations(scanClient as never, from, to),
     async addTokens(found) {
       if (!found.length) return;
       const db = await getDb();

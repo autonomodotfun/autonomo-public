@@ -8,7 +8,7 @@ import { Faq, Page } from "../ui";
 export const metadata: Metadata = {
   title: "FAQ",
   description:
-    "Common questions about Autonomo: whether it takes a cut of payments, whether it hosts your API, what launching costs, which networks work, and how to keep an agent's wallet safe.",
+    "Common questions about Autonomo: whether it takes a cut of payments, whether it hosts your API, what listing costs, which networks work, and how to keep an agent's wallet safe.",
 };
 
 const FAQ: [string, React.ReactNode][] = [
@@ -25,8 +25,8 @@ const FAQ: [string, React.ReactNode][] = [
     <>No. Your API runs wherever it runs today. A <Link href="/docs/launch">hosted gateway</Link> sits in front of it, takes the payment and forwards the request; or you <Link href="/docs/self-hosted">run x402 yourself</Link> and Autonomo just lists it.</>,
   ],
   [
-    "How much does it cost to launch?",
-    <>Nothing. Launching a gateway and getting listed are free, whether your API comes from a facilitator catalog, the dashboard or the listing form.</>,
+    "How much does it cost to list an API?",
+    <>Nothing. Listing an API is free, and so is a place in the directory, whether your API comes from a facilitator catalog, the dashboard or the listing form.</>,
   ],
   [
     "Is the discovery API free?",

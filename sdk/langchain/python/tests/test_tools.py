@@ -2,10 +2,11 @@
 
 import base64
 import json
+from datetime import datetime, timedelta, timezone
 
 import httpx
 import pytest
-from autonomo import Autonomo, MemoryStore
+from autonomo import Autonomo, MemoryQuotaStore, MemoryStore
 from langchain_core.messages import AIMessage, ToolMessage
 
 from langchain_autonomo import AutonomoToolkit
@@ -23,29 +24,67 @@ APIS = [
 ]
 
 
-def _fake(price="10000", answer=None, status=200):
-    """A fake autonomo.fun: the gateway list, a 402 price list, and an answer once a payment is sent."""
+def _fake(price="10000", answer=None, status=200, quota=None, upstream=200):
+    """A fake autonomo.fun: the gateway list, a 402 price list, and an answer once a payment is sent. With `quota`
+    ({"calls": n, "used": m}) the wallet has a holder quota: it gets a day pass, and Token Risk (the official API here)
+    is served from it while calls are left. Without it the quota is switched off (404). `upstream` is what Token Risk
+    answers a covered call with."""
     sent = []
+
+    def price_list(request, extra=None):
+        accepts = [{"scheme": "exact", "network": "eip155:4663", "asset": USDG, "amount": price, "payTo": PAY_TO, "maxTimeoutSeconds": 300, "extra": {"name": "Global Dollar", "version": "1"}}]
+        required = {"x402Version": 2, "accepts": accepts, "resource": {"url": str(request.url)}}
+        return httpx.Response(402, json={}, headers={"payment-required": base64.b64encode(json.dumps(required).encode()).decode(), **(extra or {})})
 
     def handler(request: httpx.Request):
         sent.append(request)
         if request.url.path == "/api/v1/gateways":
             data = [
-                {"slug": s, "name": n, "description": d, "usage": p, "price": {"usdg": 0.01}, "verified": True, "trackRecord": {"successRate": 1, "paidCalls": 5}}
+                {
+                    "slug": s,
+                    "name": n,
+                    "description": d,
+                    "usage": p,
+                    "price": {"usdg": 0.01},
+                    **({"holderPrice": {"usdg": 0.005}} if s == "token-risk" else {}),
+                    "verified": True,
+                    "trackRecord": {"successRate": 1, "paidCalls": 5},
+                }
                 for s, n, d, p in APIS
             ]
             return httpx.Response(200, json={"data": data})
+        if request.url.path.startswith("/api/v1/quota/"):
+            if quota is None:
+                return httpx.Response(404, json={"error": "not_found"})
+            wallet = request.url.path.rsplit("/", 1)[1].lower()
+            day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+            data = {"wallet": wallet, "holder": wallet, "day": day, "calls": quota["calls"], "used": quota["used"], "left": quota["calls"] - quota["used"], "averageTokens": 2_000_000, "measuredDay": day, "expires": (datetime.now(timezone.utc) + timedelta(days=1)).isoformat()}
+            if request.method == "GET":
+                return httpx.Response(200, json={"data": data})
+            if not quota["calls"]:
+                return httpx.Response(403, json={"error": "no_quota"})
+            return httpx.Response(200, json={"data": {**data, "pass": "pass-1"}})
+        if quota is not None and request.headers.get("x-autonomo-quota") == "pass-1":
+            left = lambda: {"x-autonomo-quota-left": f"{quota['calls'] - quota['used']}/{quota['calls']}"}
+            if not request.url.path.startswith("/x/token-risk/"):
+                return price_list(request, {**left(), "x-autonomo-quota-reason": "not-covered"})
+            if quota["used"] >= quota["calls"]:
+                return price_list(request, {**left(), "x-autonomo-quota-reason": "used"})
+            if upstream >= 400:
+                return httpx.Response(upstream, json={"error": "not_found", "message": "No such token."}, headers=left())
+            quota["used"] += 1
+            return httpx.Response(200, json=answer if answer is not None else {"score": 12}, headers=left())
         if request.headers.get("payment-signature"):
             settled = base64.b64encode(json.dumps({"transaction": TX}).encode()).decode()
             return httpx.Response(status, json=answer if answer is not None else {"score": 12}, headers={"payment-response": settled} if status == 200 else {})
-        accepts = [{"scheme": "exact", "network": "eip155:4663", "asset": USDG, "amount": price, "payTo": PAY_TO, "maxTimeoutSeconds": 300, "extra": {"name": "Global Dollar", "version": "1"}}]
-        required = {"x402Version": 2, "accepts": accepts, "resource": {"url": str(request.url)}}
-        return httpx.Response(402, json={}, headers={"payment-required": base64.b64encode(json.dumps(required).encode()).decode()})
+        return price_list(request)
 
     return httpx.Client(transport=httpx.MockTransport(handler)), sent
 
 
 def _client(http, key=KEY, **kw):
+    # The day pass is kept in memory, so no test writes ~/.autonomo.
+    kw.setdefault("quota_store", MemoryQuotaStore())
     a = Autonomo(private_key=key, pay_with="usdg", http=http, spend_store=MemoryStore(), **kw)
     a._balance = lambda token, owner: 10**9  # the wallet "has" the USDG; nothing real is paid
     return a
@@ -191,3 +230,83 @@ def test_a_model_can_use_the_tools():
     results = [m for m in messages if isinstance(m, ToolMessage)]
     assert json.loads(results[0].content)["apis"][0]["slug"] == "token-risk"
     assert json.loads(results[1].content)["receipt"]["tx"] == TX and len(_paid(sent)) == 1
+
+
+# ---------- Holder quota ----------
+
+
+def _with_pass(sent):
+    return [r for r in sent if r.headers.get("x-autonomo-quota")]
+
+
+def test_calls_the_holder_quota_covers_pay_nothing_and_dont_count_toward_max_calls():
+    http, sent = _fake(quota={"calls": 10, "used": 0})
+    kit = AutonomoToolkit(_client(http), max_calls=1)
+    call = _tools(kit)["autonomo_call_api"]
+    me = kit.client.address.lower()
+    for i in range(2):
+        out = json.loads(call.invoke({"slug": "token-risk", "path": f"/risk/{ADDR}"}))
+        assert out["data"] == {"score": 12}
+        r = out["receipt"]
+        assert (r["route"], r["amount"], r["tx"]) == ("quota", "0", None)
+        assert r["quota"] == {"covered": True, "holder": me, "left": f"{9 - i}/10", "reason": None}
+    assert (kit.paid_calls, kit.covered_calls, len(_paid(sent))) == (0, 2, 0)
+    # New Launches isn't an official API here: it's paid, says why the quota didn't cover it, and uses max_calls up.
+    paid = json.loads(call.invoke({"query": "newest launches"}))["receipt"]
+    assert (paid["route"], paid["amount"], paid["quota"]["reason"]) == ("usdg", "0.01", "not-covered")
+    msg = call.invoke({"type": "tool_call", "id": "c9", "name": "autonomo_call_api", "args": {"query": "newest launches"}})
+    assert msg.status == "error" and "max_calls" in msg.content
+    assert (kit.paid_calls, kit.covered_calls, len(_paid(sent))) == (1, 2, 1)
+
+
+def test_once_todays_calls_are_used_calls_are_paid():
+    http, sent = _fake(quota={"calls": 10, "used": 10})
+    kit = AutonomoToolkit(_client(http))
+    r = json.loads(_tools(kit)["autonomo_call_api"].invoke({"slug": "token-risk", "path": f"/risk/{ADDR}"}))["receipt"]
+    assert (r["route"], r["quota"]["reason"], r["quota"]["left"]) == ("usdg", "used", "0/10")
+    assert (kit.paid_calls, kit.covered_calls, len(_paid(sent))) == (1, 0, 1)
+
+
+def test_an_api_that_fails_on_a_covered_call_pays_nothing_and_isnt_counted():
+    http, sent = _fake(quota={"calls": 10, "used": 0}, upstream=404)
+    kit = AutonomoToolkit(_client(http), max_calls=1)
+    msg = _tools(kit)["autonomo_call_api"].invoke({"type": "tool_call", "id": "c1", "name": "autonomo_call_api", "args": {"slug": "token-risk", "path": f"/risk/{ADDR}"}})
+    assert msg.status == "error" and "api_error" in msg.content and "nothing was paid" in msg.content
+    assert (kit.paid_calls, kit.covered_calls, len(_paid(sent))) == (0, 0, 0)
+
+
+def test_the_holder_quota_tool_is_free_and_only_for_a_wallet_that_can_use_the_quota():
+    http, sent = _fake(quota={"calls": 10, "used": 3})
+    tools = _tools(AutonomoToolkit(_client(http)))
+    assert list(tools) == ["autonomo_find_apis", "autonomo_get_price", "autonomo_holder_quota", "autonomo_call_api"]
+    out = json.loads(tools["autonomo_holder_quota"].invoke({}))
+    assert (out["quota"]["calls"], out["quota"]["used"], out["quota"]["left"]) == (10, 3, 7)
+    assert "official" in out["note"]
+    assert not _paid(sent) and not _with_pass(sent) and not [r for r in sent if r.method == "POST"]
+    # Not offered without a wallet, with quota=False, or when the toolkit can't call at all.
+    assert "autonomo_holder_quota" not in _tools(AutonomoToolkit(Autonomo(http=http)))
+    assert "autonomo_holder_quota" not in _tools(AutonomoToolkit(_client(http, quota=False)))
+    assert "autonomo_holder_quota" not in _tools(AutonomoToolkit(private_key=KEY, http=http, quota=False))
+    assert "autonomo_holder_quota" not in _tools(AutonomoToolkit(_client(http), max_calls=0))
+    # The call tool's description says which calls the quota covers, only when it's on.
+    assert "holder quota" in tools["autonomo_call_api"].description
+    assert "holder quota" not in _tools(AutonomoToolkit(_client(http, quota=False)))["autonomo_call_api"].description
+    # A wallet with none today, and the quota switched off on Autonomo.
+    none, _ = _fake(quota={"calls": 0, "used": 0})
+    assert "no holder quota today" in json.loads(_tools(AutonomoToolkit(_client(none)))["autonomo_holder_quota"].invoke({}))["note"]
+    off, _ = _fake()
+    out = json.loads(_tools(AutonomoToolkit(_client(off)))["autonomo_holder_quota"].invoke({}))
+    assert out["quota"] is None and "switched off" in out["note"]
+
+
+def test_with_quota_false_a_call_is_paid_without_a_day_pass():
+    http, sent = _fake(quota={"calls": 10, "used": 0})
+    out = json.loads(_tools(AutonomoToolkit(_client(http, quota=False)))["autonomo_call_api"].invoke({"slug": "token-risk", "path": f"/risk/{ADDR}"}))
+    assert out["receipt"]["route"] == "usdg" and out["receipt"]["quota"] is None
+    assert not _with_pass(sent)
+
+
+def test_finding_apis_says_which_are_official():
+    http, _ = _fake()
+    out = json.loads(_tools(AutonomoToolkit(_client(http)))["autonomo_find_apis"].invoke({}))
+    assert {a["slug"]: a["official"] for a in out["apis"]} == {"new-launches": False, "token-risk": True, "wallet-portfolio": False}

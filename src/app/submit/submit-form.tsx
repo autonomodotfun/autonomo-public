@@ -37,7 +37,7 @@ export function SubmitBody() {
             </li>
             <li>
               <span className="font-medium text-ink">Your API doesn&apos;t take x402 payments yet?</span>{" "}
-              <Link href="/dashboard" className="underline hover:text-ink">Launch it through us</Link> instead. No code needed.
+              <Link href="/dashboard" className="underline hover:text-ink">List it from the dashboard</Link> instead. No code needed.
             </li>
             <li>
               <span className="font-medium text-ink">Already in the Coinbase or PayAI x402 catalog?</span> We import
@@ -61,7 +61,7 @@ function SubmitForm({ claim }: { claim?: string }) {
       <div className="rounded-lg border border-line bg-surface p-8">
         <h2 className="heading text-xl">Thanks, we got it.</h2>
         <p className="mt-2 text-muted">
-          We review every launch by hand, usually within a few days. APIs with a live x402 endpoint go live
+          We review every project by hand, usually within a few days. APIs with a live x402 endpoint go live
           fastest.
         </p>
       </div>

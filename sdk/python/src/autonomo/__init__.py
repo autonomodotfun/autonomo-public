@@ -8,12 +8,17 @@ the answer with a receipt.
 
 How a call is paid, in order:
     private=True   Only through Gloam, from a private balance, so the payment doesn't link to the wallet. Never falls
-                   back to a public payment.
+                   back to a public payment, and never uses the holder quota.
+    holder quota   A wallet that held 1,000,000 Autonomo-token on average the day before (or an agent wallet a holder
+                   linked) has calls to Autonomo's official APIs that the project pays for. Once a UTC day the wallet
+                   signs a short message (no transaction) for a day pass, and the call carries it: a call the quota
+                   covers comes back answered, with nothing paid. On by default; quota=False pays for every call.
     otherwise      USDG, then $AUTONOMO on Robinhood Chain, then USDC on Base (or just the one set in pay_with), from the
                    wallet, whichever it can afford. The same key is the same wallet on both chains. If it can't afford
                    any and a Borro credit line is set, it borrows the USDG it's short and pays.
-Every route checks the per-call cap and the daily budget before anything is signed or sent. USDG and USDC are both
-dollars, so they share the dollar limits (per_call["usdg"] and daily["usdg"]).
+Every paying route checks the per-call cap and the daily budget before anything is signed or sent. USDG and USDC are
+both dollars, so they share the dollar limits (per_call["usdg"] and daily["usdg"]). Calls the holder quota covers
+don't count against them.
 """
 
 from __future__ import annotations
@@ -23,6 +28,7 @@ import json
 import os
 import re
 import secrets
+import threading
 import time
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -33,10 +39,26 @@ from urllib.parse import quote as urlquote, urlparse
 
 import httpx
 from eth_account import Account
+from eth_account.messages import encode_defunct
 from eth_utils import to_checksum_address
 
-__version__ = "0.1.4"
-__all__ = ["Autonomo", "AutonomoError", "Api", "Receipt", "CallResult", "MemoryStore", "FileStore", "rank_apis", "find_transactions", "check_borrow"]
+__version__ = "0.2.0"
+__all__ = [
+    "Autonomo",
+    "AutonomoError",
+    "Api",
+    "Receipt",
+    "QuotaUse",
+    "CallResult",
+    "MemoryStore",
+    "FileStore",
+    "MemoryQuotaStore",
+    "FileQuotaStore",
+    "quota_message",
+    "rank_apis",
+    "find_transactions",
+    "check_borrow",
+]
 
 NETWORK = "eip155:4663"
 CHAIN_ID = 4663
@@ -51,7 +73,8 @@ BORRO_MCP = "https://borro.markets/mcp"
 MAX_UINT256 = 2**256 - 1
 
 TokenName = Literal["usdg", "autonomo", "usdc"]
-Route = Literal["usdg", "autonomo", "usdc", "gloam", "borro"]
+# "quota": the holder quota covered the call, so the wallet paid nothing (amount "0").
+Route = Literal["usdg", "autonomo", "usdc", "gloam", "borro", "quota"]
 
 
 @dataclass(frozen=True)
@@ -133,6 +156,24 @@ class Api:
     verified: bool
     success_rate: Optional[float]
     paid_calls_30d: int
+    # One of Autonomo's official APIs: the holder price and the holder quota apply to it.
+    official: bool = False
+
+
+@dataclass
+class QuotaUse:
+    """What the holder quota did for a call. On a receipt when a day pass went with the call."""
+
+    # True when the quota covered the call: the wallet paid nothing.
+    covered: bool
+    # The wallet whose quota it is: this wallet, or the holder that linked it as an agent.
+    holder: str
+    # Calls left today out of the day's calls, e.g. "7/10", when the gateway said.
+    left: Optional[str] = None
+    # Why it didn't cover the call: used (none left today), too-few-left (this API counts for more calls than are
+    # left), daily-limit (the day's limit for everyone is reached), not-covered (not an official API, or too dear), or
+    # not-accepted (the pass wasn't valid; a new one is asked for next time).
+    reason: Optional[str] = None
 
 
 @dataclass
@@ -153,6 +194,8 @@ class Receipt:
     chain: str = "Robinhood Chain"  # the chain the payment was made on: "Robinhood Chain" or "Base"
     # Paid at the holder price: half, because the wallet held $20 of Autonomo-token on average the day before.
     holder_price: bool = False
+    # What the holder quota did, when a day pass went with the call.
+    quota: Optional[QuotaUse] = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -207,6 +250,120 @@ class FileStore:
         cur[token] = str(int(cur.get(token, 0)) + amount)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self.path.write_text(json.dumps(cur))
+
+
+# ---------- Holder quota ----------
+
+
+def quota_message(wallet: str, day: str) -> str:
+    """The message a wallet signs for its day pass, as Autonomo checks it."""
+    return f"Autonomo quota · {wallet.lower()} · {day}"
+
+
+class QuotaStore(Protocol):
+    """Where day passes are kept. An entry is {pass, holder, calls} for a pass, or {none} with why there is none, and
+    `until`: when it ends or when to ask again, in milliseconds since 1970. A pass lets calls use the holder's quota
+    until then, so keep the store as private as the spending file."""
+
+    def get(self, key: str) -> Optional[dict]: ...
+    def set(self, key: str, entry: Optional[dict]) -> None: ...
+
+
+def _now_ms() -> int:
+    return int(time.time() * 1000)
+
+
+def _next_utc_midnight(now_ms: int) -> int:
+    return (now_ms // 86_400_000 + 1) * 86_400_000
+
+
+class MemoryQuotaStore:
+    """Keeps day passes in memory only, for tests or long-running agents."""
+
+    def __init__(self):
+        self.entries: dict[str, dict] = {}
+
+    def get(self, key: str) -> Optional[dict]:
+        return self.entries.get(key)
+
+    def set(self, key: str, entry: Optional[dict]) -> None:
+        if entry:
+            self.entries[key] = entry
+        else:
+            self.entries.pop(key, None)
+
+
+class FileQuotaStore:
+    """Day passes in a JSON file, ~/.autonomo/quota.json by default, readable only by you. Shared with the TypeScript
+    SDK and CLI, so one pass a day serves both."""
+
+    def __init__(self, path: Optional[str] = None):
+        self.path = Path(path) if path else Path.home() / ".autonomo" / "quota.json"
+
+    def _read(self) -> dict:
+        try:
+            all_ = json.loads(self.path.read_text())
+            return all_ if isinstance(all_, dict) else {}
+        except Exception:
+            return {}
+
+    def get(self, key: str) -> Optional[dict]:
+        entry = self._read().get(key)
+        return entry if isinstance(entry, dict) else None
+
+    def set(self, key: str, entry: Optional[dict]) -> None:
+        now = _now_ms()
+        keep = {k: e for k, e in self._read().items() if k != key and isinstance(e, dict) and (e.get("until") or 0) > now}
+        if entry:
+            keep[key] = entry
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        # The file holds passes, so only this user may read it.
+        fd = os.open(self.path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write(json.dumps(keep))
+        try:
+            os.chmod(self.path, 0o600)
+        except OSError:
+            pass
+
+
+QUOTA_RETRY_SOON = 5 * 60_000  # the server couldn't answer
+QUOTA_RETRY_LATER = 60 * 60_000  # no quota for this wallet: a holder may link it later in the day
+
+
+def _is_quota_message_for(message: str, wallet: str, now_ms: int) -> bool:
+    """Only a day-pass message of exactly this form, for this wallet, for a day within a day of now, is ever signed."""
+    m = re.fullmatch(r"Autonomo quota · (0x[0-9a-f]{40}) · (\d{4}-\d{2}-\d{2})", message)
+    if not m or m.group(1) != wallet.lower():
+        return False
+    try:
+        day = datetime.strptime(m.group(2), "%Y-%m-%d").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return False
+    return abs(int(day.timestamp() * 1000) - (now_ms // 86_400_000) * 86_400_000) <= 86_400_000
+
+
+def _quota_refusal_text(q: Optional[QuotaUse]) -> Optional[str]:
+    """Why the holder quota didn't cover a call, in words, when that's worth telling a wallet that then can't pay."""
+    if not q:
+        return None
+    left = f" ({q.left})" if q.left else ""
+    if q.reason == "used":
+        return f"the holder quota has no calls left today{left}"
+    if q.reason == "too-few-left":
+        return f"this API counts for more holder calls than are left today{left}"
+    if q.reason == "daily-limit":
+        return "the holder quota's limit for today is reached"
+    return None
+
+
+def _ms_of(iso: Any) -> Optional[int]:
+    if not isinstance(iso, str):
+        return None
+    try:
+        return int(datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp() * 1000)
+    except ValueError:
+        return None
 
 
 # ---------- Finding the right API ----------
@@ -420,7 +577,13 @@ class Autonomo:
         rpc_url: str = "https://rpc.mainnet.chain.robinhood.com",
         http: Optional[httpx.Client] = None,
         base_rpc_url: str = BASE_RPC,
+        quota: bool = True,
+        quota_holder: Optional[str] = None,
+        quota_store: Optional[QuotaStore] = None,
     ):
+        """`quota`: use the holder quota when the wallet has one (calls to Autonomo's official APIs that the project pays
+        for). Calls it can't cover are paid as usual. `quota_holder`: for an agent wallet several holders linked, whose
+        quota to use. `quota_store`: where the day's pass is kept, ~/.autonomo/quota.json by default."""
         key = (private_key or "").strip()
         if key and not re.fullmatch(r"0x[0-9a-fA-F]{64}", key):
             _fail("bad_key", "private_key should be 0x followed by 64 hex characters.")
@@ -441,6 +604,13 @@ class Autonomo:
         self.rpc_url = rpc_url
         self.base_rpc_url = base_rpc_url
         self.http = http or httpx.Client(timeout=30, follow_redirects=False)
+        self.use_quota = quota is not False
+        holder = (quota_holder or "").strip()
+        if holder and not re.fullmatch(r"0x[0-9a-fA-F]{40}", holder):
+            _fail("bad_holder", "quota_holder should be a wallet address: 0x and 40 hex characters.")
+        self.quota_holder: Optional[str] = to_checksum_address(holder) if holder else None
+        self.quota_store: QuotaStore = quota_store or FileQuotaStore()
+        self._quota_lock = threading.Lock()
 
     # ----- Public -----
 
@@ -485,6 +655,8 @@ class Autonomo:
                 verified=bool(g.get("verified")),
                 success_rate=(g.get("trackRecord") or {}).get("successRate"),
                 paid_calls_30d=(g.get("trackRecord") or {}).get("paidCalls") or 0,
+                # Autonomo lists the holder price only on its official APIs.
+                official=g.get("holderPrice") is not None,
             )
             for g in res.json()["data"]
         ]
@@ -510,6 +682,44 @@ class Autonomo:
             )
         return {"api": api, "url": url, "offers": offers, "holder_price": bool(required.get("_holder_price"))}
 
+    def quota(self, wallet: Optional[str] = None) -> Optional[dict]:
+        """The wallet's holder quota today: its calls, how many are used, and whose quota it is. Free, and it signs
+        nothing. None when the holder quota is switched off on Autonomo. `wallet` defaults to this client's wallet."""
+        who = wallet or self.address
+        if not who:
+            _fail("no_wallet", "No wallet set. Pass private_key, or the wallet to look up.")
+        if not re.fullmatch(r"0x[0-9a-fA-F]{40}", who):
+            _fail("bad_address", "The wallet should be 0x and 40 hex characters.")
+        params = {"holder": self.quota_holder} if self.quota_holder else None
+        res = self.http.get(f"{self.base}/api/v1/quota/{who}", params=params, timeout=15)
+        if res.status_code == 404:
+            return None
+        try:
+            body = res.json()
+        except Exception:
+            body = None
+        d = body.get("data") if isinstance(body, dict) else None
+        if not res.is_success or not isinstance(d, dict):
+            err = body.get("error") if isinstance(body, dict) else None
+            msg = body.get("message") if isinstance(body, dict) else None
+            _fail(err if isinstance(err, str) else "http_error", msg if isinstance(msg, str) else f"The quota answered {res.status_code}.")
+        out = {
+            "wallet": d.get("wallet"),
+            "holder": d.get("holder"),
+            "day": d.get("day"),
+            "calls": d.get("calls"),
+            "used": d.get("used"),
+            "left": d.get("left"),
+            "average_tokens": d.get("averageTokens"),
+            "measured_day": d.get("measuredDay"),
+            "expires": d.get("expires"),
+        }
+        if isinstance(d.get("agents"), list):
+            out["agents"] = [{"agent": a.get("agent"), "linked_at": a.get("linkedAt")} for a in d["agents"] if isinstance(a, dict)]
+        if isinstance(d.get("linkedBy"), list):
+            out["linked_by"] = list(d["linkedBy"])
+        return out
+
     def call(
         self,
         query: str = "",
@@ -519,13 +729,28 @@ class Autonomo:
         private: bool = False,
         pay_with: Optional[str] = None,
     ) -> CallResult:
-        """Finds the right API, pays for one call and returns its answer with a receipt."""
+        """Finds the right API, pays for one call (or uses the holder quota) and returns its answer with a receipt."""
         if not private and not self._key:
             _fail("no_wallet", "No wallet set. Pass private_key (a wallet just for this agent).")
         api, url = self._resolve(query, input, slug, path)
-        required = self._price_list(url)
-        holder_price = bool(required.get("_holder_price"))
         day = _today()
+
+        # The holder quota first. The request that would ask for the price carries the day pass instead: a call the
+        # quota covers comes back answered, and one it can't comes back with the price list, as without a pass.
+        quota_use: Optional[QuotaUse] = None
+        listed: Optional[dict] = None
+        if not private and self.use_quota:
+            # A quota problem never stops a call that a payment would make: without an answer here, it's paid as usual.
+            try:
+                tried = self._try_quota(url)
+            except Exception:
+                tried = None
+            if tried and tried[0] == "served":
+                return self._covered(tried[1], tried[2], api, url, day)
+            if tried:
+                listed, quota_use = tried[1], tried[2]
+        required = listed if listed is not None else self._price_list(url)
+        holder_price = bool(required.get("_holder_price"))
         spent = self.store.get(day)
 
         def spent_on(limit: str, by_token: dict) -> int:
@@ -580,6 +805,7 @@ class Autonomo:
                 spent_today=f"{_fmt(after, token.decimals)} of {_fmt(self.daily[limit], token.decimals)} {unit}",
                 chain=token.chain,
                 holder_price=holder_price and route != "gloam",
+                quota=quota_use,
             )
             return CallResult(data=data, receipt=receipt)
 
@@ -614,6 +840,9 @@ class Autonomo:
             _fail("bad_option", 'pay_with should be "auto", "usdg", "autonomo" or "usdc".')
         order = ["usdg", "autonomo", "usdc"] if want == "auto" else [want]
         reasons: list[str] = []
+        quota_why = _quota_refusal_text(quota_use)
+        if quota_why:
+            reasons.append(quota_why)
         usdg_short: Optional[tuple[dict, int]] = None
         for name in order:
             token = TOKENS[name]
@@ -679,7 +908,10 @@ class Autonomo:
         # signs the payment, so naming one proves nothing on its own.
         who = payer or self.address
         headers = {"X-Autonomo-Payer": who} if who and re.fullmatch(r"0x[0-9a-fA-F]{40}", who) else {}
-        res = self.http.get(url, headers=headers, timeout=20)
+        return self._read_price_list(self.http.get(url, headers=headers, timeout=20), url)
+
+    def _read_price_list(self, res: httpx.Response, url: str) -> dict:
+        """The 402 price list in an answer, or a clear error when the answer isn't one."""
         required = _unb64(res.headers.get("payment-required"))
         if not required and res.status_code == 402:
             try:
@@ -693,6 +925,133 @@ class Autonomo:
         holder = res.headers.get("x-autonomo-holder-price") == "half"
         # Kept beside the price list, never sent on: Borro gets a copy without it.
         return {**required, "_holder_price": holder} if holder else required
+
+    # ----- Holder quota -----
+
+    def _quota_key(self) -> str:
+        return f"{self.address.lower()}|{(self.quota_holder or '').lower()}"
+
+    def _try_quota(self, url: str) -> Optional[tuple]:
+        """Sends the call with today's day pass, when the wallet has one. None without a pass. Otherwise either
+        ("served", response, use) when the quota covered the call, or ("listed", price list, use) with the price list
+        that came back instead and why the quota didn't cover it."""
+        key = self._quota_key()
+        entry = self._day_pass(key)
+        if not entry:
+            return None
+        res = self.http.get(url, headers={"X-Autonomo-Payer": self.address, "X-Autonomo-Quota": entry["pass"]}, timeout=60)
+        left = res.headers.get("x-autonomo-quota-left")
+        holder = entry.get("holder") or self.address
+        if res.status_code != 402:
+            # Autonomo sends the calls left only with a call it served from the quota.
+            if left is not None:
+                return ("served", res, QuotaUse(covered=True, holder=holder, left=left))
+            # Neither served nor a price list (the API is paused, say): ask for the price the usual way, which says why.
+            return None
+        reason = res.headers.get("x-autonomo-quota-reason")
+        # A 402 with no reason: the pass itself wasn't accepted (a new day on Autonomo's clock, an agent since
+        # unlinked). Forget it, so the next call asks for a new one.
+        if not reason:
+            try:
+                self.quota_store.set(key, None)
+            except Exception:
+                pass
+        return ("listed", self._read_price_list(res, url), QuotaUse(covered=False, holder=holder, left=left, reason=reason or "not-accepted"))
+
+    def _covered(self, res: httpx.Response, use: QuotaUse, api: Api, url: str, day: str) -> CallResult:
+        """The answer and receipt of a call the holder quota covered: nothing paid, nothing counted against the limits."""
+        try:
+            data = res.json()
+        except Exception:
+            data = res.text
+        if not res.is_success:
+            j = data if isinstance(data, dict) else {}
+            detail = j.get("message") if isinstance(j.get("message"), str) else j.get("error") if isinstance(j.get("error"), str) else ""
+            _fail(
+                "api_error",
+                f"{api.name} answered {res.status_code}{': ' + detail if detail else ''}. The holder quota covered the call, so nothing was paid and it doesn't count.",
+            )
+        spent = self.store.get(day)
+        dollars = spent.get("usdg", 0) + spent.get("usdc", 0)
+        receipt = Receipt(
+            api={"slug": api.slug, "name": api.name},
+            url=url,
+            route="quota",
+            amount="0",
+            token=TOKENS["usdg"].symbol,
+            payer=self.address,
+            pay_to="",
+            tx=None,
+            explorer=None,
+            at=datetime.now(timezone.utc).isoformat(),
+            spent_today=f"{_fmt(dollars, 6)} of {_fmt(self.daily['usdg'], 6)} USDG and USDC",
+            chain="Robinhood Chain",
+            holder_price=False,
+            quota=use,
+        )
+        return CallResult(data=data, receipt=receipt)
+
+    def _day_pass(self, key: str) -> Optional[dict]:
+        """Today's day pass: remembered, or asked for (once, however many threads want it). None when the wallet has
+        none."""
+        with self._quota_lock:
+            try:
+                saved = self.quota_store.get(key)
+            except Exception:
+                saved = None
+            if isinstance(saved, dict) and _now_ms() < (saved.get("until") or 0):
+                return saved if isinstance(saved.get("pass"), str) else None
+            entry = self._ask_pass()
+            try:
+                self.quota_store.set(key, entry)
+            except Exception:
+                pass
+            return entry if entry.get("pass") else None
+
+    def _ask_pass(self) -> dict:
+        """Signs today's message (no transaction) and asks Autonomo for the day pass. Never raises: no pass, no quota."""
+        now = _now_ms()
+
+        def later(none: str, ms: int) -> dict:
+            return {"none": none, "until": min(now + ms, _next_utc_midnight(now))}
+
+        own = self.address.lower()
+        message = quota_message(own, _today())
+        for attempt in range(2):
+            try:
+                signed = Account.sign_message(encode_defunct(text=message), self._key)
+                payload = {"signature": "0x" + bytes(signed.signature).hex()}
+                if self.quota_holder:
+                    payload["holder"] = self.quota_holder
+                res = self.http.post(f"{self.base}/api/v1/quota/{self.address}", json=payload, timeout=15)
+                try:
+                    body = res.json()
+                except Exception:
+                    body = None
+            except Exception:
+                return later("unavailable", QUOTA_RETRY_SOON)
+            body = body if isinstance(body, dict) else {}
+            d = body.get("data")
+            if res.is_success and isinstance(d, dict) and isinstance(d.get("pass"), str):
+                return {
+                    "pass": d["pass"],
+                    "holder": d["holder"] if isinstance(d.get("holder"), str) else own,
+                    "calls": int(d.get("calls") or 0),
+                    "until": _ms_of(d.get("expires")) or _next_utc_midnight(now),
+                }
+            # Near midnight this machine and Autonomo can disagree on the day. Sign the day Autonomo names, once, and
+            # only a message of exactly this form, for this wallet, within a day of now.
+            asked = body.get("messageToSign")
+            if res.status_code == 401 and attempt == 0 and isinstance(asked, str) and asked != message and _is_quota_message_for(asked, own, now):
+                message = asked
+                continue
+            error = body["error"] if isinstance(body.get("error"), str) else f"http_{res.status_code}"
+            if res.status_code == 404:
+                return later("off", QUOTA_RETRY_LATER)
+            if res.status_code == 429 or res.status_code >= 500:
+                return later(error, QUOTA_RETRY_SOON)
+            return later(error, QUOTA_RETRY_LATER)
+        return later("invalid_signature", QUOTA_RETRY_LATER)
 
     def _pay_exact(self, url: str, required: dict, offer: dict, chain_id: int = CHAIN_ID) -> tuple[httpx.Response, Optional[str], dict]:
         """Signs an x402 exact payment (EIP-3009 for USDG and USDC on Base, Permit2 for $AUTONOMO) and sends the request

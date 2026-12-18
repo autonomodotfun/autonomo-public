@@ -11,12 +11,14 @@ $AUTONOMO or USDG, and the Agent Playground and the Telegram bot use them to ans
 | Tx Explainer | `autonomo.fun/x/tx-explainer` | `tools/` → `/v1/tx/<hash>` |
 | Tx Preview | `autonomo.fun/x/tx-preview` | `tools/` → `POST /v1/preview`, `/v1/preview?request=…` |
 | Wallet Portfolio | `autonomo.fun/x/wallet-portfolio` | `tools/` → `/v1/portfolio/<wallet>` |
+| Trader Profile | `autonomo.fun/x/trader-profile` | `tools/` → `/v1/trader/<wallet>` |
 | Address Profile | `autonomo.fun/x/address-profile` | `tools/` → `/v1/address/<address>` |
 | Stock Token Gap | `autonomo.fun/x/stock-token-gap` | `tools/` → `/v1/gap/<token>`, `/v1/gap?symbol=<ticker>` |
 | Pool Depth | `autonomo.fun/x/pool-depth` | `tools/` → `/v1/depth/<token>` |
 | Token Chart | `autonomo.fun/x/token-chart` | `tools/` → `/v1/chart/<token>` |
 | Dev Wallet Tracker | `autonomo.fun/x/dev-wallet` | `tools/` → `/v1/dev/<token>` |
 | Holders & Bundles | `autonomo.fun/x/holders-bundles` | `tools/` → `/v1/holders/<token>` |
+| Insider Check | `autonomo.fun/x/insider-check` | `tools/` → `/v1/insider/<token>` |
 | Token Report | `autonomo.fun/x/token-report` | `tools/` → `/v1/report/<token>` |
 | Payment Check | `autonomo.fun/x/payment-check` | `tools/` → `/v1/payment/<hash>` |
 | Gas Now | `autonomo.fun/x/gas-now` | `tools/` → `/v1/gas` |

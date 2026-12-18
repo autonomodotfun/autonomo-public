@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CHAINS } from "../api/_lib.js";
-import { classify, DONE_BY_MS, extrasDeadline, firstFunding, incomeBySender, outcomeOf } from "../api/dev.js";
+import { bridgedOut, classify, DONE_BY_MS, extrasDeadline, firstFunding, incomeBySender, outcomeOf } from "../api/dev.js";
 
 const DEV = "0x00000000000000000000000000000000000000d1";
 const A = "0x00000000000000000000000000000000000000a1";
@@ -106,4 +106,22 @@ test("the further reads get 9 s, but end 17 s after the check began when the cre
   assert.equal(extrasDeadline(now - 2_000, now), now + 9_000); // lists read in 2 s: the full 9 s
   assert.equal(extrasDeadline(now - 12_000, now), now - 12_000 + DONE_BY_MS); // lists took 12 s: 5 s left
   assert.ok(extrasDeadline(now - 18_000, now) < now); // lists took 18 s: none left, so they aren't started
+});
+
+test("ETH sent to a bridge: named, marked and totalled; other receivers keep their names, unread ones stay as they were", () => {
+  const sent = [
+    { address: "0xaaa", eth: 21.55, transactions: 3, lastTime: "2026-12-01T00:00:00.000Z", lastTx: "0x1" },
+    { address: "0xbbb", eth: 2, transactions: 1, lastTime: "2026-12-02T00:00:00.000Z", lastTx: "0x2" },
+    { address: "0xccc", eth: 0.5, transactions: 1, lastTime: "2026-12-03T00:00:00.000Z", lastTx: "0x3" },
+    { address: "0xddd", eth: 0.25, transactions: 1, lastTime: "2026-12-04T00:00:00.000Z", lastTx: "0x4" },
+  ];
+  const out = bridgedOut(sent, ["RelayDepository", "PonsV2Router", null, "SpokePool"]);
+  assert.deepEqual(out.bridges.map((r) => [r.address, r.name]), [["0xaaa", "RelayDepository"], ["0xddd", "SpokePool"]]);
+  assert.equal(out.bridgedEth, 21.8);
+  assert.equal(out.recipients[1].name, "PonsV2Router");
+  assert.equal(out.recipients[1].bridge, undefined);
+  assert.deepEqual(out.recipients[2], sent[2]);
+  // Names not read in time, or nothing sent: no bridge, and the list as it was.
+  assert.deepEqual(bridgedOut(sent, null), { recipients: sent, bridges: [], bridgedEth: 0 });
+  assert.deepEqual(bridgedOut([], []), { recipients: [], bridges: [], bridgedEth: 0 });
 });

@@ -7,17 +7,19 @@ All gateways use the same upstream base, `https://tools.autonomo.fun/v1`, and th
 | --- | --- | --- |
 | `token-price` (retired) | `/v1/price/autonomo` | The live $AUTONOMO price. Retired Nov 23, 2026: use `token-lookup` with $AUTONOMO's address, `0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96`. Its gateway is paused; the route stays so it can be turned back on |
 | `new-launches` | `/v1/launches?limit=10&chain=robinhood\|base` | The newest Robinhood Chain launchpad tokens: age, buys, sells, market cap, curve progress. With `chain=base`: the newest Clanker and Zora launches, with price, market cap, main pool and 24 h trades from DexScreener |
-| `token-risk` | `/v1/risk/<token>?chain=robinhood\|base` | Rug-risk score: holder concentration, creator, launch-block buyers, bot volume and what a seller could get out of the pool or curve. The score counts warning signs, and `risk.meaning` says what it means (a 0 is "no scam pattern found", not "safe"). Reads Base too: with `chain=base`, or on its own when the token is only there |
+| `token-risk` | `/v1/risk/<token>?chain=robinhood\|base` | Rug-risk score: holder concentration, creator, launch-block buyers, bot volume and what a seller could get out of the pool or curve. The score counts warning signs, and `risk.meaning` says what it means (a 0 is "no scam pattern found", not "safe"). A Robinhood Chain token the launchpad didn't launch is scored from its contract instead (verified, upgradeable, owner, paused) and Blockscout's top holders, with `history.launchpad: false`. Reads Base too: with `chain=base`, or on its own when the token is only there |
 | `token-lookup` | `/v1/price/<token>?chain=robinhood\|base` | Live price and market cap of any Robinhood Chain launchpad token, from its bonding curve or, once it has graduated, its launchpad Uniswap v4 pool (USDG and WETH too). On Base: its deepest DexScreener pool, with what the pool holds in ETH or USDC; finds a Base token on its own |
 | `tx-explainer` | `/v1/tx/<hash>?chain=robinhood\|base` | A transaction in plain English: launches, curve buys and sells (router and bundled buys grouped), buys and sells in Uniswap v4 pools (who traded, what reached the pool, what a hook kept), tokens created and burned with their share of the supply, spending permissions, ownership changes, pauses and code changes, the function called, transfers, fee. Each action has `details` with the amounts as numbers, and `flags` gives each finding a fixed `code`. On Base: Clanker and Zora launches with where the supply went, swaps as one line, and the fee including the L1 part. Finds a Base transaction on its own |
 | `tx-preview` | `POST /v1/preview` `{chain, from, calls: [{to, data, value}]}`, or `/v1/preview?request=<the same JSON, base64url or URL-encoded>` | What 1 to 3 unsigned calls would do if they were sent now, in order on the latest block, stopping at the first that reverts. `outcome` (each call's status, gas and the decoded reason), `gas` (with the fee in ETH and USD, and whether the sender holds it), `balance_changes` for `from` (measured, not taken from events), `approvals` (ERC-20, NFTs, Permit2; `unlimited`, and what's left after the calls), `other_recipients`, `touched` (contracts with verified or not, age and proxy), `warnings` with fixed codes, and an `explanation`. Never takes a key, a signature or a signed transaction. No fallback between chains |
 | `wallet-portfolio` | `/v1/portfolio/<wallet>?days=2&chain=robinhood\|base` | ETH, USDG, WETH and $AUTONOMO, plus tokens received in the last 1–7 days, valued in USD; copies of known symbols are flagged as likely impostors. On Base: ETH, USDC, WETH and every token Alchemy lists, priced from DexScreener pools of at least $1,000; used when the wallet holds nothing on Robinhood Chain |
+| `trader-profile` | `/v1/trader/<wallet>` | One wallet's trading record on Robinhood Chain, read from the Smart Money index (`api/_smprofile.js`, needs `SM_DATABASE_URL`): tokens traded, bought and sold in USD and ETH, realized gains at average cost (counted only on tokens the index saw it buy), closed and open positions, median hold, its 20 newest trades. Covers the time since the index started, at most 30 days. 503 `index_behind` when the index is more than 30 minutes behind, with `indexed_to` |
 | `address-profile` | `/v1/address/<address>?chain=robinhood\|base` | What an address is: a `wallet`, a `smart_wallet` (EIP-7702, with the contract it delegates to, its name and whether it's verified) or a `contract`; for a contract, verified or not, creator, creation time and age, proxy type and implementation, Safe version, threshold, owners, modules, guard and fallback handler, token standard, symbol, supply and holders; activity (first and last transaction, counts, ETH balance); `labels` from Autonomo's own list; and `flags` with fixed codes. No fallback between chains: every address exists on both |
 | `stock-token-gap` | `/v1/gap/<token>` or `/v1/gap?symbol=AAPL` (`explain=1`) | How far a Robinhood Stock Token's pool price is from its reference: its Chainlink feed, or the middle of Robinhood's token bid and ask for tokens without one (`reference.source` names it). `gap_pct`, both prices, the reference's age, the pool's fee and what it could pay out, the largest buy and sell under 2% impact, up to two more pools, the multiplier now and pending, Robinhood's quote, and a `state`: `live`, `reference_stale`, `oracle_paused`, `trading_halt` or `sequencer_down`. Robinhood Chain only, and only tokens on Robinhood's list |
 | `pool-depth` | `/v1/depth/<token>` (`sizes=100,500,1000`) | What a buy or a sell of each size (dollars) would really cost, quoted on chain at one block in the token's own pools or launchpad curve: what comes out, `avgPrice`, `impact_pct` (the size's effect alone), `cost_pct` (with fees and what a hook takes), `round_trip` losses, `max_size` (the largest buy and sell under 2% and 5% impact), each pool's price, fee, hook and liquidity, and `sell: "unavailable"` when no pool takes one. `transfer_tax_pct` is 0 for launchpad tokens and null, "not checked", for the rest. Robinhood Chain only |
 | `token-chart` | `/v1/chart/<token>?interval=1h&limit=200&indicators=rsi,ema20` | Price candles of a token from its own trades: `open`, `high`, `low`, `close` in dollars, `volume_usd` and `trades` for each `1m`, `5m`, `15m`, `1h`, `4h` or `1d` candle, up to 500, the newest last. Every Uniswap v4 pool and launchpad curve against ETH, WETH or USDG is merged by volume (`pools`, each with its `volume_share`); a candle without trades repeats the last close with no volume. `indicators` from a fixed menu: `sma<n>`, `ema<n>` (n 2 to 200), `rsi`, `macd`, `atr`, `vwap`, null where the history doesn't give them their warm-up. `coverage.complete` is false while older trades are still being read. Robinhood Chain only. Needs `CHART_DATABASE_URL` |
 | `dev-wallet` | `/v1/dev/<token>?chain=robinhood\|base` | What a token's creator did: bought, burned, sold and still holds, what sits in a time lock and until which date (`locks`), creator fees claimed and waiting, where their ETH went and came from (`received`, by sender), who first funded them and who funded that funder (`fundingTrail`, up to four steps back), other launches by the creator and that funder, and how the creator's five most recent earlier launches ended (`otherLaunches.outcomes`). Every flag has a fixed `code` and the transactions behind it (`evidence`). `depth=basic` leaves the three further reads out. Reads Base too: with `chain=base`, or on its own when the token is only there (the launchpad's fee escrow is tracked on Robinhood Chain only; on Base, `received.weth` shows the WETH launchpads pay creators). Needs `BLOCKSCOUT_KEY` |
-| `holders-bundles` | `/v1/holders/<token>?chain=robinhood\|base` | Who really holds a token: top 30 holders with the pool, launch contracts and burns set apart, each with its `kind` (`wallet`, `smart_wallet`, `contract`, `pool`, `launch`, `burn`), wallets linked by a shared first funder, snipers in the first 15 seconds and what they still hold, same-block buyers, and early buyers who sniped other launches. Reads Base too: with `chain=base`, or on its own when the token is only there. Needs `BLOCKSCOUT_KEY` |
+| `holders-bundles` | `/v1/holders/<token>?chain=robinhood\|base` | Who really holds a token: top 30 holders with the pool, launch contracts and burns set apart, each with its `kind` (`wallet`, `smart_wallet`, `contract`, `pool`, `launch`, `burn`), wallets linked by a shared first funder, snipers in the first 15 seconds and what they still hold, same-block buyers, and early buyers who sniped other launches. On the Robinhood Chain launchpad, `launchExemptions`: the wallets the launch transaction exempted from the anti-snipe tax beyond its own plumbing, with what each bought and holds, contracts and unread accounts apart; a `launch_exempted_wallets` flag (`warn`, `strength: "proven"`) when one bought or holds, and `exemptedAtLaunch` on those top holders and snipers. Reads Base too: with `chain=base`, or on its own when the token is only there. Needs `BLOCKSCOUT_KEY` |
+| `insider-check` | `/v1/insider/<token>?depth=basic\|full` | Who really controls a launch on the Robinhood Chain launchpad (`api/_insider.js`): the wallets the launch exempted beyond its plumbing (`exemptions`), blocks in the first 300 where three wallets or more bought (`bundles`), where the creator, the exempted and the bundled wallets send ETH (`cashOut`: collecting wallets, bridges, tokens merely bought together), other launches that exempted the same wallets, share a creator or began with the same first buy to the wei (`otherLaunches`), and with `depth=full` twins (`twins`). Ends on `verdict.control` and `verdict.serial`, each `proven`, `probable`, `possible` or `none_found`, with the reasons and addresses behind them; `checks.incomplete` names any step left out to answer in time. About 40 to 150 Blockscout requests a call, answered within 48 s, cached ten minutes. A token not launched on the launchpad is a 404. Needs `BLOCKSCOUT_KEY` and the 60 s limit in `vercel.json` |
 | `token-report` | `/v1/report/<token>?chain=robinhood\|base&since=<unix seconds>` | Everything on one token in one call: the Risk Checker, Holders & Bundles, Dev Wallet Tracker and Website Check run side by side in this process, plus whether the website the token lists shows its address (Page Reader), price, liquidity, 1 h and 24 h change and volume from DexScreener, the trading cost (`cost`: what buying $100 of it and selling straight back would lose, from KyberSwap), and a `verdict`: green, orange or red with the three facts behind it in one line. With `since`, `dev.movesSince` lists the creator's token moves after that time. Reads Base too, like the checks it runs. Needs `BLOCKSCOUT_KEY` |
 | `payment-check` | `/v1/payment/<hash>?to=<address>&amount=<number>&asset=usdg\|autonomo\|usdc&chain=robinhood\|base` | Did a payment settle: who paid whom, how much, how it was settled and who paid the gas, with the wallet behind a burn splitter. With `to`, `amount` or `asset`, a yes or no on whether a payment in the transaction matches. On Base it checks USDC (`asset=usdc`), as x402 pays there; finds a Base transaction on its own |
 | `gas-now` | `/v1/gas?chain=robinhood\|base` | The gas price now, and what sending ETH, sending USDG, a curve buy and a launch cost in ETH and USD, from what recent real transactions used. With `chain=base`: sending ETH and USDC, a v4 swap and a Clanker launch, each with Base's L1 fee |
@@ -58,12 +60,16 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
   shared addresses can use up. Never put it anywhere a browser can read it; if it leaks, ask HEY to rotate it.
 - `CHART_DATABASE_URL` and `CRON_SECRET` (Token Chart): its own Neon database, which it sets up on first use, and the
   secret Vercel's cron sends to the indexer. Without the database Token Chart answers 503 and callers aren't charged.
-  It reads the chain a lot (every swap, all day), so it wants `ROBINHOOD_RPC_URL`: on the public RPC its backfills hit
-  the rate limit.
+  The indexer follows every swap all day through `CHART_RPC_URL` (optional), or the public RPC when it isn't set, never
+  `ROBINHOOD_RPC_URL`, which bills each read. Backfills and the newest trades a chart asks for still want
+  `ROBINHOOD_RPC_URL`: on the public RPC backfills hit the rate limit, and its logs carry no block times.
 - `SM_DATABASE_URL` (the Smart Money index): its own Neon database, which the index sets up on first use. Without it
   the index does nothing. `SM_RPC_URL` is optional: a Robinhood Chain RPC for the index alone, which otherwise reads the
   public one, never `ROBINHOOD_RPC_URL` (following every block all day would use up that provider's monthly allowance).
   It also reads `CHART_DATABASE_URL` for ETH's price at each trade's time, and runs with the same `CRON_SECRET`.
+- `ALERT_TELEGRAM_CHAT_ID` and `TELEGRAM_BOT_TOKEN` (alerts, `api/_alert.js`): the team chat that hears when the Smart
+  Money index starts failing or falls behind, and when it is back, and the bot that sends it. Without both, alerts only
+  reach the log.
 - `chain=base` (Dev Wallet Tracker and Holders & Bundles): a Robinhood Chain token gets exactly the answer it got
   before, with the chain left out or `chain=robinhood`. On Base the creator comes from the Clanker (v4, v3.1) or Zora launch event in the transaction that
   minted the token, otherwise from whoever sent it. Base's Blockscout misses many new tokens (Nov 2026: about 93% of
@@ -96,6 +102,24 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
   `uniqueBuyers`, `volumeEth`) are then null, the bot volume check doesn't run (`risk.checks.notRun`), and `history`
   says so. Checked Dec 11, 2026 on a token with 156,000 transfers: every figure the same as the replay, the holder
   count one higher. A token with 1.2 million transfers took longer than 30 s to replay before.
+- Token Risk on a Robinhood Chain token the launchpad didn't launch (`api/_riskcontract.js`): bridged tokens,
+  partners' tokens, other launchers'. Until Dec 17, 2026 these answered 404, and Token Report and Safe Swap cautioned
+  that there was no score. There's no curve, launch block or curve trades, so creator sales, launch-block buyers and
+  bot volume are in `risk.checks.notRun`, and `history.launchpad` is false. Read instead, in `contract`: whether the
+  source is verified, the proxy type and whether it can be upgraded (a minimal clone can't), the implementation and an
+  EIP-1967 admin, Blockscout's scam mark, `owner()` and whether it's renounced (zero or dead), and `paused()`. Holders
+  are Blockscout's top 50 with pools, lockers, vesting and launch contracts (by name) and burns set apart, as on Base
+  but without vaults, which here are lending and yield vaults. Concentration counts wallets only, smart wallets, Safes
+  and contracts named as a treasury, reserve or escrow included: an established token is held mostly by lending
+  markets, vaults and bridges (on Dec 17, 57% of USDG's circulating supply), which aren't one owner. Other contracts
+  are `holders.contractsPercent`, named and unnamed. Flags: the launchpad thresholds for concentration, the creator's
+  holding, the holder count, 24 hour sells and liquidity, plus unnamed contracts (2 points from 40%, 1 from 20%),
+  paused or marked as a scam (3 each), unverified source (2), an upgradeable proxy or an owner that hasn't renounced
+  (1 each). A `PonsV2LauncherToken` with no launch found is a launchpad token whose launch couldn't be read: 503, never
+  a score without its launch checks. An address that isn't a token on Robinhood Chain is still a 404, so a Base token
+  is still found on Base. About 4 Blockscout requests and a DexScreener request; 5.6 to 7.5 s locally on the public RPC
+  (Dec 17, 2026), PONS 0, CASHCAT 2, AI 1, HOOKR 1, USDG 2, WETH 2, STONKBROKER 6 (an escrow reserve holds 52% of
+  circulating supply), Little John 8 (unverified, one wallet 38%, no pool).
 - `BLOCKSCOUT_RPS` (optional, default 13): requests a second sent to Blockscout. The Builder plan allows 15; set 4
   on the free plan.
 - Portfolio discovery scans incoming transfers within a time budget so answers stay well inside the gateway's 25 s.
@@ -147,11 +171,20 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
   real contracts only; `smartWalletsPercent` and `namedContractsPercent` are given beside it. Measured on $AUTONOMO
   on Dec 1, 2026: 17 of the top 30 holders were smart wallets, and the top 10 wallets went from 15.0% to 27.3%.
   Linking now reads the smart wallets' first funders too, about 2 more Blockscout requests per smart wallet.
+- A funder busier than 5,000 is a service (an exchange, a bridge), and sharing it links nobody. Busy is the higher of
+  the transactions it sent and, for a funder two holders or more share, the explorer's transaction and token transfer
+  counts (`busyCount`, one `/addresses/<a>/counters` request each, one try): an address that mostly sends tokens, or
+  is paid through contracts, sends few transactions itself. Without the counters, the sent count decides (Dec 2026).
 - Quiet answers say what they rest on. Dev Wallet Tracker and Holders & Bundles answer `nothing_stands_out` only
   when every step ran; otherwise `partly_checked`, naming what wasn't checked. Dev Wallet Tracker and the Risk
   Checker add `checks: { ran, notRun }`. Flags about a link between wallets carry `strength` (`proven` for a direct
   transfer, `probable` for a shared funder). `creator_burned` is `info`, not `good`: a burned dev buy is shown, never
-  counted in the token's favour.
+  counted in the token's favour, and its sentence says that burning the visible buy says nothing about other wallets.
+- Dev Wallet Tracker names the four biggest receivers of the creator's ETH (`ethSent.recipients[].name`, with
+  `bridge: true` when the name is a bridge's, as Insider Check reads them). ETH sent to a bridge left the chain:
+  `ethSent.bridgedEth` totals it, and the `info` flag `fees_left_by_bridge` gives the total (`totalEth`) and the
+  transactions. It is the pattern Insider Check's twins step looks for. With depth=basic, or when the names weren't
+  read in time, no receiver is named and `incomplete` has `ethSent.names`.
 - A Risk Checker score counts warning signs (3 points for a heavy one, 2, 1; medium from 3, high from 6), so a 0
   means none was found, not that the token is safe. Every answer says so in `risk.meaning`, next to the score, and
   the flag of a token with no flag reads "No scam pattern found in the checks that ran" (`api/_riskscore.js`). Token
@@ -173,8 +206,9 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
   launchpad's own launch locker gets its tokens from the launchpad at graduation, never from the creator.
 - Dev Wallet Tracker's further reads share 9 seconds, and end 17 seconds after the check began at the latest (they
   aren't started with less than 1 second left), so the check answers inside Token Report's 21 s even when the
-  creator's own lists were slow. They cost up to about 27 more Blockscout requests: 2 per step
-  of the funding trail, 3 per earlier launch (five at most), 4 name lookups and, on Base, 1 for WETH. A read that
+  creator's own lists were slow. They cost up to about 31 more Blockscout requests: 2 per step
+  of the funding trail, 3 per earlier launch (five at most), 8 name lookups (4 senders, 4 receivers) and, on Base,
+  1 for WETH. A read that
   doesn't finish is null and named in `incomplete`. Safe Swap asks for `depth=basic`, so its quotes are as fast as before.
 - Dev Wallet Tracker's function may run 60 s (`vercel.json`), like Token Report's; the other checks keep 30 s. The
   gateway still waits 25 s, but in a slow Blockscout spell a creator with a long history takes about 35 s: at 30 s
@@ -186,7 +220,7 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
     top 10 wallets 25% / 40%, wallets with a shared funder 5% / 15%, snipers still holding 3% / 10%, price impact 10% /
     25%, round-trip loss 15% / 35%. A high Risk Checker score blocks and a medium one cautions. No route back blocks.
     Cautions only: unnamed contracts from 20% (real contracts only: smart wallets are wallets), under 50 holders, under an hour old, a creator
-    who sold or sent at least half of what they bought, and a token that isn't a launchpad token. Any block blocks; two
+    who sold or sent at least half of what they bought, and a token the Risk Checker couldn't score. Any block blocks; two
     cautions make a caution.
   - **Quote id.** The quote, signed with `SWAP_QUOTE_SECRET`, which must be set: a random value of its own, never the
     gateway key, so nobody who can call the API can sign a verdict. Without it the API answers 503. Nothing is kept
@@ -299,10 +333,12 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
     its first run. Every pool it sees trading is stored: a v4 pool's key comes from Uniswap's PositionManager or its
     Initialize event and must hash to its id; a curve must be the one the launch factory lists for its token. A pool
     whose key isn't found right away is `pending` until the next run finds its Initialize event; the trades it made
-    meanwhile are read back then. Only pools against ETH, WETH or USDG are priced.
+    meanwhile are read back then. Only pools against ETH, WETH or USDG are priced. It reads Robinhood Chain through
+    `CHART_RPC_URL` or the public RPC, one request at a time (the public RPC refuses batches), never
+    `ROBINHOOD_RPC_URL`, which bills each read; a read refused as too many is tried again after a pause.
   - **A pool's past.** The first chart that reaches further back than the index reads the pool's older trades for up to
-    8 s (the gateway waits 25 s in all), and the cron carries on from there. Until they are all in,
-    `coverage.complete` is false and indicators are null where their warm-up is missing.
+    8 s (the gateway waits 25 s in all), and the cron carries on from there, both through `ROBINHOOD_RPC_URL`. Until
+    they are all in, `coverage.complete` is false and indicators are null where their warm-up is missing.
   - **The newest candle** is current: each chart also reads its pools' trades since the index's last run.
   - **Prices.** In dollars per token, trade by trade: ETH and WETH at Chainlink's ETH/USD round (on Base) in force at the
     trade's own time, USDG at $1. Pools are merged weighted by volume. A trade under $1 more than 10 times from the
@@ -310,13 +346,15 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
     price doesn't.
   - **Block times.** The public RPC sends a `blockTimestamp` of 0 on every log, so times come from the blocks: each one
     read when few, else one every 3,000 blocks with the time in between filled in (off by 3 s at most, measured Dec 4,
-    2026; 30,000 apart is off by half a minute). Reads go out 30 to a batch.
+    2026; 30,000 apart is off by half a minute). Reads go out 30 to a batch, and one at a time for the index (three at
+    most a page).
   - **Checked against.** EMA against StockCharts' published EMA(10) table (within a cent); RSI against Wilder's formula
     worked by hand; Autonomo-token's 1h candles over 24 hours (Dec 3-4, 2026) against a rebuild from its pools' raw swap
     logs with exact block times: 295 of 295 trades, volume within 0.001% (0.034% in the worst hour), opens and closes
     equal. A 404 `no_pool` or `not_found` and a 503 aren't charged.
 - The Smart Money index (`api/sm-index.js`, run in `api/_smindex.js`, who traded in `api/_smtrades.js`, the database in
-  `api/_smstore.js`). No API answers from it yet: Wallet Profile, Token Flows and the Smart Money Feed will. It keeps every
+  `api/_smstore.js`). Trader Profile answers from it (`api/trader.js`, `api/_smprofile.js`); Token Flows and the Smart
+  Money Feed will. It keeps every
   trade on Robinhood Chain attached to the wallet that really made it, in its own Neon database, `SM_DATABASE_URL`.
   - **The run.** Vercel's cron calls `/api/sm-index` every minute (`CRON_SECRET`; anyone else gets 401). It reads up to
     1,000 blocks to a page (about 2 minutes): the PoolManager's Swap events, the launchpad curves' Buy and Sell events,
@@ -331,6 +369,9 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
     page. A failure is logged with its blocks. Why: a burst at 04:00 UTC Dec 7, 2026 (23,024 Transfer events, 14.5 MB, in
     300 blocks) failed every run on the same page until Dec 11. Measured Dec 11, 2026 on the public RPC: about 8,000
     blocks a run when behind (the chain makes about 535 a minute).
+  - **Watched.** After each run `api/_smwatch.js` tells the team (`api/_alert.js`) when 3 runs in a row have failed or
+    the index is more than 10 minutes behind, and again when it is back: one message per change, kept in `sm_state`
+    (`watch`, `fails`). Trader Profile refuses to answer (503 `index_behind`) once the index is 30 minutes behind.
   - **Who traded.** One ERC-4337 user operation in the transaction: its account, when it takes part in the transfers;
     with several, the account that received or paid the token. Otherwise whoever ended the transaction with the token
     (a buy) or without it (a sell), as the Tx Explainer reads it, passing over the PoolManager, the launchpad's router and
@@ -387,12 +428,19 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
   from the chain: the upstream cost is the three checks' own.
   - **Verdict.** Safe Swap's flags (`assessToken` in `api/swap.js`, same thresholds), plus its own cautions: under
     $1,000 a seller could get out (`thin_liquidity`), down 30% or more in 24 h (`price_crash`), a Website Check
-    caution of high (`site_warning`) and a listed site that doesn't show the token (`site_does_not_show_token`).
-    Any block is red. The last three are things that already happened, and one of them alone turns the light orange
+    caution of high (`site_warning`), a listed site that doesn't show the token (`site_does_not_show_token`) and
+    wallets the launch exempted from its own anti-snipe tax that used it (`launch_exempted_wallets`, from Holders'
+    `launchExemptions`; a block while they still hold 5% of the supply or more, `EXEMPT_HOLD_BLOCK_PERCENT`).
+    Any block is red. The last four are things that already happened, and one of them alone turns the light orange
     (`HARD_CAUTIONS`, `lightOf`). The softer cautions (thin liquidity, the holders, the age, the round trip) need
     company: two cautions of any kind are orange, one soft one alone stays green, as in Safe Swap, which keeps its
     own rule. The `line` is the flags' sentences first (blocks, then the cautions that turn the light, then the
     rest), then plain facts (exit liquidity, concentration, the creator, holders, age), three in all.
+  - **Insider Check pointer.** `holders.exemptedAtLaunch` counts the exempted wallets, those that used it, what they
+    bought and what they hold (null with no launch to read), and top holders carry `exemptedAtLaunch`. When Holders
+    finds exempted wallets that used it, a bundle or same-block buys at a launchpad launch, `insiderCheck` gives the
+    paid Insider Check address for the token and why; it adds no flag. Insider Check reads launchpad launches only, so
+    a token Holders read no launch for never gets it.
   - **Cost.** `cost` is what buying $100 of the token and selling it straight back would lose: `forUsd`,
     `roundTripLossPercent`, `roundTripLossUsd`, `paidIn` (USDG on Robinhood Chain, USDC on Base), `source` and
     `measuredAt`. It is two KyberSwap routes (`roundTrip` in `api/swap.js`), the same measure as a Safe Swap quote's
@@ -436,7 +484,9 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
   - **Fails closed.** A risk, holders or dev check that can't run answers 503 with `Retry-After`, so the caller isn't
     charged; the checks it did finish stay in their caches, and asking again a minute later is quick. The report
     stops waiting at 21 s, inside the gateway's 25. A token none of the checks finds is a 404. No creator found, no
-    Risk Checker score (not a launchpad token) and no website still make a report, with those blocks null.
+    Risk Checker score and no website still make a report, with those blocks null. A token the launchpad didn't launch
+    is scored from its contract: the risk block then carries `launchpad: false`, the `contract` facts and the checks
+    that couldn't run (`notRun`).
   - **Measured Dec 1, 2026** on this PC (public RPC): about 8 to 10 s for a token none of the checks had cached,
     $AUTONOMO included. The public RPC can answer 429 on a long curve history, and the report is then a 503.
 

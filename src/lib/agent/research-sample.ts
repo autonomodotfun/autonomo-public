@@ -12,7 +12,7 @@ import type { ResearchDeps } from "@/lib/agent/research";
 //   0-5  a risky token: bundled launch, a creator with other launches, a fresh-looking largest holder
 //   6-a  a high-risk token where the launch check fails and the creator has sold out
 //   b-f  an ordinary token whose largest holder is its creator, so one wallet check is skipped
-//   an address of all zeros: no launch found, so no report
+//   an address of all zeros: no token found, so no report
 
 export function researchSampleMode(asked = false) {
   return process.env.NODE_ENV !== "production" && (asked || !playgroundPaymentsEnabled());

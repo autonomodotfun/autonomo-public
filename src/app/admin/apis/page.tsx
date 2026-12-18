@@ -16,7 +16,7 @@ const SHOW = { all: "All", listed: "Listed", pending: "Waiting", unlisted: "Not 
 type ApiFilter = keyof typeof SHOW;
 const LIMIT = 200;
 
-/** Every API launched through Autonomo, with what it earns, its live checks and the switches for each. */
+/** Every API with an Autonomo gateway, with what it earns, its live checks and the switches for each. */
 export default async function ApisPage({ searchParams }: { searchParams: Promise<{ q?: string; show?: string }> }) {
   await connection();
   const params = await searchParams;
@@ -67,7 +67,7 @@ export default async function ApisPage({ searchParams }: { searchParams: Promise
   return (
     <div className="mt-8">
       <section>
-        <Title about="Every API launched through Autonomo, newest first. Paid calls are for the last 30 days.">All APIs</Title>
+        <Title about="Every API with an Autonomo gateway, newest first. Paid calls are for the last 30 days.">All APIs</Title>
 
         <LookupForm action="/admin/apis" className="mt-4 flex flex-wrap gap-2 text-sm">
           {show !== "all" && <input type="hidden" name="show" value={show} />}
@@ -89,7 +89,7 @@ export default async function ApisPage({ searchParams }: { searchParams: Promise
         </nav>
 
         {rows.length === 0 ? (
-          <p className="mt-6 rounded-lg border border-dashed border-line p-6 text-sm text-muted">{q || show !== "all" ? "Nothing matches." : "No API has been launched yet."}</p>
+          <p className="mt-6 rounded-lg border border-dashed border-line p-6 text-sm text-muted">{q || show !== "all" ? "Nothing matches." : "No API has been added yet."}</p>
         ) : (
           <ul className="mt-4 divide-y divide-line rounded-lg border border-line">
             {rows.map(({ g, projectSlug, projectStatus, featured }) => {
@@ -114,7 +114,7 @@ export default async function ApisPage({ searchParams }: { searchParams: Promise
                     <Link href={href({ q: g.owner })} className="underline" title={g.owner}>
                       {shortAddress(g.owner)}
                     </Link>
-                    {g.payTo ? ` · paid at ${shortAddress(payeeOf(g))}` : ""} · launched {when(g.createdAt).slice(0, 10)}
+                    {g.payTo ? ` · paid at ${shortAddress(payeeOf(g))}` : ""} · added {when(g.createdAt).slice(0, 10)}
                   </p>
                   <p className="mt-1 text-xs text-muted">
                     {c ? `${c.calls} paid ${c.calls === 1 ? "call" : "calls"}, ${c.settled} settled, last ${when(new Date(c.last as string)).slice(0, 16)}` : "No paid calls in 30 days"}
@@ -159,7 +159,7 @@ export default async function ApisPage({ searchParams }: { searchParams: Promise
       </section>
 
       <section className="mt-12">
-        <Title about="For directory projects that weren't launched here, such as imported ones. Use the last part of the project's page address as its slug.">
+        <Title about="For directory projects without an Autonomo gateway, such as imported ones. Use the last part of the project's page address as its slug.">
           Hide or feature another project
         </Title>
         <ActionForm action={setProjectFlags} clears className="mt-3 flex flex-wrap items-end gap-3 text-sm">

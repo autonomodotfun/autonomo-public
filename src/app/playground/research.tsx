@@ -93,7 +93,7 @@ const SAMPLES: [string, string][] = [
   ["Risky token", `0x${"1".repeat(40)}`],
   ["High risk, launch check fails", `0x${"1".repeat(39)}8`],
   ["Ordinary token", `0x${"1".repeat(39)}f`],
-  ["No launch found", `0x${"0".repeat(40)}`],
+  ["No token found", `0x${"0".repeat(40)}`],
 ];
 
 const VERDICT: Record<Verdict, { label: string; line: string; tone: string }> = {

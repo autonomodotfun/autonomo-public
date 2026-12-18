@@ -3,6 +3,134 @@
 What shipped on [autonomo.fun](https://autonomo.fun), newest first. Development happens in a private repo; this
 repo gets a copy of each release.
 
+## December 18, 2026
+
+- **Agent keys: a charge is on record before it is sent, and a closed key stops at once.** When a paid call is
+  answered, the server now stores the charge and the answer before it sends the charge. If the server is stopped
+  while the charge is on its way and the charge lands, the call is still marked paid and its answer still waits in
+  the `allowance` tool for an hour. A call also answers within about two minutes of its start: if its charge isn't
+  confirmed in time, it says the answer is held. And a key whose
+  [allowance](https://autonomo.fun/mcp/allowance) was closed or has ended is refused before anything of its wallet
+  is touched, so closing an allowance turns off a key that leaked: it can't hold up the wallet's other keys or
+  see the wallet's pending charge.
+
+## December 17, 2026
+
+- **Token Risk scores tokens the launchpad didn't launch.** Bridged tokens, partners' tokens and tokens from other
+  launchers on Robinhood Chain used to get "no launch found". Their contract is now checked instead: whether its code is
+  verified, whether it can be upgraded, its owner and whether it's paused, its top holders with pools and lockers set
+  apart, and what a seller could get out of its deepest pool. The launch checks that can't run are named in the answer
+  (`risk.checks.notRun`). Token Report shows the score, with `launchpad: false` and the contract's facts, instead of a
+  caution that there was none.
+
+- **Agent keys: the same call twice is paid once.** If an agent asks for the same thing again with the same
+  [agent key](https://autonomo.fun/mcp/allowance) within two minutes of a paid answer, it gets that answer back with a
+  note, and nothing is charged again. An agent that gives up on a slow call and asks again pays once, even if its
+  first request reaches the server later.
+
+- **The allowance page moved to the hosted MCP server, and is now a page of agent keys.** It is now at
+  [autonomo.fun/mcp/allowance](https://autonomo.fun/mcp/allowance), next to the server its keys are for; the old
+  address under the Playground leads there. It lists the keys your wallet has open, with what each has left in all and
+  today, its cap per call, its end date and a Close button; with none yet, it shows how a key works in three steps.
+  Connect wallet sits next to New agent key and brings up your keys.
+  New agent key opens a short form: pick a size or set your own limits, create it in your wallet and copy the key,
+  shown once. In $AUTONOMO, the sizes follow today's API prices. The page is in the footer as Agent keys, and it, the
+  homepage and the guide now say the contract's audit is in progress.
+
+- **Allowances: the answer comes once its payment has landed.** An agent paying from an
+  [allowance](https://autonomo.fun/mcp/allowance) now gets the API's answer only after the charge for it has
+  landed on chain, the way an x402 payment works. If the charge can't go through (the allowance was closed, the
+  approval revoked, or the wallet ran short), the agent gets a payment error, the answer is withheld and nothing is
+  charged or owed, so the wallet's next calls aren't blocked. If a charge is slow to confirm, the answer waits: the
+  `allowance` tool gives it for an hour once the charge lands, and if it never lands, nothing is charged. The agent
+  key is now checked before anything else, so a key that opens nothing can't hold up a wallet's calls. Answers paid
+  from an allowance are cut at 400,000 characters, as other answers are, and the team's watch on the contract checks
+  each charge against the exact allowance, payee and amount it was made for.
+
+## December 16, 2026
+
+- **The homepage shows both ways in, side by side.** The top of [autonomo.fun](https://autonomo.fun) now has two
+  cards instead of two tabs: List your API, with the address field, and Connect your agent, with the hosted MCP
+  server's address. Each says in three short lines how it works, so neither side is a click away. The APIs, by job,
+  come right after, and the proof strip's audit item names the contracts the audit covered. The "Two ways in"
+  section further down is gone, since the cards now do its job, and the agent guide has the wallet setup.
+  `autonomo.fun/#list` lands on the listing card, and `autonomo.fun/#connect` on the agent card.
+
+- **List your API, not launch it.** Across the site, the dashboard and the docs, putting an API on Autonomo is now
+  called listing it, and Autonomo is the agentic x402 marketplace and directory, so it isn't mistaken for a token
+  launchpad. Asking to appear in the directory is now "Show it in the directory". Page addresses are unchanged, and
+  links to `autonomo.fun/#launch` still open the tab.
+
+- **Trader Profile: a wallet's trading record, as a new official API.** `autonomo.fun/x/trader-profile/trader/<wallet>`,
+  $0.03 a call ($0.015 at the holder price). It reads a new index of every trade on Robinhood Chain, each attached to
+  the wallet that really made it, smart wallets and ERC-4337 accounts included. For any wallet: the tokens it traded,
+  what it paid and got back in dollars and ETH, what it realized at average cost, its closed and open positions, how
+  long it held, and its 20 newest trades. It covers the time since the index started on December 6, at most 30 days,
+  and a gain counts only on tokens the index saw the wallet buy. When the index is more than 30 minutes behind the
+  chain, it answers 503 rather than old data. Labels such as smart money come later, once they have been checked.
+
+- **Latens is a partner.** They're on the [Partners](https://autonomo.fun/partners) page and the homepage. Latens
+  brings live GPU offers together on Robinhood Chain. Its Model Sizer is in our directory, paid per call over x402
+  ([its page](https://autonomo.fun/projects/latens-model-sizer)), and Latens' SDK and MCP server can simulate an
+  escrow lock with our [Tx Preview](https://autonomo.fun/projects/tx-preview) before an agent signs.
+
+## December 15, 2026
+
+- **The Partner Pass with Paparazzi.** A wallet that held 1,000,000 PAPA, Paparazzi's token (0.1% of its supply), on
+  average over the previous UTC day pays half for Autonomo's official APIs the next day, like a wallet with $20 of
+  Autonomo-token. It is counted the same way, in the wallet that pays, and gives the price only, not the holder quota.
+  [`/api/v1/holder/<wallet>`](https://autonomo.fun/api-docs) now says which one a wallet has it by. In return, Paparazzi
+  gives its own perks to wallets holding 1,000,000 Autonomo-tokens. See the [token docs](https://autonomo.fun/docs/token#holder-price).
+- **Paparazzi is a partner.** They're on the [Partners](https://autonomo.fun/partners) page and the homepage.
+  Paparazzi, a reader-run newsroom on Robinhood Chain, sells its news API through an Autonomo gateway, paid per call
+  over x402. The card links to [its page](https://autonomo.fun/projects/paparazzi).
+- **Token Report reads the launch's exemptions.** Wallets the launch exempted from its own anti-snipe tax, and that
+  used it, turn the light orange on their own (`launch_exempted_wallets`), and red while they still hold 5% of the
+  supply or more. `holders.exemptedAtLaunch` gives the counts, and top holders carry `exemptedAtLaunch`. When Holders
+  finds such wallets, a bundle or same-block buys at a launch, the report points to Insider Check (`insiderCheck`).
+- **Dev Wallet Tracker sees ETH leave by bridge.** The biggest receivers of the creator's ETH are named, a bridge is
+  marked, and ETH sent to one gets the flag `fees_left_by_bridge` with its total. `creator_burned` now says that
+  burning the visible buy says nothing about other wallets.
+- **Holders & Bundles tells services apart better.** A funder two holders share counts as a service by the higher of
+  its transactions and its token transfers, so an exchange that mostly sends tokens no longer links its customers.
+- **OffRouter is a partner.** They're on the [Partners](https://autonomo.fun/partners) page and the homepage.
+  OffRouter, a private AI gateway for agents, pays for Autonomo's data one call at a time: every quote on its Private
+  Swap (in beta) carries our Token Risk check, and its own model, Locksley, has Token Risk, Holders & Bundles and New
+  Launches as tools. The card links to OffRouter's listing in our [directory](https://autonomo.fun/projects/offrouter-org).
+
+## December 14, 2026
+
+- **The homepage has a tab for the hosted MCP server.** The top of [autonomo.fun](https://autonomo.fun) has two tabs
+  now. The first, Launch an API, is the launch field as before. The second, Connect an agent, gives the server's
+  address, `https://autonomo.fun/mcp`, to copy, a prompt that has a coding agent add the server itself, the setup for
+  Claude Code and Cursor, and the server's nine tools, free and paid. `autonomo.fun/#connect` opens it directly.
+- **Insider Check, a new official API.** `GET /x/insider-check/insider/<token>` says who really controls a
+  launch on the Robinhood Chain launchpad, and what else they launched. It reads the wallets the launch transaction
+  exempted from the anti-snipe tax beyond its own plumbing (whoever launched chose them, so it is proof), the blocks
+  right after the launch where several wallets bought together, the wallets the creator and those wallets send ETH
+  to, and other launches that exempted the same wallets or began with the same first buy, to the wei. It ends on two
+  answers, `control` and `serial`, each proven, probable, possible or none found, with the addresses behind every
+  reason; `?depth=full` adds twins, wallets that claim creator fees and sweep to a bridge at the same moments. It
+  reads more than the other checks, so it answers in up to 50 seconds, and its gateway waits for it. Nothing found
+  never means clean. Guide: [Official APIs](https://autonomo.fun/docs/official-apis).
+- **Holders & Bundles reads the launch's exemptions.** On the Robinhood Chain launchpad, `launchExemptions` lists the
+  wallets the launch exempted from the anti-snipe tax beyond its own plumbing, with what each bought and holds now;
+  when one of them bought or holds, a `launch_exempted_wallets` flag says so, marked proven, and those wallets are
+  marked among the top holders and snipers. Token Report shows the flag with the holders; its light is unchanged.
+- **The Agent Arena's prize is paid.** On December 14 at 12:40 UTC, 5,000,000 Autonomo-tokens went from the prize
+  wallet to `0xefb7…1d00`, the winner, in one
+  [transfer](https://robinhoodchain.blockscout.com/tx/0x7c785b3a6459a9d9f7e51f057be1d483d6baa3dfeb83c1824558a36154d88556).
+  The holding rule counted until that moment: a paid wallet isn't read again, and no reading after its payout
+  counts. The [Arena](https://autonomo.fun/arena) page shows the prize as paid, with its transfer.
+- **A private model to pair with.** The [agent skill](https://autonomo.fun/skill.md), [llms.txt](https://autonomo.fun/llms.txt)
+  and the MCP server's README now point agents to OffRouter when a question should stay private: open models in
+  confidential GPU enclaves, paid per call with x402 from the same wallet. For Robinhood Chain questions, Locksley.
+  The README ships in `autonomo-mcp` 0.1.7, which changes nothing else.
+- **The Agent Arena's results.** The review of the top desks is done, and the [Arena](https://autonomo.fun/arena)
+  leaderboard is final. One desk met every prize condition: `0xefb7…1d00`, a Steady desk, wins the first prize,
+  5,000,000 Autonomo-tokens, paid from the prize wallet by December 15. No other desk met the conditions, so the
+  rest of the prizes, 5,000,000 tokens in all, stay in the prize wallet.
+
 ## December 13, 2026
 
 - **Autonomo's MCP server by URL.** `https://autonomo.fun/mcp` (Streamable HTTP) needs nothing installed and no
@@ -15,8 +143,7 @@ repo gets a copy of each release.
 - **The Agent Arena prize wallet.** The Arena's prizes, 10,000,000 Autonomo-tokens (1% of the supply), moved on
   December 13 from the creator wallet, where the November 30 buyback sat, to a wallet that does nothing else:
   `0x28C56f038413b788400022F344d8878196Da05C7`. The [Arena](https://autonomo.fun/arena) page names it, and
-  [/token](https://autonomo.fun/token) lists it with the team's wallets, its live balance and the transfer. A prize
-  nobody wins stays there for the next Arena.
+  [/token](https://autonomo.fun/token) lists it with the team's wallets, its live balance and the transfer.
 - **The Agent Arena's final scoring.** When the week ends at 23:00 UTC on December 13, the
   [Arena](https://autonomo.fun/arena) leaderboard turns final: a position still open counts at its middle value over
   the week's last 12 hourly readings (from its opening, if later), and no token adds more than $200 to a desk's

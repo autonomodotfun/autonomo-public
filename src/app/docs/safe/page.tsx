@@ -9,7 +9,7 @@ import { Section, Step } from "../ui";
 
 export const metadata: Metadata = {
   title: "Get paid at a Safe",
-  description: `Set up a Safe multisig on ${TOKEN.chainName} and have your Autonomo APIs pay it, while your own wallet keeps launching and managing them.`,
+  description: `Set up a Safe multisig on ${TOKEN.chainName} and have your Autonomo APIs pay it, while your own wallet keeps listing and managing them.`,
 };
 
 const SAFE_APP = "https://app.safe.global";
@@ -25,7 +25,7 @@ export default function SafeGuidePage() {
       <div className="docs-body mt-6 space-y-4">
         <p>
           A Safe is a multisig wallet: it needs several signatures, from wallets you choose, before any money leaves it.
-          Your APIs can pay a Safe while the wallet you signed in with keeps launching and managing them. If someone gets
+          Your APIs can pay a Safe while the wallet you signed in with keeps listing and managing them. If someone gets
           into that one wallet, they still can&apos;t move your earnings.
         </p>
         <p>
@@ -35,7 +35,7 @@ export default function SafeGuidePage() {
         <div className="grid gap-px overflow-hidden rounded-lg border border-line bg-line sm:grid-cols-2">
           <Role
             title="Sign-in wallet"
-            body="Signs in to the dashboard. Launches, prices, pauses and deletes your APIs. Unchanged by this guide."
+            body="Signs in to the dashboard. Lists, prices, pauses and deletes your APIs. Unchanged by this guide."
           />
           <Role
             title="Safe"
@@ -54,7 +54,7 @@ export default function SafeGuidePage() {
               {TOKEN.chainName} added to that wallet (chain ID <code>{TOKEN.chainId}</code>, RPC{" "}
               <code>{TOKEN.rpcUrl}</code>).
             </li>
-            <li>At least one API launched from the <Link href="/dashboard">dashboard</Link>.</li>
+            <li>At least one API listed from the <Link href="/dashboard">dashboard</Link>.</li>
           </ul>
         </Section>
 
@@ -131,7 +131,7 @@ export default function SafeGuidePage() {
             <p>
               Your dashboard now shows the Safe under <b>Payments go to</b>, every API&apos;s page says it pays
               the Safe, and the <code>402</code> answer from your gateway names it as <code>payTo</code>. It covers all your
-              APIs, including ones you launch later. Payments already made stay where they went.
+              APIs, including ones you list later. Payments already made stay where they went.
             </p>
           </Step>
         </Section>
@@ -176,7 +176,7 @@ const FAQ: [string, React.ReactNode][] = [
   ],
   [
     "Can I sign in with the Safe?",
-    <>No. A Safe can&apos;t sign a message the way a normal wallet does, so keep signing in with the wallet you launched with.</>,
+    <>No. A Safe can&apos;t sign a message the way a normal wallet does, so keep signing in with the wallet you listed them with.</>,
   ],
   [
     "Does Autonomo get access to the Safe?",

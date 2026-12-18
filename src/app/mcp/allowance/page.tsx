@@ -1,0 +1,85 @@
+import type { Metadata } from "next";
+import { notFound } from "next/navigation";
+import { PageHead } from "@/components/page-head";
+import { TOKEN } from "@/lib/constants";
+import { listAutonomoGateways } from "@/lib/directory/queries";
+import { allowanceEnv } from "@/lib/mcp/allowance-rules";
+import { MCP_URL } from "@/lib/mcp/hosted-info";
+import { AgentKeys, type Prices } from "./allowance";
+
+// Agent keys for the hosted MCP server: each is an agent allowance (src/lib/mcp/allowance-rules.ts). An agent with no
+// wallet calls https://autonomo.fun/mcp with its key, and each paid call is charged from the developer's wallet. The
+// page lists the wallet's open keys and makes new ones. It answers 404 until allowance mode is on
+// (HOSTED_MCP_ALLOWANCE=on, with the contract's address, the operator key and the call-id secret set). Until Dec 17,
+// 2026 it was /playground/allowance, which now redirects here (next.config.ts).
+//
+// The caps named below are the contract's maxTotalCap as set at deploy (Dec 13, 2026); the guide (docs/mcp-hosted)
+// names them too. If the owner changes them (MaxTotalCapSet), change MAX_TOTAL here and the guide's text. Opening an
+// allowance still reads the live cap from the contract, so a stale number here only misleads the hint, never the check.
+const MAX_TOTAL = { usdg: "50", autonomo: "360000" } as const;
+const GUIDE = "/docs/mcp-hosted#allowance";
+
+// The title is only given while allowance mode is on, so the not-found page shown before that names nothing.
+export function generateMetadata(): Metadata {
+  if (!allowanceEnv().on) return { robots: { index: false } };
+  return {
+    title: "Agent keys",
+    description: "Keys for agents with no wallet: they pay for Autonomo APIs from your wallet, within caps you set, until a date you choose.",
+    robots: { index: false },
+  };
+}
+
+export const dynamic = "force-dynamic";
+
+/**
+ * Today's price of a Token Report in each token, from the listed gateways (cached for five minutes): the hint by the
+ * cap per call, and the sizes in $AUTONOMO, which pay for the same calls as the USDG ones. If it can't be read, USDG
+ * falls back to the price of Dec 2026 and $AUTONOMO offers only your own limits.
+ */
+async function todaysPrices(): Promise<Prices> {
+  const fallback: Prices = { usdg: { report: "0.2" }, autonomo: null };
+  try {
+    const report = (await listAutonomoGateways()).find((g) => g.slug === "token-report");
+    const usd = Number(report?.priceUsd);
+    const aut = Number(report?.autonomoAmount);
+    if (!(usd > 0)) return fallback;
+    return { usdg: { report: String(usd) }, autonomo: aut > 0 ? { report: String(aut), perDollar: aut / usd } : null };
+  } catch {
+    return fallback;
+  }
+}
+
+export default async function AllowancePage() {
+  const env = allowanceEnv();
+  if (!env.on || !env.contract) notFound();
+  const prices = await todaysPrices();
+  return (
+    <div className="mx-auto max-w-6xl px-4 pb-24 sm:px-6">
+      <PageHead label="Hosted MCP · Allowance" title="Agent keys" link={{ href: GUIDE, label: "How agents use the key" }}>
+        Keys with a spending limit, for agents on <span className="font-mono text-[0.95em] text-ink">autonomo.fun/mcp</span> with
+        no wallet. Their calls are paid from yours.
+      </PageHead>
+
+      <AgentKeys
+        contract={env.contract}
+        startBlock={process.env.AGENT_ALLOWANCE_START_BLOCK?.trim() || "0"}
+        mcpUrl={MCP_URL}
+        guide={GUIDE}
+        maxTotal={MAX_TOTAL}
+        prices={prices}
+        auditNote={
+          <>
+            <strong className="font-semibold text-ink">Audit in progress.</strong> Keep keys small: one can spend at most{" "}
+            {MAX_TOTAL.usdg} USDG or {Number(MAX_TOTAL.autonomo).toLocaleString("en-US")} {TOKEN.symbol} for now.{" "}
+            <a
+              href={`${TOKEN.explorer}/address/${env.contract}`}
+              className="whitespace-nowrap underline decoration-faint underline-offset-2 hover:text-ink"
+            >
+              View the contract
+            </a>
+          </>
+        }
+      />
+    </div>
+  );
+}

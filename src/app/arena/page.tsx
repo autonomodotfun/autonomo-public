@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { connection } from "next/server";
-import { ARENA, arenaDay, arenaTime, phaseAt, PRIZE_WALLET, REVIEW, short, STYLES, TOKEN_GAIN_CAP_USD, type Phase, type StyleId } from "@/lib/arena/arena";
+import { ARENA, arenaDay, arenaTime, payoutOf, PAYOUTS, phaseAt, PRIZE_WALLET, prizeTokens, REVIEW, short, STYLES, TOKEN_GAIN_CAP_USD, type Phase, type StyleId } from "@/lib/arena/arena";
 import { getBoard, styleName, type Board, type BoardRow } from "@/lib/arena/arena-board";
 import { getArenaCounts, type ArenaCounts } from "@/lib/arena/arena-store";
 import { TOKEN } from "@/lib/constants";
@@ -172,12 +172,27 @@ export default async function ArenaPage() {
             ))}
           </ol>
           <p className="mt-5 max-w-3xl text-sm text-muted">
-            The prizes wait in the Agent Arena prize wallet,{" "}
+            {PAYOUTS.length ? "Paid from the Agent Arena prize wallet" : "The prizes wait in the Agent Arena prize wallet"},{" "}
             <a href={`${TOKEN.explorer}/address/${PRIZE_WALLET}`} className="font-mono break-all underline decoration-faint underline-offset-2 hover:decoration-ink">
               {PRIZE_WALLET}
             </a>
-            , which does nothing else. Each prize is paid from it in one transfer once the review is done, by {arenaDay(ARENA.payoutBy)}. A prize nobody
-            qualifies for stays there for the next Arena.
+            {PAYOUTS.length ? (
+              <>
+                , which does nothing else:{" "}
+                {PAYOUTS.map((p, i) => (
+                  <span key={p.tx}>
+                    {i > 0 && "; "}
+                    {ordinal(p.rank)}, {tokens(prizeTokens(p.rank))} Autonomo-tokens, to <span className="font-mono">{short(p.wallet)}</span> on {arenaDay(p.at)}, in
+                    one <TransferLink tx={p.tx}>transfer</TransferLink>
+                  </span>
+                ))}
+                .
+              </>
+            ) : (
+              <>
+                , which does nothing else. Each prize is paid from it in one transfer once the review is done, by {arenaDay(ARENA.payoutBy)}.
+              </>
+            )}
           </p>
         </section>
 
@@ -339,7 +354,11 @@ export default async function ArenaPage() {
 }
 
 function StatusCard({ phase, now }: { phase: Phase; now: number }) {
-  const current = TIMELINE.findIndex((t) => t.phase === phase);
+  // Once a prize is paid the card shows the payout, as it does after the deadline: the Arena is over for its players.
+  const paid = PAYOUTS.length > 0 && (phase === "review" || phase === "over");
+  const shown: Phase = paid ? "over" : phase;
+  const current = TIMELINE.findIndex((t) => t.phase === shown);
+  const paidOn = paid ? new Date(Math.max(...PAYOUTS.map((p) => p.at.getTime()))) : null;
   return (
     <aside aria-label="Where the Arena stands" className="rounded-lg border-t-4 border-brand bg-surface p-5 sm:p-6">
       {phase === "registration" && (
@@ -360,18 +379,34 @@ function StatusCard({ phase, now }: { phase: Phase; now: number }) {
           <p className="mt-3 text-sm text-muted">The week ends {arenaTime(ARENA.endsAt)}.</p>
         </>
       )}
-      {phase === "review" && (
+      {shown === "review" && (
         <>
           <p className="font-mono text-xs tracking-wide text-brand uppercase">The week is over</p>
           <p className="heading mt-3 text-4xl leading-none">Prizes by {arenaDay(ARENA.payoutBy)}</p>
           <p className="mt-3 text-sm text-muted">{REVIEW.done ? "The review is done: the ranking below is final." : "The top three are being reviewed."}</p>
         </>
       )}
-      {phase === "over" && (
+      {shown === "over" && (
         <>
           <p className="font-mono text-xs tracking-wide text-brand uppercase">This Arena is over</p>
-          <p className="heading mt-3 text-4xl leading-none">Thanks for playing</p>
-          <p className="mt-3 text-sm text-muted">The final leaderboard stays below.</p>
+          {paid ? (
+            <>
+              <p className="heading mt-3 text-4xl leading-none">{PAYOUTS.length === 1 ? "Prize paid" : "Prizes paid"}</p>
+              <ul className="mt-3 space-y-1 text-sm text-muted">
+                {PAYOUTS.map((p) => (
+                  <li key={p.tx}>
+                    {ordinal(p.rank)}: {tokens(prizeTokens(p.rank))} Autonomo-tokens to <span className="font-mono">{short(p.wallet)}</span>, {arenaDay(p.at)}, in one{" "}
+                    <TransferLink tx={p.tx}>transfer</TransferLink>.
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : (
+            <>
+              <p className="heading mt-3 text-4xl leading-none">Thanks for playing</p>
+              <p className="mt-3 text-sm text-muted">The final leaderboard stays below.</p>
+            </>
+          )}
         </>
       )}
       <ol className="mt-6 border-t border-line pt-2">
@@ -383,7 +418,9 @@ function StatusCard({ phase, now }: { phase: Phase; now: number }) {
                 {t.title}
                 {i === current && <span className="ml-2 font-mono text-[11px] tracking-wide text-brand uppercase">Now</span>}
               </span>
-              <span className={`block text-[13px] ${i < current ? "text-faint" : "text-muted"}`}>{t.when}</span>
+              <span className={`block text-[13px] ${i < current ? "text-faint" : "text-muted"}`}>
+                {t.phase === "over" && paidOn ? `Paid ${arenaDay(paidOn)}, one transfer per prize` : t.when}
+              </span>
             </span>
           </li>
         ))}
@@ -487,6 +524,15 @@ const money = (v: number) => `$${v.toLocaleString("en", { minimumFractionDigits:
 const signed = (v: number) => `${v > 0 ? "+" : ""}${v.toFixed(2)}%`;
 const ordinal = (n: number) => ["1st", "2nd", "3rd"][n - 1] ?? `${n}th`;
 
+/** A prize's transfer on the explorer. */
+function TransferLink({ tx, children }: { tx: string; children: React.ReactNode }) {
+  return (
+    <a href={`${TOKEN.explorer}/tx/${tx}`} className="underline decoration-faint underline-offset-2 hover:decoration-ink">
+      {children}
+    </a>
+  );
+}
+
 function Leaderboard({ board }: { board: Board }) {
   return (
     <>
@@ -569,6 +615,12 @@ function BoardTable({ rows, ranked, reviewed = false }: { rows: BoardRow[]; rank
                   {r.prizeRank ? (
                     <span className="font-medium">
                       {reviewed ? "Wins" : "In line for"} {ordinal(r.prizeRank)}
+                      {payoutOf(r.wallet) && (
+                        <>
+                          {" · "}
+                          <TransferLink tx={payoutOf(r.wallet)!.tx}>Paid</TransferLink>
+                        </>
+                      )}
                     </span>
                   ) : (
                     <span className="text-muted">{r.blocks[0] ?? "—"}</span>

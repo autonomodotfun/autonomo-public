@@ -4,7 +4,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  averageBalance, dayName, dayOf, dayStart, holderAtomic, holderMinTokens, holderMinUsd, holderVerdict, payerHint, payerOfPayment,
+  averageBalance, dayName, dayOf, dayStart, holderAtomic, holderMinTokens, holderMinUsd, holderVerdict, papaMinTokens, partnerPasses,
+  partnerPassText, payerHint, payerOfPayment,
 } from "@/lib/payments/holder-rules";
 
 const T = 10n ** 18n; // one whole token
@@ -103,4 +104,42 @@ test("the wallet checked is the one that signed the payment", () => {
   assert.equal(payerHint(` ${w} `), w.toLowerCase());
   assert.equal(payerHint("0x123"), null);
   assert.equal(payerHint("vitalik.eth"), null);
+});
+
+test("PAPA's Partner Pass: 1,000,000 PAPA by default, set or switched off by PAPA_HOLDER_MIN", () => {
+  assert.equal(papaMinTokens(undefined), 1_000_000);
+  assert.equal(papaMinTokens(""), 1_000_000);
+  assert.equal(papaMinTokens("2000000"), 2_000_000);
+  assert.equal(papaMinTokens("0"), 0, "0 switches it off");
+  assert.equal(papaMinTokens("1e6"), 1_000_000, "anything but whole tokens keeps the default");
+  assert.equal(papaMinTokens("-5"), 1_000_000);
+});
+
+test("the passes in force follow the switches", () => {
+  const saved = { papa: process.env.PAPA_HOLDER_MIN, usd: process.env.HOLDER_PRICE_USD };
+  try {
+    delete process.env.PAPA_HOLDER_MIN;
+    delete process.env.HOLDER_PRICE_USD;
+    const [papa, ...rest] = partnerPasses();
+    assert.equal(rest.length, 0);
+    assert.equal(papa.symbol, "PAPA");
+    assert.equal(papa.partner, "Paparazzi");
+    assert.equal(papa.address.toLowerCase(), "0x8adb88f79c991d572d82144ae6ca8516df2420fc");
+    assert.equal(papa.decimals, 18);
+    assert.equal(papa.minTokens, 1_000_000, "0.1% of PAPA's 1,000,000,000 supply");
+    assert.equal(partnerPassText(), "1,000,000 PAPA");
+
+    process.env.PAPA_HOLDER_MIN = "0";
+    assert.deepEqual(partnerPasses(), [], "PAPA_HOLDER_MIN=0 turns the pass off");
+    assert.equal(partnerPassText(), "");
+
+    delete process.env.PAPA_HOLDER_MIN;
+    process.env.HOLDER_PRICE_USD = "0";
+    assert.deepEqual(partnerPasses(), [], "no pass while the holder price itself is off");
+  } finally {
+    for (const [k, v] of [["PAPA_HOLDER_MIN", saved.papa], ["HOLDER_PRICE_USD", saved.usd]] as const) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
+  }
 });

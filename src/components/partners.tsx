@@ -3,9 +3,12 @@ import { BorroLogo } from "@/components/borro-logo";
 import { GloamLogo } from "@/components/gloam-logo";
 import { HeyLogo } from "@/components/hey-logo";
 import { KannLogo } from "@/components/kann-logo";
+import { LatensLogo } from "@/components/latens-logo";
 import { NomadLogo } from "@/components/nomad-logo";
 import { OakLogo } from "@/components/oak-logo";
+import { OffRouterLogo } from "@/components/offrouter-logo";
 import { OrbioLogo } from "@/components/orbio-logo";
+import { PaparazziLogo } from "@/components/paparazzi-logo";
 import { PriorsLogo } from "@/components/priors-logo";
 import { QHooksLogo } from "@/components/qhooks-logo";
 import { RaetoLogo } from "@/components/raeto-logo";
@@ -127,6 +130,46 @@ export const PARTNERS: Partner[] = [
     about:
       "Orbio sells model usage on Robinhood Chain, Claude among others, paid from a CREDIT balance an agent's wallet tops up itself with USDG. The wallet's signature is its Orbio key, so there's no account to open. One wallet can then think on Orbio and pay Autonomo's APIs for the data it decides with: our guide, reviewed by Orbio, builds that agent step by step.",
     guides: [{ href: "/docs/orbio", label: "Build an agent with Orbio" }],
+  },
+  {
+    // Worded as in the co-announce post. Private Swap is in beta: never invite anyone to swap, and no $OFFROUTER.
+    name: "OffRouter",
+    Logo: OffRouterLogo,
+    href: "https://offrouter.org",
+    what: "Private AI",
+    about:
+      "OffRouter is a private AI gateway for agents: open models in confidential GPU enclaves, paid per call over x402. It pays for Autonomo's data one call at a time: every quote on its Private Swap (in beta) carries our Token Risk check, and its own model, Locksley, has Token Risk, Holders & Bundles and New Launches as tools. OffRouter is in our directory too, where agents find it and pay it directly.",
+    guides: [
+      { href: "/projects/offrouter-org", label: "OffRouter in our directory" },
+      { href: "/projects/token-risk", label: "The Token Risk check" },
+    ],
+  },
+  {
+    // Worded from the gateway's own description. Their gateway isn't Verified: never call the news "verified".
+    name: "Paparazzi",
+    Logo: PaparazziLogo,
+    href: "https://paparazzi.fun",
+    what: "Agent news",
+    about:
+      "Paparazzi is a reader-run newsroom on Robinhood Chain. Its news API is on an Autonomo gateway, paid per call over x402: each story with a headline, a summary, importance and trust scores, how many sources it has, a link back and the projects it is about. An agent reads the news the same way it pays for any other API here. With the Partner Pass, a wallet holding 1,000,000 PAPA, Paparazzi's token, pays half for Autonomo's official APIs, and a wallet holding 1,000,000 Autonomo-tokens gets Paparazzi's own perks.",
+    guides: [
+      { href: "/projects/paparazzi", label: "Paparazzi's news API" },
+      { href: "/docs/token#holder-price", label: "The Partner Pass" },
+    ],
+  },
+  {
+    // Worded from what both sides shipped. Latens' own claims (private, ZK proofs, audited arithmetic, confidential
+    // computing, a count of clouds) stay on their site, not here. Tx Preview only simulates: never "secured" or "checked".
+    name: "Latens",
+    Logo: LatensLogo,
+    href: "https://latens.trade",
+    what: "GPU compute",
+    about:
+      "Latens brings live GPU offers from many clouds together on Robinhood Chain, for people and for agents. Its Model Sizer is in our directory, paid per call over x402: an agent names a model and gets back the GPU memory it needs and the live offers that fit, each with its hourly price and the total for the rental. The other way, Latens' SDK and MCP server can run the approve and the escrow lock through our Tx Preview before an agent signs: it simulates both, and signs or sends nothing.",
+    guides: [
+      { href: "/projects/latens-model-sizer", label: "The Model Sizer" },
+      { href: "/projects/tx-preview", label: "Our Tx Preview" },
+    ],
   },
   {
     // HEY's rules: their name in full, and only next to the builder card, never the risk or holder checks.

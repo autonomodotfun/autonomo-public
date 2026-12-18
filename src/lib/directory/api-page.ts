@@ -46,6 +46,7 @@ const ASK: Record<string, string> = {
   "token-risk": `Is ${TOKEN.address} safe to buy?`,
   "holders-bundles": `Who holds ${TOKEN.address}? Any bundles or snipers?`,
   "dev-wallet": `What has the creator of ${TOKEN.address} bought and sold?`,
+  "insider-check": `Who really controls the launch of ${TOKEN.address}? Run an insider check`,
   "token-lookup": `What's the price of ${TOKEN.address}?`,
   "token-chart": `Show me 1-hour candles for ${TOKEN.address}`,
   "pool-depth": `How much of ${TOKEN.address} can I sell before the price moves 5%?`,
@@ -53,6 +54,7 @@ const ASK: Record<string, string> = {
   "gas-now": `What does gas cost on ${TOKEN.chainName} right now?`,
   "website-check": "Is example.com a real, safe site?",
   "page-reader": "Read https://example.com and sum it up",
+  "trader-profile": "What has wallet 0xWALLET_ADDRESS traded on Robinhood Chain, and did it make money?",
 };
 
 /** The SDK's shortcut for an API (see SHORTCUTS in sdk/typescript/src/cli.ts), with an example argument. */

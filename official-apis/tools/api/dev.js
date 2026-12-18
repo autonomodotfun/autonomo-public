@@ -18,7 +18,8 @@
 //   - the funding trail: who funded the funder, up to four steps back, stopping at an exchange, a bridge or a contract
 //   - how the creator's earlier launches ended: what they hold and sold of each, its holders and its last transfer
 //   - where the creator's ETH came from, by sender, so fees from any launchpad show up, not only this one's escrow
-// They cost up to about 27 more Blockscout requests. ?depth=basic skips them, for callers that need the old speed.
+//   - the names of the biggest receivers of the creator's ETH, so ETH that left the chain through a bridge is said
+// They cost up to about 31 more Blockscout requests. ?depth=basic skips them, for callers that need the old speed.
 //
 // ?chain=base reads Base instead. There the creator comes from the Clanker or Zora launch event in the transaction
 // that minted the token (otherwise whoever sent that transaction), and the creator's token moves are read from the
@@ -29,6 +30,7 @@ import {
   addr, addressKinds, authorized, badChain, chainNotReady, chainReady, chainRequest, checkOnChain, baseLaunchesBy, baseOrigin, blockscout, blockscoutList, CHAINS, contractName, erc20, FACTORY, findLaunch,
   fullHistory, LAUNCHED, LAUNCHPAD_START, logsBetween, rh, sendJson, tokenMeta, TRANSFER, transferRow,
 } from "./_lib.js";
+import { BRIDGE } from "./_insider.js";
 import { lockFacts, lockFlags, readLocks, timeLockAt } from "./_locks.js";
 
 const ZERO = "0x0000000000000000000000000000000000000000";
@@ -44,6 +46,7 @@ const TRAIL_STEPS = 4; // how far back the creator's funding is followed
 const OUTCOMES = 5; // earlier launches whose outcome is read, newest first
 const SENDERS = 8; // senders of the creator's ETH that are listed
 const SENDER_NAMES = 4; // of those, how many get a name lookup
+const RECIPIENT_NAMES = 4; // the biggest receivers of the creator's ETH that get a name lookup
 const QUIET_DAYS = 7; // a token with no transfer for this long has gone quiet
 const EXTRAS_MS = 9_000; // the further reads share this much time, so a report stays well inside the gateway's 25 s
 // ...and end this long after the check began at the latest: a creator whose own lists were slow to read still gets an
@@ -76,6 +79,19 @@ export function firstFunding(wallet, normal, internal, skipFrom = null) {
       .filter((t) => low(t.to) === wallet && BigInt(t.value || 0) > 0n && low(t.from) !== skipFrom)
       .sort((a, b) => Number(a.timeStamp) - Number(b.timeStamp))[0] ?? null
   );
+}
+
+/**
+ * The receivers of the creator's ETH with the names read for the biggest ones (`names`, in the same order; null when
+ * they couldn't be read in time), and those that are bridges. A name is kept only when the explorer gave one.
+ */
+export function bridgedOut(recipients, names) {
+  const named = recipients.map((r, i) => {
+    const name = names?.[i] ?? null;
+    return name ? { ...r, name, ...(BRIDGE.test(name) ? { bridge: true } : {}) } : r;
+  });
+  const bridges = named.filter((r) => r.bridge);
+  return { recipients: named, bridges, bridgedEth: Number(bridges.reduce((s, r) => s + r.eth, 0).toFixed(6)) };
 }
 
 /** The ETH a wallet received, by who sent it, largest first. */
@@ -439,18 +455,21 @@ async function report({ chain, token, meta, supply, dev, launchSource, moves, in
   // took so long that almost none is left, they aren't started: each would only take a turn from the other checks.
   const deadline = extrasDeadline(started);
   const incomplete = [];
-  const [trail, outcomes, senderNames, wethIn] = extras && deadline - Date.now() >= MIN_EXTRAS_MS
+  const [trail, outcomes, senderNames, wethIn, recipientNames] = extras && deadline - Date.now() >= MIN_EXTRAS_MS
     ? await Promise.all([
         within(deadline, fundingTrail({ chain, dev, funding, launchesOf, deadline })),
         otherLaunches?.length ? within(deadline, outcomesOf({ chain, dev, launches: otherLaunches, paidIn })) : null,
         within(deadline, Promise.all(income.slice(0, SENDER_NAMES).map((r) => contractName(r.address, chain)))),
         // On Base, launchpads pay creators in WETH, which never shows as ETH received.
         chain === CHAINS.base ? within(deadline, list("tokentx", { address: dev, contractaddress: WETH_BASE }, chain)) : null,
+        sentEth.length ? within(deadline, Promise.all(sentEth.slice(0, RECIPIENT_NAMES).map((r) => contractName(r.address, chain)))) : [],
       ])
-    : [null, null, null, null];
+    : [null, null, null, null, null];
+  const sent = bridgedOut(sentEth, recipientNames);
   if (extras && !trail) incomplete.push("fundingTrail");
   if (extras && otherLaunches?.length && !outcomes) incomplete.push("otherLaunches.outcomes");
   if (extras && chain === CHAINS.base && !wethIn) incomplete.push("received.weth");
+  if (extras && !recipientNames) incomplete.push("ethSent.names");
   const looksLikeFees = (name) => Boolean(name && /fee|locker|escrow|reward|claim|splitter|vault/i.test(name));
   const senders = income.map((r, i) => {
     const name = r.address === feeFrom ? "the launchpad's fee escrow" : (senderNames?.[i] ?? null);
@@ -469,7 +488,7 @@ async function report({ chain, token, meta, supply, dev, launchSource, moves, in
   if (totals.sold > 0n) flag("warn", `The creator sold ${pct(totals.sold).toFixed(2)}% of the supply`, "creator_sold", txsOf("sold"));
   if (totals.pooled > 0n) flag("info", `The creator moved ${pct(totals.pooled).toFixed(2)}% of the supply into the trading pool without being paid ETH for it in the same transaction: more likely added liquidity than a sale`, "creator_added_liquidity", txsOf("pooled"));
   // A burn is shown, never counted in the token's favour: the visible buy can be burned while other wallets keep theirs.
-  if (totals.burned > 0n) flag("info", `The creator burned ${pct(totals.burned).toFixed(2)}% of the supply`, "creator_burned", txsOf("burned"));
+  if (totals.burned > 0n) flag("info", `The creator burned ${pct(totals.burned).toFixed(2)}% of the supply. Burning the visible buy says nothing about other wallets`, "creator_burned", txsOf("burned"));
   // A lock counts in the token's favour only when its date was read and is far enough away (_locks.js).
   if (forGood > 0n) flag("info", `The creator sent ${pct(forGood).toFixed(2)}% of the supply to the launchpad's locker, which has no way to send tokens out`, "creator_locked_for_good", lockedRows.filter((r) => r.counterparty === LOCKER).map((r) => r.tx));
   for (const f of lockFlags(locks)) flag(f.severity, f.text, f.code, lockedRows.filter((r) => r.counterparty !== LOCKER).map((r) => r.tx), f.extra);
@@ -498,6 +517,16 @@ async function report({ chain, token, meta, supply, dev, launchSource, moves, in
     const movedOut = outcomes.filter((o) => (o.creatorSentPercent ?? 0) >= 1);
     if (movedOut.length) flag("info", `In ${movedOut.length} ${of}, the creator moved at least 1% of the supply to other wallets: check what those wallets did with it`, "earlier_launches_moved_out", movedOut.map((o) => o.launchTx));
   }
+  if (sent.bridges.length) {
+    const names = [...new Set(sent.bridges.map((r) => r.name))].join(", ");
+    flag(
+      "info",
+      `The creator sent ${sent.bridgedEth.toFixed(4)} ETH out through a bridge (${names}): it left this chain, where this check can't follow it. Insider Check's full depth looks for other wallets bridging out at the same moments`,
+      "fees_left_by_bridge",
+      sent.bridges.map((r) => r.lastTx),
+      { totalEth: sent.bridgedEth },
+    );
+  }
   const paidBy = senders.find((r) => r.likelyFees && r.address !== feeFrom && r.eth > 0);
   if (paidBy) flag("info", `The creator received ${paidBy.eth.toFixed(4)} ETH from ${paidBy.name}, which looks like fees`, "likely_fees_received", [paidBy.lastTx]);
   // What ran and what didn't, so a quiet answer can be told from a thin one. "Nothing stands out" only when all of it ran.
@@ -507,6 +536,7 @@ async function report({ chain, token, meta, supply, dev, launchSource, moves, in
   step("fundingTrail", Boolean(extras && trail));
   step("earlierLaunchOutcomes", Boolean(extras && (outcomes || (Array.isArray(otherLaunches) && !otherLaunches.length))));
   step("ethReceivedBySender", Boolean(extras && senderNames));
+  step("ethSentNames", Boolean(extras && recipientNames));
   if (lockers.length) {
     step("lockTerms", locks.read);
     if (!locks.read) incomplete.push("locks");
@@ -549,9 +579,11 @@ async function report({ chain, token, meta, supply, dev, launchSource, moves, in
         pendingEth: fees.pending === null ? null : eth(fees.pending),
         claims: claims.slice(-LIST_MAX),
       },
+      // The biggest receivers carry their name when the explorer has one, and `bridge` when that name is a bridge's.
       ethSent: {
         totalEth: sentEth.reduce((s, r) => s + r.eth, 0),
-        recipients: sentEth.slice(0, 10),
+        bridgedEth: sent.bridgedEth,
+        recipients: sent.recipients.slice(0, 10),
       },
       funding,
       // The funding followed further back. Step 1 is `funding`, above. Null with depth=basic or when it couldn't be read.

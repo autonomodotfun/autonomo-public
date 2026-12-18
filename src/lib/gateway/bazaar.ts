@@ -122,6 +122,16 @@ export const BAZAAR_LISTINGS: Record<keyof typeof EXAMPLES, Listing> = {
     query: {},
     querySchema: { properties: { chain: chainInput("the wallet holds nothing on Robinhood Chain") } },
   },
+  "trader-profile": {
+    routeTemplate: "/x/trader-profile/trader/:wallet",
+    description:
+      "One wallet's trading record on Robinhood Chain, from Autonomo's index of every trade on the chain: the tokens it traded, what it paid and got back in USD and ETH, what it realized at average cost, closed and open positions, how long it held, and its last 20 trades. Covers the time since the index started, at most 30 days; answers 503 when the index is more than 30 minutes behind.",
+    tags: ["wallet", "trader", "pnl", "trading", "robinhood-chain"],
+    pathParams: { wallet: "0x992fa058ee0285461c262491626ec9f2d897436e" },
+    pathParamsSchema: { properties: { wallet: { ...ADDRESS, description: "The wallet address" } }, required: ["wallet"] },
+    query: {},
+    querySchema: { properties: {} },
+  },
   "address-profile": {
     routeTemplate: "/x/address-profile/address/:address",
     description:
@@ -176,6 +186,18 @@ export const BAZAAR_LISTINGS: Record<keyof typeof EXAMPLES, Listing> = {
       },
     },
   },
+  "insider-check": {
+    routeTemplate: "/x/insider-check/insider/:token",
+    description:
+      "Who really controls a token's launch on the Robinhood Chain launchpad, and what else they launched: wallets the launch exempted from the anti-snipe tax beyond its plumbing (proof), with what each bought and holds; wallets buying together right after it; where the creator and those wallets move ETH; other launches that exempted the same wallets. Two answers, control and serial: proven, probable, possible or none_found, with the addresses behind each. depth=full adds fee-claim twins. Up to 50 s.",
+    tags: ["insiders", "operator", "bundles", "launch", "robinhood-chain"],
+    ...token("The", "on the Robinhood Chain launchpad"),
+    pathParams: { token: "0x0f39cef0d2b0c35c01ca290a7634181169acc2d7" },
+    query: {},
+    querySchema: {
+      properties: { depth: { type: "string", enum: ["basic", "full"], description: "Optional: full adds the twins step (fee claims and bridge deposits made at the same moments). basic when left out" } },
+    },
+  },
   "dev-wallet": {
     routeTemplate: "/x/dev-wallet/dev/:token",
     description:
@@ -192,7 +214,7 @@ export const BAZAAR_LISTINGS: Record<keyof typeof EXAMPLES, Listing> = {
   "holders-bundles": {
     routeTemplate: "/x/holders-bundles/holders/:token",
     description:
-      "Who really holds a token on Robinhood Chain or Base: top holders with the pool, launch contracts and burns set apart, wallets linked by a shared funder, snipers in the first 15 seconds and what they still hold, and same-block buyers. Reads new Base launches straight from the chain.",
+      "Who really holds a token on Robinhood Chain or Base: top holders with the pool, launch contracts and burns set apart, wallets linked by a shared funder, snipers in the first 15 seconds and what they still hold, and same-block buyers. On the Robinhood Chain launchpad, also the wallets the launch exempted from the anti-snipe tax beyond its own plumbing, with what they bought and hold. Reads new Base launches straight from the chain.",
     tags: ["holders", "bundles", "snipers", "base", "robinhood-chain"],
     ...bothChains,
   },

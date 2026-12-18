@@ -131,8 +131,8 @@ export default async function DirectoryGuidePage() {
       <Section id="get-listed" title="Getting your project in, or fixing it">
         <ul className="list-disc space-y-2 pl-5">
           <li>
-            <b>You have an API and no x402 yet:</b> launch it from the dashboard and request a listing. See{" "}
-            <Link href="/docs/launch">Launch from the dashboard</Link>.
+            <b>You have an API and no x402 yet:</b> list it from the dashboard and ask to show it in the directory. See{" "}
+            <Link href="/docs/launch">List your API from the dashboard</Link>.
           </li>
           <li>
             <b>You run x402 already:</b> register with a facilitator that supports Bazaar discovery and it&apos;s imported

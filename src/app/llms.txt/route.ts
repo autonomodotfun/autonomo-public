@@ -3,7 +3,7 @@ import { shelve } from "@/lib/directory/api-shelves";
 import { bondEnabled } from "@/lib/trust/bond";
 import { BURN_BPS, burnFactory } from "@/lib/payments/burn";
 import { baseCoverage } from "@/lib/gateway/gateway";
-import { holderMinUsd, holderPriceEnabled } from "@/lib/payments/holder-rules";
+import { holderMinUsd, holderPriceEnabled, partnerPasses } from "@/lib/payments/holder-rules";
 import { TOKEN } from "@/lib/constants";
 import { GATEWAY_USAGE } from "@/lib/agent/playground";
 import { listAutonomoGateways } from "@/lib/directory/queries";
@@ -142,7 +142,9 @@ export const GET = cachedRoute(async () => {
     ? `- ${BURN_BPS / 100}% of every payment through a hosted gateway buys back and burns ${TOKEN.symbol}. Every burn is listed at ${SITE}/burn.\n`
     : "";
   const holderLine = holderPriceEnabled()
-    ? `- Holder price: a wallet that held $${holderMinUsd()} of ${TOKEN.symbol} on average the previous UTC day pays half for every official API, in every token they take. Send \`X-Autonomo-Payer: <wallet>\` with the unpaid request and the 402 lists the halved amounts; the gateway checks the wallet that signs. \`GET ${SITE}/api/v1/holder/<wallet>\` says whether a wallet has it today.\n`
+    ? `- Holder price: a wallet that held $${holderMinUsd()} of ${TOKEN.symbol} on average the previous UTC day pays half for every official API, in every token they take.${partnerPasses()
+        .map((p) => ` A wallet that held ${p.minTokens.toLocaleString("en-US")} ${p.symbol} (${p.partner}'s token, \`${p.address}\`) on average the previous UTC day gets it too, by the Partner Pass.`)
+        .join("")} Send \`X-Autonomo-Payer: <wallet>\` with the unpaid request and the 402 lists the halved amounts; the gateway checks the wallet that signs. \`GET ${SITE}/api/v1/holder/<wallet>\` says whether a wallet has it today.\n`
     : "";
   const base = baseCoverage();
   const baseLine =
@@ -154,7 +156,7 @@ export const GET = cachedRoute(async () => {
 
   const text = `# Autonomo
 
-> Autonomo is the agentic x402 launchpad and directory. API creators put a price on an API and AI agents pay for each call over x402, in USDG or ${TOKEN.symbol} on ${TOKEN.chainName}, with no API keys or accounts: just a wallet. Autonomo also lists x402 APIs from across the ecosystem and runs its own official APIs for ${TOKEN.chainName}.
+> Autonomo is the agentic x402 marketplace and directory. API creators put a price on an API and AI agents pay for each call over x402, in USDG or ${TOKEN.symbol} on ${TOKEN.chainName}, with no API keys or accounts: just a wallet. Autonomo also lists x402 APIs from across the ecosystem and runs its own official APIs for ${TOKEN.chainName}.
 
 Key facts:
 
@@ -181,6 +183,10 @@ Or use one of Autonomo's tools, which do all three steps within a per-call cap a
 - elizaOS (1.x and 2.x): \`npm install elizaos-plugin-autonomo\`, with \`AUTONOMO_WALLET_KEY\` in the agent's secrets. Actions: \`AUTONOMO_FIND_APIS\` and \`AUTONOMO_GET_PRICE\` (free), \`AUTONOMO_CALL_API\` (pays). Guide: ${SITE}/docs/eliza
 
 Use a new wallet with a small balance for an agent, never a main wallet.
+
+## A private model to pair with
+
+Need the question to stay private? Pair Autonomo with OffRouter (https://offrouter.org). It runs open models in confidential GPU enclaves and is paid the same way: x402 per call, from the same wallet, USDG on ${TOKEN.chainName} or USDC on Base, no key. Each call is priced from the input and max_tokens, and the unused part is refunded. It speaks the OpenAI API, so only the base URL changes: \`https://offrouter.org/v1\`. For ${TOKEN.chainName} questions, use Locksley (\`locksley-27b\`).
 
 ## Live APIs
 

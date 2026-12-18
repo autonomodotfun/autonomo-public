@@ -10,6 +10,9 @@
 // 3. Snipers: wallets that bought from the launch contract in the first 15 seconds, how much they took and still hold,
 //    and which of them bought in the same block.
 // 4. Repeat snipers: whether the biggest early buyers also bought other tokens in those tokens' first 15 seconds.
+// 5. Launch exemptions (Robinhood Chain's launchpad): the wallets the launch transaction exempted from the anti-snipe
+//    tax beyond its own plumbing, what each bought and holds now. Whoever launched chose them, so a flag about them is
+//    "proven". Read the way Insider Check reads it (_insider.js launchFacts); Insider Check goes further.
 //
 // Holders, trades and wallet histories come from the Blockscout PRO API (BLOCKSCOUT_KEY, roughly 60 to 110 requests a
 // call); balances and wallet checks from the chain. Based on the audit method in an advisor's notes (Nov 2026).
@@ -28,6 +31,7 @@ import {
   hasBlockscout, isWalletKind, logsBetween, rh, sendJson, tokenMeta, TRANSFER, transferRow,
 } from "./_lib.js";
 import { pad } from "viem";
+import { blockscoutReads, launchFacts } from "./_insider.js";
 
 const ZERO = "0x0000000000000000000000000000000000000000";
 const DEAD = "0x000000000000000000000000000000000000dead";
@@ -38,9 +42,10 @@ const EARLY_ROWS = 1000; // first transfers read when looking for snipers
 const SNIPERS_LISTED = 40; // snipers whose current balance is read
 const REPEAT_CHECKED = 10; // biggest early buyers checked against other launches
 const REPEAT_TOKENS = 5; // other tokens looked at for each of them, newest first
-const SERVICE_TXS = 5000; // a funder that has sent more than this is an exchange or a service
+const SERVICE_TXS = 5000; // a funder busier than this (busyCount) is an exchange or a service
 const REPEAT_DEADLINE_MS = 14_000; // past this, the repeat-sniper step is skipped so the answer stays in time
 const REPEAT_END_MS = 20_000; // and past this it's given up (the gateway waits 25 seconds)
+const EXEMPT_BALANCES = 40; // exempted wallets whose current balance is read
 
 const CACHE_MS = 10 * 60_000;
 const cache = new Map(); // token -> { at, status, body }
@@ -77,14 +82,27 @@ async function firstFunder(wallet, chain) {
   return { funder: low(first.from), eth: Number(first.value) / 1e18, time: iso(first.timeStamp), at: Number(first.timeStamp), tx: first.transactionHash ?? first.hash ?? null };
 }
 
+/**
+ * How busy an address is: the higher of the transactions it sent and, when the explorer's counters were read, its
+ * transactions and token transfers. An address that mostly sends tokens, or is paid through contracts, sends few
+ * transactions of its own, so the sent count alone can leave an exchange looking like a person.
+ */
+export function busyCount(sent, counters = null) {
+  const n = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
+  return Math.max(n(sent), n(counters?.transactions_count), n(counters?.token_transfers_count));
+}
+
 /** Whether an address funds so many wallets that sharing it means nothing: a contract, or a very busy wallet. A smart
- * wallet is a wallet here: only how much it has sent can make it a service. */
-async function isService(address, chain) {
-  const [sent, kinds] = await Promise.all([
+ * wallet is a wallet here: only how busy it is can make it a service. `counted` reads the explorer's counters too: one
+ * more request, made only for a funder two holders or more share, since only those can make a group. */
+async function isService(address, chain, counted = false) {
+  const [sent, kinds, counters] = await Promise.all([
     chain.client.getTransactionCount({ address }).catch(() => 0),
     addressKinds([address], chain),
+    // One try with a short wait: when the counters don't come back, the sent count decides, as before.
+    counted ? blockscout(`/api/v2/addresses/${address}/counters`, {}, chain, { waitMs: 5_000, tries: 1 }).catch(() => null) : null,
   ]);
-  return kinds.get(address)?.kind === "contract" || sent > SERVICE_TXS;
+  return kinds.get(address)?.kind === "contract" || busyCount(sent, counters) > SERVICE_TXS;
 }
 
 /** A holder as Blockscout lists it, with what it says about the address kept as a hint for when the chain can't be read. */
@@ -172,16 +190,21 @@ async function checkRobinhood(token) {
     return { status: 404, body: { error: "not_found", message: "No token found at this address on Robinhood Chain." } };
   }
   const creationTx = about?.creation_transaction_hash ?? about?.creation_tx_hash ?? null;
-  const [launch, created] = await Promise.all([
+  const [launch, created, createdLogs] = await Promise.all([
     findLaunch(token, latest).catch(() => null),
     creationTx ? blockscout(`/api/v2/transactions/${creationTx}`).catch(() => null) : null,
+    creationTx ? blockscoutReads(chain).logs(creationTx).catch(() => null) : null,
   ]);
   const dev = launch?.creator ?? (low(created?.from?.hash) || null);
   // Where the whole supply went first: the launch contract that buyers then buy from.
   const launchSource = launch?.curve ?? (early[0] && low(early[0].from) === ZERO ? low(early[0].to) : null);
+  // What the launch transaction exempted. Null when the token wasn't launched on the launchpad; `notRead` when it was
+  // but the transaction's logs couldn't be read.
+  const facts = created && createdLogs ? launchFacts(created, createdLogs) : null;
+  const exemptions = facts?.token === token ? facts : created && !createdLogs && launch ? { notRead: true } : null;
 
   return report({
-    chain, token, started, meta, supply, dev, launchSource, early,
+    chain, token, started, meta, supply, dev, launchSource, early, exemptions,
     holders: await classifyHolders(page.items.map(fromBlockscout), chain),
     holdersCount: Number(info?.holders_count ?? info?.holders ?? 0) || null,
     buyFrom: launchSource ? new Set([launchSource]) : null,
@@ -265,11 +288,57 @@ async function checkBase(token) {
   });
 }
 
+/**
+ * The launch's exemptions beyond its plumbing, as a block of the answer. `facts` is launchFacts() of the launch
+ * transaction, `kinds` what addressKinds() says each exempted account is, `early` the token's first transfers (oldest
+ * first), `venues` where a buy comes from (the curve, the pool manager), `balances` what each wallet holds now (raw,
+ * or null when it couldn't be read), `pct` raw -> percent of the supply. Contracts (a vault, a locker) are listed apart
+ * and prove nothing; an account whose code couldn't be read is `unread`.
+ */
+export function exemptionsOf(facts, kinds, early, { venues, balances = new Map(), pct }) {
+  const beyond = facts.beyond.map((e) => e.address);
+  const wallets = beyond.filter((a) => isWalletKind(kinds.get(a)?.kind));
+  const set = new Set(wallets);
+  const bought = new Map();
+  for (const e of early) {
+    const to = low(e.to);
+    if (set.has(to) && venues.has(low(e.from)) && low(e.hash) !== low(facts.tx)) bought.set(to, (bought.get(to) ?? 0n) + BigInt(e.value || 0));
+  }
+  const rows = wallets.map((address) => {
+    const held = balances.get(address);
+    return { address, kind: kinds.get(address).kind, boughtPercent: pct(bought.get(address) ?? 0n), holdsPercent: held === null || held === undefined ? null : pct(held) };
+  });
+  return {
+    wallets: rows,
+    contracts: beyond.filter((a) => kinds.get(a) && !isWalletKind(kinds.get(a).kind)),
+    unread: beyond.filter((a) => !kinds.get(a)),
+    boughtPercent: Number(rows.reduce((s, r) => s + r.boughtPercent, 0).toFixed(4)),
+    holdPercent: Number(rows.reduce((s, r) => s + (r.holdsPercent ?? 0), 0).toFixed(4)),
+    // Wallets that bought or still hold: an exemption that was used.
+    used: rows.filter((r) => r.boughtPercent > 0 || r.holdsPercent > 0).length,
+    undecodedLogs: facts.undecodedLogs,
+    launchTx: facts.tx,
+  };
+}
+
 /** The report from what was read, the same on both chains. */
-async function report({ chain, token, started, meta, supply, dev, launchSource, early, holders, holdersCount, buyFrom, notBuys, windowFullyRead, holdersFrom }) {
+async function report({ chain, token, started, meta, supply, dev, launchSource, early, exemptions = null, holders, holdersCount, buyFrom, notBuys, windowFullyRead, holdersFrom }) {
   const client = chain.client;
   const unit = 10 ** meta.decimals;
   const pct = (raw) => Number((BigInt(raw) * 1_000_000n) / supply) / 10_000;
+
+  // ---- 5. The launch's exemptions, started first so they run beside the other steps: one code read per exempted
+  // account and one balance per exempted wallet.
+  const exempting = (async () => {
+    if (!exemptions?.beyond) return null;
+    const beyond = exemptions.beyond.map((e) => e.address);
+    const kinds = beyond.length ? await addressKinds(beyond, chain) : new Map();
+    const wallets = beyond.filter((a) => isWalletKind(kinds.get(a)?.kind)).slice(0, EXEMPT_BALANCES);
+    const held = await Promise.all(wallets.map((a) => client.readContract({ address: token, abi: erc20, functionName: "balanceOf", args: [a] }).catch(() => null)));
+    const balances = new Map(wallets.map((a, i) => [a, held[i]]));
+    const venues = new Set([launchSource, chain.poolManager].filter(Boolean).map(low));
+    return exemptionsOf(exemptions, kinds, early, { venues, balances, pct });
+  })().catch(() => ({ failed: true }));
 
   // ---- 1. Top holders
   // kind: burn, pool or launch (set apart), else what the chain's code says: wallet, smart_wallet or contract.
@@ -293,8 +362,10 @@ async function report({ chain, token, started, meta, supply, dev, launchSource, 
   // Started here and collected after the sniper steps, so the two run side by side.
   const linking = (async () => {
   await Promise.all(wallets.map(async (r) => { r.funding = await firstFunder(r.address, chain).catch(() => null); }));
-  const funders = [...new Set(wallets.map((r) => r.funding?.funder).filter(Boolean))];
-  const service = new Map(await Promise.all(funders.map(async (f) => [f, await isService(f, chain)])));
+  const funded = new Map();
+  for (const r of wallets) if (r.funding?.funder) funded.set(r.funding.funder, (funded.get(r.funding.funder) ?? 0) + 1);
+  const funders = [...funded.keys()];
+  const service = new Map(await Promise.all(funders.map(async (f) => [f, await isService(f, chain, funded.get(f) >= 2)])));
   const byFunder = new Map();
   for (const r of wallets) {
     const f = r.funding?.funder;
@@ -362,6 +433,11 @@ async function report({ chain, token, started, meta, supply, dev, launchSource, 
   }
   const repeaters = snipers.buyers.filter((s) => s.otherLaunchesSniped?.length);
   const { linkedGroups, fundedByCreator, service } = await linking;
+  const exempt = await exempting;
+  const launchExemptions = exempt && !exempt.failed ? exempt : null;
+  const exemptedSet = new Set(launchExemptions?.wallets.map((w) => w.address) ?? []);
+  for (const r of rows) if (exemptedSet.has(r.address)) r.exemptedAtLaunch = true;
+  for (const b of snipers.buyers) if (exemptedSet.has(b.address)) b.exemptedAtLaunch = true;
 
   const infra = rows.filter((r) => ["burn", "pool", "launch"].includes(r.kind));
   const contracts = rows.filter((r) => r.kind === "contract");
@@ -386,6 +462,10 @@ async function report({ chain, token, started, meta, supply, dev, launchSource, 
   // wallets says how strong it is in `strength`: "proven" (a direct transfer) or "probable".
   const flag = (severity, code, text, extra = {}) => flags.push({ code, severity, text, ...extra });
   const n = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
+  if (launchExemptions?.used) {
+    const x = launchExemptions;
+    flag("warn", "launch_exempted_wallets", `The launch exempted ${n(x.wallets.length, "wallet")} from the anti-snipe tax beyond its own plumbing; they bought ${x.boughtPercent.toFixed(1)}% of the supply and hold ${x.holdPercent.toFixed(1)}%`, { strength: "proven" });
+  }
   if (snipers.boughtPercent >= 10) {
     flag("warn", "snipers", `${n(snipers.count, "wallet")} bought ${snipers.boughtPercent.toFixed(1)}% of the supply in the first ${SNIPE_SECONDS} seconds and still hold ${snipers.stillHoldPercent.toFixed(1)}%`);
   }
@@ -404,6 +484,8 @@ async function report({ chain, token, started, meta, supply, dev, launchSource, 
   const notChecked = [
     ...(snipers.windowFullyRead === false ? ["the end of the sniper window (too many early transfers)"] : []),
     ...(snipers.buyers.length && !repeatChecked ? ["whether early buyers sniped other launches (out of time)"] : []),
+    ...(exemptions?.notRead || exempt?.failed ? ["which wallets the launch exempted from the anti-snipe tax (its transaction couldn't be read)"] : []),
+    ...(launchExemptions?.unread.length ? [`whether ${n(launchExemptions.unread.length, "account")} the launch exempted ${launchExemptions.unread.length === 1 ? "is a wallet" : "are wallets"} (the chain couldn't be read)`] : []),
   ];
   if (notChecked.length) flag("info", "partly_checked", `Not checked: ${notChecked.join("; ")}`);
   else if (!flags.length) flag("info", "nothing_stands_out", "Nothing stands out in who holds this token or how it launched");
@@ -422,6 +504,8 @@ async function report({ chain, token, started, meta, supply, dev, launchSource, 
       snipers,
       sameBlockBuyers,
       repeatSnipersChecked: repeatChecked,
+      // Robinhood Chain's launchpad only: null on Base and for tokens launched elsewhere.
+      launchExemptions,
       explorer: `${chain.explorer}/token/${token}`,
       note: `Read from public on-chain data. Covers the top ${TOP} holders. Smart wallets (EIP-7702) count as wallets. Linked groups share a first funder, with exchanges and services left out: probable, never proven. Not financial advice.`,
       updatedAt: new Date().toISOString(),

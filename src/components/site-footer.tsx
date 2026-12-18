@@ -4,6 +4,8 @@ import { burnFactory } from "@/lib/payments/burn";
 import { holderPriceEnabled } from "@/lib/payments/holder-rules";
 import { rewardsEnabled } from "@/lib/rewards/rewards";
 import { quotaEnabled } from "@/lib/quota/quota-rules";
+import { allowanceEnv } from "@/lib/mcp/allowance-rules";
+import { ALLOWANCE_PAGE } from "@/lib/mcp/hosted-info";
 import { TOKEN } from "@/lib/constants";
 import { CopyButton } from "@/components/copy-button";
 import { Logo } from "@/components/logo";
@@ -31,10 +33,10 @@ function columns(): { title: string; links: FooterLink[] }[] {
       ],
     },
     {
-      title: "Launch an API",
+      title: "List your API",
       links: [
         { label: "Dashboard", href: "/dashboard" },
-        { label: "Launch guide", href: "/docs/launch" },
+        { label: "Listing guide", href: "/docs/launch" },
         { label: "Get paid at a Safe", href: "/docs/safe" },
         { label: "Run x402 yourself", href: "/docs/self-hosted" },
         { label: "Add a project", href: "/submit" },
@@ -52,6 +54,7 @@ function columns(): { title: string; links: FooterLink[] }[] {
         { label: "Plain HTTP", href: "/docs/http" },
         { label: "Router", href: "/docs/router" },
         { label: "Hosted MCP", href: "/docs/mcp-hosted" },
+        ...(allowanceEnv().on ? [{ label: "Agent keys", href: ALLOWANCE_PAGE }] : []),
         { label: "llms.txt", href: "/llms.txt", file: true },
         { label: "openapi.json", href: "/openapi.json", file: true },
       ],
@@ -107,7 +110,7 @@ export function SiteFooter() {
             <Link href="/" aria-label="Autonomo home" className="inline-block">
               <Logo className="h-6 w-auto" />
             </Link>
-            <p className="mt-3 max-w-sm text-muted">Paid APIs for AI agents. Launch an API, set a price per call, and agents pay as they go.</p>
+            <p className="mt-3 max-w-sm text-muted">Paid APIs for AI agents. List your API, set a price per call, and agents pay as they go.</p>
           </div>
           <Socials className="-ml-1.5 sm:ml-0" />
         </div>

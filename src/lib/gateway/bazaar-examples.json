@@ -1549,5 +1549,189 @@
       "first_trade": null,
       "complete": true
     }
+  },
+  "insider-check": {
+    "token": "0x0f39cef0d2b0c35c01ca290a7634181169acc2d7",
+    "chain": "robinhood",
+    "symbol": "Inscribe",
+    "launch": {
+      "tx": "0x9f1c97116def65fe00a8122b1f29db71f5225429ef5c14cbee741d8150a174ce",
+      "at": "2026-12-14T12:19:00.000000Z",
+      "launcher": {
+        "address": "0xe33e9e479df8802cb0866d5d05258bec4cf62948",
+        "name": "PonsV2LaunchAndBuy"
+      },
+      "creator": "0x979276ce48e4927ee0104197261697f4c7cbf48c",
+      "people": [
+        "0x979276ce48e4927ee0104197261697f4c7cbf48c"
+      ],
+      "curve": "0xb5e85e15dba7b8ea4995e56dba5c84c4dbf4e2f2",
+      "firstBuyEth": 0.2005
+    },
+    "exemptions": {
+      "standard": [
+        "0x979276ce48e4927ee0104197261697f4c7cbf48c"
+      ],
+      "wallets": [],
+      "contracts": [],
+      "undecodedLogs": 0
+    },
+    "bundles": {
+      "blocksRead": 300,
+      "transfersRead": 26,
+      "list": []
+    },
+    "cashOut": {
+      "watched": [
+        "0x979276ce48e4927ee0104197261697f4c7cbf48c"
+      ],
+      "sinks": [],
+      "bridges": [],
+      "alsoBoughtTogether": []
+    },
+    "otherLaunches": [],
+    "twins": null,
+    "verdict": {
+      "control": "none_found",
+      "serial": "none_found",
+      "reasons": []
+    },
+    "checks": {
+      "depth": "basic",
+      "incomplete": []
+    },
+    "note": "Read from the launch transaction and public history. 'proven' is kept for wallets the launch itself exempted and launches that exempted the same wallets; a shared address and a twin are 'probable'; a same-block bundle without exemption is only 'possible'. An exempted contract (a vault, a locker) is listed apart and proves nothing. Nothing found doesn't make a launch clean: an operator who funds every wallet through an exchange and exempts none leaves little to read without depth=full."
+  },
+  "trader-profile": {
+    "wallet": "0x992fa058ee0285461c262491626ec9f2d897436e",
+    "chain": "robinhood",
+    "kind": "wallet",
+    "indexed_since": "2026-12-16T11:11:23.000Z",
+    "indexed_to": "2026-12-16T11:31:16.000Z",
+    "window": {
+      "from": "2026-12-16T11:11:23.000Z",
+      "days": 0
+    },
+    "stats": {
+      "tokens": 3,
+      "trades": 12,
+      "buys": 5,
+      "sells": 7,
+      "bought_usd": 976.89,
+      "sold_usd": 1086.76,
+      "bought_eth": 0.708852,
+      "sold_eth": 0.788571,
+      "realized_usd": 233.92,
+      "realized_eth": 0.169739,
+      "closed_positions": 0,
+      "closed_in_profit": 0,
+      "open_positions": 3,
+      "median_hold_hours": null,
+      "active_days": 1,
+      "most_trades_in_a_day": 12
+    },
+    "positions": [
+      {
+        "token": "0xc511cbf8e28cf05a3e6aa62bbd59b692119ac71c",
+        "symbol": "Matrioshka",
+        "buys": 2,
+        "sells": 4,
+        "bought_usd": 477.52,
+        "sold_usd": 566.17,
+        "bought_eth": 0.3465,
+        "sold_eth": 0.410822,
+        "realized_usd": 89.74,
+        "realized_eth": 0.065116,
+        "held_tokens": "20409.113491601958993419",
+        "held_cost_usd": 1.1,
+        "sold_unbought_tokens": "0",
+        "first_buy": "2026-12-16T11:28:42.000Z",
+        "last_trade": "2026-12-16T11:30:40.000Z",
+        "closed_at": null
+      },
+      {
+        "token": "0x33156d2ac469e07345fc209554a2e1556f7afff7",
+        "symbol": "Matrioshka",
+        "buys": 2,
+        "sells": 3,
+        "bought_usd": 377.26,
+        "sold_usd": 520.59,
+        "bought_eth": 0.27375,
+        "sold_eth": 0.377749,
+        "realized_usd": 144.18,
+        "realized_eth": 0.104622,
+        "held_tokens": "15907.665777627245852266",
+        "held_cost_usd": 0.86,
+        "sold_unbought_tokens": "0",
+        "first_buy": "2026-12-16T11:20:03.000Z",
+        "last_trade": "2026-12-16T11:26:03.000Z",
+        "closed_at": null
+      },
+      {
+        "token": "0x8901cf301fb20aa2ea05c1b5cdbdd79898025f04",
+        "symbol": "WAVE",
+        "buys": 1,
+        "sells": 0,
+        "bought_usd": 122.11,
+        "sold_usd": 0,
+        "bought_eth": 0.088602,
+        "sold_eth": 0,
+        "realized_usd": 0,
+        "realized_eth": 0,
+        "held_tokens": "1683814.013269246906637111",
+        "held_cost_usd": 122.11,
+        "sold_unbought_tokens": "0",
+        "first_buy": "2026-12-16T11:11:29.000Z",
+        "last_trade": "2026-12-16T11:11:29.000Z",
+        "closed_at": null
+      }
+    ],
+    "recent_trades": [
+      {
+        "time": "2026-12-16T11:30:40.000Z",
+        "tx": "0x653aaf5d6e2c4de877854f000695b220e92bfecf9ae9e6739aace149f18ef91a",
+        "token": "0xc511cbf8e28cf05a3e6aa62bbd59b692119ac71c",
+        "symbol": "Matrioshka",
+        "side": "sell",
+        "tokens": "387773.156340437220874949",
+        "paid_in": "eth",
+        "quote_amount": "0.01661796850468278",
+        "usd": 22.9,
+        "eth": 0.016618,
+        "venue": "v4"
+      },
+      {
+        "time": "2026-12-16T11:30:31.000Z",
+        "tx": "0x4a5bc7175351bf1f164c486367274ab36ac4e24ca495d9e0bc10ac76db5783c7",
+        "token": "0xc511cbf8e28cf05a3e6aa62bbd59b692119ac71c",
+        "symbol": "Matrioshka",
+        "side": "sell",
+        "tokens": "4694096.103068450568486224",
+        "paid_in": "eth",
+        "quote_amount": "0.193042675054978932",
+        "usd": 266.04,
+        "eth": 0.193043,
+        "venue": "v4"
+      },
+      {
+        "time": "2026-12-16T11:30:13.000Z",
+        "tx": "0x8cc1e0b54c707678efb3bfcbf9e6c32a53419f8561f9b5b92263b8209653f4be",
+        "token": "0xc511cbf8e28cf05a3e6aa62bbd59b692119ac71c",
+        "symbol": "Matrioshka",
+        "side": "buy",
+        "tokens": "5069484.86682112997734593",
+        "paid_in": "eth",
+        "quote_amount": "0.198",
+        "usd": 272.87,
+        "eth": 0.198,
+        "venue": "v4"
+      }
+    ],
+    "labels": null,
+    "notes": [
+      "Covers 2026-12-16 on: the index starts on the day it was switched on and keeps at most 30 days of stats. Single trades are kept 7 days.",
+      "Gains count only tokens the index saw this wallet buy. Tokens that arrived another way, or were bought before indexed_since, add nothing (sold_unbought_tokens).",
+      "Labels (smart money, whale, early buyer and others) come later, once they have been checked."
+    ]
   }
 }

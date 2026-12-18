@@ -242,7 +242,7 @@ async function checkSafe(owner: string, payTo: string): Promise<SafeCheck> {
   if (payTo === owner) return { error: "That's your sign-in wallet. Enter your Safe's address." };
   const db = await getDb();
   const [mine] = await db.select({ payTo: gateways.payTo }).from(gateways).where(eq(gateways.owner, owner)).limit(1);
-  if (!mine) return { error: "Launch an API first, then choose where it gets paid." };
+  if (!mine) return { error: "List an API first, then choose where it gets paid." };
   if (mine.payTo === payTo) return { error: "Your APIs already pay that Safe." };
   const safe = await safeInfo(payTo).catch(() => undefined);
   if (safe === undefined) return { error: "We couldn't read Robinhood Chain just now. Try again in a minute." };
@@ -314,7 +314,7 @@ export async function setFirstSafe(token: string, signature: string, safeSigs: s
   if (refused) return { error: refused };
 
   const slugs = await applyPayTo(owner, signed.p, "pay_to_safe_signed");
-  if (!slugs.length) return { error: "Launch an API first, then choose where it gets paid." };
+  if (!slugs.length) return { error: "List an API first, then choose where it gets paid." };
   const db = await getDb();
   await db
     .update(payToRequests)

@@ -5,6 +5,7 @@ import { BaseError, erc20Abi, formatUnits, HttpRequestError, LimitExceededRpcErr
 import { getDb, schema } from "@/db";
 import { TOKEN } from "@/lib/constants";
 import { averagePriceEth, client, ethUsd } from "@/lib/payments/pool-price";
+import { badgeClient } from "@/lib/trust/badge-client";
 
 // Launching an API is free. A wallet holding about a set dollar value of $AUTONOMO shows as Verified on its APIs;
 // the tokens stay in the wallet, and the badge goes away if the balance drops below the requirement. Balances are read
@@ -77,8 +78,9 @@ export async function verifiedTokens() {
   return tokensFor(verifiedUsd(), await weeklyPriceUsd());
 }
 
+// Through the public RPC, as one call with the other wallets' balances when the directory checks them all at once.
 function readBalance(owner: string) {
-  return client.readContract({ address: TOKEN.address as Hex, abi: erc20Abi, functionName: "balanceOf", args: [owner as Hex] });
+  return badgeClient.readContract({ address: TOKEN.address as Hex, abi: erc20Abi, functionName: "balanceOf", args: [owner as Hex] });
 }
 
 const meets = (balance: bigint, tokens: number) => balance >= BigInt(tokens) * 10n ** BigInt(TOKEN.decimals);

@@ -10,7 +10,7 @@ import { offersBase } from "@/lib/gateway/gateway";
 import { fmtAutonomo, shortAddr, txUrl } from "@/lib/gateway/gateway-format";
 import { AUTONOMO_DISCOUNT_LABEL } from "@/lib/gateway/gateway-rules";
 import { burnPercent } from "@/lib/payments/burn";
-import { HOLDER_LABEL, holderMinUsd, holderPriceEnabled } from "@/lib/payments/holder-rules";
+import { HOLDER_LABEL, holderMinUsd, holderPriceEnabled, partnerPasses } from "@/lib/payments/holder-rules";
 import { formatUsd } from "@/lib/payments/networks";
 import type { AutonomoApi } from "@/components/api-card";
 import { BondedBadge } from "@/components/bonded";
@@ -35,7 +35,7 @@ const when = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", hou
 const speed = (ms: number) => (ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(1)} s`);
 /** "Risk Checker (Robinhood Chain)" is shown as "Risk Checker", as on the homepage. */
 const shortName = (name: string) => name.replace(/ \([^)]*\)$/, "");
-const LIGHT_DOT: Record<string, string> = { green: "bg-green-600 dark:bg-green-400", orange: "bg-orange-500 dark:bg-orange-400", red: "bg-red-600 dark:bg-red-400" };
+export const LIGHT_DOT: Record<string, string> = { green: "bg-green-600 dark:bg-green-400", orange: "bg-orange-500 dark:bg-orange-400", red: "bg-red-600 dark:bg-red-400" };
 
 function Icon({ d }: { d: string }) {
   return (
@@ -162,6 +162,12 @@ export function ApiProduct({
               </Row>
             )}
             {official && holderPriceEnabled() && <Row label={`Hold $${holderMinUsd()} of the token`}>{HOLDER_LABEL}</Row>}
+            {official &&
+              partnerPasses().map((p) => (
+                <Row key={p.symbol} label={`Or hold ${p.minTokens.toLocaleString("en-US")} ${p.symbol}`}>
+                  {HOLDER_LABEL}
+                </Row>
+              ))}
             <Row label="Pay with">
               {g.acceptUsdg && (
                 <>

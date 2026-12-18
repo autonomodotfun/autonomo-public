@@ -59,7 +59,7 @@ async function inspect(owner: string, rawShared: BulkShared, rawApis: BulkApi[])
   const { shared, apis } = clean(rawShared, rawApis);
   const fail = (error: string) => ({ error, apis: [] as BulkApiResult[], shared, list: apis, upstream: null });
   if (!apis.length) return fail("Add at least one API.");
-  if (apis.length > MAX_APIS) return fail(`That's more than ${MAX_APIS} APIs. Launch them in two goes.`);
+  if (apis.length > MAX_APIS) return fail(`That's more than ${MAX_APIS} APIs. List them in two goes.`);
 
   const now = Date.now();
   const recent = (recentChecks.get(owner) ?? []).filter((t) => now - t < 60_000);
@@ -118,13 +118,13 @@ export async function launchMany(shared: BulkShared, apis: BulkApi[], askListing
   const checked = await inspect(owner, shared, apis);
   if (checked.error || !checked.upstream?.ok) return { error: checked.error, apis: checked.apis };
   if (checked.apis.some((a) => a.problems.length)) {
-    return { error: "Nothing was launched. Fix the APIs marked below, then try again.", apis: checked.apis };
+    return { error: "Nothing was listed. Fix the APIs marked below, then try again.", apis: checked.apis };
   }
 
   // Every $AUTONOMO price comes from the dollar price at today's token price, worked out here, never sent by the page.
   const tokenUsd = checked.list.some((a) => a.acceptAutonomo) ? await dayPriceUsd().catch(() => null) : null;
   if (checked.list.some((a) => a.acceptAutonomo) && !tokenUsd) {
-    return { error: "Nothing was launched: the $AUTONOMO price can't be read right now. Try again in a minute.", apis: checked.apis };
+    return { error: "Nothing was listed: the $AUTONOMO price can't be read right now. Try again in a minute.", apis: checked.apis };
   }
 
   const db = await getDb();
@@ -154,7 +154,7 @@ export async function launchMany(shared: BulkShared, apis: BulkApi[], askListing
   } catch (e) {
     // Most likely someone took one of the paid addresses between the check and the launch.
     console.error("bulk launch failed", e);
-    return { error: "Nothing was launched: one of the paid addresses was taken just now. Check all again.", apis: checked.apis };
+    return { error: "Nothing was listed: one of the paid addresses was taken just now. Check all again.", apis: checked.apis };
   }
   revalidatePath("/dashboard");
   revalidateCatalog();

@@ -7,13 +7,17 @@ import {
   deskIdOf,
   exposurePercent,
   finalResult,
+  holdingEndsAt,
+  judgeHolding,
   ownTokensOf,
   parseMark,
+  PAYOUTS,
   rankStandings,
   REVIEW,
   STYLES,
   type Kind,
   type Mark,
+  type Payout,
   type Settings,
   type Standing,
   type StyleId,
@@ -52,14 +56,19 @@ const DELAYED_SHOWN = 40;
 const round = (v: number) => Math.round(v * 100) / 100;
 
 /** The board as it stands at `now`. Read it through getBoard(), which caches it. */
-export async function buildBoard(now: Date): Promise<Board> {
+export async function buildBoard(now: Date, payouts: readonly Payout[] = PAYOUTS): Promise<Board> {
   const db = await getDb();
   const { arenaEntries, arenaReadings, deskPositions, deskState, deskTokens } = schema;
   const final = now >= ARENA.endsAt;
   const reviewed = final && REVIEW.done;
   const entries = await db.select().from(arenaEntries);
+  // Every hourly reading: a balance counts from entry to the payout (judgeHolding), a value only during the week.
+  const readings = await db.select().from(arenaReadings);
   const players = [
-    ...entries.map((e) => ({ wallet: e.wallet, kind: e.kind as Kind, settings: e.settings as Settings | null, lowest: e.lowestBalance, out: e.outAt !== null, house: false })),
+    ...entries.map((e) => {
+      const holding = judgeHolding(e, readings.filter((r) => r.wallet === e.wallet), holdingEndsAt(e.wallet, payouts));
+      return { wallet: e.wallet, kind: e.kind as Kind, settings: e.settings as Settings | null, lowest: holding.lowest, out: holding.out, house: false };
+    }),
     ...HOUSE_DESKS.map((h) => ({ wallet: h.wallet, kind: "desk" as Kind, settings: { style: h.style } as Settings, lowest: null, out: false, house: true })),
   ];
   if (!players.length) return { at: now.toISOString(), final, reviewed, rows: [], house: [], delayed: [] };
@@ -74,7 +83,6 @@ export async function buildBoard(now: Date): Promise<Board> {
   const markets = new Map(
     open.length ? (await db.select().from(deskTokens).where(inArray(deskTokens.token, open))).map((t) => [t.token, t] as const) : [],
   );
-  const readings = await db.select().from(arenaReadings).where(gte(arenaReadings.hour, ARENA.startsAt));
   const team = teamWallets();
 
   // After the end: every hourly mark of the held tokens, for their closing values.
@@ -112,7 +120,7 @@ export async function buildBoard(now: Date): Promise<Board> {
       trades: mine.length + mine.filter((p) => p.closedAt).length,
       tokens: new Set(mine.map((p) => p.token)).size,
       exposurePercent: exposurePercent(readings.filter((r) => r.wallet === pl.wallet).map((r) => ({ hour: r.hour, valueUsd: r.valueUsd, positionsUsd: r.positionsUsd }))),
-      lowestTokens: pl.lowest === null ? ARENA.holdingTokens : Number(BigInt(pl.lowest) / 10n ** 18n),
+      lowestTokens: pl.lowest === null ? ARENA.holdingTokens : Number(pl.lowest / 10n ** 18n),
       out: pl.out,
       team: pl.house || team.has(pl.wallet),
     };

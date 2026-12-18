@@ -41,7 +41,7 @@ export function readAddress(raw: string): ReadAddress {
     return { ok: false, error: "That isn't an address yet. It looks like https://api.example.com/weather" };
   }
   if (url.protocol !== "https:") return { ok: false, error: "Your API's address has to start with https." };
-  if (url.username || url.password) return { ok: false, error: "Leave the key out of the address. The launch form has a place for it." };
+  if (url.username || url.password) return { ok: false, error: "Leave the key out of the address. The form has a place for it." };
   if (!url.hostname.includes(".") || PRIVATE.test(url.hostname)) return { ok: false, error: "Use a public address that agents can reach." };
 
   const host = hostWord(url.hostname);

@@ -36,7 +36,7 @@ import { quotaFloat } from "@/lib/quota/quota-chain";
 // A Token Report that is sold leaves a row for the public scorecard (src/lib/scorecard): the light it gave and the
 // price then, read from a copy of the answer after it is sent. Who paid isn't kept.
 // Official APIs have a holder price (src/lib/payments/holder-rules.ts): half, for a wallet that held $20 of the token on
-// average the day before. A client asks for it by naming its wallet in X-Autonomo-Payer on the unpaid request, and the
+// average the day before, or a partner's token by a Partner Pass (1,000,000 PAPA). A client asks for it by naming its wallet in X-Autonomo-Payer on the unpaid request, and the
 // 402 then lists the halved amounts. A payment at a halved amount is only taken from a wallet that qualifies: the
 // wallet checked is the one that signed it, never the header.
 // The Agent Arena's two paid calls (arena-pack, arena-trade) are ordinary official gateways answered here, in-process,
@@ -44,8 +44,9 @@ import { quotaFloat } from "@/lib/quota/quota-chain";
 // A holder with a quota (src/lib/quota) sends a day pass in X-Autonomo-Quota instead of a payment. A call the quota can
 // serve is answered with no payment; any other goes on exactly as it would without the pass, its 402 at the holder price.
 
-// Upstream calls may take up to 25 s (see forward()); leave headroom for payment verification and settlement.
-export const maxDuration = 60;
+// Upstream calls may take up to 25 s, 55 s for Insider Check (see forward()); leave headroom for payment verification
+// and settlement.
+export const maxDuration = 90;
 
 const HEADERS = {
   "Access-Control-Allow-Origin": "*",

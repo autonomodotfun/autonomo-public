@@ -14,11 +14,12 @@ import { encodeAbiParameters, keccak256, parseAbi, toHex, type Hex } from "viem"
 // of it.
 //
 // One wallet can open several allowances, but its balance and its approval are shared by all of them. So the rules
-// below go by wallet, not by key: one call at a time per wallet, and a charge that failed after its call was served is
-// owed by the wallet and retried before any of its keys is served again.
+// below go by wallet, not by key: one call at a time per wallet. An answer is only given once its charge has landed;
+// a charge sent and not yet seen to land holds the answer, and the wallet's next call waits until that charge has
+// landed or can no longer land (allowance-mode.ts).
 //
-// OFF unless HOSTED_MCP_ALLOWANCE=on and both AGENT_ALLOWANCE_ADDRESS and AGENT_ALLOWANCE_OPERATOR_KEY are set. The
-// contract isn't audited yet (contracts/robinhood/AGENT_ALLOWANCE.md).
+// OFF unless HOSTED_MCP_ALLOWANCE=on and AGENT_ALLOWANCE_ADDRESS, AGENT_ALLOWANCE_OPERATOR_KEY and
+// AGENT_ALLOWANCE_CALL_SECRET are all set. The contract's review: contracts/robinhood/AGENT_ALLOWANCE.md.
 
 export const ALLOWANCE_NETWORK = "eip155:4663";
 
@@ -27,8 +28,31 @@ export const ALLOWANCE_NETWORK = "eip155:4663";
  * together. Longer than /mcp's maxDuration, so a lock never ends while its call still runs.
  */
 export const LOCK_MS = 180_000;
-/** A charge still owed after this long is dropped (the team was told when it failed). */
+/** How long an answer held for a charge that landed late can still be fetched with the allowance tool. */
+export const HELD_MS = 3_600_000;
+/** How long a charge owed under the old rules (before Dec 17, 2026) was kept: the reach of the lookup for its transaction. */
 export const OWED_MAX_MS = 30 * 86_400_000;
+/**
+ * How long a key's last paid call is kept, so the same call again gets its answer without a second charge. A client
+ * can deliver a call late: on Dec 17, 2026 Claude Code gave up on a call after 60 s and asked again; the first request
+ * reached us only 77 s after it was sent, after the second had been answered and charged, and was charged too.
+ */
+export const REPEAT_MS = 120_000;
+/** A sent charge not seen to land is looked at this many times at most, this far apart, before its answer is held. */
+export const PENDING_LOOKS = 8;
+export const PENDING_STEP_MS = 3_000;
+/**
+ * How long a call has, from its start, to see its charge land. After that no new look is started and the call answers
+ * that its answer is held: well inside /mcp's maxDuration (150 s), so a call always gets to say so itself. The charge
+ * and its answer are stored before the charge is sent, so nothing depends on the call living that long.
+ */
+export const CALL_BUDGET_MS = 100_000;
+/** A charge isn't sent with less than this left of the call's time: it couldn't be seen to land. Nothing is charged then. */
+export const SEND_MARGIN_MS = 10_000;
+/** One look at a sent charge answers within this, "unknown" if the chain didn't say in time. */
+export const LOOK_MS = 10_000;
+/** The call-id secret must be at least this long. */
+export const MIN_CALL_SECRET = 32;
 /** An allowance ending sooner than this serves no more calls: the charge after the call could come too late. */
 export const EXPIRY_MARGIN_S = 120n;
 /**
@@ -45,6 +69,7 @@ export const ALLOWANCE_ABI = parseAbi([
   "function operator() view returns (address)",
   "function paused() view returns (bool)",
   "function charge(bytes32 id, address recipient, uint128 amount, bytes32 callId) returns (address)",
+  "function charged(bytes32 id, bytes32 callId) view returns (bool)",
   "function factory() view returns (address)",
   "error UnknownAllowance()",
   "error AllowanceClosed()",
@@ -69,16 +94,22 @@ export const ALLOWANCE_ABI = parseAbi([
   "event OwnershipTransferred(address indexed previousOwner, address indexed newOwner)",
 ]);
 
-export type AllowanceEnv = { on: boolean; contract: Hex | null; operatorKey: boolean };
+export type AllowanceEnv = { on: boolean; contract: Hex | null; operatorKey: boolean; callSecret: string | null };
 
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 
-/** Whether allowance mode is on: the switch, a contract address and an operator key. */
+/**
+ * Whether allowance mode is on: the switch, a contract address, an operator key and the call-id secret
+ * (AGENT_ALLOWANCE_CALL_SECRET, its own, at least 32 characters). Without the secret no charge is made, and the watch
+ * reports it (allowance-watch.ts).
+ */
 export function allowanceEnv(env: Record<string, string | undefined> = process.env): AllowanceEnv {
   const contract = env.AGENT_ALLOWANCE_ADDRESS?.trim() ?? "";
   const valid = ADDRESS.test(contract) ? (contract as Hex) : null;
   const operatorKey = Boolean(env.AGENT_ALLOWANCE_OPERATOR_KEY?.trim());
-  return { on: env.HOSTED_MCP_ALLOWANCE?.trim() === "on" && valid !== null && operatorKey, contract: valid, operatorKey };
+  const secret = env.AGENT_ALLOWANCE_CALL_SECRET?.trim() ?? "";
+  const callSecret = secret.length >= MIN_CALL_SECRET ? secret : null;
+  return { on: env.HOSTED_MCP_ALLOWANCE?.trim() === "on" && valid !== null && operatorKey && callSecret !== null, contract: valid, operatorKey, callSecret };
 }
 
 export type AgentKey = { owner: Hex; keyHash: Hex; id: Hex };
@@ -122,11 +153,22 @@ export function priceIn(accepts: Accept[], token: string): bigint | null {
   return amount > 0n ? amount : null;
 }
 
+/**
+ * Why an allowance serves nothing any more, or null while it is open: closed by its owner, or past its end. Neither
+ * can change back (a close can't be undone, the end is set when the allowance is opened), so a key can be refused on
+ * this before anything of its wallet is locked or read (allowance-mode.ts).
+ */
+export function over(a: Allowance, now: Date): string | null {
+  if (a.closed) return "This allowance was closed by its owner.";
+  if (BigInt(Math.floor(now.getTime() / 1000)) > a.expiry) return "This allowance has ended.";
+  return null;
+}
+
 /** Why an allowance can't pay this call, or null when it can. `chargeable` is the contract's own answer. */
 export function refusal(a: Allowance | null, chargeable: bigint, price: bigint, now: Date, isPayee: boolean): string | null {
   if (!a || a.owner === "0x0000000000000000000000000000000000000000") return "No open allowance for this agent key.";
-  if (a.closed) return "This allowance was closed by its owner.";
-  if (BigInt(Math.floor(now.getTime() / 1000)) > a.expiry) return "This allowance has ended.";
+  const ended = over(a, now);
+  if (ended) return ended;
   if (BigInt(Math.floor(now.getTime() / 1000)) + EXPIRY_MARGIN_S > a.expiry) return "This allowance ends in less than two minutes, so it serves no more calls.";
   if (!isPayee) return "This API can't be paid from an allowance yet.";
   if (price > a.perCallCap) return "This call costs more than the allowance's cap per call.";
@@ -137,38 +179,167 @@ export function refusal(a: Allowance | null, chargeable: bigint, price: bigint, 
   return null;
 }
 
-/** The names of a wallet's lock and owed charge in desk_state (src/db/schema.ts), the database's small named values. */
+/** The names of a wallet's lock, pending charge and held answer in desk_state (src/db/schema.ts), the database's small named values. */
 export const lockName = (owner: string) => `mcp_allowance_lock:${owner.toLowerCase()}`;
-export const owedName = (owner: string) => `mcp_allowance_owed:${owner.toLowerCase()}`;
+export const PENDING_PREFIX = "mcp_allowance_pending:";
+export const pendingName = (owner: string) => `${PENDING_PREFIX}${owner.toLowerCase()}`;
+export const HELD_PREFIX = "mcp_allowance_held:";
+export const heldPrefixOf = (owner: string) => `${HELD_PREFIX}${owner.toLowerCase()}:`;
+export const heldName = (owner: string, callId: string) => `${heldPrefixOf(owner)}${callId.toLowerCase()}`;
+/** A key's last paid call, by the allowance id (see LastCall). */
+export const LAST_PREFIX = "mcp_allowance_last:";
+export const lastName = (id: string) => `${LAST_PREFIX}${id.toLowerCase()}`;
+/** Charges owed under the old rules, before Dec 17, 2026: the watch settles or drops any left (allowance-mode.ts). */
+export const OWED_PREFIX = "mcp_allowance_owed:";
+
+/** 32 bytes in hex: allowance ids, call ids, transaction hashes. */
+export const BYTES32 = /^0x[0-9a-f]{64}$/i;
+const HEX = /^0x[0-9a-f]+$/i;
+
+/** A charge's signed transaction: its hash, its nonce and its bytes, so it can be looked for, and sent again as it is. */
+export type Sent = { tx: Hex; nonce: number; raw: Hex };
+
+/** Where a sent charge stands: its call id charged; it can never land; or not known yet. */
+export type ChargeState = "charged" | "failed" | "unknown";
+
+/** What chargeStateOf asks the chain. Any of them may throw: the state is then "unknown". */
+export type ChargeReads = {
+  /** Whether the contract has charged the call id, now or as of `block`. */
+  charged(block?: bigint): Promise<boolean>;
+  /** The charge's own receipt, null while it isn't mined (or the node couldn't say). */
+  receipt(): Promise<{ status: string; blockNumber: bigint } | null>;
+  blockNumber(): Promise<bigint>;
+  /** How many of the operator's transactions were mined as of `block`. */
+  minedCount(block: bigint): Promise<number>;
+  /** Whether the node still has the charge's transaction. */
+  has(): Promise<boolean>;
+  /** Sends the same signed transaction again. */
+  resend(): Promise<void>;
+};
 
 /**
- * A charge that failed after its call was served. It is retried as it was, same allowance and same call id, so it
- * can't be charged twice: the contract refuses a call id it has charged (AlreadyCharged), which also covers a charge
- * that did land but wasn't seen to (a receipt that timed out).
+ * Where a sent charge stands. "charged" when its call id is charged; "failed" when it can never land (it reverted, or
+ * its nonce went to another transaction); else "unknown", and if the node has lost it the same signed transaction is
+ * sent again, never a new charge.
+ *
+ * An RPC address can be answered by several nodes, not all at the same block. So "its nonce went to another
+ * transaction" is read at ONE block: the block number once, then the operator's mined count and the call id as of that
+ * block. A node that doesn't have that block yet fails the read, which ends in "unknown". Read apart, a count from a
+ * node ahead and a call id from a node behind would call a charge that landed "failed". The call id beside a receipt is
+ * read as of the receipt's block for the same reason.
  */
-export type Owed = { id: Hex; recipient: string; amount: string; callId: Hex; token: string; slug: string; at: string };
+export async function chargeStateOf(nonce: number, r: ChargeReads): Promise<ChargeState> {
+  try {
+    if (await r.charged()) return "charged";
+    const receipt = await r.receipt().catch(() => null);
+    // Mined and reverted: its nonce is spent, so it can never land.
+    if (receipt) return receipt.status === "success" ? ((await r.charged(receipt.blockNumber)) ? "charged" : "unknown") : "failed";
+    const block = await r.blockNumber();
+    // Its nonce went to another transaction: it can never land, unless that transaction was this one.
+    if ((await r.minedCount(block)) > nonce) return (await r.charged(block)) ? "charged" : "failed";
+    // Its nonce is still free. If the node has lost it, the same signed transaction goes again: never a new charge.
+    if (!(await r.has().catch(() => false))) await r.resend().catch((e) => console.error("allowance charge resend failed", (e as Error)?.name));
+    return "unknown";
+  } catch (e) {
+    console.error("allowance charge state lookup failed", (e as Error)?.name);
+    return "unknown";
+  }
+}
 
-export function parseOwed(value: string | null): Owed | null {
+/**
+ * A charge on its way: stored, with its answer (Held), once it is signed and before it is sent, and removed when the
+ * call sees it land or sees that it can't. If the call ends first, or is stopped, the record stays: the wallet's next
+ * call waits until the charge has landed or can no longer land, and the watch settles it too. Only this one signed
+ * transaction is ever sent for the call, so it can't be charged twice; the contract also refuses a call id it has
+ * charged (AlreadyCharged).
+ *
+ * `row` is the call's row in gateway_calls, marked paid once the charge is seen.
+ */
+export type Pending = Sent & { id: Hex; recipient: string; amount: string; callId: Hex; token: string; slug: string; at: string; row?: number };
+
+export function parsePending(value: string | null): Pending | null {
   if (!value) return null;
   try {
-    const o = JSON.parse(value) as Owed;
-    return /^0x[0-9a-f]{64}$/i.test(o.id) && /^0x[0-9a-f]{64}$/i.test(o.callId) && /^\d+$/.test(o.amount) ? o : null;
+    const { row, ...p } = JSON.parse(value) as Pending;
+    if (!BYTES32.test(p.id) || !BYTES32.test(p.callId) || !BYTES32.test(p.tx) || !/^\d+$/.test(p.amount)) return null;
+    if (!Number.isSafeInteger(p.nonce) || p.nonce < 0 || typeof p.raw !== "string" || !HEX.test(p.raw)) return null;
+    return { ...p, ...(Number.isSafeInteger(row) && row! > 0 ? { row } : {}) };
   } catch {
     return null;
   }
 }
 
-// Call ids: 16 random bytes, then 16 bytes of an HMAC of them with a server secret. Every charge this server makes
-// carries one, so the watch (allowance-watch.ts) can tell a charge made with a stolen operator key: it can't sign its
-// call ids without the secret too.
-const tag = (secret: string, random: string) => createHmac("sha256", secret).update(`autonomo-allowance-call:${random}`).digest("hex").slice(0, 32);
+/**
+ * The answer of a call, stored before its charge is sent. Removed when the call gives it itself; if the call ended or
+ * was stopped before its charge was seen to land, the allowance tool gives it once the charge has landed, for HELD_MS.
+ */
+export type Held = { id: Hex; callId: Hex; slug: string; at: string; answer: string };
 
-export function makeCallId(secret: string, random: Uint8Array): Hex {
-  const r = toHex(random).slice(2, 34).padEnd(32, "0");
-  return `0x${r}${tag(secret, r)}`;
+export function parseHeld(value: string | null): Held | null {
+  if (!value) return null;
+  try {
+    const h = JSON.parse(value) as Held;
+    if (!BYTES32.test(h.id) || !BYTES32.test(h.callId) || typeof h.answer !== "string" || Number.isNaN(Date.parse(h.at))) return null;
+    return h;
+  } catch {
+    return null;
+  }
 }
 
-export function isOurCallId(secret: string, callId: string): boolean {
-  const m = /^0x([0-9a-f]{32})([0-9a-f]{32})$/i.exec(callId);
-  return m !== null && tag(secret, m[1].toLowerCase()) === m[2].toLowerCase();
+/**
+ * A key's last paid call: the same API and path from the same key within REPEAT_MS gets this answer again, not a
+ * second charge. `charged` is the amount as the agent was told it, `tx` the charge's transaction.
+ */
+export type LastCall = { id: Hex; slug: string; path: string; at: string; tx: string; charged: string; answer: string };
+
+export function parseLast(value: string | null): LastCall | null {
+  if (!value) return null;
+  try {
+    const l = JSON.parse(value) as LastCall;
+    if (!BYTES32.test(l.id) || typeof l.slug !== "string" || typeof l.path !== "string" || typeof l.tx !== "string") return null;
+    if (typeof l.charged !== "string" || typeof l.answer !== "string" || Number.isNaN(Date.parse(l.at))) return null;
+    return l;
+  } catch {
+    return null;
+  }
+}
+
+/** A charge owed under the old rules (before Dec 17, 2026), when an answer was given before its charge landed. */
+export type Owed = { id: Hex; recipient: string; amount: string; callId: Hex; token: string; slug: string; at: string; row?: number; tx?: string };
+
+export function parseOwed(value: string | null): Owed | null {
+  if (!value) return null;
+  try {
+    const { row, tx, ...o } = JSON.parse(value) as Owed;
+    if (!BYTES32.test(o.id) || !BYTES32.test(o.callId) || !/^\d+$/.test(o.amount)) return null;
+    return { ...o, ...(Number.isSafeInteger(row) && row! > 0 ? { row } : {}), ...(typeof tx === "string" && BYTES32.test(tx) ? { tx } : {}) };
+  } catch {
+    return null;
+  }
+}
+
+// Call ids: 16 random bytes, then 16 bytes of an HMAC with the call-id secret over the chain, the contract, the
+// allowance, the payee, the amount and those random bytes. Every charge this server makes carries one, so the watch
+// (allowance-watch.ts) can tell a charge made with a stolen operator key: it can't sign a call id for a charge without
+// the secret too, and a call id copied from another charge doesn't fit this one's allowance, payee or amount.
+export type CallFields = { contract: string; id: string; recipient: string; amount: bigint | string };
+
+const CHAIN_ID = ALLOWANCE_NETWORK.split(":")[1];
+const tag = (secret: string, f: CallFields, random: string) =>
+  createHmac("sha256", secret)
+    .update(`autonomo-allowance-call:v2:${CHAIN_ID}:${f.contract.toLowerCase()}:${f.id.toLowerCase()}:${f.recipient.toLowerCase()}:${String(f.amount)}:${random}`)
+    .digest("hex")
+    .slice(0, 32);
+
+export function makeCallId(secret: string, f: CallFields, random: Uint8Array): Hex {
+  if (secret.length < MIN_CALL_SECRET) throw new Error("AGENT_ALLOWANCE_CALL_SECRET isn't set");
+  const r = toHex(random).slice(2, 34).padEnd(32, "0");
+  return `0x${r}${tag(secret, f, r)}`;
+}
+
+/** Whether a charge's call id was signed by this server for exactly this charge. */
+export function isOurCallId(secret: string, f: CallFields & { callId: string }): boolean {
+  if (secret.length < MIN_CALL_SECRET) return false;
+  const m = /^0x([0-9a-f]{32})([0-9a-f]{32})$/i.exec(f.callId);
+  return m !== null && tag(secret, f, m[1].toLowerCase()) === m[2].toLowerCase();
 }

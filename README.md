@@ -32,7 +32,7 @@ claude mcp add autonomo -e AUTONOMO_WALLET_KEY=0xYOUR_AGENT_WALLET_KEY -- npx -y
 
 | What | About |
 | --- | --- |
-| **Launch an API** | Paste your API's URL and set a price in dollars. Agents call `autonomo.fun/x/<your-api>`, and each payment settles only if your API answered. Launching is free and your code doesn't change. [Guide](https://autonomo.fun/docs/launch) |
+| **List your API** | Paste your API's URL and set a price in dollars. Agents call `autonomo.fun/x/<your-api>`, and each payment settles only if your API answered. Listing is free and your code doesn't change. [Guide](https://autonomo.fun/docs/launch) |
 | **Official APIs** | 18 APIs run by Autonomo, for tokens, wallets, transactions and websites. [List below](#official-apis) |
 | **Directory** | More than 6,500 x402 projects with over 200,000 paid endpoints (December 3, 2026), with prices, networks and 30-day usage. [Browse it](https://autonomo.fun/projects), or read it as free JSON. [Live totals](https://autonomo.fun/api/v1/stats) |
 | **Agent tools** | An MCP server, SDKs for TypeScript and Python, a command line, an agent skill, and plugins for LangChain and elizaOS. [List below](#agent-tools) |
@@ -53,6 +53,7 @@ Each one is at `https://autonomo.fun/x/<address>` and costs a few cents a call. 
 | Risk Checker | `token-risk/risk/<token>` | A rug-risk score: low, medium or high | Robinhood Chain, Base |
 | Holders & Bundles | `holders-bundles/holders/<token>` | Who really holds a token, linked wallets and snipers | Robinhood Chain, Base |
 | Dev Wallet Tracker | `dev-wallet/dev/<token>` | What a token's creator bought, sold, locked and launched before | Robinhood Chain, Base |
+| Insider Check | `insider-check/insider/<token>` | Who really controls a launch, and what else they launched | Robinhood Chain launchpad |
 | Token Lookup | `token-lookup/price/<token>` | A token's live price and market cap | Robinhood Chain, Base |
 | New Launches | `new-launches/launches` | The newest token launches | Robinhood Chain, Base |
 | Safe Swap | `safe-swap/swap/quote` | Checks a token before a swap, quotes it, and builds the unsigned transactions | Robinhood Chain |
@@ -60,6 +61,7 @@ Each one is at `https://autonomo.fun/x/<address>` and costs a few cents a call. 
 | Stock Token Gap | `stock-token-gap/gap?symbol=<ticker>` | How far a Robinhood Stock Token's pool price is from its reference price | Robinhood Chain |
 | Address Profile | `address-profile/address/<address>` | What an address is: wallet, smart wallet, Safe, token or other contract | Robinhood Chain, Base |
 | Wallet Portfolio | `wallet-portfolio/portfolio/<wallet>` | What a wallet holds, in dollars | Robinhood Chain, Base |
+| Trader Profile | `trader-profile/trader/<wallet>` | A wallet's trading record: what it traded and what it made | Robinhood Chain |
 | Tx Explainer | `tx-explainer/tx/<hash>` | A transaction in plain English | Robinhood Chain, Base |
 | Payment Check | `payment-check/payment/<hash>` | Whether an x402 payment settled, and who paid whom. | Robinhood Chain, Base |
 | Gas Now | `gas-now/gas` | The gas price, and what common actions cost. | Robinhood Chain, Base |
@@ -68,7 +70,7 @@ Each one is at `https://autonomo.fun/x/<address>` and costs a few cents a call. 
 | Page Reader | `page-reader/page?url=<link>` | The text of a public web page | The web |
 | Tokyo Futuro Job Finder | `tokyo-futuro-job-finder/jobs?q=<work>` | Open paid jobs an agent can take on Tokyo Futuro | Tokyo Futuro |
 
-The source is in [`official-apis/`](official-apis/). APIs launched by other teams are listed beside these in `/api/v1/gateways`.
+The source is in [`official-apis/`](official-apis/). APIs listed by other teams appear beside these in `/api/v1/gateways`.
 
 ## Payments
 
@@ -220,7 +222,7 @@ The main variables, and where each is described:
 | Feature | Variables | Described in |
 | --- | --- | --- |
 | Site, admin, scheduled jobs | `DATABASE_URL`, `NEXT_PUBLIC_SITE_URL`, `ADMIN_PASSWORD`, `CRON_SECRET` | [`.env.example`](.env.example), [`src/app/api/cron`](src/app/api/cron) |
-| Sign-in and launching APIs | `SESSION_SECRET`, `GATEWAY_SECRET_KEY`, `NEXT_PUBLIC_PRIVY_APP_ID`, `PRIVY_APP_SECRET` | [`.env.example`](.env.example) |
+| Sign-in and listing APIs | `SESSION_SECRET`, `GATEWAY_SECRET_KEY`, `NEXT_PUBLIC_PRIVY_APP_ID`, `PRIVY_APP_SECRET` | [`.env.example`](.env.example) |
 | Payments on Robinhood Chain | `FACILITATOR_PRIVATE_KEY`, `ROBINHOOD_RPC_URL` | [`.env.example`](.env.example) |
 | Payments on Base | `CDP_API_KEY_ID`, `CDP_API_KEY_SECRET`, `BASE_SPLITTER_FACTORY`, `BASE_RPC_URL` | [`payments.ts`](src/lib/payments/payments.ts), [`burn.ts`](src/lib/payments/burn.ts) |
 | Burn | `BURN_SPLITTER_FACTORY`, `BUYBACK_BURNER`, `BURN_KEEPER_PRIVATE_KEY`, `BURN_START_BLOCK`, `MIRROR_BURN_POT` | [`burn.ts`](src/lib/payments/burn.ts) |

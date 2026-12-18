@@ -25,7 +25,7 @@ export async function VerifiedPanel({ owner, className = "" }: { owner: string; 
             Your APIs show as <VerifiedBadge />
           </>
         ) : (
-          `Launching is free. Hold about ${verifiedAmount()} of ${TOKEN.symbol} to show as Verified`
+          `Listing is free. Hold about ${verifiedAmount()} of ${TOKEN.symbol} to show as Verified`
         )}
       </p>
       <p className="mt-1 text-muted">

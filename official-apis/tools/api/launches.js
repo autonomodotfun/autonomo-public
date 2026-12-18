@@ -5,6 +5,8 @@
 // Every launch on the launchpad emits one TokenCreated-style event from its factory, carrying the token, its
 // bonding curve and the creator. For each of the newest launches this reads the token's name and supply, every
 // buy and sell on its curve since launch, and the latest trade price. USD uses Chainlink's ETH/USD feed on Base.
+// The launches come from one search, all their trades from one search across their curves, and their names and
+// supplies from one multicall, so the number of launches doesn't set the number of reads.
 // Everything comes straight from public chains, so every number can be checked on the explorer.
 //
 // ?chain=base lists the newest launches on Base's Clanker and Zora instead, from their factories' launch events,
@@ -12,8 +14,7 @@
 // Left out, it's Robinhood Chain, as before.
 
 import { timingSafeEqual } from "node:crypto";
-import { createPublicClient, defineChain, http, parseAbi, toHex } from "viem";
-import { base } from "viem/chains";
+import { createPublicClient, defineChain, http, parseAbi } from "viem";
 import { addr as lowAddr, badChain, BASE_LAUNCHPADS, chainNotReady, chainReady, chainRequest, CHAINS, erc20 as erc20Full, ethUsd as ethUsdCached, launchedToken, logsBetween, searchBack, tokenMeta } from "./_lib.js";
 import { dexPools } from "./_riskbase.js";
 
@@ -21,23 +22,25 @@ const FACTORY = "0x7ed598bcef8bd9edd8c97a195c6d13f40801ec7e";
 const LAUNCHED = "0x8d4aad4953d0ca700d468f3753aa14432d1b35b43ec6409f051fb6aa43a89607"; // topics: token, curve, creator
 const BUY = "0xec36bf571f136799e8dc0b0b8bea4b04d8bd3d43de838aab0d5fc21d4cbfc455"; // data: ethIn, tokensOut, fee, fee
 const SELL = "0x8113d738abdcb6b38357e9d53a54a7157861a09031b453651f0fe7fe151f59df"; // data: tokensIn, ethOut, fee, fee
-const CHAINLINK_ETH_USD_BASE = "0x71041dddad3595F9CEd3DcCFBe3D1F4b0a16Bb70";
 const EXPLORER = "https://robinhoodchain.blockscout.com";
 
-// The RPC allows at most 30,000 blocks per log query (about 50 minutes on Robinhood Chain).
-const SPAN = 29_000n;
-const MAX_WINDOWS = 12; // look back up to about 10 hours for enough launches
+// How far back to look for enough launches: about 10 hours of Robinhood Chain's blocks. One search covers it: the RPCs
+// allow millions of blocks for one contract's one event.
+const LOOKBACK = 348_000n;
+// A search for two kinds of event (buys and sells) may span 100,000 blocks on the public RPC, so trades are read in
+// windows under that, every curve in the same search. A window whose answer is too big is split (logsBetween).
+const TRADE_WINDOW = 90_000n;
 
 const robinhood = defineChain({
   id: 4663,
   name: "Robinhood Chain",
   nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
   rpcUrls: { default: { http: [process.env.ROBINHOOD_RPC_URL || "https://rpc.mainnet.chain.robinhood.com"] } },
+  contracts: { multicall3: { address: "0xcA11bde05977b3631167028862bE2a173976CA11" } },
 });
-const rh = createPublicClient({ chain: robinhood, transport: http() });
-const bs = createPublicClient({ chain: base, transport: http(process.env.BASE_RPC_URL || undefined) });
+// Reads asked for at the same moment (every launch's name, symbol and supply) go out as one Multicall3 call.
+const rh = createPublicClient({ chain: robinhood, transport: http(), batch: { multicall: true } });
 const erc20 = parseAbi(["function name() view returns (string)", "function symbol() view returns (string)", "function totalSupply() view returns (uint256)"]);
-const feedAbi = parseAbi(["function latestRoundData() view returns (uint80,int256,uint256,uint256,uint80)", "function decimals() view returns (uint8)"]);
 
 const CACHE_MS = 20_000;
 const cache = new Map(); // limit -> { at, body }
@@ -50,54 +53,45 @@ function authorized(req) {
   return given.length === want.length && timingSafeEqual(given, want);
 }
 
-const getLogs = (filter) => rh.request({ method: "eth_getLogs", params: [filter] });
 const words = (data) => data.slice(2).match(/.{64}/g).map((w) => BigInt(`0x${w}`));
 const addr = (topic) => `0x${topic.slice(26)}`;
 
 /** The newest `limit` launch events, newest first. */
 async function newestLaunches(limit) {
   const latest = await rh.getBlockNumber();
-  const found = [];
-  let to = latest;
-  for (let i = 0; i < MAX_WINDOWS && found.length < limit; i++) {
-    const from = to > SPAN ? to - SPAN : 0n;
-    const logs = await getLogs({ address: FACTORY, topics: [LAUNCHED], fromBlock: toHex(from), toBlock: toHex(to) });
-    found.push(...logs.reverse());
-    if (from === 0n) break;
-    to = from - 1n;
+  const logs = await logsBetween({ address: FACTORY, topics: [LAUNCHED] }, latest > LOOKBACK ? latest - LOOKBACK : 0n, latest);
+  return { latest, launches: logs.reverse().slice(0, limit) };
+}
+
+/** Every buy and sell on the launches' curves since the oldest of them launched, oldest first, by lowercased curve. */
+async function curveTrades(launches, latest) {
+  const byCurve = new Map(launches.map((l) => [addr(l.topics[2]).toLowerCase(), []]));
+  if (byCurve.size === 0) return byCurve;
+  const filter = { address: [...byCurve.keys()], topics: [[BUY, SELL]] };
+  let from = launches.reduce((oldest, l) => (BigInt(l.blockNumber) < oldest ? BigInt(l.blockNumber) : oldest), latest);
+  for (; from <= latest; from += TRADE_WINDOW) {
+    const to = from + TRADE_WINDOW - 1n < latest ? from + TRADE_WINDOW - 1n : latest;
+    for (const t of await logsBetween(filter, from, to)) byCurve.get(t.address.toLowerCase())?.push(t);
   }
-  return { latest, launches: found.slice(0, limit) };
+  return byCurve;
 }
 
-async function ethUsd() {
-  const [round, decimals] = await Promise.all([
-    bs.readContract({ address: CHAINLINK_ETH_USD_BASE, abi: feedAbi, functionName: "latestRoundData" }),
-    bs.readContract({ address: CHAINLINK_ETH_USD_BASE, abi: feedAbi, functionName: "decimals" }),
-  ]);
-  return Number(round[1]) / 10 ** decimals;
-}
-
-/** Name, supply and curve trading activity for one launch. */
-async function describe(log, latest, ethPrice) {
+/** Name, supply and curve trading activity for one launch. `tradesByCurve` is curveTrades() for all the launches. */
+async function describe(log, ethPrice, tradesByCurve) {
   const token = addr(log.topics[1]);
   const curve = addr(log.topics[2]);
   const creator = addr(log.topics[3]);
-  const launchBlock = BigInt(log.blockNumber);
   const graduationEth = Number(words(log.data)[2] ?? 0n) / 1e18;
 
-  const [name, symbol, supply, block] = await Promise.all([
+  const [name, symbol, supply, launchedAt, byCurve] = await Promise.all([
     rh.readContract({ address: token, abi: erc20, functionName: "name" }).catch(() => null),
     rh.readContract({ address: token, abi: erc20, functionName: "symbol" }).catch(() => null),
     rh.readContract({ address: token, abi: erc20, functionName: "totalSupply" }).catch(() => null),
-    rh.getBlock({ blockNumber: launchBlock }),
+    // The provider's logs carry their block's time; the public RPC's say 0, and then the block is read.
+    Number(log.blockTimestamp ?? 0) || rh.getBlock({ blockNumber: BigInt(log.blockNumber) }).then((b) => Number(b.timestamp)),
+    tradesByCurve,
   ]);
-
-  // Trades on the curve since launch, in log-query-sized windows.
-  const trades = [];
-  for (let from = launchBlock; from <= latest; from += SPAN + 1n) {
-    const to = from + SPAN > latest ? latest : from + SPAN;
-    trades.push(...(await getLogs({ address: curve, topics: [[BUY, SELL]], fromBlock: toHex(from), toBlock: toHex(to) })));
-  }
+  const trades = byCurve.get(curve.toLowerCase()) ?? [];
   let buys = 0, sells = 0, ethIn = 0n, ethOut = 0n;
   const buyers = new Set();
   for (const t of trades) {
@@ -127,8 +121,8 @@ async function describe(log, latest, ethPrice) {
     token,
     name,
     symbol,
-    launchedAt: new Date(Number(block.timestamp) * 1000).toISOString(),
-    ageMinutes: Math.max(0, Math.round((Date.now() / 1000 - Number(block.timestamp)) / 60)),
+    launchedAt: new Date(launchedAt * 1000).toISOString(),
+    ageMinutes: Math.max(0, Math.round((Date.now() / 1000 - launchedAt) / 60)),
     creator,
     curve,
     trades: { buys, sells, uniqueBuyers: buyers.size, volumeEth: Number(ethIn + ethOut) / 1e18 },
@@ -143,8 +137,10 @@ async function describe(log, latest, ethPrice) {
 }
 
 async function feed(limit) {
-  const [{ latest, launches }, ethPrice] = await Promise.all([newestLaunches(limit), ethUsd()]);
-  const items = await Promise.all(launches.map((l) => describe(l, latest, ethPrice)));
+  const [{ latest, launches }, ethPrice] = await Promise.all([newestLaunches(limit), ethUsdCached()]);
+  // One search for every launch's trades, read while each launch's own facts are.
+  const trades = curveTrades(launches, latest);
+  const items = await Promise.all(launches.map((l) => describe(l, ethPrice, trades)));
   return {
     chain: "Robinhood Chain",
     launchpad: FACTORY,

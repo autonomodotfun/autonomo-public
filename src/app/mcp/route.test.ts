@@ -1,12 +1,13 @@
 // The /mcp route itself: batches count toward the rate limit as the calls in them, and a batch that is too long or a
-// body that isn't JSON is refused before any tool runs. In-memory database (PGlite), no network: only tools/list.
+// body that isn't JSON is refused before any tool runs; a browser's GET goes to the guide. In-memory database (PGlite),
+// no network: only tools/list.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { schema, type DB } from "@/db";
-import { POST } from "./route";
+import { GET, POST } from "./route";
 
 const db = drizzle(new PGlite(), { schema }) as unknown as DB;
 (globalThis as unknown as { __db?: Promise<DB> }).__db = migrate(db as never, { migrationsFolder: "drizzle" }).then(() => db);
@@ -28,6 +29,17 @@ test("one message and a short batch are answered", async () => {
   const batch = await post(JSON.stringify([list(1), list(2), list(3)]), "198.51.100.1");
   assert.equal(batch.status, 200);
   assert.equal((await batch.json()).length, 3);
+});
+
+test("a browser that opens /mcp is sent to the guide; an MCP client's GET is still refused", async () => {
+  const page = GET(new Request("https://autonomo.test/mcp", { headers: { accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8" } }));
+  assert.equal(page.status, 307);
+  assert.equal(page.headers.get("location"), "/docs/mcp-hosted");
+  for (const accept of ["text/event-stream", "application/json, text/event-stream", "*/*"]) {
+    const res = GET(new Request("https://autonomo.test/mcp", { headers: { accept } }));
+    assert.equal(res.status, 405);
+    assert.match((await res.json()).error.message, /POST only/);
+  }
 });
 
 test("a batch of more than 10 is refused, and so is a body that isn't JSON", async () => {

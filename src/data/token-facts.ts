@@ -17,7 +17,7 @@ export const TOKEN_WALLETS = {
   devBudget: "0x0BeE8d2D18DF27EB08Bf5e815C5e90c46F353B51",
   /** The wallet behind the team's account on fomo, which holds 0.5% of the supply for the verified team tag. */
   fomo: "0x08C24bBe5240Ba4CB16B901b09EFc6b273D9106d",
-  /** The Agent Arena prize wallet: holds the Arena's prizes until they are paid, and does nothing else. */
+  /** The Agent Arena prize wallet: holds what is left of the Arena's prizes, and does nothing else. */
   arenaPrizes: "0x28C56f038413b788400022F344d8878196Da05C7",
 } as const;
 
