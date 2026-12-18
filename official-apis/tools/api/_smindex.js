@@ -35,7 +35,7 @@ export function smClient() {
   return client;
 }
 /** Runs `fn` over a list, `width` at a time. */
-async function inTurns(list, width, fn) {
+export async function inTurns(list, width, fn) {
   const out = new Array(list.length);
   let next = 0;
   await Promise.all(Array.from({ length: Math.min(width, list.length) }, async () => {

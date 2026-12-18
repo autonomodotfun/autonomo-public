@@ -9,6 +9,7 @@
 //   sm_token_hourly  per token and hour: volume, and how much of it has a wallet, a contract or nobody behind it
 //   sm_kinds         what an address is (wallet, smart_wallet, contract, pool), read once and kept
 //   sm_venues        the launchpad curves seen trading: their token and quote, as the factory lists them
+//   sm_exemptions    the accounts each launch exempted from its anti-snipe tax (_smlaunch.js), kept for good
 //   sm_state         the cursor, the lock, when indexing started
 //
 // Every function takes a `db` with the shape _chartstore.js describes: { query(text, params), tx([[text, params], ...]) }.
@@ -102,6 +103,16 @@ export const SM_SCHEMA = [
   )`,
   `create table if not exists sm_kinds (address text primary key, kind text not null, checked_at bigint not null)`,
   `create table if not exists sm_venues (id text primary key, venue text not null, token text, quote text)`,
+  `create table if not exists sm_exemptions (
+    token text not null,
+    account text not null,
+    chosen boolean not null,
+    tx text not null,
+    block bigint not null,
+    time bigint not null,
+    primary key (token, account)
+  )`,
+  `create index if not exists sm_exemptions_account on sm_exemptions (account)`,
 ];
 
 let ready = null;
@@ -181,6 +192,26 @@ export function writeVenues(venues) {
     [venues.map((v) => v.id), venues.map((v) => v.venue), venues.map((v) => v.token ?? null), venues.map((v) => v.quote ?? null)],
   ];
 }
+
+// ---------------------------------------------------------------- launch exemptions
+
+/** Stores the accounts launches exempted. `chosen` is false for the launch's own people. A launch read twice is left
+ * as it is. */
+export function writeExemptions(rows) {
+  if (!rows.length) return null;
+  return [
+    `insert into sm_exemptions (token, account, chosen, tx, block, time)
+     select * from unnest($1::text[], $2::text[], $3::bool[], $4::text[], $5::bigint[], $6::bigint[]) on conflict (token, account) do nothing`,
+    [rows.map((r) => r.token), rows.map((r) => r.account), rows.map((r) => r.chosen), rows.map((r) => r.tx), rows.map((r) => r.block), rows.map((r) => r.time)],
+  ];
+}
+
+/** The launches that must have chosen a wallet before it is a `launch_insider`. */
+export const INSIDER_LAUNCHES = 2;
+
+/** SQL that keeps the rows of sm_daily or sm_positions (aliased `t`) whose gains count: those on a token whose launch
+ * didn't exempt the wallet. Anything that adds up or ranks gains must use it. */
+export const NOT_EXEMPTED = (t) => `not exists (select 1 from sm_exemptions x where x.token = ${t}.token and x.account = ${t}.wallet)`;
 
 // ---------------------------------------------------------------- trades
 

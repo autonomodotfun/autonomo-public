@@ -5,6 +5,14 @@ repo gets a copy of each release.
 
 ## December 18, 2026
 
+- **Trader Profile: gains a launch handed out no longer count.** On the launchpad, whoever launches a token can exempt
+  wallets from its anti-snipe tax, so they buy before everyone and pay none of it. What such a wallet makes on that token
+  says nothing about skill, so [Trader Profile](https://autonomo.fun/projects/trader-profile) now leaves it out of the
+  gains and closed positions in `stats`. The trades still show, and `launch_exemptions` says how much was left out, on
+  which tokens, with each launch's transaction. A wallet that two launches or more chose to exempt gets the label
+  `launch_insider`, the first label there is; a creator's own launches don't count towards it. Launches are read from 30
+  days before the index started, filled in over the first hours.
+
 - **Agent keys: a charge is on record before it is sent, and a closed key stops at once.** When a paid call is
   answered, the server now stores the charge and the answer before it sends the charge. If the server is stopped
   while the charge is on its way and the charge lands, the call is still marked paid and its answer still waits in

@@ -5,7 +5,8 @@
 // Read from the Smart Money index (SM_DATABASE_URL), which records every trade on the chain with the wallet that really
 // made it: the tokens the wallet traded since the index started (at most 30 days), what it paid and got back in dollars
 // and ETH, what it realized at average cost, its closed and open positions, how long it held, and its last 20 trades.
-// The work is in _smprofile.js. Facts only; labels come later.
+// The work is in _smprofile.js. Gains leave out tokens whose launch exempted the wallet from its anti-snipe tax, and a
+// wallet two launches or more chose to exempt is labelled launch_insider; other labels come later.
 //
 // Charged only when it answers: a bad address is a 400, and a 503 when the index isn't set up, hasn't started, or is
 // more than 30 minutes behind the chain (with `indexed_to`), so old data is never sold as current.

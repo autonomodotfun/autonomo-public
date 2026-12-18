@@ -80,7 +80,7 @@ test("a wallet's record: totals, closed and open positions, recent trades", asyn
     ["TOK", "sell", "100", "eth", "0.01", 20],
     ["TOK", "buy", "100", "eth", "0.01", 13],
   ]);
-  assert.equal(body.labels, null);
+  assert.equal(body.labels, null, "no launch has been read yet");
   assert.ok(body.notes.some((x) => /checked/.test(x)));
 });
 

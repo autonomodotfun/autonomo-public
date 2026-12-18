@@ -1647,7 +1647,8 @@
         "sold_unbought_tokens": "0",
         "first_buy": "2026-12-16T11:28:42.000Z",
         "last_trade": "2026-12-16T11:30:40.000Z",
-        "closed_at": null
+        "closed_at": null,
+        "exempted_at_launch": false
       },
       {
         "token": "0x33156d2ac469e07345fc209554a2e1556f7afff7",
@@ -1665,7 +1666,8 @@
         "sold_unbought_tokens": "0",
         "first_buy": "2026-12-16T11:20:03.000Z",
         "last_trade": "2026-12-16T11:26:03.000Z",
-        "closed_at": null
+        "closed_at": null,
+        "exempted_at_launch": false
       },
       {
         "token": "0x8901cf301fb20aa2ea05c1b5cdbdd79898025f04",
@@ -1683,7 +1685,8 @@
         "sold_unbought_tokens": "0",
         "first_buy": "2026-12-16T11:11:29.000Z",
         "last_trade": "2026-12-16T11:11:29.000Z",
-        "closed_at": null
+        "closed_at": null,
+        "exempted_at_launch": false
       }
     ],
     "recent_trades": [
@@ -1727,11 +1730,21 @@
         "venue": "v4"
       }
     ],
-    "labels": null,
+    "launch_exemptions": {
+      "launches": 0,
+      "own_launches": 0,
+      "traded": 0,
+      "left_out_realized_usd": 0,
+      "left_out_realized_eth": 0,
+      "tokens": [],
+      "launches_read_from": "2026-12-12T17:26:20.000Z",
+      "launches_read_to": "2026-12-16T11:31:16.000Z"
+    },
+    "labels": [],
     "notes": [
       "Covers 2026-12-16 on: the index starts on the day it was switched on and keeps at most 30 days of stats. Single trades are kept 7 days.",
       "Gains count only tokens the index saw this wallet buy. Tokens that arrived another way, or were bought before indexed_since, add nothing (sold_unbought_tokens).",
-      "Labels (smart money, whale, early buyer and others) come later, once they have been checked."
+      "launch_insider is the only label so far. Smart money, whale, early buyer and others come later, once they have been checked."
     ]
   }
 }

@@ -1,6 +1,10 @@
 // Trader Profile: one wallet's trading record on Robinhood Chain, read from the Smart Money index (_smindex.js,
-// _smstore.js). Facts only: what it traded, what it paid and got back, what it realized and how long it held. No
-// labels yet: they come once they have been checked by hand.
+// _smstore.js). Facts only: what it traded, what it paid and got back, what it realized and how long it held.
+//
+// Gains leave out every token whose launch exempted this wallet from its anti-snipe tax (_smlaunch.js): it bought before
+// everyone and paid no tax, so what it made there says nothing about skill. Its activity still counts those trades, and
+// `launch_exemptions` says what was left out. A wallet two launches or more chose to exempt gets the one label there is
+// so far, `launch_insider`. The others (smart money, whale, early buyer) come once they have been checked by hand.
 //
 // The index starts on the day it was switched on (indexed_since) and never reads further back, so every figure covers
 // the time since then, at most 30 days. A gain is counted only on tokens the index saw the wallet buy: tokens that
@@ -11,12 +15,14 @@ import { formatUnits } from "viem";
 import { multicall } from "./_chartindex.js";
 import { kindOfCode } from "./_lib.js";
 import { smClient } from "./_smindex.js";
+import { INSIDER_LAUNCHES, NOT_EXEMPTED } from "./_smstore.js";
 
 /** How far behind the chain the index may be before the answer refuses: 30 minutes. */
 export const STALE_SECONDS = 1_800;
 export const WINDOW_DAYS = 30;
 export const MAX_POSITIONS = 20;
 export const MAX_TRADES = 20;
+export const MAX_EXEMPTIONS = 20;
 
 const DAY = 86_400;
 const low = (a) => String(a ?? "").toLowerCase();
@@ -59,11 +65,14 @@ export async function tokenFacts(tokens) {
   return out;
 }
 
-/** Where the index stands: { since, to } in seconds, or null before its first run. */
+/** Where the index stands: { since, to } in seconds, with the stretch whose launches have been read (`launches`, null
+ * until the first has been), or null before its first run. */
 export async function indexState(db) {
-  const rows = await db.query(`select name, value from sm_state where name in ('indexed_since', 'indexed_to')`);
+  const rows = await db.query(`select name, value from sm_state where name in ('indexed_since', 'indexed_to', 'launches_from_time', 'launches_to_time')`);
   const state = Object.fromEntries(rows.map((r) => [r.name, Number(r.value)]));
-  return state.indexed_since && state.indexed_to ? { since: state.indexed_since, to: state.indexed_to } : null;
+  if (!state.indexed_since || !state.indexed_to) return null;
+  const launches = state.launches_from_time && state.launches_to_time ? { from: state.launches_from_time, to: state.launches_to_time } : null;
+  return { since: state.indexed_since, to: state.indexed_to, launches };
 }
 
 /**
@@ -85,18 +94,21 @@ export async function traderProfile(db, wallet, { now = Date.now(), kindOf = kin
   const from = Math.max(state.since, nowSec - WINDOW_DAYS * DAY);
   const fromDay = new Date(from * 1000).toISOString().slice(0, 10);
 
-  const [kindRows, totals, busiest, closedRows, openCount, positionRows, tradeRows] = await Promise.all([
+  const [kindRows, totals, busiest, closedRows, openCount, positionRows, tradeRows, exemptRows] = await Promise.all([
     db.query(`select kind from sm_kinds where address = $1`, [w]),
     db.query(
       `select count(distinct token)::int as tokens, coalesce(sum(buys), 0)::int as buys, coalesce(sum(sells), 0)::int as sells,
          coalesce(sum(bought_usd), 0) as bought_usd, coalesce(sum(sold_usd), 0) as sold_usd, coalesce(sum(bought_eth), 0) as bought_eth,
-         coalesce(sum(sold_eth), 0) as sold_eth, coalesce(sum(realized_usd), 0) as realized_usd, coalesce(sum(realized_eth), 0) as realized_eth,
-         count(distinct day)::int as active_days
-       from sm_daily where wallet = $1 and day >= $2::date`,
+         coalesce(sum(sold_eth), 0) as sold_eth, count(distinct day)::int as active_days,
+         coalesce(sum(realized_usd) filter (where ${NOT_EXEMPTED("d")}), 0) as realized_usd,
+         coalesce(sum(realized_eth) filter (where ${NOT_EXEMPTED("d")}), 0) as realized_eth,
+         coalesce(sum(realized_usd) filter (where not ${NOT_EXEMPTED("d")}), 0) as exempt_usd,
+         coalesce(sum(realized_eth) filter (where not ${NOT_EXEMPTED("d")}), 0) as exempt_eth
+       from sm_daily d where wallet = $1 and day >= $2::date`,
       [w, fromDay],
     ),
     db.query(`select coalesce(max(n), 0)::int as most from (select sum(buys + sells) as n from sm_daily where wallet = $1 and day >= $2::date group by day) d`, [w, fromDay]),
-    db.query(`select realized_usd, first_buy_time, closed_time from sm_positions where wallet = $1 and closed_time >= $2`, [w, from]),
+    db.query(`select realized_usd, first_buy_time, closed_time from sm_positions p where wallet = $1 and closed_time >= $2 and ${NOT_EXEMPTED("p")}`, [w, from]),
     db.query(`select count(*)::int as n from sm_positions where wallet = $1 and open_tokens > 0`, [w]),
     db.query(
       `select token, bought_tokens, bought_usd, bought_eth, sold_tokens, sold_usd, sold_eth, realized_usd, realized_eth, open_tokens, open_cost_usd,
@@ -108,10 +120,19 @@ export async function traderProfile(db, wallet, { now = Date.now(), kindOf = kin
       `select tx, token, side, time, venue, token_amount, quote, quote_amount, usd, eth from sm_trades where wallet = $1 order by time desc, idx desc limit $2`,
       [w, MAX_TRADES],
     ),
+    db.query(
+      `select x.token, x.chosen, x.tx, x.time, exists (select 1 from sm_daily d where d.wallet = x.account and d.token = x.token and d.day >= $2::date) as traded
+       from sm_exemptions x where x.account = $1 order by x.time, x.token`,
+      [w, fromDay],
+    ),
   ]);
 
   const kind = kindRows[0]?.kind ?? (await kindOf(w));
-  const tokens = [...new Set([...positionRows.map((p) => p.token), ...tradeRows.map((t) => t.token)])];
+  const exempted = new Set(exemptRows.map((x) => x.token));
+  const chosen = exemptRows.filter((x) => x.chosen);
+  // The tokens it traded first, then the newest launches.
+  const exemptShown = [...exemptRows].sort((a, b) => Number(b.traded) - Number(a.traded) || Number(b.time) - Number(a.time)).slice(0, MAX_EXEMPTIONS);
+  const tokens = [...new Set([...positionRows.map((p) => p.token), ...tradeRows.map((t) => t.token), ...exemptShown.map((x) => x.token)])];
   const meta = await facts(tokens);
   const symbol = (t) => meta.get(t)?.symbol ?? null;
   const decimals = (t) => meta.get(t)?.decimals ?? null;
@@ -119,6 +140,11 @@ export async function traderProfile(db, wallet, { now = Date.now(), kindOf = kin
   const t = totals[0];
   const holds = closedRows.filter((p) => p.first_buy_time !== null).map((p) => (Number(p.closed_time) - Number(p.first_buy_time)) / 3600);
   const tradedAtAll = t.buys + t.sells > 0 || tradeRows.length > 0;
+  // A contract a launch exempted (a vault, a locker) proves nothing. An ERC-4337 account is a contract too, but a
+  // person's wallet: it has stats, which other contracts never get.
+  const isPerson = kind !== "contract" || t.buys + t.sells > 0;
+  const insider = isPerson && chosen.length >= INSIDER_LAUNCHES;
+  const tradedExempted = exemptRows.filter((x) => x.traded).length;
 
   const body = {
     wallet: w,
@@ -162,6 +188,7 @@ export async function traderProfile(db, wallet, { now = Date.now(), kindOf = kin
       first_buy: iso(p.first_buy_time),
       last_trade: iso(p.last_trade_time),
       closed_at: iso(p.closed_time),
+      exempted_at_launch: exempted.has(p.token),
     })),
     recent_trades: tradeRows.map((r) => ({
       time: iso(r.time),
@@ -176,11 +203,29 @@ export async function traderProfile(db, wallet, { now = Date.now(), kindOf = kin
       eth: r.eth === null ? null : eth(r.eth),
       venue: r.venue,
     })),
-    labels: null,
+    // Null until the index has read its first launches: "none found" would be a guess.
+    launch_exemptions: state.launches && {
+      launches: chosen.length,
+      own_launches: exemptRows.length - chosen.length,
+      traded: tradedExempted,
+      left_out_realized_usd: usd(t.exempt_usd),
+      left_out_realized_eth: eth(t.exempt_eth),
+      tokens: exemptShown.map((x) => ({ token: x.token, symbol: symbol(x.token), launched_at: iso(x.time), launch_tx: x.tx, own_launch: !x.chosen, traded: x.traded })),
+      launches_read_from: iso(state.launches.from),
+      launches_read_to: iso(state.launches.to),
+    },
+    labels: state.launches && (insider ? [{ label: "launch_insider", since: iso(chosen[INSIDER_LAUNCHES - 1].time), launches: chosen.length }] : []),
     notes: [
       `Covers ${iso(from).slice(0, 10)} on: the index starts on the day it was switched on and keeps at most ${WINDOW_DAYS} days of stats. Single trades are kept 7 days.`,
       "Gains count only tokens the index saw this wallet buy. Tokens that arrived another way, or were bought before indexed_since, add nothing (sold_unbought_tokens).",
-      "Labels (smart money, whale, early buyer and others) come later, once they have been checked.",
+      ...(tradedExempted
+        ? [
+            `The launch of ${tradedExempted === 1 ? "one token" : `${tradedExempted} tokens`} it traded exempted this wallet from the anti-snipe tax, so it could buy before everyone without paying it. Gains and closed positions in stats leave ${tradedExempted === 1 ? "that token" : "those tokens"} out (left_out_realized_usd).`,
+          ]
+        : []),
+      ...(insider ? [`launch_insider: whoever launched ${chosen.length} tokens chose to exempt this wallet from the anti-snipe tax, beyond the launch's own people.`] : []),
+      ...(state.launches && state.to - state.launches.to > STALE_SECONDS ? ["The newest launches haven't been read yet (launches_read_to), so gains on them may still count."] : []),
+      "launch_insider is the only label so far. Smart money, whale, early buyer and others come later, once they have been checked.",
       ...(kind === "contract" ? ["This is a contract: contracts' trades are listed, but they get no positions or stats."] : []),
       ...(tradedAtAll ? [] : ["No trades by this wallet since indexed_since."]),
     ],
