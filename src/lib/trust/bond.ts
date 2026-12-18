@@ -5,12 +5,13 @@ import { getAddress, isAddress, type Address, type Hex } from "viem";
 import { getDb, schema } from "@/db";
 import { SLASH_EVIDENCE, type SlashEvidence } from "@/data/bond-evidence";
 import { bondAbi, bondStanding, bondTokensFor, foldSlashLogs, lockStanding, type BondState, type FoldedSlash } from "@/lib/trust/bond-rules";
-import { client } from "@/lib/payments/pool-price";
+import { badgeClient } from "@/lib/trust/badge-client";
 import { weeklyPriceUsd } from "@/lib/trust/verified";
 
 // The provider bond, read from the chain (contracts/robinhood/src/ProviderBondV2.sol). A creator locks $AUTONOMO from the
 // wallet that gets paid. If a bonded API takes payments and doesn't deliver, part of the bond is slashed: a share
 // refunds the payer and the rest is burned. The rules that don't need the chain are in bond-rules.ts.
+// Everything here is read through the public RPC, with reads made together sent as one call (badge-client.ts).
 //
 // Bonded means about $100 of $AUTONOMO (PROVIDER_BOND_USD), turned into tokens once a week at the previous week's
 // average price, the same price Verified uses. A wallet that qualifies is locked at that amount, like Verified: it never
@@ -53,14 +54,14 @@ export type BondSettings = {
 async function readSettings(bond: Address): Promise<BondSettings> {
   const at = { address: bond, abi: bondAbi } as const;
   const [minBond, cooldown, disputeWindow, maxSlashBps, refundBps, slasher, owner, totalBonded] = await Promise.all([
-    client.readContract({ ...at, functionName: "minBond" }),
-    client.readContract({ ...at, functionName: "cooldown" }),
-    client.readContract({ ...at, functionName: "disputeWindow" }),
-    client.readContract({ ...at, functionName: "maxSlashBps" }),
-    client.readContract({ ...at, functionName: "refundBps" }),
-    client.readContract({ ...at, functionName: "slasher" }),
-    client.readContract({ ...at, functionName: "owner" }),
-    client.readContract({ ...at, functionName: "totalBonded" }),
+    badgeClient.readContract({ ...at, functionName: "minBond" }),
+    badgeClient.readContract({ ...at, functionName: "cooldown" }),
+    badgeClient.readContract({ ...at, functionName: "disputeWindow" }),
+    badgeClient.readContract({ ...at, functionName: "maxSlashBps" }),
+    badgeClient.readContract({ ...at, functionName: "refundBps" }),
+    badgeClient.readContract({ ...at, functionName: "slasher" }),
+    badgeClient.readContract({ ...at, functionName: "owner" }),
+    badgeClient.readContract({ ...at, functionName: "totalBonded" }),
   ]);
   return {
     minBond: minBond.toString(),
@@ -115,9 +116,9 @@ export async function readBondState(bond: Address, wallet: string): Promise<Bond
   const at = { address: bond, abi: bondAbi } as const;
   const who = getAddress(wallet);
   const [[amount, pendingWithdraw, withdrawReadyAt], nextSlashAt, openSlashId] = await Promise.all([
-    client.readContract({ ...at, functionName: "bonds", args: [who] }),
-    client.readContract({ ...at, functionName: "nextSlashAt", args: [who] }),
-    client.readContract({ ...at, functionName: "activeSlashOf", args: [who] }),
+    badgeClient.readContract({ ...at, functionName: "bonds", args: [who] }),
+    badgeClient.readContract({ ...at, functionName: "nextSlashAt", args: [who] }),
+    badgeClient.readContract({ ...at, functionName: "activeSlashOf", args: [who] }),
   ]);
   return { amount, pendingWithdraw, withdrawReadyAt: Number(withdrawReadyAt), nextSlashAt: Number(nextSlashAt), openSlashId };
 }
@@ -221,7 +222,7 @@ export async function walletBondOrNull(wallet: string) {
     const mine = bonds[wallet.toLowerCase()];
     let heldBySlash = false;
     if (mine.openSlashId > 0 && BigInt(mine.pendingWithdraw) > 0n) {
-      const [, proposedAt] = await client.readContract({ address: bond, abi: bondAbi, functionName: "slashes", args: [BigInt(mine.openSlashId)] });
+      const [, proposedAt] = await badgeClient.readContract({ address: bond, abi: bondAbi, functionName: "slashes", args: [BigInt(mine.openSlashId)] });
       heldBySlash = Number(proposedAt) < mine.withdrawReadyAt;
     }
     return { contract: bond, settings, bond: mine, heldBySlash };
@@ -250,7 +251,7 @@ const SLASH_EVENTS = bondAbi.filter((x) => x.type === "event");
 type BondLog = Awaited<ReturnType<typeof eventLogs>>[number];
 
 const eventLogs = (bond: Address, event: (typeof SLASH_EVENTS)[number], fromBlock: bigint, toBlock: bigint) =>
-  client.getLogs({ address: bond, event, fromBlock, toBlock, strict: true });
+  badgeClient.getLogs({ address: bond, event, fromBlock, toBlock, strict: true });
 
 async function slashLogs(bond: Address, fromBlock: bigint, toBlock: bigint) {
   const logs: BondLog[] = [];
@@ -271,7 +272,7 @@ async function logsIn(bond: Address, from: bigint, to: bigint): Promise<BondLog[
 }
 
 async function readSlashes(bond: Address, startBlock: string): Promise<SlashRecord[]> {
-  const latest = await client.getBlockNumber({ cacheTime: 0 });
+  const latest = await badgeClient.getBlockNumber({ cacheTime: 0 });
   const logs: BondLog[] = [];
   for (let from = BigInt(startBlock); from <= latest; from += LOG_RANGE) {
     const to = from + LOG_RANGE - 1n < latest ? from + LOG_RANGE - 1n : latest;
@@ -283,7 +284,7 @@ async function readSlashes(bond: Address, startBlock: string): Promise<SlashReco
   const timeOf = async (block: bigint) => {
     let t = times.get(block);
     if (t === undefined) {
-      t = Number((await client.getBlock({ blockNumber: block })).timestamp);
+      t = Number((await badgeClient.getBlock({ blockNumber: block })).timestamp);
       times.set(block, t);
     }
     return t;
@@ -301,10 +302,13 @@ async function readSlashes(bond: Address, startBlock: string): Promise<SlashReco
   return out;
 }
 
-const cachedSlashes = unstable_cache(readSlashes, ["bond-slashes-2"], { revalidate: 300, tags: [BOND_TAG] });
+// Slashes are rare, so the list is read once an hour: 4 log searches for every 5 million blocks since the bond was
+// deployed. A slash that runs still takes the slashed wallet's badge down within 5 minutes (nextSlashAt, read with its
+// bond); only an API that carries one from a wallet it was paid at before waits for the list (bond-carry.ts).
+const cachedSlashes = unstable_cache(readSlashes, ["bond-slashes-2"], { revalidate: 3_600, tags: [BOND_TAG] });
 
 /**
- * Every slash ever opened, newest first, kept for 5 minutes. Empty while the bond is off. Throws if the chain can't
+ * Every slash ever opened, newest first, kept for an hour. Empty while the bond is off. Throws if the chain can't
  * be read or the start block isn't set, so a page can say the list is unavailable instead of showing none.
  */
 export async function getSlashes(): Promise<SlashRecord[]> {
