@@ -4,21 +4,25 @@ import { officialPathAllowed } from "@/lib/gateway/official-paths";
 import type { AllowancePayer } from "./hosted";
 import {
   BYTES32,
+  CALL_BUDGET_MS,
   HELD_MS,
   HELD_PREFIX,
   LAST_PREFIX,
   LOCK_MS,
+  LOOK_MS,
   MIN_CHARGE_USDG,
   OWED_PREFIX,
   PENDING_LOOKS,
   PENDING_PREFIX,
   PENDING_STEP_MS,
   REPEAT_MS,
+  SEND_MARGIN_MS,
   USDG_ADDRESS,
   heldName,
   heldPrefixOf,
   lastName,
   lockName,
+  over,
   parseHeld,
   parseLast,
   parseOwed,
@@ -28,6 +32,7 @@ import {
   refusal,
   type AgentKey,
   type Allowance,
+  type ChargeState,
   type Held,
   type LastCall,
   type Pending,
@@ -42,14 +47,20 @@ import { answerText, text, type ToolResult } from "./x402-pass";
 // the developer's wallet to the API payee's burn splitter. The answer carries the transaction.
 //
 // The key is checked before anything else: a key that doesn't open an allowance of the wallet it names gets the same
-// short refusal, and nothing of that wallet is locked, read or charged for it.
+// short refusal, and nothing of that wallet is locked, read or charged for it. The same goes for a key whose allowance
+// was closed or has ended (a leaked key is revoked by closing its allowance): it is told so, and that is all.
 //
 // Everything else is per wallet (the key's owner), since a wallet's allowances share its balance and approval: its
 // calls run one at a time. A charge the contract refuses, or that can no longer land, leaves nothing owed: the answer
-// is withheld. A charge sent and not seen to land holds the answer instead; only that one signed transaction is ever
-// sent for the call (sent again as it is if the node lost it), so it can't be charged twice. The wallet's next call
-// waits until it has landed (the call is marked paid and the allowance tool gives its answer for an hour) or can no
-// longer land (nothing is charged). The watch settles these every 10 minutes too (settlePending).
+// is withheld.
+//
+// Before a charge is sent, the call's row, its answer and the signed charge are stored (the pending record). So a
+// charge that is out is always on record, even if the call is stopped right after sending it. The call then waits for
+// the charge, within its time (CALL_BUDGET_MS from its start): once it lands the record is cleared and the answer
+// given; if it isn't seen to land in that time, the call says the answer is held. Only that one signed transaction is
+// ever sent for the call (sent again as it is if the node lost it), so it can't be charged twice. The wallet's next
+// call waits until it has landed (the call is marked paid and the allowance tool gives its answer for an hour) or can
+// no longer land (nothing is charged). The watch settles these every 10 minutes too (settlePending).
 //
 // A key's last paid call is kept for two minutes (REPEAT_MS): the same call again from that key in that time gets the
 // answer it paid for, not a second charge. A client that gave up on a call and asked again, or whose request reached
@@ -60,8 +71,7 @@ import { answerText, text, type ToolResult } from "./x402-pass";
 
 export type GatewayLike = { id: number; slug: string; name: string; status: string; owner: string; payTo: string | null; upstreamUrl: string };
 
-/** Where a sent charge stands: its call id charged; it can never land; or not known yet. */
-export type ChargeState = "charged" | "failed" | "unknown";
+export type { ChargeState };
 
 /** What is needed to mark a call paid: its row, or for an old record the call's API, amount and time. */
 export type PaidCall = { slug: string; amount: string; at: string; row?: number };
@@ -73,16 +83,20 @@ export type AllowanceDeps = {
     isPayee(recipient: string): Promise<boolean>;
     /**
      * Sends the charge and waits for it. Throws if the contract refuses it, if it reverts or if it isn't seen to land;
-     * a contract refusal throws an error named after it. An error after the transaction was signed carries it in
+     * a contract refusal throws an error named after it. An error after the transaction was sent carries it in
      * `sent` (Sent): the RPC may have taken it, so it can still land.
+     *
+     * `onSigned` is awaited with the signed transaction before it is sent. If it throws, the transaction is not sent
+     * and the error is thrown on, with no `sent`. The wait for the receipt ends by `waitBy`.
      */
-    charge(id: Hex, recipient: string, amount: bigint, callId: Hex): Promise<{ tx: string }>;
+    charge(id: Hex, recipient: string, amount: bigint, callId: Hex, how: { onSigned(sent: Sent): Promise<void>; waitBy: Date }): Promise<{ tx: string }>;
     /**
      * Where a sent charge stands: "charged" when its call id is charged, "failed" when it can never land (it reverted,
      * or its nonce went to another transaction), else "unknown". An unknown one the node has lost is sent again as it
-     * is: the same signed transaction, so never a second charge.
+     * is: the same signed transaction, so never a second charge. With `within` (ms), "unknown" when the chain hasn't
+     * said by then.
      */
-    chargeState(p: Sent & { id: Hex; callId: Hex }): Promise<ChargeState>;
+    chargeState(p: Sent & { id: Hex; callId: Hex }, within?: number): Promise<ChargeState>;
     /** Whether the contract has charged this call id on this allowance; null when the chain couldn't say. */
     wasCharged(id: Hex, callId: Hex): Promise<boolean | null>;
     /** The transaction that charged this call id, looked for as far back as old owed charges go; null when not found. */
@@ -153,11 +167,14 @@ const WHY: Record<string, string> = {
   PayeeNotListed: "this API can't be paid from an allowance",
   EnforcedPause: "allowances are paused",
   ChargeReverted: "the charge was refused on chain",
+  ChargeTooLate: "the call took too long for its payment to be made in time",
 };
 const why = (failure: string) => WHY[failure] ?? "the charge didn't go through";
 
 const pendingText = (p: Pending) =>
   `${amountText(BigInt(p.amount), p.token)} for an earlier call (${p.slug}), sent in ${p.tx} and not confirmed yet. If it lands, that call's answer is given by the allowance tool for an hour after the call; if it can't land, nothing is charged. This wallet's calls wait until then.`;
+
+const logged = (what: string) => (e: unknown) => console.error(what, (e as Error)?.name);
 
 /** Marks a call paid; false when it couldn't be. */
 const markPaid = (deps: AllowanceDeps, wallet: string, call: PaidCall, tx: string) =>
@@ -289,10 +306,16 @@ export function allowancePayer({ key, origin, deps }: { key: AgentKey; origin: s
     // The key first. Its id is keccak256(owner, keccak256(secret)), so an allowance of the wallet it names exists
     // under that id only for the key's real secret. Any other key gets the same short refusal, before the wallet is
     // locked, read or charged.
-    if (!ownedBy(await deps.chain.allowanceOf(key.id), wallet)) return text(NO_ALLOWANCE, true);
+    const now = deps.now();
+    const mine = await deps.chain.allowanceOf(key.id);
+    if (!ownedBy(mine, wallet)) return text(NO_ALLOWANCE, true);
+    // A key whose allowance was closed or has ended stops here too: an owner revokes a leaked key by closing its
+    // allowance, and from then on it must not take the wallet's lock or be told the wallet's pending charge. Neither
+    // can change back, so this needs no lock. It isn't noted as known either: it keeps the limit of made-up keys.
+    const ended = over(mine, now);
+    if (ended) return text(ended, true);
     deps.known(key.id);
 
-    const now = deps.now();
     const until = new Date(now.getTime() + LOCK_MS);
     if (!(await deps.state.acquire(lockName(wallet), until, now))) {
       return text("Another call paid from this wallet is still running. Calls from one wallet run one at a time.", true);
@@ -347,27 +370,47 @@ export function allowancePayer({ key, origin, deps }: { key: AgentKey; origin: s
       }
 
       const callId = deps.callId({ id: key.id, recipient, amount: price });
-      const paid = await chargeCall(key.id, recipient, price, callId);
-      const record = (settled: boolean, tx: string | null) => deps.gateway.record({ ...row, settled, tx }).catch((e) => (console.error("allowance call log failed", e?.name), null));
       const charge = amountText(price, a.token);
+      const answer = answerText(body);
+      const at = now.toISOString();
+      const by = now.getTime() + CALL_BUDGET_MS;
+      const record = (settled: boolean, tx: string | null) => deps.gateway.record({ ...row, settled, tx }).catch((e) => (console.error("allowance call log failed", e?.name), null));
+
+      // The call's row first, unpaid: it is marked paid once its charge is seen.
+      const rowId = await record(false, null);
+      // Then, with the charge signed and before it is sent: the answer, and the charge itself (the pending record). A
+      // charge that is out is so always on record, whatever happens to this call after. If either can't be stored,
+      // the charge isn't sent. The answer goes first, so a pending record never stands without its answer.
+      let stored = false;
+      const store = async (sent: Sent) => {
+        if (deps.now().getTime() > by - SEND_MARGIN_MS) throw Object.assign(new Error("too late to charge"), { name: "ChargeTooLate" });
+        stored = true;
+        const held: Held = { id: key.id, callId, slug, at, answer };
+        const pending: Pending = { id: key.id, recipient, amount: price.toString(), callId, token: a.token, slug, at, ...(rowId ? { row: rowId } : {}), ...sent };
+        await deps.state.set(heldName(wallet, callId), JSON.stringify(held));
+        await deps.state.set(pendingName(wallet), JSON.stringify(pending));
+      };
+      /** Clears the record of a charge whose outcome is known. The pending record first: without it nothing is sent again. */
+      const clear = async () => {
+        if (!stored) return;
+        await deps.state.remove(pendingName(wallet)).catch(logged("allowance pending record not cleared"));
+        await deps.state.remove(heldName(wallet, callId)).catch(logged("allowance held answer not cleared"));
+      };
+      const paid = await chargeCall(key.id, recipient, price, callId, by, store);
 
       if (paid.tx) {
-        await record(true, paid.tx);
-        const answer = answerText(body);
+        if (rowId) await markPaid(deps, wallet, { slug, amount: price.toString(), at, row: rowId }, paid.tx);
+        else await record(true, paid.tx);
         // Kept inside the wallet's lock, so the same call right after this one finds it.
         const kept: LastCall = { id: key.id, slug, path: pathAndQuery, at: deps.now().toISOString(), tx: paid.tx, charged: charge, answer };
-        await deps.state.set(lastName(key.id), JSON.stringify(kept)).catch((e) => console.error("allowance last call not kept", (e as Error)?.name));
+        await deps.state.set(lastName(key.id), JSON.stringify(kept)).catch(logged("allowance last call not kept"));
+        await clear();
         deps.gateway.flush(recipient);
         return { content: [{ type: "text", text: answer }], _meta: { [CHARGE_META]: { charged: charge, network: "eip155:4663", transaction: paid.tx } } };
       }
 
-      const rowId = await record(false, null);
       if (paid.sent) {
-        // Sent and not seen to land yet: the answer is held until it does.
-        const pending: Pending = { id: key.id, recipient, amount: price.toString(), callId, token: a.token, slug, at: now.toISOString(), ...(rowId ? { row: rowId } : {}), ...paid.sent };
-        const held: Held = { id: key.id, callId, slug, at: now.toISOString(), answer: answerText(body) };
-        await deps.state.set(pendingName(wallet), JSON.stringify(pending));
-        await deps.state.set(heldName(wallet, callId), JSON.stringify(held));
+        // Sent and not seen to land in this call's time: the answer stays held until it does.
         await deps.alert("Allowance charge not confirmed", [`API ${slug}`, `wallet ${wallet}`, `allowance ${key.id}`, `amount ${charge}`, paid.failure, `Sent in ${paid.sent.tx}. Its answer is held until it lands; nothing is charged if it can't.`]);
         return {
           ...text(
@@ -379,6 +422,7 @@ export function allowancePayer({ key, origin, deps }: { key: AgentKey; origin: s
       }
 
       // Not charged, and it can't be any more: the answer is withheld and nothing is owed.
+      await clear();
       await deps.alert("Allowance charge failed", [`API ${slug}`, `wallet ${wallet}`, `allowance ${key.id}`, `amount ${charge}`, paid.failure, "The answer was withheld; nothing is owed."]);
       return {
         ...text(`The API answered, but the payment from the allowance didn't go through (${why(paid.failure)}), so the answer is withheld. Nothing was charged.`, true),
@@ -391,20 +435,23 @@ export function allowancePayer({ key, origin, deps }: { key: AgentKey; origin: s
 
   /**
    * Charges a served call. The transaction once it landed; or the signed transaction while it may still land, after
-   * looking at it again for a while; or neither, with why.
+   * looking at it again until the call's time is up (`by`); or neither, with why. `store` is run with the signed
+   * transaction before it is sent.
    */
-  async function chargeCall(id: Hex, recipient: string, amount: bigint, callId: Hex): Promise<{ tx?: string; sent?: Sent; failure: string }> {
+  async function chargeCall(id: Hex, recipient: string, amount: bigint, callId: Hex, by: number, store: (sent: Sent) => Promise<void>): Promise<{ tx?: string; sent?: Sent; failure: string }> {
     try {
-      return { tx: (await deps.chain.charge(id, recipient, amount, callId)).tx, failure: "" };
+      return { tx: (await deps.chain.charge(id, recipient, amount, callId, { onSigned: store, waitBy: new Date(by) })).tx, failure: "" };
     } catch (e) {
       const failure = String((e as Error)?.name ?? e);
       const sent = sentOf(e);
       if (!sent) return { failure };
+      // One look always; more only while the call has time left.
       for (let i = 0; i < PENDING_LOOKS; i++) {
-        const state = await deps.chain.chargeState({ ...sent, id, callId });
+        const state = await deps.chain.chargeState({ ...sent, id, callId }, LOOK_MS);
         if (state === "charged") return { tx: sent.tx, failure: "" };
         if (state === "failed") return { failure };
-        if (i < PENDING_LOOKS - 1) await deps.sleep(PENDING_STEP_MS);
+        if (i === PENDING_LOOKS - 1 || deps.now().getTime() + PENDING_STEP_MS >= by) break;
+        await deps.sleep(PENDING_STEP_MS);
       }
       return { sent, failure };
     }
@@ -414,7 +461,7 @@ export function allowancePayer({ key, origin, deps }: { key: AgentKey; origin: s
   async function resolvePending(): Promise<string | null> {
     const p = parsePending(await deps.state.get(pendingName(wallet)));
     if (!p) return null;
-    const state = await deps.chain.chargeState(p);
+    const state = await deps.chain.chargeState(p, LOOK_MS);
     if (state === "charged") await landed(deps, wallet, p);
     else if (state === "failed") await dropped(deps, wallet, p);
     else return `An earlier call paid from this wallet is waiting for its payment: ${pendingText(p)}`;
@@ -425,16 +472,19 @@ export function allowancePayer({ key, origin, deps }: { key: AgentKey; origin: s
     // One read for a key that opens nothing, so made-up keys cost little.
     const a = await deps.chain.allowanceOf(key.id);
     if (!ownedBy(a, wallet)) return { open: false, note: NO_ALLOWANCE };
-    deps.known(key.id);
+    const now = deps.now();
+    // A closed or ended allowance is still shown to its key, but nothing of the wallet beside it: its pending charge
+    // can be another allowance's. Such a key isn't noted as known either (see call).
+    const isOpen = over(a, now) === null;
+    if (isOpen) deps.known(key.id);
     const [chargeable, last, pendingNow, heldRows] = await Promise.all([
       deps.chain.chargeable(key.id),
       deps.chain.lastCharges(key.id),
-      deps.state.get(pendingName(wallet)).then(parsePending),
+      isOpen ? deps.state.get(pendingName(wallet)).then(parsePending) : null,
       deps.state.list(heldPrefixOf(wallet)),
     ]);
     // A charge the chain shows as made isn't pending, even before it is settled: it landed late.
     const pending = pendingNow && (await deps.chain.wasCharged(pendingNow.id, pendingNow.callId)) !== true ? pendingNow : null;
-    const now = deps.now();
     // Answers held for this key's calls whose charge has landed, within their hour.
     const heldAnswers: { api: string; calledAt: string; answer: string }[] = [];
     for (const h of heldRows.map((r) => parseHeld(r.value))) {
@@ -444,7 +494,7 @@ export function allowancePayer({ key, origin, deps }: { key: AgentKey; origin: s
     const today = BigInt(Math.floor(now.getTime() / 86_400_000));
     const spentToday = a.day === today ? a.daySpent : 0n;
     return {
-      open: !a.closed && BigInt(Math.floor(now.getTime() / 1000)) <= a.expiry,
+      open: isOpen,
       owner: a.owner,
       token: tokenOf(a.token).symbol,
       left: formatUnits(a.totalCap - a.spent, tokenOf(a.token).decimals),

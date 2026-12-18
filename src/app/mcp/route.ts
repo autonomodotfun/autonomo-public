@@ -19,7 +19,8 @@ import { mcpOverLimit } from "@/lib/mcp/limit";
 
 export const dynamic = "force-dynamic";
 // A paid call waits for the gateway, which allows itself 60 s for the API and the settlement. A call paid from an
-// allowance can take longer (the price, the API, then the charge and its receipt): its lock lasts 180 s (LOCK_MS).
+// allowance can take longer (the price, the API, then the charge and its receipt): it stops waiting for its charge
+// 100 s after it began (CALL_BUDGET_MS) and answers by about 120 s; its lock lasts 180 s (LOCK_MS).
 export const maxDuration = 150;
 
 const CORS = {

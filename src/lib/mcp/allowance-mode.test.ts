@@ -5,21 +5,28 @@ import { allowancePayer, CHARGE_META, settlePending, type AllowanceDeps, type Ch
 import {
   allowanceEnv,
   allowanceId,
+  CALL_BUDGET_MS,
+  chargeStateOf,
   heldName,
   HELD_MS,
   isOurCallId,
   lastName,
+  LOCK_MS,
   lockName,
   makeCallId,
   OWED_PREFIX,
   parseAgentKey,
+  parseHeld,
   parseLast,
   parsePending,
   pendingName,
   PENDING_LOOKS,
+  PENDING_STEP_MS,
   priceIn,
   refusal,
   type Allowance,
+  type ChargeReads,
+  type Sent,
 } from "./allowance-rules";
 import { MAX_ANSWER_CHARS } from "./x402-pass";
 
@@ -55,10 +62,14 @@ const PRICE = { accepts: [{ scheme: "exact", network: "eip155:4663", asset: USDG
 /** A transaction hash for the fakes. */
 const hash = (n: number) => `0x${n.toString(16).padStart(64, "0")}` as Hex;
 
+/** Failures of a charge that was sent and mined: seen in its receipt, so it can never land. */
+const AFTER_SEND = new Set(["ChargeReverted", "ChargeReplaced"]);
+
 /**
  * Stand-ins for the chain, the database and the gateway, recording what happened. A charge fails as `fail` says: by
- * name before anything is sent; or `sent`, after its transaction was signed and sent, which then lands at once
- * (`lands`), can never land (`dies`), or stays unknown until land() or kill().
+ * name before anything is signed (or, for AFTER_SEND, once mined); or `sent`, after its transaction was signed and
+ * sent, which then lands at once (`lands`), can never land (`dies`), or stays unknown until land() or kill(). As the
+ * real one does, a charge hands its signed transaction to `onSigned` before sending it, and sends nothing if that throws.
  */
 function fakes({ allowance = open(), chargeable = 500_000n, upstream = 200, payee = true, price = PRICE, answer = { score: "low" } as unknown } = {}) {
   const log: string[] = [];
@@ -79,18 +90,22 @@ function fakes({ allowance = open(), chargeable = 500_000n, upstream = 200, paye
       allowanceOf: async () => (reads.push("allowanceOf"), allowance),
       chargeable: async () => (reads.push("chargeable"), chargeable),
       isPayee: async (r) => (log.push(`isPayee ${r}`), payee),
-      charge: async (_id, recipient, amount, callId) => {
+      charge: async (_id, recipient, amount, callId, how) => {
         log.push(`charge ${recipient} ${amount} ${callId.slice(0, 6)}`);
+        const { name, sent: goesOut, lands, dies } = failing;
         if (onChain.has(callId)) throw Object.assign(new Error("AlreadyCharged"), { name: "AlreadyCharged" });
-        if (failing.name && !failing.sent) throw Object.assign(new Error(failing.name), { name: failing.name });
-        if (failing.name) {
-          const tx = hash(++n);
-          if (failing.lands) onChain.set(callId, tx);
-          else if (failing.dies) dead.add(tx);
+        // Refused before anything is signed: nothing to store, nothing sent.
+        if (name && !goesOut && !AFTER_SEND.has(name)) throw Object.assign(new Error(name), { name });
+        const tx = (name && goesOut ? hash(++n) : `0xtx${++n}`) as Hex;
+        const sent: Sent = { tx, nonce: n, raw: `0xf8${n}` };
+        await how.onSigned(sent);
+        if (name && !goesOut) throw Object.assign(new Error(name), { name });
+        if (name) {
+          if (lands) onChain.set(callId, tx);
+          else if (dies) dead.add(tx);
           else inFlight.set(callId, tx);
-          throw Object.assign(new Error(failing.name), { name: failing.name, sent: { tx, nonce: n, raw: `0xf8${n}` } });
+          throw Object.assign(new Error(name), { name, sent });
         }
-        const tx = `0xtx${++n}`;
         onChain.set(callId, tx);
         return { tx };
       },
@@ -227,6 +242,7 @@ test("a call the allowance covers: key checked, priced as the owner, served, cha
     "forward /x/token-risk/risk/0xabc /risk/0xabc",
     `callId ${SAFE} 30000`,
     `charge ${SAFE} 30000 0x0100`,
+    "settle 1 0xtx1",
     `flush ${SAFE}`,
   ]);
   assert.deepEqual(f.reads, ["allowanceOf", "allowanceOf", "chargeable"], "read again inside the wallet's lock");
@@ -543,6 +559,286 @@ test("charges owed under the old rules: marked paid if they landed, else dropped
   assert.equal([...f.kv.keys()].filter((k) => k.startsWith(OWED_PREFIX)).length, 0);
   assert.ok(f.log.includes("alert Old owed allowance charge dropped"));
   assert.ok(!f.log.some((l) => l.startsWith("charge ")));
+});
+
+// ---------- A charge is on record before it is sent (fix review FR-01)
+
+test("the call's row, its answer and the signed charge are stored before the charge is sent, and cleared once it has landed", async () => {
+  const f = fakes();
+  const charge = f.deps.chain.charge;
+  const at: { send: { pending: { tx: string; row: number; callId: string }; held: string | undefined; rows: boolean[]; charged: number } | null } = { send: null };
+  f.deps.chain.charge = (id, recipient, amount, callId, how) =>
+    charge(id, recipient, amount, callId, {
+      ...how,
+      onSigned: async (sent) => {
+        await how.onSigned(sent);
+        // Here the real one sends the transaction.
+        at.send = { pending: JSON.parse(f.kv.get(pendingName(OWNER))!), held: parseHeld(f.kv.get(heldName(OWNER, callId))!)?.answer, rows: f.recorded.map((r) => r.settled), charged: f.onChain.size };
+      },
+    });
+  const result = await allowancePayer({ key, origin: ORIGIN, deps: f.deps }).call("token-risk", "/risk/0xabc");
+  assert.equal(result.isError, undefined);
+  const seen = at.send;
+  assert.ok(seen, "the charge was handed over before it was sent");
+  assert.deepEqual([seen.pending.tx, seen.pending.row, seen.pending.callId.slice(0, 6)], ["0xtx1", 1, "0x0100"], "the signed charge, with its call's row");
+  assert.equal(seen.held, textOf(result), "the answer it pays for");
+  assert.deepEqual(seen.rows, [false], "the call's row, not paid yet");
+  assert.equal(seen.charged, 0, "all of it before anything is on chain");
+  assert.deepEqual(f.recorded.map((r) => [r.settled, r.tx]), [[true, "0xtx1"]], "the same row, marked paid");
+  assert.deepEqual([...f.kv.keys()], [lastName(key.id)], "landed and answered: the record is cleared");
+});
+
+test("a call stopped while its charge is out leaves the charge on record: it is settled, its call marked paid, its answer given", async () => {
+  // Fix review, FR-01. Before, the pending record was written only after the call's own looks: a call stopped
+  // before that left a charge that could land with no record, no answer, no row and no alert.
+  const f = fakes();
+  f.fail("TimeoutError", { sent: true }); // the send timed out at the RPC: signed, maybe delivered, outcome unknown
+
+  // What is stored at the call's first look; then the call never goes on, as when the function is stopped there.
+  let snapshot: { pending: boolean; held: boolean; rows: number; sent: number } | null = null;
+  f.deps.sleep = () => {
+    snapshot = {
+      pending: f.kv.has(pendingName(OWNER)),
+      held: [...f.kv.keys()].some((k) => k.startsWith("mcp_allowance_held:")),
+      rows: f.recorded.length,
+      sent: f.log.filter((l) => l.startsWith("charge ")).length,
+    };
+    return new Promise<void>(() => {});
+  };
+  const payer = allowancePayer({ key, origin: ORIGIN, deps: f.deps });
+  void payer.call("token-risk", "/risk/0xabc");
+  await new Promise((r) => setTimeout(r, 20));
+  assert.deepEqual(snapshot, { pending: true, held: true, rows: 1, sent: 1 }, "one charge sent, and all of it on record");
+
+  // The transaction lands a few seconds later (as on Dec 13, 2026): the developer has paid.
+  f.land();
+  assert.equal(f.onChain.size, 1);
+  // The allowance tool gives the answer that was paid for, at once.
+  const s = (await payer.status()) as Record<string, unknown>;
+  assert.equal(s.pending, undefined, "landed: not pending");
+  assert.deepEqual(s.heldAnswers, [{ api: "token-risk", calledAt: NOW.toISOString(), answer: JSON.stringify({ score: "low" }, null, 1) }]);
+  // The stopped call's lock still stands, so the watch waits for it to run out.
+  assert.deepEqual(await settlePending(f.deps), { settled: 0, dropped: 0 });
+
+  // Once it has: the watch settles the charge, marks the call paid and tells the team.
+  const later = new Date(NOW.getTime() + LOCK_MS + 1);
+  f.deps.now = () => later;
+  f.deps.sleep = async () => {};
+  assert.deepEqual(await settlePending(f.deps), { settled: 1, dropped: 0 });
+  assert.deepEqual(f.recorded.map((r) => [r.settled, r.tx]), [[true, hash(1)]]);
+  assert.ok(f.log.includes("alert Allowance charge landed late"));
+  assert.ok(f.log.includes(`flush ${SAFE}`));
+
+  // And the wallet carries on, with a row for each of its two paid calls.
+  f.fail("");
+  const next = await allowancePayer({ key, origin: ORIGIN, deps: f.deps }).call("token-risk", "/risk/0xdef");
+  assert.equal(next.isError, undefined);
+  assert.equal(f.onChain.size, 2, "two charges on chain");
+  assert.deepEqual(f.recorded.map((r) => r.settled), [true, true], "and two paid rows");
+});
+
+test("a stopped call whose charge can never land: the next call drops it, and nothing was charged", async () => {
+  const f = fakes();
+  f.fail("TimeoutError", { sent: true });
+  f.deps.sleep = () => new Promise<void>(() => {});
+  void allowancePayer({ key, origin: ORIGIN, deps: f.deps }).call("token-risk", "/risk/0xabc");
+  await new Promise((r) => setTimeout(r, 20));
+  f.kill();
+  f.fail("");
+  f.deps.now = () => new Date(NOW.getTime() + LOCK_MS + 1);
+  f.deps.sleep = async () => {};
+  const next = await allowancePayer({ key: otherKey, origin: ORIGIN, deps: f.deps }).call("token-risk", "/risk/0xdef");
+  assert.equal(next.isError, undefined);
+  assert.ok(f.log.includes("alert Allowance charge didn't land"));
+  assert.ok(![...f.kv.keys()].some((k) => k.startsWith("mcp_allowance_held:") || k.startsWith("mcp_allowance_pending:")), "nothing pending, nothing held");
+  assert.deepEqual(f.recorded.map((r) => [r.settled, r.tx]), [
+    [false, null],
+    [true, "0xtx2"],
+  ]);
+});
+
+test("a charge that can't be put on record isn't sent: the answer is withheld and nothing is charged", async () => {
+  for (const failingName of ["mcp_allowance_held:", "mcp_allowance_pending:"]) {
+    const f = fakes();
+    const set = f.deps.state.set;
+    f.deps.state.set = async (name, value) => {
+      if (name.startsWith(failingName)) throw Object.assign(new Error("down"), { name: "NeonDbError" });
+      return set(name, value);
+    };
+    const result = await allowancePayer({ key, origin: ORIGIN, deps: f.deps }).call("token-risk", "/risk/0xabc");
+    assert.equal(result.isError, true, failingName);
+    assert.match(textOf(result), /the answer is withheld\. Nothing was charged\./);
+    assert.equal(f.onChain.size, 0, "nothing went out");
+    assert.equal(f.kv.size, 0, "nothing pending, nothing held, the lock released");
+    assert.ok(f.log.includes("alert Allowance charge failed"));
+    assert.deepEqual(f.recorded.map((r) => r.settled), [false]);
+  }
+});
+
+test("a charge isn't sent when the call has no time left to see it land", async () => {
+  const f = fakes();
+  const forward = f.deps.gateway.forward;
+  // The API's answer came 5 s before the call's time is up.
+  f.deps.gateway.forward = async (...args) => {
+    f.deps.now = () => new Date(NOW.getTime() + CALL_BUDGET_MS - 5_000);
+    return forward(...args);
+  };
+  const result = await allowancePayer({ key, origin: ORIGIN, deps: f.deps }).call("token-risk", "/risk/0xabc");
+  assert.equal(result.isError, true);
+  assert.equal(textOf(result), "The API answered, but the payment from the allowance didn't go through (the call took too long for its payment to be made in time), so the answer is withheld. Nothing was charged.");
+  assert.equal(f.onChain.size, 0, "nothing went out");
+  assert.equal(f.kv.size, 0);
+  assert.ok(!f.log.some((l) => l.startsWith("chargeState")));
+});
+
+test("the looks at a sent charge stop when the call's time is up, and the call says itself that the answer is held", async () => {
+  const f = fakes();
+  f.fail("TimeoutError", { sent: true });
+  // The API's answer came 11 s before the call's time is up; each wait between looks takes its 3 s.
+  let t = NOW.getTime() + CALL_BUDGET_MS - 11_000;
+  const forward = f.deps.gateway.forward;
+  f.deps.gateway.forward = async (...args) => {
+    f.deps.now = () => new Date(t);
+    return forward(...args);
+  };
+  f.deps.sleep = async (ms) => {
+    assert.equal(ms, PENDING_STEP_MS);
+    t += ms;
+    f.log.push("sleep");
+  };
+  const result = await allowancePayer({ key, origin: ORIGIN, deps: f.deps }).call("token-risk", "/risk/0xabc");
+  assert.match(textOf(result), /isn't confirmed yet, so the answer is held/);
+  assert.equal(f.log.filter((l) => l.startsWith("chargeState")).length, 4, "looks at 11, 8, 5 and 2 s before the end, none after");
+  assert.equal(f.log.filter((l) => l === "sleep").length, 3);
+  assert.ok(t < NOW.getTime() + CALL_BUDGET_MS, "it answers within its time");
+  assert.ok(f.kv.has(pendingName(OWNER)), "the charge stays on record");
+  assert.ok(f.log.includes("alert Allowance charge not confirmed"));
+});
+
+test("an answer is still given when its charge's record can't be cleared; the wallet's next call clears it", async () => {
+  const f = fakes();
+  const remove = f.deps.state.remove;
+  f.deps.state.remove = async () => {
+    throw Object.assign(new Error("down"), { name: "NeonDbError" });
+  };
+  const first = await allowancePayer({ key, origin: ORIGIN, deps: f.deps }).call("token-risk", "/risk/0xabc");
+  assert.equal(first.isError, undefined);
+  assert.deepEqual(JSON.parse(textOf(first)), { score: "low" });
+  assert.ok(f.kv.has(pendingName(OWNER)), "the record is still there");
+  f.deps.state.remove = remove;
+  const next = await allowancePayer({ key, origin: ORIGIN, deps: f.deps }).call("token-risk", "/risk/0xdef");
+  assert.equal(next.isError, undefined, "its charge is seen as landed, so nothing waits");
+  assert.equal(f.kv.has(pendingName(OWNER)), false);
+  assert.equal(f.onChain.size, 2, "one charge per call");
+});
+
+// ---------- Where a sent charge stands, read at one block (fix review, hardening note)
+
+/** A charge with nonce 5, read through `over`; counts the times it was sent again. */
+function reads(over: Partial<ChargeReads>) {
+  const seen = { resent: 0, blocks: [] as (bigint | undefined)[] };
+  const r: ChargeReads = {
+    charged: async () => false,
+    receipt: async () => null,
+    blockNumber: async () => 100n,
+    minedCount: async () => 5,
+    has: async () => true,
+    resend: async () => void seen.resent++,
+    ...over,
+  };
+  return { seen, state: () => chargeStateOf(5, r) };
+}
+
+test("a sent charge: charged, failed or unknown", async () => {
+  assert.equal(await reads({ charged: async () => true }).state(), "charged");
+  assert.equal(await reads({ receipt: async () => ({ status: "reverted", blockNumber: 99n }) }).state(), "failed", "mined and reverted");
+  assert.equal(await reads({ receipt: async () => ({ status: "success", blockNumber: 99n }), charged: async (b) => b === 99n }).state(), "charged", "asked as of its receipt's block");
+  assert.equal(await reads({ minedCount: async () => 6 }).state(), "failed", "its nonce went to another transaction");
+  assert.equal(await reads({ minedCount: async () => 6, charged: async (b) => b === 100n }).state(), "charged", "that transaction was this one");
+  const waiting = reads({});
+  assert.equal(await waiting.state(), "unknown");
+  assert.equal(waiting.seen.resent, 0, "the node has it: not sent again");
+  const lost = reads({ has: async () => Promise.reject(new Error("not found")) });
+  assert.equal(await lost.state(), "unknown");
+  assert.equal(lost.seen.resent, 1, "the node lost it: the same transaction goes again");
+  assert.equal(await reads({ blockNumber: async () => Promise.reject(new Error("timeout")) }).state(), "unknown", "the chain couldn't say");
+});
+
+test("a charge that landed isn't called failed when the RPC's nodes aren't at the same block", async () => {
+  // The charge (nonce 5) landed in block 100. One node is at block 100; another, behind, at 99, where the charge
+  // isn't there yet. The behind node answers the call-id reads, the one ahead the rest.
+  const behind = async (block?: bigint) => {
+    if (block !== undefined && block > 99n) throw Object.assign(new Error("header not found"), { name: "RpcRequestError" });
+    return false;
+  };
+  const asked: (bigint | undefined)[] = [];
+  const twoNodes = reads({
+    charged: (b) => (asked.push(b), behind(b)),
+    minedCount: async (b) => (assert.equal(b, 100n, "the count as of the block read once"), 6),
+  });
+  assert.equal(await twoNodes.state(), "unknown", "the behind node can't answer for block 100, so nothing is concluded");
+  assert.deepEqual(asked, [undefined, 100n], "the call id is asked again as of that same block");
+  // Read apart, each at its node's own latest block, the same answers would have ended in "failed":
+  // the held answer deleted and "Nothing was charged" while the developer was charged.
+  assert.equal(await reads({ charged: async () => false, minedCount: async () => 6 }).state(), "failed");
+});
+
+// ---------- A closed or ended key stops at the key check (fix review FR-02)
+
+test("a key whose allowance was closed or has ended is refused before the wallet is locked or anything of it is told", async () => {
+  // Fix review, FR-02: an owner revokes a leaked key by closing its allowance. Before, such a key still took
+  // the wallet's lock on each call and was told the wallet's pending charge.
+  const f = fakes();
+  const leaked = parseAgentKey(`${OWNER}.${"44".repeat(32)}`)!;
+  let revoked = open({ closed: true });
+  f.deps.chain.allowanceOf = async (id) => (id === leaked.id ? revoked : open());
+
+  // A pending charge of the wallet, from its open key.
+  f.fail("TimeoutError", { sent: true });
+  await allowancePayer({ key, origin: ORIGIN, deps: f.deps }).call("token-risk", "/risk/0xabc");
+  assert.ok(f.kv.has(pendingName(OWNER)));
+
+  for (const [allowance, told] of [
+    [open({ closed: true }), "This allowance was closed by its owner."],
+    [open({ expiry: BigInt(NOW.getTime() / 1000 - 1) }), "This allowance has ended."],
+  ] as const) {
+    revoked = allowance;
+    f.log.length = 0;
+    const r = await allowancePayer({ key: leaked, origin: ORIGIN, deps: f.deps }).call("token-risk", "/risk/0xdef");
+    assert.equal(r.isError, true);
+    assert.equal(textOf(r), told, "told only about its own allowance");
+    assert.deepEqual([...f.log], [], "no lock, no state read, no quote, and not noted as a known key");
+
+    // The allowance tool still shows it as closed or ended, without the wallet's pending charge.
+    const s = (await allowancePayer({ key: leaked, origin: ORIGIN, deps: f.deps }).status()) as Record<string, unknown>;
+    assert.equal(s.open, false);
+    assert.equal(s.closed, allowance.closed);
+    assert.equal(s.pending, undefined);
+    assert.equal(s.heldAnswers, undefined);
+    assert.ok(!f.log.some((l) => l.startsWith("get mcp_allowance_pending") || l.startsWith("known") || l.startsWith("acquire")), "the wallet's pending charge isn't even read");
+  }
+
+  // The wallet's open key is told about its pending charge, as before.
+  const mine = (await allowancePayer({ key, origin: ORIGIN, deps: f.deps }).status()) as Record<string, unknown>;
+  assert.match(String(mine.pending), /not confirmed yet/);
+});
+
+test("a closed key's calls never hold up the wallet's open keys", async () => {
+  const f = fakes();
+  const leaked = parseAgentKey(`${OWNER}.${"44".repeat(32)}`)!;
+  f.deps.chain.allowanceOf = async (id) => (id === leaked.id ? open({ closed: true }) : open());
+  // Even with the price list slow, a closed key's call is over before it: it never gets that far.
+  let quotes = 0;
+  const quote = f.deps.quote;
+  f.deps.quote = async (...a) => (quotes++, quote(...a));
+  for (let i = 0; i < 5; i++) {
+    const closed = await allowancePayer({ key: leaked, origin: ORIGIN, deps: f.deps }).call("token-risk", `/risk/0x${i}`);
+    assert.match(textOf(closed), /closed by its owner/);
+  }
+  assert.equal(quotes, 0);
+  assert.ok(!f.log.some((l) => l.startsWith("acquire")), "the wallet's lock was never taken");
+  const legit = await allowancePayer({ key, origin: ORIGIN, deps: f.deps }).call("token-risk", "/risk/0x2");
+  assert.equal(legit.isError, undefined);
 });
 
 // ---------- The key before anything of the wallet

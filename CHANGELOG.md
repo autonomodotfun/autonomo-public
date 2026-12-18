@@ -3,6 +3,17 @@
 What shipped on [autonomo.fun](https://autonomo.fun), newest first. Development happens in a private repo; this
 repo gets a copy of each release.
 
+## December 18, 2026
+
+- **Agent keys: a charge is on record before it is sent, and a closed key stops at once.** When a paid call is
+  answered, the server now stores the charge and the answer before it sends the charge. If the server is stopped
+  while the charge is on its way and the charge lands, the call is still marked paid and its answer still waits in
+  the `allowance` tool for an hour. A call also answers within about two minutes of its start: if its charge isn't
+  confirmed in time, it says the answer is held. And a key whose
+  [allowance](https://autonomo.fun/mcp/allowance) was closed or has ended is refused before anything of its wallet
+  is touched, so closing an allowance turns off a key that leaked: it can't hold up the wallet's other keys or
+  see the wallet's pending charge.
+
 ## December 17, 2026
 
 - **Token Risk scores tokens the launchpad didn't launch.** Bridged tokens, partners' tokens and tokens from other

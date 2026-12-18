@@ -182,7 +182,8 @@ export default function HostedMcpPage() {
             <code>allowance</code> tool for an hour; if it never lands, nothing is charged. The same call again from the
             same key within two minutes of its answer gets that answer back, not a second charge, so an agent that gave
             up on a slow call and asked again pays once. The <code>allowance</code> tool also shows what is left. Close
-            the allowance on the same page at any time.
+            the allowance on the same page at any time: its key stops working once the close is confirmed, which is
+            how you turn off a key that leaked.
           </p>
           <p>
             The caps hold per allowance, not per wallet. The contract caps each allowance&apos;s total at 50 USDG or

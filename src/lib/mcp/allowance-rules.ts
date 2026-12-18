@@ -38,9 +38,19 @@ export const OWED_MAX_MS = 30 * 86_400_000;
  * reached us only 77 s after it was sent, after the second had been answered and charged, and was charged too.
  */
 export const REPEAT_MS = 120_000;
-/** A sent charge not seen to land is looked at this many times, this far apart, before its answer is held. */
+/** A sent charge not seen to land is looked at this many times at most, this far apart, before its answer is held. */
 export const PENDING_LOOKS = 8;
 export const PENDING_STEP_MS = 3_000;
+/**
+ * How long a call has, from its start, to see its charge land. After that no new look is started and the call answers
+ * that its answer is held: well inside /mcp's maxDuration (150 s), so a call always gets to say so itself. The charge
+ * and its answer are stored before the charge is sent, so nothing depends on the call living that long.
+ */
+export const CALL_BUDGET_MS = 100_000;
+/** A charge isn't sent with less than this left of the call's time: it couldn't be seen to land. Nothing is charged then. */
+export const SEND_MARGIN_MS = 10_000;
+/** One look at a sent charge answers within this, "unknown" if the chain didn't say in time. */
+export const LOOK_MS = 10_000;
 /** The call-id secret must be at least this long. */
 export const MIN_CALL_SECRET = 32;
 /** An allowance ending sooner than this serves no more calls: the charge after the call could come too late. */
@@ -143,11 +153,22 @@ export function priceIn(accepts: Accept[], token: string): bigint | null {
   return amount > 0n ? amount : null;
 }
 
+/**
+ * Why an allowance serves nothing any more, or null while it is open: closed by its owner, or past its end. Neither
+ * can change back (a close can't be undone, the end is set when the allowance is opened), so a key can be refused on
+ * this before anything of its wallet is locked or read (allowance-mode.ts).
+ */
+export function over(a: Allowance, now: Date): string | null {
+  if (a.closed) return "This allowance was closed by its owner.";
+  if (BigInt(Math.floor(now.getTime() / 1000)) > a.expiry) return "This allowance has ended.";
+  return null;
+}
+
 /** Why an allowance can't pay this call, or null when it can. `chargeable` is the contract's own answer. */
 export function refusal(a: Allowance | null, chargeable: bigint, price: bigint, now: Date, isPayee: boolean): string | null {
   if (!a || a.owner === "0x0000000000000000000000000000000000000000") return "No open allowance for this agent key.";
-  if (a.closed) return "This allowance was closed by its owner.";
-  if (BigInt(Math.floor(now.getTime() / 1000)) > a.expiry) return "This allowance has ended.";
+  const ended = over(a, now);
+  if (ended) return ended;
   if (BigInt(Math.floor(now.getTime() / 1000)) + EXPIRY_MARGIN_S > a.expiry) return "This allowance ends in less than two minutes, so it serves no more calls.";
   if (!isPayee) return "This API can't be paid from an allowance yet.";
   if (price > a.perCallCap) return "This call costs more than the allowance's cap per call.";
@@ -178,10 +199,59 @@ const HEX = /^0x[0-9a-f]+$/i;
 /** A charge's signed transaction: its hash, its nonce and its bytes, so it can be looked for, and sent again as it is. */
 export type Sent = { tx: Hex; nonce: number; raw: Hex };
 
+/** Where a sent charge stands: its call id charged; it can never land; or not known yet. */
+export type ChargeState = "charged" | "failed" | "unknown";
+
+/** What chargeStateOf asks the chain. Any of them may throw: the state is then "unknown". */
+export type ChargeReads = {
+  /** Whether the contract has charged the call id, now or as of `block`. */
+  charged(block?: bigint): Promise<boolean>;
+  /** The charge's own receipt, null while it isn't mined (or the node couldn't say). */
+  receipt(): Promise<{ status: string; blockNumber: bigint } | null>;
+  blockNumber(): Promise<bigint>;
+  /** How many of the operator's transactions were mined as of `block`. */
+  minedCount(block: bigint): Promise<number>;
+  /** Whether the node still has the charge's transaction. */
+  has(): Promise<boolean>;
+  /** Sends the same signed transaction again. */
+  resend(): Promise<void>;
+};
+
 /**
- * A charge sent and not seen to land when its call ended: its answer is held (Held) and the wallet's next call waits
- * until the charge has landed or can no longer land. Only this one signed transaction is ever sent for the call, so it
- * can't be charged twice; the contract also refuses a call id it has charged (AlreadyCharged).
+ * Where a sent charge stands. "charged" when its call id is charged; "failed" when it can never land (it reverted, or
+ * its nonce went to another transaction); else "unknown", and if the node has lost it the same signed transaction is
+ * sent again, never a new charge.
+ *
+ * An RPC address can be answered by several nodes, not all at the same block. So "its nonce went to another
+ * transaction" is read at ONE block: the block number once, then the operator's mined count and the call id as of that
+ * block. A node that doesn't have that block yet fails the read, which ends in "unknown". Read apart, a count from a
+ * node ahead and a call id from a node behind would call a charge that landed "failed". The call id beside a receipt is
+ * read as of the receipt's block for the same reason.
+ */
+export async function chargeStateOf(nonce: number, r: ChargeReads): Promise<ChargeState> {
+  try {
+    if (await r.charged()) return "charged";
+    const receipt = await r.receipt().catch(() => null);
+    // Mined and reverted: its nonce is spent, so it can never land.
+    if (receipt) return receipt.status === "success" ? ((await r.charged(receipt.blockNumber)) ? "charged" : "unknown") : "failed";
+    const block = await r.blockNumber();
+    // Its nonce went to another transaction: it can never land, unless that transaction was this one.
+    if ((await r.minedCount(block)) > nonce) return (await r.charged(block)) ? "charged" : "failed";
+    // Its nonce is still free. If the node has lost it, the same signed transaction goes again: never a new charge.
+    if (!(await r.has().catch(() => false))) await r.resend().catch((e) => console.error("allowance charge resend failed", (e as Error)?.name));
+    return "unknown";
+  } catch (e) {
+    console.error("allowance charge state lookup failed", (e as Error)?.name);
+    return "unknown";
+  }
+}
+
+/**
+ * A charge on its way: stored, with its answer (Held), once it is signed and before it is sent, and removed when the
+ * call sees it land or sees that it can't. If the call ends first, or is stopped, the record stays: the wallet's next
+ * call waits until the charge has landed or can no longer land, and the watch settles it too. Only this one signed
+ * transaction is ever sent for the call, so it can't be charged twice; the contract also refuses a call id it has
+ * charged (AlreadyCharged).
  *
  * `row` is the call's row in gateway_calls, marked paid once the charge is seen.
  */
@@ -199,7 +269,10 @@ export function parsePending(value: string | null): Pending | null {
   }
 }
 
-/** The answer of a call whose charge was sent and not seen to land: given by the allowance tool once it lands, for HELD_MS. */
+/**
+ * The answer of a call, stored before its charge is sent. Removed when the call gives it itself; if the call ended or
+ * was stopped before its charge was seen to land, the allowance tool gives it once the charge has landed, for HELD_MS.
+ */
 export type Held = { id: Hex; callId: Hex; slug: string; at: string; answer: string };
 
 export function parseHeld(value: string | null): Held | null {

@@ -106,7 +106,11 @@ Used on Dec 13, 2026 (checked on chain after the deploy, and the code on chain i
 1. Reads the key from the `Authorization` header (with or without `Bearer`) and computes the id. The allowance under it
    must exist and belong to the wallet the key names: the id is `keccak256(owner, keccak256(secret))`, so that proves
    the secret. Any other key gets the same short refusal, before anything of the wallet is locked, read or charged.
-   Then, inside the wallet's lock, it reads the allowance again and `chargeable(id)`.
+   A key whose allowance was closed or has ended stops there too (since Dec 18): it is told so, and it neither takes
+   the wallet's lock nor is told the wallet's pending charge, so closing an allowance turns a leaked key off. Neither
+   can change back, so the check needs no lock. Such a key keeps the rate limit of made-up keys, and the allowance
+   tool shows it as closed without the wallet's pending charge. Then, inside the wallet's lock, the server reads the
+   allowance again and `chargeable(id)`.
 2. Prices the call from the gateway's own 402, for the allowance's owner (so the holder price applies) and token. Calls
    under $0.01 aren't paid from an allowance: a charge costs about that in gas.
 3. Calls the API; charges only if it answered below 400. The recipient is the API's payee as the gateway knows it,
@@ -115,12 +119,21 @@ Used on Dec 13, 2026 (checked on chain after the deploy, and the code on chain i
    (`@x402/next`'s `handleSettlement`). A charge the contract refuses, or one that reverted or lost its nonce to
    another transaction, gets a payment error: the answer is withheld and nothing is owed. A charge can land after the
    server stopped waiting for it (Dec 13, 2026: a send timed out at the RPC and landed ~20 s later), so the server
-   signs each charge itself and keeps the signed transaction. One sent and not seen to land is looked at again for
-   about 25 s; if it is still unknown, the answer is held and the charge is pending. Only that one signed transaction
-   is ever sent for the call (sent again as it is if the node lost it), so it can't be charged twice. A pending charge
-   always ends: it lands (the call is marked paid, and the allowance tool gives the held answer for an hour after the
-   call), or its nonce goes to another transaction and it can never land (nothing is charged, the answer is dropped).
-   The wallet's next call settles it first, and the watch every 10 minutes.
+   signs each charge itself and keeps the signed transaction. **Since Dec 18 it is on record before it is sent:** the
+   call's row (unpaid), its answer and the signed charge (the pending record) are stored first, inside the wallet's
+   lock; if they can't be stored, the charge isn't sent. So a charge that is out is always on record, even if the
+   function is stopped right after sending it. The call then waits for its charge until 100 s after it began
+   (`CALL_BUDGET_MS`, well inside the function's 150 s): the receipt, then looks 3 s apart, each cut at 10 s. Once the
+   charge lands, the row is marked paid, the record cleared and the answer given. If it isn't seen to land in that
+   time, the call itself says the answer is held and the charge is pending. A charge isn't sent in the last 10 s of
+   that time (nothing is charged, the answer is withheld). Only that one signed transaction is ever sent for the call
+   (sent again as it is if the node lost it), so it can't be charged twice. A pending charge always ends: it lands (the
+   call is marked paid, and the allowance tool gives the held answer for an hour after the call), or its nonce goes to
+   another transaction and it can never land (nothing is charged, the answer is dropped). The wallet's next call
+   settles it first, and the watch every 10 minutes. "Its nonce went to another transaction" is read at one block:
+   the block number once, then the operator's mined count and the call id as of that block, so two RPC nodes at
+   different blocks can't make a landed charge look failed (a node without that block fails the read, and the charge
+   stays pending).
 5. Everything goes by wallet, since a wallet's allowances share its balance and approval: its calls run one at a time
    (across all its keys), and while a charge of the wallet is pending its calls wait. Closing an allowance, its end or
    a payee's removal can't keep a wallet waiting: nothing is owed after a failed charge.
