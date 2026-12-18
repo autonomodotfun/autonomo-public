@@ -13,19 +13,39 @@
 // Only pools against ETH, WETH or USDG are priced; the others are noted and skipped. A pool first seen trading whose key
 // the PositionManager doesn't know is `pending` until its Initialize event is found (at the start of the next run);
 // the trades it made meanwhile are read back then.
+//
+// runIndex follows the chain through its own connection (indexChain): CHART_RPC_URL, or the public RPC when it isn't
+// set, never the APIs' provider (ROBINHOOD_RPC_URL), which bills every read. Backfills and tails still read through the
+// provider: they answer a paid chart, and its logs carry their block's time, where the public RPC's don't (each old
+// trade's block would be read too, and backfills there hit the rate limit). ETH's price comes from Base, as before.
 
-import { decodeFunctionResult, encodeFunctionData, parseAbi, toHex } from "viem";
+import { createPublicClient, decodeFunctionResult, defineChain, encodeFunctionData, http, parseAbi, toHex } from "viem";
 import { CURVE_BUY, CURVE_SELL, POOL_MANAGER, TABLES, V4_INITIALIZE, V4_SWAP, candlesOf, markDust, tradesFrom } from "./_chart.js";
 import {
   addPools, addRounds, allPools, firstPrice, getState, guardCursor, guardPool, lastPrices, lock, pendingPools, poolsToBackfill, PRICED, pruneCandles, raced,
   roundsBetween, setCreated, setFirstTrades, setHistoryFrom, setState, settle, unlock, writeCandles,
 } from "./_chartstore.js";
 import { PHASE_POOL, poolId } from "./_depth.js";
-import { addr, CHAINS, codeClient, FACTORY, findLaunch, getLogs, LAUNCHPAD_START, logsBetween, USDG, WETH, words } from "./_lib.js";
+import { addr, CHAINS, codeClient, FACTORY, findLaunch, getLogs, LAUNCHPAD_START, logsBetween, patient, USDG, WETH, words } from "./_lib.js";
 import { ETH, UNISWAP } from "./_pools.js";
 
 const rh = CHAINS.robinhood.client;
 const bs = CHAINS.base.client;
+
+const PUBLIC_RPC = "https://rpc.mainnet.chain.robinhood.com";
+let own = null;
+/** The indexer's own connection to Robinhood Chain (see the top of this file). One request per call: the public RPC
+ * refuses batches of several (429). 20 s, not viem's 10, and a read it refuses is tried again after a pause (patient). */
+export function indexChain() {
+  own ??= {
+    ...CHAINS.robinhood,
+    client: createPublicClient({
+      chain: defineChain({ id: 4663, name: "Robinhood Chain", nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 }, rpcUrls: { default: { http: [process.env.CHART_RPC_URL?.trim() || PUBLIC_RPC] } } }),
+      transport: http(undefined, { timeout: 20_000 }),
+    }),
+  };
+  return own;
+}
 
 const MULTICALL = "0xca11bde05977b3631167028862be2a173976ca11";
 const ETH_USD_FEED = "0x71041dddad3595f9ced3dccfbe3d1f4b0a16bb70"; // Chainlink on Base, as Token Lookup uses
@@ -97,9 +117,9 @@ export function keyFromInit(log) {
   return { currency0: addr(log.topics[2]), currency1: addr(log.topics[3]), fee: Number(w[0]), tickSpacing: Number(BigInt.asIntN(24, w[1])), hooks: `0x${w[2].toString(16).padStart(40, "0")}` };
 }
 
-/** The widest span of blocks one search may cover on this RPC, for filters with one value per topic: unknown until it
+/** The widest span of blocks one search may cover on each RPC, for filters with one value per topic: unknown until it
  * refuses one ("… but only 10000000 are allowed for this request"), which the public RPC does past 10M blocks. */
-let maxSpan = null;
+const maxSpans = new WeakMap(); // client -> blocks
 const allowedIn = (e) => {
   const m = /only (\d+) (?:are )?allowed/i.exec(`${e?.details ?? e?.message ?? ""}`);
   return m ? BigInt(m[1]) : null;
@@ -107,18 +127,18 @@ const allowedIn = (e) => {
 
 /** The newest log of a search over [from, to], walking back one span at a time, one request after another: a single
  * request where the RPC allows the whole range. Only for filters with one value per topic. */
-export async function newestLog(filter, from, to) {
+export async function newestLog(filter, from, to, chain = CHAINS.robinhood) {
   let hi = to;
   while (hi >= from) {
-    const width = maxSpan ?? hi - from + 1n;
+    const width = maxSpans.get(chain.client) ?? hi - from + 1n;
     const lo = hi - width + 1n > from ? hi - width + 1n : from;
     let logs;
     try {
-      logs = await getLogs({ ...filter, fromBlock: toHex(lo), toBlock: toHex(hi) });
+      logs = await getLogs({ ...filter, fromBlock: toHex(lo), toBlock: toHex(hi) }, chain.client);
     } catch (e) {
       const allowed = allowedIn(e);
       if (allowed && allowed > 0n && allowed < width) {
-        maxSpan = allowed;
+        maxSpans.set(chain.client, allowed);
         continue;
       }
       throw e;
@@ -130,16 +150,16 @@ export async function newestLog(filter, from, to) {
 }
 
 /** A v4 pool's Initialize event, or null. */
-export const initOf = (id, latest) => newestLog({ address: POOL_MANAGER, topics: [V4_INITIALIZE, id] }, 0n, latest);
+export const initOf = (id, latest, chain) => newestLog({ address: POOL_MANAGER, topics: [V4_INITIALIZE, id] }, 0n, latest, chain);
 
 /**
  * v4 pools not known yet, by id: their key from Uniswap's PositionManager (one read for all), or else from their
  * Initialize event, searched for one pool at a time until `deadline` (none without one). A key that doesn't hash to its
  * id isn't taken. A pool not found comes back `pending`.
  */
-async function resolveV4(ids, latest, { deadline = 0 } = {}) {
+async function resolveV4(ids, latest, { deadline = 0, chain = CHAINS.robinhood } = {}) {
   if (!ids.length) return [];
-  const keys = await multicall(ids.map((id) => ({ target: UNISWAP.positionManager, fn: "poolKeys", args: [id.slice(0, 52)] })));
+  const keys = await multicall(ids.map((id) => ({ target: UNISWAP.positionManager, fn: "poolKeys", args: [id.slice(0, 52)] })), chain.client);
   const found = new Map();
   ids.forEach((id, i) => {
     const k = keys[i];
@@ -155,7 +175,7 @@ async function resolveV4(ids, latest, { deadline = 0 } = {}) {
     while (next < rest.length && !failed && Date.now() < deadline) {
       const id = rest[next++];
       try {
-        const l = await initOf(id, latest);
+        const l = await initOf(id, latest, chain);
         const key = l && keyFromInit(l);
         if (key && low(poolId(key)) === id) found.set(id, { key, created: Number(l.blockNumber) });
       } catch {
@@ -183,9 +203,9 @@ export async function launchPools(token, launch) {
 }
 
 /** Curves not known yet: a curve counts when the launchpad factory lists it for the token it says it sells. */
-async function resolveCurves(curves) {
-  const tokens = await multicall(curves.map((c) => ({ target: c, fn: "token" })));
-  const launches = await multicall(tokens.map((t) => ({ target: FACTORY, fn: "getLaunchedToken", args: [t ?? ETH] })));
+async function resolveCurves(curves, chain = CHAINS.robinhood) {
+  const tokens = await multicall(curves.map((c) => ({ target: c, fn: "token" })), chain.client);
+  const launches = await multicall(tokens.map((t) => ({ target: FACTORY, fn: "getLaunchedToken", args: [t ?? ETH] })), chain.client);
   return curves.map((curve, i) => {
     const l = launches[i];
     const quote = low(l?.pairToken);
@@ -195,9 +215,9 @@ async function resolveCurves(curves) {
 }
 
 /** Fills in each priced pool's token decimals; a token that doesn't answer leaves its pool unpriced. */
-async function withDecimals(pools) {
+async function withDecimals(pools, chain = CHAINS.robinhood) {
   const priced = pools.filter((p) => PRICED.has(p.venue));
-  const decimals = await multicall(priced.map((p) => ({ target: p.token, fn: "decimals" })));
+  const decimals = await multicall(priced.map((p) => ({ target: p.token, fn: "decimals" })), chain.client);
   priced.forEach((p, i) => {
     const d = decimals[i] === null ? null : Number(decimals[i]);
     if (d === null || d > 36) Object.assign(p, { venue: "other" });
@@ -303,9 +323,11 @@ const STAMP_STEP = 3_000n;
 
 /**
  * Block times for logs that don't carry their own (the public RPC sends a blockTimestamp of 0): each block read when
- * there are few, otherwise the blocks every 3,000 around them, the time in between filled in. Reads go out in batches.
+ * there are few, otherwise the blocks every 3,000 around them, the time in between filled in. On the APIs' provider the
+ * reads go out in batches; the indexer's own RPC may be the public one, which refuses batches, so there they go one
+ * after another (a page of the index needs three at most).
  */
-async function blockTimer(blockNumbers) {
+async function blockTimer(blockNumbers, chain = CHAINS.robinhood) {
   const blocks = [...new Set(blockNumbers.map((b) => BigInt(b)))];
   if (!blocks.length) return () => null;
   const last = blocks.reduce((a, b) => (b > a ? b : a));
@@ -316,8 +338,11 @@ async function blockTimer(blockNumbers) {
   const anchors = new Set(blocks.flatMap(edges));
   const exact = blocks.length <= anchors.size;
   const read = exact ? blocks : [...anchors];
-  const client = codeClient(CHAINS.robinhood);
-  const got = await Promise.all(read.map((b) => client.getBlock({ blockNumber: b })));
+  let got = [];
+  if (chain === CHAINS.robinhood) {
+    const client = codeClient(CHAINS.robinhood);
+    got = await Promise.all(read.map((b) => client.getBlock({ blockNumber: b })));
+  } else for (const b of read) got.push(await patient(() => chain.client.getBlock({ blockNumber: b })));
   const times = new Map(got.map((g, i) => [read[i], Number(g.timestamp)]));
   return (block) => {
     const b = BigInt(block);
@@ -329,7 +354,7 @@ async function blockTimer(blockNumbers) {
 }
 const stampOf = (l) => Number(l.blockTimestamp ?? 0);
 const needsTimes = (logs) => logs.some((l) => !(stampOf(l) > 0));
-const timer = async (logs) => (needsTimes(logs) ? blockTimer(logs.map((l) => l.blockNumber)) : null);
+const timer = async (logs, chain) => (needsTimes(logs) ? blockTimer(logs.map((l) => l.blockNumber), chain) : null);
 const timeOf = (l, blockTime) => stampOf(l) || blockTime(l.blockNumber);
 
 // ---------------------------------------------------------------- candles from trades
@@ -362,7 +387,8 @@ export async function runIndex(db, { budgetMs = 50_000, now = Date.now(), backfi
   const summary = { pages: 0, trades: 0, newPools: 0, pending: 0, settled: 0, backfilled: [], from: null, to: null, behind: null };
   if (!(await lock(db, now + budgetMs + 20_000, now))) return { ...summary, skipped: "Another run holds the lock." };
   try {
-    const latest = (await rh.getBlockNumber()) - SAFE_BEHIND;
+    const chain = indexChain();
+    const latest = (await patient(() => chain.client.getBlockNumber())) - SAFE_BEHIND;
     let cursor = await getState(db, "cursor");
     if (cursor === null) {
       const start = latest - FIRST_RUN_BACK;
@@ -375,7 +401,7 @@ export async function runIndex(db, { budgetMs = 50_000, now = Date.now(), backfi
     await syncEth(db);
     // Looking for pending pools' keys and reading pools' past are extras: when the chain can't be read for them (the
     // RPC limiting us, most likely), the run goes on, and the next one tries again.
-    summary.settled = await settlePending(db, latest, now + budgetMs * pendingShare, now).catch((e) => {
+    summary.settled = await settlePending(db, latest, now + budgetMs * pendingShare, now, chain).catch((e) => {
       summary.errors = [...(summary.errors ?? []), `pending: ${e?.shortMessage ?? e?.name ?? "error"}`];
       return 0;
     });
@@ -387,8 +413,8 @@ export async function runIndex(db, { budgetMs = 50_000, now = Date.now(), backfi
       const a = at + 1n;
       const b = a + PAGE - 1n < latest ? a + PAGE - 1n : latest;
       const [pm, curve] = await Promise.all([
-        logsBetween({ address: POOL_MANAGER, topics: [[V4_SWAP, V4_INITIALIZE]] }, a, b),
-        logsBetween({ topics: [[CURVE_BUY, CURVE_SELL]] }, a, b),
+        patient(() => logsBetween({ address: POOL_MANAGER, topics: [[V4_SWAP, V4_INITIALIZE]] }, a, b, chain)),
+        patient(() => logsBetween({ topics: [[CURVE_BUY, CURVE_SELL]] }, a, b, chain)),
       ]);
       // New pools: those initialized in this page, then any other id or curve seen trading.
       const fresh = new Map();
@@ -399,9 +425,9 @@ export async function runIndex(db, { budgetMs = 50_000, now = Date.now(), backfi
       }
       const unknownIds = [...new Set(pm.filter((l) => l.topics[0] === V4_SWAP).map((l) => low(l.topics[1])))].filter((id) => !known.has(id) && !fresh.has(id));
       const unknownCurves = [...new Set(curve.map((l) => low(l.address)))].filter((c) => !known.has(c));
-      const found = [...fresh.values(), ...(await resolveV4(unknownIds, b)), ...(await resolveCurves(unknownCurves))];
+      const found = [...fresh.values(), ...(await patient(() => resolveV4(unknownIds, b, { chain }))), ...(await patient(() => resolveCurves(unknownCurves, chain)))];
       if (found.length) {
-        await withDecimals(found);
+        await patient(() => withDecimals(found, chain));
         for (const p of found) if (PRICED.has(p.venue)) p.historyFrom = Number(start);
         for (const p of await addPools(db, found)) known.set(p.id, p);
         summary.newPools += found.filter((p) => PRICED.has(p.venue)).length;
@@ -409,7 +435,7 @@ export async function runIndex(db, { budgetMs = 50_000, now = Date.now(), backfi
       }
       const pools = new Map([...known.values()].filter((p) => PRICED.has(p.venue)).map((p) => [p.id, meta(p)]));
       const logs = [...pm, ...curve];
-      const blockTime = await timer(logs);
+      const blockTime = await timer(logs, chain);
       const times = logs.map((l) => timeOf(l, blockTime));
       const ethAt = await ethPricer(db, Math.min(...times, Math.floor(now / 1000)) - 60, Math.max(...times, 0), [round]);
       const trades = tradesFrom(logs, pools, ethAt, blockTime);
@@ -428,7 +454,7 @@ export async function runIndex(db, { budgetMs = 50_000, now = Date.now(), backfi
     summary.to = Number(at);
     summary.behind = Number(latest - at);
 
-    // Pools whose past a request wanted, with the time left.
+    // Pools whose past a request wanted, with the time left, through the APIs' provider (see the top of this file).
     for (const p of await poolsToBackfill(db, 20)) {
       if (Date.now() > deadline - 3_000) break;
       try {
@@ -449,10 +475,10 @@ export async function runIndex(db, { budgetMs = 50_000, now = Date.now(), backfi
 }
 
 /** Looks for the keys of pending pools until `deadline`, and settles what it finds. Returns how many were found. */
-async function settlePending(db, latest, deadline, now) {
+async function settlePending(db, latest, deadline, now, chain) {
   const pending = await pendingPools(db, 100, now);
   if (!pending.length) return 0;
-  const pools = await withDecimals(await resolveV4(pending.map((p) => p.id), latest, { deadline }));
+  const pools = await withDecimals(await resolveV4(pending.map((p) => p.id), latest, { deadline, chain }), chain);
   await db.tx(settle(pools, now));
   return pools.filter((p) => p.venue !== "pending").length;
 }

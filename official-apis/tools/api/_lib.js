@@ -296,6 +296,22 @@ export async function logsBetween(filter, from, to, chain = CHAINS.robinhood, { 
   }
 }
 
+/** Whether an RPC said too many requests: an HTTP 429, or an answer with code 429 or saying so. */
+export const limited = (e) => e?.status === 429 || e?.cause?.code === 429 || /too many requests|rate.?limit/i.test(String(e?.details ?? e?.message ?? ""));
+
+/** Tries a read again after a pause when the RPC says too many requests, up to three times: for the jobs that read the
+ * public RPC (the Smart Money index, Token Chart's indexer), which refuses now and then. */
+export async function patient(fn) {
+  for (let tries = 0; ; tries++) {
+    try {
+      return await fn();
+    } catch (e) {
+      if (!limited(e) || tries >= 3) throw e;
+      await new Promise((r) => setTimeout(r, 1_500 * (tries + 1)));
+    }
+  }
+}
+
 // ---- how fast a chain makes blocks. Windows are given in seconds and turned into blocks by a measured pace, since it
 // changes: Base made a block every 2 seconds, and every 0.2 seconds since November 2026.
 const PACE_BLOCKS = 10_000n; // measured over this many of the newest blocks

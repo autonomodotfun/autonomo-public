@@ -15,7 +15,7 @@
 import { createPublicClient, decodeFunctionResult, defineChain, encodeFunctionData, http, parseAbi, toHex } from "viem";
 import { CURVE_BUY, CURVE_SELL, POOL_MANAGER } from "./_chart.js";
 import { ethPricer, latestRound, multicall } from "./_chartindex.js";
-import { CHAINS, FACTORY, kindOfCode, logsBetween, TRANSFER, USDG, V4_SWAP, WETH } from "./_lib.js";
+import { CHAINS, FACTORY, kindOfCode, limited, logsBetween, patient, TRANSFER, USDG, V4_SWAP, WETH } from "./_lib.js";
 import {
   applyTrade, emptyPosition, ensureSmSchema, getSmState, guardSmCursor, knownKinds, knownPools, knownVenues, positionsOf, pruneSm, setSmState,
   smLock, smRaced, smUnlock, writeDaily, writeHourly, writeKinds, writePositions, writeTrades, writeVenues,
@@ -33,20 +33,6 @@ export function smClient() {
     transport: http(undefined, { timeout: 20_000 }),
   });
   return client;
-}
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const limited = (e) => e?.status === 429 || e?.cause?.code === 429 || /too many requests|rate.?limit/i.test(String(e?.details ?? e?.message ?? ""));
-/** Tries a read again after a pause when the RPC says too many requests, up to three times. */
-async function patient(fn) {
-  for (let tries = 0; ; tries++) {
-    try {
-      return await fn();
-    } catch (e) {
-      if (!limited(e) || tries >= 3) throw e;
-      await sleep(1_500 * (tries + 1));
-    }
-  }
 }
 /** Runs `fn` over a list, `width` at a time. */
 async function inTurns(list, width, fn) {

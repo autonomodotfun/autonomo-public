@@ -60,8 +60,9 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
   shared addresses can use up. Never put it anywhere a browser can read it; if it leaks, ask HEY to rotate it.
 - `CHART_DATABASE_URL` and `CRON_SECRET` (Token Chart): its own Neon database, which it sets up on first use, and the
   secret Vercel's cron sends to the indexer. Without the database Token Chart answers 503 and callers aren't charged.
-  It reads the chain a lot (every swap, all day), so it wants `ROBINHOOD_RPC_URL`: on the public RPC its backfills hit
-  the rate limit.
+  The indexer follows every swap all day through `CHART_RPC_URL` (optional), or the public RPC when it isn't set, never
+  `ROBINHOOD_RPC_URL`, which bills each read. Backfills and the newest trades a chart asks for still want
+  `ROBINHOOD_RPC_URL`: on the public RPC backfills hit the rate limit, and its logs carry no block times.
 - `SM_DATABASE_URL` (the Smart Money index): its own Neon database, which the index sets up on first use. Without it
   the index does nothing. `SM_RPC_URL` is optional: a Robinhood Chain RPC for the index alone, which otherwise reads the
   public one, never `ROBINHOOD_RPC_URL` (following every block all day would use up that provider's monthly allowance).
@@ -332,10 +333,12 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
     its first run. Every pool it sees trading is stored: a v4 pool's key comes from Uniswap's PositionManager or its
     Initialize event and must hash to its id; a curve must be the one the launch factory lists for its token. A pool
     whose key isn't found right away is `pending` until the next run finds its Initialize event; the trades it made
-    meanwhile are read back then. Only pools against ETH, WETH or USDG are priced.
+    meanwhile are read back then. Only pools against ETH, WETH or USDG are priced. It reads Robinhood Chain through
+    `CHART_RPC_URL` or the public RPC, one request at a time (the public RPC refuses batches), never
+    `ROBINHOOD_RPC_URL`, which bills each read; a read refused as too many is tried again after a pause.
   - **A pool's past.** The first chart that reaches further back than the index reads the pool's older trades for up to
-    8 s (the gateway waits 25 s in all), and the cron carries on from there. Until they are all in,
-    `coverage.complete` is false and indicators are null where their warm-up is missing.
+    8 s (the gateway waits 25 s in all), and the cron carries on from there, both through `ROBINHOOD_RPC_URL`. Until
+    they are all in, `coverage.complete` is false and indicators are null where their warm-up is missing.
   - **The newest candle** is current: each chart also reads its pools' trades since the index's last run.
   - **Prices.** In dollars per token, trade by trade: ETH and WETH at Chainlink's ETH/USD round (on Base) in force at the
     trade's own time, USDG at $1. Pools are merged weighted by volume. A trade under $1 more than 10 times from the
@@ -343,7 +346,8 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
     price doesn't.
   - **Block times.** The public RPC sends a `blockTimestamp` of 0 on every log, so times come from the blocks: each one
     read when few, else one every 3,000 blocks with the time in between filled in (off by 3 s at most, measured Dec 4,
-    2026; 30,000 apart is off by half a minute). Reads go out 30 to a batch.
+    2026; 30,000 apart is off by half a minute). Reads go out 30 to a batch, and one at a time for the index (three at
+    most a page).
   - **Checked against.** EMA against StockCharts' published EMA(10) table (within a cent); RSI against Wilder's formula
     worked by hand; Autonomo-token's 1h candles over 24 hours (Dec 3-4, 2026) against a rebuild from its pools' raw swap
     logs with exact block times: 295 of 295 trades, volume within 0.001% (0.034% in the worst hour), opens and closes
