@@ -14,7 +14,7 @@
 // readable, is a 503 with Retry-After. An address that never did anything still gets an answer.
 
 import { addressKinds, authorized, badChain, blockscoutList, chainNotReady, chainOf, chainReady, contractName, fullHistory, hasBlockscout, sendJson } from "./_lib.js";
-import { approvalLogs, judgeApprovals, lastApprovals, liveApprovals, liveReadsFor, MAX_LISTED, MAX_PAIRS, runReads } from "./_approvals.js";
+import { approvalLogs, judgeApprovals, lastApprovals, liveApprovals, liveReadsFor, MAX_LISTED, MAX_NAMED, MAX_PAIRS, runReads, spendersByRisk } from "./_approvals.js";
 import { knownName } from "./_profile.js";
 import { listedAs, sanctionsList } from "./_sanctions.js";
 import { stockTokens } from "./_stocks.js";
@@ -67,6 +67,8 @@ async function exposureOf(address, chain, sanctions) {
   }
 }
 
+const isRisky = (a) => a.flags.some((f) => f.severity === "high");
+
 async function approvalsOf(address, chain, sanctions) {
   // Robinhood Chain's public RPC searches 30,000 blocks at a time for an event with no contract named (Dec 2026, at block
   // 137 million): thousands of requests for one wallet. Only an RPC of our own (ROBINHOOD_RPC_URL) can list approvals;
@@ -92,15 +94,18 @@ async function approvalsOf(address, chain, sanctions) {
   const reads = await runReads(liveReadsFor(address, pairs), client);
   const live = liveApprovals(pairs, reads, Number(block.timestamp));
 
-  const spenderAddresses = [...new Set(live.map((a) => a.spender))];
+  const spenderAddresses = spendersByRisk(live);
   const [kinds, stocks] = await Promise.all([addressKinds(spenderAddresses, chain), stockTokens()]);
   const spenders = new Map();
+  let asked = 0;
   await Promise.all(
     spenderAddresses.map(async (s) => {
       const known = knownName(chain.key, s, stocks);
       const kind = kinds.get(s)?.kind ?? null;
-      const name = known ?? (kind === "contract" ? await contractName(s, chain) : null);
-      spenders.set(s, { kind, name, known: Boolean(known), sanctioned: listedAs(sanctions, s) });
+      const unnamed = !known && kind === "contract";
+      const unasked = unnamed && ++asked > MAX_NAMED;
+      const name = known ?? (unnamed && !unasked ? await contractName(s, chain) : null);
+      spenders.set(s, { kind, name, known: Boolean(known), sanctioned: listedAs(sanctions, s), ...(unasked ? { unasked } : {}) });
     }),
   );
   const judged = judgeApprovals(live, spenders);
@@ -112,6 +117,7 @@ async function approvalsOf(address, chain, sanctions) {
     block: Number(latest),
     count: judged.length,
     unlimited: judged.filter((a) => a.unlimited).length,
+    risky: judged.filter(isRisky).length,
     live: judged.slice(0, MAX_LISTED),
   };
 }
@@ -124,8 +130,10 @@ export function summaryOf({ listed, exposure, approvals }) {
   // A search that didn't finish found nothing yet: never "no live approvals".
   if (approvals?.checked === false) return [...parts, approvals.reason === "timeout" ? "Its approvals couldn't be listed in time: ask again in a moment." : "Its approvals weren't read."].join(" ");
   const n = approvals?.count ?? 0;
-  const high = (approvals?.live ?? []).filter((a) => a.flags.some((f) => f.severity === "high")).length;
-  parts.push(n ? `${n} live approval${n > 1 ? "s" : ""}${approvals.unlimited ? `, ${approvals.unlimited} unlimited` : ""}${high ? `, ${high} to a risky spender` : ""}.` : "No live approvals found.");
+  const high = approvals?.risky ?? (approvals?.live ?? []).filter(isRisky).length; // `live` lists only the first ones
+  // More pairs than were read: what was found holds for the newest ones only, and the sentence has to say so.
+  const part = approvals?.complete === false ? ` among the newest ${approvals.pairsReadLive} of ${approvals.pairsSeen} it has given; the older ones weren't read` : "";
+  parts.push(n ? `${n} live approval${n > 1 ? "s" : ""}${approvals.unlimited ? `, ${approvals.unlimited} unlimited` : ""}${high ? `, ${high} to a risky spender` : ""}${part}.` : `No live approvals found${part}.`);
   return parts.join(" ");
 }
 

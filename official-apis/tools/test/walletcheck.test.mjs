@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
 import { decodeFunctionData, decodeFunctionResult, encodeAbiParameters, encodeFunctionData, encodeFunctionResult, pad, parseAbi, toEventSelector, toHex } from "viem";
 import handler, { exposureFrom, summaryOf } from "../api/wallet-check.js";
-import { judgeApprovals, lastApprovals, liveApprovals, liveReadsFor, revokeFor } from "../api/_approvals.js";
+import { judgeApprovals, lastApprovals, liveApprovals, liveReadsFor, MAX_PAIRS, revokeFor, spendersByRisk } from "../api/_approvals.js";
 import { addressesFromLists, listedAs, parseCsv, setSanctionsForTest } from "../api/_sanctions.js";
 import { setStockTokensForTest } from "../api/_stocks.js";
 import { USDG, WETH } from "../api/_lib.js";
@@ -223,6 +223,20 @@ test("the summary never calls a wallet clean", () => {
   // A search that ran out of time found nothing yet: the summary says so, never "no live approvals".
   const late = summaryOf({ listed: false, exposure: { checked: true, listedCounterparties: [] }, approvals: { checked: false, reason: "timeout", complete: false, count: 0, live: [] } });
   assert.equal(late, "Not on OFAC's sanctions list (which isn't exhaustive). No listed address in its recent history. Its approvals couldn't be listed in time: ask again in a moment.");
+  // More approvals than were read: what was found, or not found, is only about the newest ones.
+  const some = (count, live) => summaryOf({ listed: false, exposure: null, approvals: { checked: true, complete: false, pairsSeen: 812, pairsReadLive: 500, count, unlimited: count, risky: 0, live } });
+  assert.match(some(0, []), /No live approvals found among the newest 500 of 812 it has given; the older ones weren't read\.$/);
+  assert.match(some(2, []), /2 live approvals, 2 unlimited among the newest 500 of 812 it has given; the older ones weren't read\.$/);
+  // Risky ones are counted over all of them, not only the ones listed.
+  assert.match(summaryOf({ listed: false, exposure: null, approvals: { checked: true, complete: true, count: 40, unlimited: 0, risky: 31, live: [] } }), /40 live approvals, 31 to a risky spender\.$/);
+});
+
+test("names are asked for the spenders that could take something first, and one not asked isn't called unnamed", () => {
+  const a = (spender, at_risk, unlimited, block) => ({ kind: "erc20", token: WETH, spender, symbol: "WETH", decimals: 18, unlimited, amount: 1, balance: 1, at_risk, block, time: null, tx: null });
+  assert.deepEqual(spendersByRisk([a(ROUTER, 0, true, 9), a(OPERATOR, 5, false, 1), a(LISTED, 5, false, 2), a(DRAINER, null, true, 1), a(OPERATOR, 0, true, 9)]), [DRAINER, LISTED, OPERATOR, ROUTER]);
+  const flags = (extra) => judgeApprovals([a(ROUTER, 5, false, 1)], new Map([[ROUTER, { kind: "contract", name: null, known: false, sanctioned: [], ...extra }]]))[0].flags.map((f) => f.code);
+  assert.deepEqual(flags({}), ["unnamed_spender"]);
+  assert.deepEqual(flags({ unasked: true }), []);
 });
 
 // ---------------------------------------------------------------- the route, end to end on a fake chain
@@ -327,6 +341,33 @@ test("end to end: listed spender, wallet spender, the range split by the RPC's c
   assert.equal(listed.body.sanctions.listed, true);
   assert.equal(listed.body.sanctions.entries[0].name, "EXAMPLE MIXER");
   assert.equal(listed.body.flags[0].code, "sanctioned");
+  setStockTokensForTest(null);
+  delete process.env.ROBINHOOD_RPC_URL;
+});
+
+test("a busy wallet: an old approval still live is found behind 73 newer ones, and past the cap the answer says what wasn't read", async () => {
+  delete process.env.BLOCKSCOUT_KEY;
+  delete process.env.TOOLS_API_KEY;
+  process.env.ROBINHOOD_RPC_URL = "https://rpc.example";
+  setStockTokensForTest({ assets: [{ tokenSymbol: "AAPL", deployments: [{ chainId: 4663, contractAddress: "0xaf3d76f1834a1d425780943c99ea8a608f8a93f9" }] }] });
+  setSanctionsForTest(addressesFromLists(SDN, COMMENTS));
+  globalThis.fetch = fakeChain;
+  // The oldest approval lets a plain wallet take WETH, and is the only one still live.
+  const give = (owner, pairs) => {
+    LOGS.push(log(WETH, [T.APPROVAL, pad(owner), pad(DRAINER)], u(5n * 10n ** 18n), 1_000_000n));
+    for (let i = 1; i < pairs; i++) LOGS.push(log(WETH, [T.APPROVAL, pad(owner), pad(toHex(0x9000000000n + BigInt(i)))], u(1n), 2_000_000n + BigInt(i)));
+  };
+  const busy = "0x9999999999999999999999999999999999999901";
+  const busier = "0x9999999999999999999999999999999999999902";
+  give(busy, 74); // a real wallet on Robinhood Chain, Dec 19, 2026: only 60 of its 74 were read, and "none found" was said
+  give(busier, MAX_PAIRS + 5);
+  const one = (await call({ query: { address: busy } })).body;
+  assert.deepEqual([one.approvals.complete, one.approvals.pairsSeen, one.approvals.pairsReadLive, one.approvals.count], [true, 74, 74, 1]);
+  assert.equal(one.approvals.live[0].spender.address, DRAINER);
+  assert.match(one.summary, /1 live approval, 1 to a risky spender\.$/);
+  const two = (await call({ query: { address: busier } })).body;
+  assert.deepEqual([two.approvals.complete, two.approvals.pairsSeen, two.approvals.pairsReadLive, two.approvals.count], [false, MAX_PAIRS + 5, MAX_PAIRS, 0]);
+  assert.match(two.summary, /No live approvals found among the newest 500 of 505 it has given; the older ones weren't read\.$/);
   setStockTokensForTest(null);
   delete process.env.ROBINHOOD_RPC_URL;
 });

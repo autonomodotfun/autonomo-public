@@ -17,7 +17,8 @@ import { UNLIMITED } from "./_txfacts.js";
 
 const MULTICALL3 = "0xca11bde05977b3631167028862be2a173976ca11";
 const MAX_UINT160 = 2n ** 160n - 1n;
-export const MAX_PAIRS = 60; // pairs read live; a wallet with more is told so (coverage.capped)
+export const MAX_PAIRS = 500; // pairs read live, the newest first; a wallet with more is told so (complete: false, and the summary)
+export const MAX_NAMED = 60; // spenders whose name is looked up, what could take the most first: each is an explorer request
 export const MAX_LISTED = 25; // live approvals listed, riskiest first
 
 const TOPICS = [
@@ -84,11 +85,11 @@ export function liveReadsFor(owner, pairs) {
   return calls;
 }
 
-/** Runs the reads in one eth_call per 150, at the latest block. Map(key -> value), null for a read that failed. */
+/** Runs the reads in one eth_call per 150, side by side, at the latest block. Map(key -> value), null for a read that
+ * failed. */
 export async function runReads(calls, client) {
   const out = new Map();
-  for (let i = 0; i < calls.length; i += 150) {
-    const group = calls.slice(i, i + 150);
+  const run = async (group) => {
     const data = encodeFunctionData({ abi: mc, functionName: "aggregate3", args: [group.map((c) => ({ target: c.target, allowFailure: true, callData: encodeFunctionData({ abi: c.abi, functionName: c.fn, args: c.args }) }))] });
     const r = await client.call({ to: MULTICALL3, data });
     const results = decodeFunctionResult({ abi: mc, functionName: "aggregate3", data: r.data });
@@ -101,7 +102,10 @@ export async function runReads(calls, client) {
       }
       out.set(group[j].key, v);
     });
-  }
+  };
+  const groups = [];
+  for (let i = 0; i < calls.length; i += 150) groups.push(calls.slice(i, i + 150));
+  await Promise.all(groups.map(run));
   return out;
 }
 
@@ -152,8 +156,15 @@ export function liveApprovals(pairs, reads, nowSec) {
 
 const SEVERITY = { high: 0, medium: 1, low: 2 };
 
+/** The live approvals' spenders, those that could take something now first, then the newest approvals. */
+export function spendersByRisk(live) {
+  const takes = (a) => (a.at_risk === 0 ? 0 : 1);
+  return [...new Set([...live].sort((a, b) => takes(b) - takes(a) || Number(b.unlimited) - Number(a.unlimited) || (b.block ?? 0) - (a.block ?? 0)).map((a) => a.spender))];
+}
+
 /**
- * Flags on each live approval, from what the spender is: `spenders` is Map(address -> { kind, name, known, sanctioned }).
+ * Flags on each live approval, from what the spender is: `spenders` is Map(address -> { kind, name, known, sanctioned,
+ * unasked }). `unasked` means its name wasn't looked up (past MAX_NAMED), so it isn't called unnamed.
  * Adds `spender`, `flags`, `revoke` and sorts the riskiest first. Pure.
  */
 export function judgeApprovals(live, spenders) {
@@ -164,7 +175,7 @@ export function judgeApprovals(live, spenders) {
     if (s.sanctioned?.length) flag("high", "spender_sanctioned", "The spender is on OFAC's sanctions list.");
     if (s.kind === "wallet" || s.kind === "smart_wallet")
       flag("high", "spender_is_wallet", "The spender is a wallet, not a contract: a person can move these tokens whenever they want. Drainers ask for exactly this.");
-    if (s.kind === "contract" && !s.name && !s.known) flag("medium", "unnamed_spender", "The spender is a contract with no verified name and isn't on Autonomo's list.");
+    if (s.kind === "contract" && !s.name && !s.known && !s.unasked) flag("medium", "unnamed_spender", "The spender is a contract with no verified name and isn't on Autonomo's list.");
     if (a.unlimited) flag(s.known ? "low" : "medium", "unlimited", a.kind === "nft_all" ? "The spender can move every item of this collection." : "The approval has no limit.");
     const { block, time, tx, ...rest } = a;
     return {

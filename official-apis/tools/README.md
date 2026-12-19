@@ -519,7 +519,9 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
     public RPC refuses (it caps a log search by topic at 30,000 blocks and answers 429 when the search is split up).
     So without `ROBINHOOD_RPC_URL` they aren't read: `approvals.checked` is `false` with `reason: "not_configured"`.
     A search that runs past its time gives `reason: "timeout"`. An answer with approvals unread, or with the
-    exposure check unfinished, isn't cached, so the next call tries again. Base uses `BASE_RPC_URL` (Alchemy),
+    exposure check unfinished, isn't cached, so the next call tries again. Up to 500 token-and-spender pairs
+    are read live, the newest first; a wallet with more gets `complete: false`, and the summary says the older ones
+    weren't read. Names are looked up for the 60 spenders that could take the most first. Base uses `BASE_RPC_URL` (Alchemy),
     which answered for a wallet's whole Base history in one request.
   - **Removals.** A Form 25 or 25-NSE (delisting) or 15-12B (deregistration) is read from its own document: which
     security it removes and why (Rule 12d2-2: redeemed or paid off, exchange's own rules, voluntary). Removing notes,
