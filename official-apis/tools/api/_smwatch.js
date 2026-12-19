@@ -3,7 +3,7 @@
 //
 // One message per change, never one per run: the state is kept in sm_state (`watch`: ok, failing or behind, and
 // `fails`: failed runs in a row). Failing means FAILS_TO_ALERT runs in a row, so one bad minute stays quiet. Behind
-// means more than BEHIND_WARN seconds (10 minutes); Trader Profile refuses to answer at 30.
+// means more than BEHIND_WARN seconds (10 minutes); the APIs that read it refuse to answer at 30.
 
 import { alertTeam } from "./_alert.js";
 import { BEHIND_WARN } from "./_smindex.js";
@@ -27,13 +27,13 @@ export async function watchSmRun(db, outcome, { send = alertTeam } = {}) {
       now = "failing";
       message = [
         "Smart Money index is failing",
-        [`${fails} runs in a row failed.`, `Last error: ${outcome.error}${outcome.page ? ` (blocks ${outcome.page})` : ""}.`, "Trader Profile refuses to answer once the index is 30 minutes behind."],
+        [`${fails} runs in a row failed.`, `Last error: ${outcome.error}${outcome.page ? ` (blocks ${outcome.page})` : ""}.`, "Trader Profile and Buyers & Sellers refuse to answer once the index is 30 minutes behind."],
       ];
     }
   } else if ((outcome.run.behindSeconds ?? 0) > BEHIND_WARN) {
     if (was !== "behind") {
       now = "behind";
-      message = ["Smart Money index is behind", [`${minutes(outcome.run.behindSeconds)} minutes behind the chain.`, "Trader Profile refuses to answer at 30 minutes."]];
+      message = ["Smart Money index is behind", [`${minutes(outcome.run.behindSeconds)} minutes behind the chain.`, "Trader Profile and Buyers & Sellers refuse to answer at 30 minutes."]];
     }
   } else if (was !== "ok") {
     now = "ok";

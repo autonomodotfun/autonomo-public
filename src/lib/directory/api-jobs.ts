@@ -44,6 +44,12 @@ const INFO: Record<string, Info> = {
     icon: "M5 17a3 3 0 1 0 6 0 3 3 0 1 0-6 0M13 17a3 3 0 1 0 6 0 3 3 0 1 0-6 0M9 6a3 3 0 1 0 6 0 3 3 0 1 0-6 0M10.5 8.5 8.5 14M13.5 8.5l2 5.5",
     show: ["summary.largestWalletPercent", "summary.top10WalletsPercent", "summary.snipersBoughtPercent", "summary.snipersStillHoldPercent", "summary.linkedGroupsPercent"],
   },
+  "buyers-sellers": {
+    job: "token",
+    line: "Who is buying it and who is selling, in the last hour, day or week.",
+    icon: "M8 19V5M4.5 8.5 8 5l3.5 3.5M16 5v14M12.5 15.5 16 19l3.5-3.5",
+    show: ["wallets.buying", "wallets.selling", "wallets.net_usd", "launch.early_buyers.sold_all"],
+  },
   "dev-wallet": {
     job: "token",
     line: "What the creator bought, sold, burned and claimed.",

@@ -118,6 +118,16 @@ const INSIDER_WORDS = /\b(operators?|who (really )?(controls?|runs?|is behind)|s
 const INSIDER_FULL_WORDS = /\b(twins?|depth=full|full depth|in full)\b/i;
 // A wallet's trading record: Trader Profile. "trades" alone can be a token's trades, so only these lead to it.
 const TRADER_WORDS = /\b(traders?|traded|trading (record|history)|track record|pnl|p&l|win rate|smart money|profitable|made money|make money|lost money)\b/i;
+// Who is on each side of a token's trades: Buyers & Sellers. "buy" and "sell" alone ask about a price, a size or the risk,
+// so it takes people doing it ("who is buying", "are whales selling") or the two sides by name.
+const FLOW_WORDS =
+  /\b(buyers?|sellers?|net (in|out)?flows?|token flows?|accumulat(e|es|ing|ion|ors?)|(buy|sell)(ing)? pressure|buying (or|and|vs\.?) selling|(who|who'?s|whales?|wallets?|people|smart money|traders?|anyone|everyone)\b[^.?!]{0,20}\b(buying|selling|dumping|bought|sold))\b/i;
+// "What has wallet 0x… been buying?" is about the wallet, not a token.
+const ONE_WALLET = /\bwallet\s+0x/i;
+const flowAsked = (q: string) => FLOW_WORDS.test(q) && !ONE_WALLET.test(q);
+/** The window a question about buyers and sellers names: "" for the API's own 24 hours. */
+const flowWindow = (q: string) =>
+  /\b(1 ?h|(last|past|this|an|one|1) hour|right now)\b/i.test(q) ? "?window=1h" : /\b(7 ?d(ays?)?|seven days|week)\b/i.test(q) ? "?window=7d" : "";
 // What an address is. "safe" alone asks about risk, and so does "a safe token"; "a Safe" asks whether the address is
 // a Safe multisig.
 const PROFILE_WORDS =
@@ -256,6 +266,10 @@ const GATEWAY_PATHS: Record<string, (question: string) => string | null> = {
     const address = addressIn(q);
     return address && HOLDER_WORDS.test(q) ? `/holders/${address}` : null;
   },
+  "buyers-sellers": (q) => {
+    const address = addressIn(q);
+    return address && flowAsked(q) ? `/buyers/${address}${flowWindow(q)}` : null;
+  },
   "token-report": (q) => {
     const address = addressIn(q);
     return address && REPORT_WORDS.test(q) ? `/report/${address}` : null;
@@ -362,6 +376,7 @@ export const GATEWAY_USAGE: Record<string, string> = {
   "tokyo-futuro-job-finder": "/jobs?q=<the work you're after> (optional: &min_reward=<ZENI>&max_reward=<ZENI>&sort=new|reward&limit=<1-20>&agent_id=<ERC-8004 id>)",
   "dev-wallet": "/dev/<token contract address>",
   "holders-bundles": "/holders/<token contract address>",
+  "buyers-sellers": "/buyers/<token contract address> (Robinhood Chain; optional: ?window=1h|24h|7d, 24h when left out)",
   "token-report": "/report/<token contract address> (optional: ?since=<unix seconds> for the creator's token moves after that time)",
   "address-profile": "/address/<any address> (optional: ?chain=base)",
   "stock-token-gap": "/gap?symbol=<ticker> or /gap/<Stock Token address> (Robinhood Chain only; optional: &explain=1 or ?explain=1)",
@@ -387,6 +402,7 @@ export const GATEWAY_USAGE: Record<string, string> = {
 export const MISSING_INPUT: Record<string, string> = {
   "dev-wallet": "a token contract address, and the word creator or dev",
   "holders-bundles": "a token contract address, and the word holders or bundles",
+  "buyers-sellers": "a token contract address, and the word buyers or sellers",
   "token-report": "a token contract address, and the word report",
   "address-profile": "an address",
   "stock-token-gap": "a ticker such as AAPL or a Stock Token's address, and the word gap",
@@ -423,6 +439,7 @@ const EXAMPLE_QUESTIONS: Record<string, string> = {
   "tokyo-futuro-job-finder": "Find a Tokyo Futuro job about counting payouts on the job board",
   "dev-wallet": "What did the creator of $AUTONOMO do with their tokens?",
   "holders-bundles": "Who holds $AUTONOMO? Check holders, bundles and snipers",
+  "buyers-sellers": "Who is buying and who is selling $AUTONOMO today?",
   "token-report": "Give me a full report on $AUTONOMO",
   "address-profile": "What kind of address is 0x92a99FBD386F87277b6009BFF4C56728Ec5f7354?",
   "stock-token-gap": "What is the price gap on the AAPL stock token?",
@@ -488,13 +505,15 @@ export function intentKeywords(question: string) {
   // Depth words name one API, so they win over every other, a report aside. Insider words come first: "full depth"
   // there means Insider Check's deeper read, not a pool.
   if (aboutToken && INSIDER_WORDS.test(question) && !REPORT_WORDS.test(question)) extra.push("insider", "check", "control");
-  else if (hasAddress && TRADER_WORDS.test(question) && !REPORT_WORDS.test(question)) extra.push("trader", "trading", "record");
+  // "Is smart money buying 0x…?" is about that token's buyers, not about one wallet's record.
+  else if (hasAddress && TRADER_WORDS.test(question) && !REPORT_WORDS.test(question) && !flowAsked(question)) extra.push("trader", "trading", "record");
   else if (aboutToken && DEPTH_WORDS.test(question) && !REPORT_WORDS.test(question)) extra.push("pool", "depth");
   else if (aboutToken && CHART_WORDS.test(question) && !REPORT_WORDS.test(question)) extra.push("token", "chart", "candles");
   else if (GAP_WORDS.test(question) && stockIn(question) && !(aboutToken && (REPORT_WORDS.test(question) || DEV_WORDS.test(question) || HOLDER_WORDS.test(question)))) extra.push("stock", "gap");
   else if (aboutToken && REPORT_WORDS.test(question)) extra.push("token", "report");
   else if (aboutToken && DEV_WORDS.test(question)) extra.push("dev", "wallet", "tracker", "creator");
   else if (aboutToken && HOLDER_WORDS.test(question)) extra.push("holders", "bundles", "snipers");
+  else if (aboutToken && flowAsked(question)) extra.push("buyers", "sellers");
   else if (hasAddress && PROFILE_WORDS.test(question)) extra.push("address", "profile");
   else if (/\b(safe|rug|risk|scam|legit)\b/i.test(question)) extra.push("risk", "rug");
   else if (hasAddress && /\b(wallet|portfolio|holdings?|holds?|balances?|owns?)\b/i.test(question)) extra.push("wallet", "portfolio");
@@ -808,7 +827,27 @@ export function answerFrom(data: unknown): string {
       const fee = typeof d.feeUsd === "number" ? ` Fee: $${d.feeUsd < 0.01 ? d.feeUsd.toPrecision(2) : d.feeUsd.toFixed(2)}.` : "";
       return `${d.summary}${fee}`;
     }
-    // Wallet portfolio: total, then the biggest holdings.
+    // Buyers & Sellers: both sides in one line, the biggest of each, then what the launch's early wallets do.
+    if (d.wallets && Array.isArray(d.top_buyers) && Array.isArray(d.top_sellers)) {
+      const w = d.wallets;
+      const name = d.symbol ? `$${d.symbol}` : "this token";
+      const span = { "1h": "hour", "24h": "24 hours", "7d": "7 days" }[String(d.window?.asked)] ?? "24 hours";
+      if (!w.trading) return `No wallet traded ${name} on Robinhood Chain in the last ${span}.`;
+      const people = (n: number) => `${n} wallet${n === 1 ? "" : "s"}`;
+      const signed = (n: number) => `${n >= 0 ? "+" : "-"}${compactUsd(Math.abs(n))}`;
+      const row = (label: string, x: Record<string, any> | undefined) =>
+        x ? `• ${label}: ${String(x.wallet).slice(0, 8)}…, ${signed(x.net_usd)} net${typeof x.net_percent_of_supply === "number" ? ` (${Math.abs(x.net_percent_of_supply)}% of the supply)` : ""}${x.exempted_at_launch ? ", let in early by the launch" : ""}` : "";
+      const early = d.launch?.early_buyers;
+      const letIn = d.launch?.exempted_trading;
+      return [
+        `${name}, last ${span}: ${people(w.buying)} buying, ${w.selling} selling, ${w.in_and_out} in and out. Bought ${compactUsd(w.bought_usd)}, sold ${compactUsd(w.sold_usd)} (net ${signed(w.net_usd)}).`,
+        row("Biggest buyer", d.top_buyers[0]),
+        row("Biggest seller", d.top_sellers[0]),
+        early ? `• First-hour buyers: ${early.sold_all} of ${early.wallets} have sold everything` : "",
+        letIn?.trading ? `• Wallets its launch let in early: ${letIn.trading} traded, ${letIn.selling} selling` : "",
+        "Trades against ETH, WETH or USDG only. Data, not financial advice.",
+      ].filter(Boolean).join("\n");
+    }
     // Trader Profile: the record in one line, then the positions with the most realized either way.
     if (d.stats && Array.isArray(d.recent_trades) && typeof d.indexed_since === "string") {
       const s = d.stats;
@@ -825,6 +864,7 @@ export function answerFrom(data: unknown): string {
         "Gains count only tokens the index saw it buy. Data, not financial advice.",
       ].join("\n");
     }
+    // Wallet portfolio: total, then the biggest holdings.
     if (typeof d.totalUsd === "number" && Array.isArray(d.tokens)) {
       const rows = [
         d.eth?.amount > 0 ? `• ETH: ${Number(d.eth.amount).toPrecision(3)} (${compactUsd(d.eth.valueUsd ?? 0)})` : "",

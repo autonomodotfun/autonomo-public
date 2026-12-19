@@ -3,6 +3,17 @@
 What shipped on [autonomo.fun](https://autonomo.fun), newest first. Development happens in a private repo; this
 repo gets a copy of each release.
 
+## December 19, 2026
+
+- **Buyers & Sellers: who is buying a token and who is selling it, as a new official API.**
+  `autonomo.fun/x/buyers-sellers/buyers/<token>`, $0.03 a call ($0.015 at the holder price), over the last hour, 24
+  hours or 7 days. It reads the same index of every trade on Robinhood Chain as Trader Profile: how many wallets are
+  buying and how many selling, the net in dollars, ETH and tokens, and the 10 biggest of each. For a token from the
+  launchpad it also says what the wallets its launch let in early are doing, and how many of its first-hour buyers have
+  sold everything. Contracts are counted apart, and every answer says how much of the volume has no wallet behind it.
+  It reads trades against ETH, WETH and USDG: a token paired with anything else, such as a Stock Token, gets an answer
+  that names its pair and costs nothing.
+
 ## December 18, 2026
 
 - **Four new official APIs on U.S. public data.** Wallet Check says whether OFAC's sanctions list names a wallet,

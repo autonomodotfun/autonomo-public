@@ -37,6 +37,10 @@
       "destination": "/api/trader?wallet=:wallet"
     },
     {
+      "source": "/v1/buyers/:token",
+      "destination": "/api/buyers?token=:token"
+    },
+    {
       "source": "/v1/portfolio/:wallet",
       "destination": "/api/portfolio?wallet=:wallet"
     },

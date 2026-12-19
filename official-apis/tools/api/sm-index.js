@@ -31,7 +31,7 @@ async function watch(db, outcome) {
   } catch {
     if (Date.now() - dbAlertAt < DB_ALERT_MS) return;
     dbAlertAt = Date.now();
-    await alertTeam("Smart Money index can't reach its database", ["The index and Trader Profile are stopped until it answers."]);
+    await alertTeam("Smart Money index can't reach its database", ["The index, Trader Profile and Buyers & Sellers are stopped until it answers."]);
   }
 }
 

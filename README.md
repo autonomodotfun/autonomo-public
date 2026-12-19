@@ -52,6 +52,7 @@ Each one is at `https://autonomo.fun/x/<address>` and costs a few cents a call. 
 | Token Report | `token-report/report/<token>` | Everything on one token: a green, orange or red light with the reasons. | Robinhood Chain, Base |
 | Risk Checker | `token-risk/risk/<token>` | A rug-risk score: low, medium or high | Robinhood Chain, Base |
 | Holders & Bundles | `holders-bundles/holders/<token>` | Who really holds a token, linked wallets and snipers | Robinhood Chain, Base |
+| Buyers & Sellers | `buyers-sellers/buyers/<token>` | Who is buying a token and who is selling, over an hour, a day or a week | Robinhood Chain |
 | Dev Wallet Tracker | `dev-wallet/dev/<token>` | What a token's creator bought, sold, locked and launched before | Robinhood Chain, Base |
 | Insider Check | `insider-check/insider/<token>` | Who really controls a launch, and what else they launched | Robinhood Chain launchpad |
 | Token Lookup | `token-lookup/price/<token>` | A token's live price and market cap | Robinhood Chain, Base |

@@ -218,6 +218,18 @@ export const BAZAAR_LISTINGS: Record<keyof typeof EXAMPLES, Listing> = {
     tags: ["holders", "bundles", "snipers", "base", "robinhood-chain"],
     ...bothChains,
   },
+  "buyers-sellers": {
+    routeTemplate: "/x/buyers-sellers/buyers/:token",
+    description:
+      "Who is buying and who is selling a token on Robinhood Chain over the last hour, 24 hours or 7 days, from Autonomo's index of every trade: wallets on each side, the net in dollars, ETH and tokens, the 10 biggest buyers and sellers, what wallets its launch let in early are doing, how many first-hour buyers sold out, and how much volume has no wallet behind it. Trades against ETH, WETH or USDG.",
+    tags: ["buyers", "sellers", "flows", "trading", "robinhood-chain"],
+    ...token("The"),
+    pathParams: { token: "0x7bc72c2e5619ead572ac8284775cfc48c557ccaa" },
+    query: { window: "24h" },
+    querySchema: {
+      properties: { window: { type: "string", enum: ["1h", "24h", "7d"], description: "Optional: how far back. 24h when left out" } },
+    },
+  },
   "token-report": {
     routeTemplate: "/x/token-report/report/:token",
     description:

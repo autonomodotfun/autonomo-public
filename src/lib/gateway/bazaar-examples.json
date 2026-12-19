@@ -2210,5 +2210,154 @@
       "name": "U.S. Department of the Treasury, Daily Treasury Par Yield Curve Rates",
       "url": "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve"
     }
+  },
+  "buyers-sellers": {
+    "token": "0x7bc72c2e5619ead572ac8284775cfc48c557ccaa",
+    "symbol": "VELA",
+    "chain": "robinhood",
+    "window": {
+      "asked": "24h",
+      "from": "2026-12-18T05:22:41.000Z",
+      "to": "2026-12-19T05:22:41.000Z"
+    },
+    "indexed_since": "2026-12-17T05:22:41.000Z",
+    "wallets": {
+      "trading": 30,
+      "buying": 18,
+      "selling": 1,
+      "in_and_out": 11,
+      "bought_usd": 1966.53,
+      "sold_usd": 1824.72,
+      "net_usd": 141.82,
+      "net_eth": 0.091254,
+      "net_tokens": "10000000.000000001343571428",
+      "net_percent_of_supply": 1,
+      "buys": 30,
+      "sells": 29,
+      "new_buyers": 30
+    },
+    "top_buyers": [
+      {
+        "wallet": "0xf1ca3f0ac0e6fa2ff418e1d0be742aae5fd65e8c",
+        "kind": "wallet",
+        "buys": 1,
+        "sells": 0,
+        "bought_usd": 52.46,
+        "sold_usd": 0,
+        "net_usd": 52.46,
+        "net_eth": 0.033757,
+        "net_tokens": "13198435.283176175542762844",
+        "net_percent_of_supply": 1.32,
+        "first_trade": "2026-12-19T00:53:32.000Z",
+        "last_trade": "2026-12-19T00:53:32.000Z",
+        "new_buyer": true,
+        "exempted_at_launch": false,
+        "labels": []
+      },
+      {
+        "wallet": "0x43bd8072eae4864e449de62d89c098747b89a955",
+        "kind": "wallet",
+        "buys": 1,
+        "sells": 0,
+        "bought_usd": 47.01,
+        "sold_usd": 0,
+        "net_usd": 47.01,
+        "net_eth": 0.030251,
+        "net_tokens": "11860508.57140197542516684",
+        "net_percent_of_supply": 1.186,
+        "first_trade": "2026-12-19T00:53:56.000Z",
+        "last_trade": "2026-12-19T00:53:56.000Z",
+        "new_buyer": true,
+        "exempted_at_launch": false,
+        "labels": []
+      }
+    ],
+    "top_sellers": [
+      {
+        "wallet": "0x4390e5b81a9d34afedc062ff9a89998cdeb7d1dd",
+        "kind": "wallet",
+        "buys": 1,
+        "sells": 1,
+        "bought_usd": 20.29,
+        "sold_usd": 504.12,
+        "net_usd": -483.83,
+        "net_eth": -0.311329,
+        "net_tokens": "-154922031.150623768928856547",
+        "net_percent_of_supply": -15.492,
+        "first_trade": "2026-12-19T00:53:24.000Z",
+        "last_trade": "2026-12-19T01:08:35.000Z",
+        "new_buyer": true,
+        "exempted_at_launch": false,
+        "labels": []
+      }
+    ],
+    "by_label": {
+      "launch_insider": {
+        "trading": 0,
+        "buying": 0,
+        "selling": 0,
+        "in_and_out": 0,
+        "bought_usd": 0,
+        "sold_usd": 0,
+        "net_usd": 0,
+        "net_eth": 0,
+        "net_tokens": "0",
+        "net_percent_of_supply": 0
+      }
+    },
+    "launch": {
+      "launched_at": "2026-12-19T00:51:24.000Z",
+      "launch_tx": "0xe90071b41c00773e946b78898b35f244bc1abafa4521cdb95de208b863ccf857",
+      "exempted_wallets": 4,
+      "own_wallets": 1,
+      "exempted_trading": {
+        "trading": 5,
+        "buying": 1,
+        "selling": 0,
+        "in_and_out": 4,
+        "bought_usd": 631.37,
+        "sold_usd": 655.07,
+        "net_usd": -23.7,
+        "net_eth": -0.015253,
+        "net_tokens": "10000000.000000001343571428",
+        "net_percent_of_supply": 1
+      },
+      "early_buyers": {
+        "wallets": 30,
+        "still_open": 18,
+        "sold_all": 12,
+        "bought_percent_of_supply": 53.175,
+        "still_open_percent_of_supply": 16.492
+      }
+    },
+    "contracts": {
+      "trading": 0,
+      "buying": 0,
+      "selling": 0,
+      "in_and_out": 0,
+      "bought_usd": 0,
+      "sold_usd": 0,
+      "net_usd": 0,
+      "net_eth": 0,
+      "net_tokens": "0",
+      "net_percent_of_supply": 0
+    },
+    "coverage": {
+      "from": "2026-12-18T05:00:00.000Z",
+      "volume_usd": 3791.25,
+      "trades": 59,
+      "wallets_percent": 100,
+      "contracts_percent": 0,
+      "no_trader_percent": 0
+    },
+    "notes": [
+      "A wallet is buying when its trades in the window left it with more of the token, selling when they left it with less, and in_and_out when both sides are within 1%. Lists are ranked by net tokens.",
+      "Only trades against ETH, WETH or USDG are read: a pool or curve against another token, such as a Stock Token, isn't in here.",
+      "Trades only: tokens that arrived or left by plain transfer aren't seen. new_buyer means the first buy the index saw by that wallet, since indexed_since.",
+      "coverage says who made the token's volume, counted by whole hours from coverage.from. no_trader_percent is volume the index couldn't tie to anyone.",
+      "exempted_wallets: the accounts this launch let buy before everyone, without the anti-snipe tax, beyond the launch's own people (own_wallets). exempted_trading is what both did in the window.",
+      "early_buyers bought in the first hour. still_open may include tokens moved to another wallet.",
+      "launch_insider (two launches or more chose to exempt the wallet) is the only label so far. Smart money, whale and others come later, once they have been checked."
+    ]
   }
 }

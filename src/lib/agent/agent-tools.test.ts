@@ -94,6 +94,7 @@ test("each new API's example question routes to that API, with the path it needs
   const cases: [string, string, string][] = [
     ["dev-wallet", "dev", "/dev/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96"],
     ["holders-bundles", "holders", "/holders/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96"],
+    ["buyers-sellers", "buyers", "/buyers/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96"],
     ["token-report", "report", "/report/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96"],
     ["insider-check", "insider", "/insider/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96"],
     ["address-profile", "profile", "/address/0x92a99fbd386f87277b6009bff4c56728ec5f7354"],
@@ -138,6 +139,42 @@ test("only Insider Check's own words lead to it, and twins or full depth ask for
     const words = intentKeywords(q);
     assert.ok(words.includes(word) && !words.includes("insider"), `${q} → ${words.join(", ")}`);
   }
+});
+
+test("who is buying or selling a token goes to Buyers & Sellers, with the window it names; other questions keep their APIs", () => {
+  const A = "0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96";
+  const path = (q: string) => gatewayPath("buyers-sellers", q);
+  const asks: [string, string][] = [
+    [`Who is buying ${A}?`, `/buyers/${A}`],
+    [`Biggest sellers of ${A} in the last hour`, `/buyers/${A}?window=1h`],
+    [`Are whales selling ${A} this week?`, `/buyers/${A}?window=7d`],
+    [`Is smart money buying ${A}?`, `/buyers/${A}`],
+    [`Which wallets are accumulating ${A} over 7 days?`, `/buyers/${A}?window=7d`],
+  ];
+  for (const [q, want] of asks) {
+    assert.equal(path(q), want, q);
+    const words = intentKeywords(q);
+    assert.ok(words.includes("buyers") && !words.includes("trader"), `${q} → ${words.join(", ")}`);
+  }
+  const others: [string, string][] = [
+    [`What has the creator of ${A} bought and sold?`, "dev"], [`Who holds ${A}? Any same-block buyers or bundles?`, "holders"], [`Is ${A} safe to buy?`, "risk"],
+    [`What has wallet ${A} traded, and did it make money?`, "trader"], [`Who really controls ${A}?`, "insider"], [`How much can I buy of ${A}?`, "depth"],
+  ];
+  for (const [q, word] of others) {
+    const words = intentKeywords(q);
+    assert.ok(words.includes(word) && !words.includes("buyers"), `${q} → ${words.join(", ")}`);
+  }
+  assert.equal(path(`What has wallet ${A} been buying?`), null);
+});
+
+test("a Buyers & Sellers answer says both sides, the biggest of each and what the early wallets did", () => {
+  const text = answerFrom(EXAMPLES["buyers-sellers"]);
+  assert.match(text, /^\$VELA, last 24 hours: 18 wallets buying, 1 selling, 11 in and out\. Bought \$2\.0K, sold \$1\.8K \(net \+\$142\)\.\n/);
+  assert.match(text, /Biggest seller: 0x4390e5…, -\$484 net \(15\.492% of the supply\)/);
+  assert.match(text, /First-hour buyers: 12 of 30 have sold everything/);
+  assert.match(text, /Data, not financial advice\.$/);
+  const quiet = answerFrom({ ...EXAMPLES["buyers-sellers"], top_buyers: [], top_sellers: [], wallets: { ...EXAMPLES["buyers-sellers"].wallets, trading: 0 } });
+  assert.equal(quiet, "No wallet traded $VELA on Robinhood Chain in the last 24 hours.");
 });
 
 test("an Insider Check answer gives both answers, then the strongest reasons first", () => {

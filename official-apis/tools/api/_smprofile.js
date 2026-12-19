@@ -26,11 +26,11 @@ export const MAX_EXEMPTIONS = 20;
 
 const DAY = 86_400;
 const low = (a) => String(a ?? "").toLowerCase();
-const iso = (sec) => (sec === null || sec === undefined ? null : new Date(Number(sec) * 1000).toISOString());
-const usd = (v) => Math.round(Number(v ?? 0) * 100) / 100;
-const eth = (v) => Math.round(Number(v ?? 0) * 1e6) / 1e6;
+export const iso = (sec) => (sec === null || sec === undefined ? null : new Date(Number(sec) * 1000).toISOString());
+export const usd = (v) => Math.round(Number(v ?? 0) * 100) / 100;
+export const eth = (v) => Math.round(Number(v ?? 0) * 1e6) / 1e6;
 const QUOTE_DECIMALS = { eth: 18, usdg: 6 };
-const amount = (raw, decimals) => {
+export const amount = (raw, decimals) => {
   const whole = String(raw ?? "0").split(".")[0];
   return decimals === null ? null : formatUnits(BigInt(whole), decimals);
 };
@@ -75,6 +75,18 @@ export async function indexState(db) {
   return { since: state.indexed_since, to: state.indexed_to, launches };
 }
 
+/** The answer instead of data when the index hasn't run yet or is more than STALE_SECONDS behind at `now` (ms), as
+ * { status, body }; null when it is fresh enough. */
+export function staleAnswer(state, now) {
+  if (!state) return { status: 503, body: { error: "not_ready", message: "The Smart Money index hasn't started yet." } };
+  const behind = Math.max(0, Math.floor(now / 1000) - state.to);
+  if (behind <= STALE_SECONDS) return null;
+  return {
+    status: 503,
+    body: { error: "index_behind", message: "The Smart Money index is behind the chain, so this answer would be out of date. Try again later.", indexed_to: iso(state.to), behind_seconds: behind },
+  };
+}
+
 /**
  * The profile of `wallet` at `now` (ms). Returns { status, body }: 200 with the profile, or 503 when the index hasn't
  * run yet or is more than STALE_SECONDS behind. `kindOf` and `facts` read the chain (stood in for by tests).
@@ -82,15 +94,9 @@ export async function indexState(db) {
 export async function traderProfile(db, wallet, { now = Date.now(), kindOf = kindFromChain, facts = tokenFacts } = {}) {
   const w = low(wallet);
   const state = await indexState(db);
-  if (!state) return { status: 503, body: { error: "not_ready", message: "The Smart Money index hasn't started yet." } };
+  const stale = staleAnswer(state, now);
+  if (stale) return stale;
   const nowSec = Math.floor(now / 1000);
-  const behind = Math.max(0, nowSec - state.to);
-  if (behind > STALE_SECONDS) {
-    return {
-      status: 503,
-      body: { error: "index_behind", message: "The Smart Money index is behind the chain, so this answer would be out of date. Try again later.", indexed_to: iso(state.to), behind_seconds: behind },
-    };
-  }
   const from = Math.max(state.since, nowSec - WINDOW_DAYS * DAY);
   const fromDay = new Date(from * 1000).toISOString().slice(0, 10);
 

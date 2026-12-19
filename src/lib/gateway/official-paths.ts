@@ -17,6 +17,7 @@ export const OFFICIAL_PATHS: Readonly<Record<string, readonly string[]>> = {
   "token-price": ["/price/:token"],
   "token-risk": ["/risk/:token"],
   "holders-bundles": ["/holders/:token"],
+  "buyers-sellers": ["/buyers/:token"],
   "dev-wallet": ["/dev/:token"],
   "token-report": ["/report/:token"],
   "safe-swap": ["/swap/quote", "/swap/build", "/swap/build/:quote"],
