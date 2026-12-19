@@ -9,7 +9,7 @@ import { TOKEN } from "@/lib/constants";
 import { forward, getGateway, recordCall } from "@/lib/gateway/gateway";
 import { BURN_BPS, noteBurnCall } from "@/lib/payments/burn";
 import { railForAsset } from "@/lib/payments/payments";
-import { ALLOWANCE_ABI, LOCK_MS, OWED_MAX_MS, allowanceEnv, chargeStateOf, makeCallId, type Allowance, type ChargeState, type Sent } from "./allowance-rules";
+import { ALLOWANCE_ABI, LOCK_MS, LOOK_MS, OWED_MAX_MS, allowanceEnv, chargeStateOf, makeCallId, type Allowance, type ChargeState, type Sent } from "./allowance-rules";
 import { noteKnownKey } from "./limit";
 import type { AllowanceDeps } from "./allowance-mode";
 import { decodeHeader, isPaymentRequired, PAYER_HEADER } from "./x402-pass";
@@ -111,49 +111,45 @@ const chain: AllowanceDeps["chain"] = {
     // that times out may have taken it all the same (Dec 13, 2026: a charge whose send timed out landed ~20 s later).
     // Once signed it is handed to onSigned, which stores it with the call's answer BEFORE it is sent (allowance-mode.ts):
     // a charge that is out is always on record, even if this function is stopped right after the send. If onSigned
-    // throws, nothing is sent. An error after the send carries the transaction in `sent` (hash, nonce, bytes), and
-    // allowance-mode.ts keeps the answer held until chargeState says whether it landed.
+    // throws, nothing is sent. Once the charge is stored, an error here doesn't say where it stands: allowance-mode.ts
+    // asks chargeState, and keeps the answer held until that says whether it landed.
     const sent = await withOperatorLock(async () => {
+      let signed = null as Sent | null;
       const send = async (): Promise<Sent> => {
         const pending = await publicClient().getTransactionCount({ address: account.address, blockTag: "pending" });
         const [n, at] = ((await state.get(NONCE)) ?? "0:0").split(":").map(Number);
         const nonce = Date.now() - at < NONCE_TRUST_MS ? Math.max(pending, n) : pending;
         const prepared = await wallet.prepareTransactionRequest({ account, chain: robinhood, to: contract(), data, nonce });
         const raw = (await account.signTransaction(prepared as never)) as Hex;
-        const signed: Sent = { tx: keccak256(raw), nonce, raw };
-        await onSigned(signed);
+        const next: Sent = { tx: keccak256(raw), nonce, raw };
+        await onSigned(next);
+        signed = next;
         try {
           await wallet.sendRawTransaction({ serializedTransaction: raw });
         } catch (e) {
-          const message = String((e as Error)?.message);
-          // Refused for its nonce, so it can't land: sent again below, with the count read again.
-          if (/nonce too low/i.test(message)) throw e;
-          // "already known": this very transaction is with the node already. Anything else, a timeout first, may
-          // have reached it.
-          if (!/already known/i.test(message)) throw Object.assign(e as Error, { sent: signed });
+          // "already known": this very transaction is with the node already.
+          if (!/already known/i.test(String((e as Error)?.message))) throw e;
         }
         // The transaction is out: a nonce that can't be kept must not turn into "nothing was sent". The RPC's own
         // pending count stands in for it.
         await state.set(NONCE, `${nonce + 1}:${Date.now()}`).catch((e) => console.error("operator nonce not kept", (e as Error)?.name));
-        return signed;
+        return next;
       };
       try {
         return await send();
       } catch (e) {
-        // Another sender's transaction took the nonce first: once more, with the count read again.
         if (!/nonce too low/i.test(String((e as Error)?.message))) throw e;
+        // The nonce is used, but the error doesn't say by what: another of the operator's transactions, or this very
+        // charge, which the RPC may have taken on an earlier try. So the chain is asked. Only a charge that can never
+        // land is signed again, once, with the count read again; any other is left to the call's looks.
+        if (signed && (await chain.chargeState({ ...signed, id, callId }, LOOK_MS)) !== "failed") throw e;
         await state.remove(NONCE);
         return send();
       }
     });
-    let receipt;
-    try {
-      // Until the call's time is up, 20 s at most, 1 s at least.
-      const timeout = Math.max(1_000, Math.min(20_000, waitBy.getTime() - Date.now()));
-      receipt = await publicClient().waitForTransactionReceipt({ hash: sent.tx, timeout });
-    } catch (e) {
-      throw Object.assign(e as Error, { sent });
-    }
+    // Until the call's time is up, 20 s at most, 1 s at least.
+    const timeout = Math.max(1_000, Math.min(20_000, waitBy.getTime() - Date.now()));
+    const receipt = await publicClient().waitForTransactionReceipt({ hash: sent.tx, timeout });
     // viem answers with another transaction's receipt when that one took the nonce: then this charge can't land.
     if (receipt.transactionHash.toLowerCase() !== sent.tx.toLowerCase()) throw Object.assign(new Error("charge replaced"), { name: "ChargeReplaced" });
     if (receipt.status !== "success") throw Object.assign(new Error("charge reverted"), { name: "ChargeReverted" });

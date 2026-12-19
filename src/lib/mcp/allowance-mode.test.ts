@@ -69,7 +69,8 @@ const AFTER_SEND = new Set(["ChargeReverted", "ChargeReplaced"]);
  * Stand-ins for the chain, the database and the gateway, recording what happened. A charge fails as `fail` says: by
  * name before anything is signed (or, for AFTER_SEND, once mined); or `sent`, after its transaction was signed and
  * sent, which then lands at once (`lands`), can never land (`dies`), or stays unknown until land() or kill(). As the
- * real one does, a charge hands its signed transaction to `onSigned` before sending it, and sends nothing if that throws.
+ * real one does, a charge hands its signed transaction to `onSigned` before sending it, and sends nothing if that
+ * throws; and its error never says that anything was sent: only chargeState does.
  */
 function fakes({ allowance = open(), chargeable = 500_000n, upstream = 200, payee = true, price = PRICE, answer = { score: "low" } as unknown } = {}) {
   const log: string[] = [];
@@ -99,12 +100,11 @@ function fakes({ allowance = open(), chargeable = 500_000n, upstream = 200, paye
         const tx = (name && goesOut ? hash(++n) : `0xtx${++n}`) as Hex;
         const sent: Sent = { tx, nonce: n, raw: `0xf8${n}` };
         await how.onSigned(sent);
-        if (name && !goesOut) throw Object.assign(new Error(name), { name });
         if (name) {
           if (lands) onChain.set(callId, tx);
-          else if (dies) dead.add(tx);
+          else if (dies || AFTER_SEND.has(name)) dead.add(tx);
           else inFlight.set(callId, tx);
-          throw Object.assign(new Error(name), { name, sent });
+          throw Object.assign(new Error(name), { name });
         }
         onChain.set(callId, tx);
         return { tx };
@@ -331,6 +331,21 @@ test("a charge sent and seen to land while the call waits gives the answer", asy
   assert.ok(!f.log.some((l) => l.startsWith("alert")));
 });
 
+test("an error after a charge is on record never means by itself that nothing was charged", async () => {
+  // Fix review, FR-03: the same signed charge reached the chain before the call's own send did, so the call's attempts
+  // ended in errors. Before, it took them for its charge's failure: it said "Nothing was charged" of a charge that had
+  // landed, and deleted the charge's record and the answer it had paid for.
+  for (const name of ["AlreadyCharged", "TransactionExecutionError", "TimeoutError"]) {
+    const f = fakes();
+    f.fail(name, { sent: true, lands: true });
+    const result = await allowancePayer({ key, origin: ORIGIN, deps: f.deps }).call("token-risk", "/risk/0xabc");
+    assert.equal(result.isError, undefined, name);
+    assert.deepEqual(JSON.parse(textOf(result)), { score: "low" });
+    assert.deepEqual(f.recorded.map((r) => [r.settled, r.tx]), [[true, hash(1)]], "the call's row is paid");
+    assert.ok(!f.log.some((l) => l.startsWith("alert")), "nothing failed, so nobody is told it did");
+  }
+});
+
 // ---------- The same call again soon after: its answer again, not a second charge
 
 test("the same call again from the key within two minutes gets the answer it paid for, not a second charge", async () => {
@@ -527,10 +542,29 @@ test("the watch leaves a wallet alone while one of its calls runs", async () => 
   f.land();
   const until = new Date(NOW.getTime() + 60_000);
   assert.equal(await f.deps.state.acquire(lockName(OWNER), until, NOW), true);
+  f.log.length = 0;
   assert.deepEqual(await settlePending(f.deps), { settled: 0, dropped: 0 }, "the running call settles it itself");
+  assert.ok(!f.log.some((l) => l.startsWith("chargeState")), "not even asked about: asking can send it, and that is the call's to do (FR-03)");
   assert.ok(f.kv.has(pendingName(OWNER)));
   await f.deps.state.release(lockName(OWNER), until);
   assert.deepEqual(await settlePending(f.deps), { settled: 1, dropped: 0 });
+});
+
+test("the watch does nothing about a charge its call settled just before the watch took the wallet's lock", async () => {
+  const f = fakes();
+  f.fail("TimeoutError", { sent: true });
+  await allowancePayer({ key, origin: ORIGIN, deps: f.deps }).call("token-risk", "/risk/0xabc");
+  f.land();
+  const { list } = f.deps.state;
+  f.deps.state.list = async (prefix) => {
+    const rows = await list(prefix);
+    f.kv.delete(pendingName(OWNER)); // settled between the watch's list and its lock
+    return rows;
+  };
+  f.log.length = 0;
+  assert.deepEqual(await settlePending(f.deps), { settled: 0, dropped: 0 });
+  assert.ok(!f.log.some((l) => /^(chargeState|settle|alert|flush)/.test(l)), "read again inside the lock: gone");
+  assert.equal(f.kv.has(lockName(OWNER)), false);
 });
 
 test("held answers go after their hour, unless their charge is still pending", async () => {

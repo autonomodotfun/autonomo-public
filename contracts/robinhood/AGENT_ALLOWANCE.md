@@ -126,14 +126,20 @@ Used on Dec 13, 2026 (checked on chain after the deploy, and the code on chain i
    (`CALL_BUDGET_MS`, well inside the function's 150 s): the receipt, then looks 3 s apart, each cut at 10 s. Once the
    charge lands, the row is marked paid, the record cleared and the answer given. If it isn't seen to land in that
    time, the call itself says the answer is held and the charge is pending. A charge isn't sent in the last 10 s of
-   that time (nothing is charged, the answer is withheld). Only that one signed transaction is ever sent for the call
-   (sent again as it is if the node lost it), so it can't be charged twice. A pending charge always ends: it lands (the
-   call is marked paid, and the allowance tool gives the held answer for an hour after the call), or its nonce goes to
-   another transaction and it can never land (nothing is charged, the answer is dropped). The wallet's next call
-   settles it first, and the watch every 10 minutes. "Its nonce went to another transaction" is read at one block:
-   the block number once, then the operator's mined count and the call id as of that block, so two RPC nodes at
-   different blocks can't make a landed charge look failed (a node without that block fails the read, and the charge
-   stays pending).
+   that time (nothing is charged, the answer is withheld). One signed transaction is out for a call at a time: it is
+   sent again as it is if the node lost it, and another is signed, once, only when the chain shows that the first can
+   never land, its nonce having gone to another transaction. So a call can't be charged twice, and the contract refuses
+   a call id it has charged. **Since Dec 19 only the chain says where a charge on record stands, never the error its
+   send ended in.** "Nonce too low" can mean that this very charge is mined already: the RPC may have taken it on an
+   earlier try, and before Dec 19 the watch could send it first. The server used to put it down to another transaction:
+   it signed again, the contract refused that, and the call said that nothing was charged, with its record and its
+   answer deleted, when it had been charged once. A pending charge always ends: it lands (the call is marked paid, and
+   the allowance tool gives the held answer for an hour after the call), or its nonce goes to another transaction and
+   it can never land (nothing is charged, the answer is dropped). The wallet's next call settles it first, or the
+   watch, every 10 minutes. The watch takes the wallet's lock before it asks about a charge, so it never sends the
+   charge of a call that still runs. "Its nonce went to another transaction" is read at one block: the block number
+   once, then the operator's mined count and the call id as of that block, so two RPC nodes at different blocks can't
+   make a landed charge look failed (a node without that block fails the read, and the charge stays pending).
 5. Everything goes by wallet, since a wallet's allowances share its balance and approval: its calls run one at a time
    (across all its keys), and while a charge of the wallet is pending its calls wait. Closing an allowance, its end or
    a payee's removal can't keep a wallet waiting: nothing is owed after a failed charge.

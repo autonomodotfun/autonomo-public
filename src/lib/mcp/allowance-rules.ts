@@ -249,9 +249,9 @@ export async function chargeStateOf(nonce: number, r: ChargeReads): Promise<Char
 /**
  * A charge on its way: stored, with its answer (Held), once it is signed and before it is sent, and removed when the
  * call sees it land or sees that it can't. If the call ends first, or is stopped, the record stays: the wallet's next
- * call waits until the charge has landed or can no longer land, and the watch settles it too. Only this one signed
- * transaction is ever sent for the call, so it can't be charged twice; the contract also refuses a call id it has
- * charged (AlreadyCharged).
+ * call waits until the charge has landed or can no longer land, and the watch settles it too. If the node loses it, it
+ * is sent again as it is; another transaction is signed for the call, and takes its place here, only once this one can
+ * never land. So the call can't be charged twice; the contract also refuses a call id it has charged (AlreadyCharged).
  *
  * `row` is the call's row in gateway_calls, marked paid once the charge is seen.
  */

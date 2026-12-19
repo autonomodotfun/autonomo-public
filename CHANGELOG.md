@@ -14,6 +14,12 @@ repo gets a copy of each release.
   It reads trades against ETH, WETH and USDG: a token paired with anything else, such as a Stock Token, gets an answer
   that names its pair and costs nothing.
 
+- **Agent keys: a call no longer says "Nothing was charged" when its charge landed.** If the network was slow to take a
+  charge, the server's own check, run every 10 minutes, could send that same charge first. The call then mistook the
+  network's answer for a failed payment: it withheld the API's answer and said nothing was charged, though the
+  [allowance](https://autonomo.fun/mcp/allowance) had been charged, once. Now the server asks the chain before it calls
+  a charge failed or signs it again, and the check leaves a wallet alone while one of its calls is running.
+
 ## December 18, 2026
 
 - **Four new official APIs on U.S. public data.** Wallet Check says whether OFAC's sanctions list names a wallet,
