@@ -36,6 +36,10 @@ export const OFFICIAL_PATHS: Readonly<Record<string, readonly string[]>> = {
   "page-reader": ["/page"],
   "ostrapad-offer-finder": ["/offers"],
   "tokyo-futuro-job-finder": ["/jobs"],
+  "wallet-check": ["/wallet-check/:address"],
+  "stock-company": ["/company", "/company/:token"],
+  "macro-brief": ["/macro"],
+  "public-data": ["/data/:source"],
 };
 
 /** The host every official API shares. */

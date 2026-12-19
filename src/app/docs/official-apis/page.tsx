@@ -8,7 +8,7 @@ import { Page, Section, Table } from "../ui";
 
 export const metadata: Metadata = {
   title: "Official APIs",
-  description: `The APIs Autonomo runs for ${TOKEN.chainName}: token prices, new launches, rug-risk checks, creators and holders, transactions and payments, wallets, gas, website and endpoint checks, web pages and open jobs on Tokyo Futuro, payable per call in USDG or ${TOKEN.symbol}, or USDC on Base. Most read Base too.`,
+  description: `The APIs Autonomo runs for ${TOKEN.chainName}: token prices, new launches, rug-risk checks, creators and holders, transactions and payments, wallets, gas, website and endpoint checks, web pages, open jobs on Tokyo Futuro, sanctions checks, SEC filings and US economic data, payable per call in USDG or ${TOKEN.symbol}, or USDC on Base. Most read Base too.`,
 };
 
 const HOST = (process.env.NEXT_PUBLIC_SITE_URL ?? "https://autonomo.fun").replace(/^https?:\/\//, "").replace(/\/+$/, "");
@@ -29,6 +29,10 @@ const OFFICIAL_APIS: { name: string; slug: string; path: string; about: string }
   { name: "Pool Depth", slug: "pool-depth", path: "/depth/<token>", about: "What a buy or a sell of a token would really cost, quoted on chain at one block in its own pools or launchpad curve: what comes out for each size in dollars, the average price, the price impact and the whole cost with fees, what a round trip loses, the largest buy and sell under 2% and 5% impact, each pool's price, fee and liquidity, and whether a sell goes through at all. Your own sizes with ?sizes=100,500,1000. Robinhood Chain only, one pool per trade" },
   { name: "Token Chart", slug: "token-chart", path: "/chart/<token>", about: "Price candles and volume of a token on Robinhood Chain, from its own trades: 1m, 5m, 15m, 1h, 4h or 1d, up to 500 candles, every Uniswap v4 pool and launchpad curve against ETH, WETH or USDG merged by volume, with optional indicators (sma, ema, rsi, macd, atr, vwap). Add ?interval=, limit= and indicators=" },
   { name: "Stock Token Gap", slug: "stock-token-gap", path: "/gap/<token>", about: "How far a Robinhood Stock Token's pool price is from its reference price (its Chainlink feed, or Robinhood's own bid and ask for tokens without one): the gap in percent, both prices, how old the reference is, what the pool could pay out, the multiplier, and a state that says whether the two can be compared, such as when US trading is closed. By ticker: /gap?symbol=AAPL. Only tokens on Robinhood's own list" },
+  { name: "Stock Company", slug: "stock-company", path: "/company/<Stock Token>", about: "The company behind a Robinhood Stock Token, from SEC EDGAR (or ?symbol=AAPL): who it is, its newest filings in plain words, warning flags from the last 90 days (a late filing, a notice to delist its shares, a restatement, an auditor change, bankruptcy), insiders' open-market buys and sells apart from awards and tax, and key figures for its latest year, quarter and balance sheet" },
+  { name: "Wallet Check", slug: "wallet-check", path: "/wallet-check/<address>", about: "Before paying a wallet or taking its money: whether OFAC's sanctions list names it, listed addresses among its newest transactions, and every spending permission it has left open, with what each could take now and an unsigned transaction to revoke it. Not being listed isn't a clearance: OFAC's address listings aren't complete" },
+  { name: "Macro Brief", slug: "macro-brief", path: "/macro", about: "US inflation (CPI and core, year over year, and CPI month over month), unemployment and the payroll change from the Bureau of Labor Statistics, and the Treasury yield curve with its 10y-2y and 10y-3m spreads, each with its period and source" },
+  { name: "Public Data", slug: "public-data", path: "/data/<sec|ofac|bls|treasury>", about: "US government data as each agency publishes it: any SEC filer's newest filings or key figures (?ticker=), whether OFAC's sanctions list names an address (?address=), up to 5 BLS monthly series (?series=), or the Treasury yield curve for up to 20 days (?days=)" },
   { name: "Tx Preview", slug: "tx-preview", path: "/preview", about: "What unsigned calls would do, before anyone signs. POST 1 to 3 calls as JSON (or GET with ?request= when they are short) and they are simulated in order on the latest block: whether each succeeds or reverts and why, gas and fee, every balance change of the sender, approvals with unlimited ones marked, who else receives funds, and the contracts touched, with their age and whether they are verified. Never a key, a signature or a signed transaction. True for the block it ran at, and not a security audit" },
   { name: "Payment Check", slug: "payment-check", path: "/payment/<hash>", about: "Did an x402 payment settle? Who paid whom, how much in USDG or $AUTONOMO, and who paid the gas. Add ?to=, amount= or asset= for a yes or no match on a receipt" },
   { name: "Gas Now", slug: "gas-now", path: "/gas", about: "The current gas price and what it costs in ETH and USD to send ETH, send USDG, buy on a launchpad curve or launch a token, measured from recent transactions" },
@@ -57,6 +61,7 @@ const READS_BASE = new Set([
   "tx-preview",
   "payment-check",
   "gas-now",
+  "wallet-check",
 ]);
 
 // The wallets the official APIs use since Nov 3, 2026, when payments and the Verified tokens moved to the Safe.
@@ -95,8 +100,8 @@ export default function OfficialApisPage() {
       <p>
         The ones marked <b>Reads Base</b> also answer for Base: add <code>chain=base</code>, or leave it out and they look on
         Base by themselves when the token, wallet or transaction isn&apos;t on {TOKEN.chainName}. The answer says which
-        chain it came from. <code>chain=robinhood</code> keeps them on {TOKEN.chainName}. Address Profile and Tx Preview
-        never switch by themselves, since every address exists on both chains.
+        chain it came from. <code>chain=robinhood</code> keeps them on {TOKEN.chainName}. Address Profile, Tx Preview and
+        Wallet Check never switch by themselves, since every address exists on both chains.
       </p>
       {holderPriceEnabled() && (
         <p>

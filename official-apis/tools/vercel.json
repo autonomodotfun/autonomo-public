@@ -129,6 +129,26 @@
       "destination": "/api/tokyojobs"
     },
     {
+      "source": "/v1/wallet-check/:address",
+      "destination": "/api/wallet-check?address=:address"
+    },
+    {
+      "source": "/v1/company/:token",
+      "destination": "/api/company?token=:token"
+    },
+    {
+      "source": "/v1/company",
+      "destination": "/api/company"
+    },
+    {
+      "source": "/v1/macro",
+      "destination": "/api/macro"
+    },
+    {
+      "source": "/v1/data/:source",
+      "destination": "/api/data?source=:source"
+    },
+    {
       "source": "/v1/health",
       "destination": "/api/health"
     }

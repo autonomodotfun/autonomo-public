@@ -55,6 +55,10 @@ const ASK: Record<string, string> = {
   "website-check": "Is example.com a real, safe site?",
   "page-reader": "Read https://example.com and sum it up",
   "trader-profile": "What has wallet 0xWALLET_ADDRESS traded on Robinhood Chain, and did it make money?",
+  "wallet-check": "Is 0x098b716b8aaf21512996dc57eb0615e2383e2f96 on a sanctions list? Check it on Base",
+  "stock-company": "What has the company behind the AAPL Stock Token filed lately, and are insiders selling?",
+  "macro-brief": "What are US inflation and the yield curve doing right now?",
+  "public-data": "Get the Treasury yield curve for the last 5 days",
 };
 
 /** The SDK's shortcut for an API (see SHORTCUTS in sdk/typescript/src/cli.ts), with an example argument. */

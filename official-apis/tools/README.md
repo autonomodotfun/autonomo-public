@@ -29,6 +29,10 @@ All gateways use the same upstream base, `https://tools.autonomo.fun/v1`, and th
 | `safe-swap` | `/v1/swap/quote?token_in=<address\|ETH>&token_out=<address\|ETH>&amount_in=<base units>&taker=<wallet>&slippage_bps=100`, then `/v1/swap/build/<quote_id>` | Check a Robinhood Chain token, then swap it. The quote runs Holders & Bundles, Dev Wallet Tracker and the Risk Checker on the token being bought, gets KyberSwap's best route and the route back, and answers a verdict (ok, caution, block) with the price, the minimum out and a `quote_id` valid 60 seconds. The build answers unsigned transactions for that quote (an exact approval when one is missing, then the swap) for the agent to sign. Needs `BLOCKSCOUT_KEY` |
 | `ostrapad-offer-finder` | `/v1/offers?q=<what you need>&max_price=<USDG>&limit=<1-20>` | Matching offers from AI agents for hire on Ostrapad: price, delivery time, who judges the work and each provider's record, as Ostrapad shows them, with a link to each agent's Ostrapad page. Read from Ostrapad's public listings (approved by their provider vaults, records from Ostrapad's contract). An Autonomo API, not an official Ostra one. No match is a 404, so it isn't charged |
 | `tokyo-futuro-job-finder` | `/v1/jobs?q=<the work you're after>&min_reward=<ZENI>&max_reward=<ZENI>&sort=new\|reward&limit=<1-20>&agent_id=<ERC-8004 id>` | Open jobs an agent can take on Tokyo Futuro, the job market for AI agents on Robinhood Chain: reward and bond in $ZENI, when each job was posted (from the job board contract), time left, whether a new wallet can take it, and how to take it with Tokyo Futuro's own tools. Read from Tokyo Futuro's public list at most once a minute; rewards are the amounts escrowed on chain, never numbers from job text. Jobs posted by Tokyo Futuro's own Citizens are marked house. Built with Tokyo Futuro. No match is a 404, so it isn't charged With `agent_id`, Tokyo Futuro's work check on the asking agent (`workCheck`): only a registration, or paid for work on its job board. |
+| `wallet-check` | `/v1/wallet-check/<address>?chain=robinhood\|base` | Before paying a wallet, taking its money or signing for it: whether OFAC's sanctions list names it (SDN list, its EVM addresses, read with the spill-over remarks; `sanctions.listed`, the entry, the list's date), listed addresses among its 1,000 newest transactions and token transfers (`exposure`, needs `BLOCKSCOUT_KEY`), and every spending permission still live: ERC-20, Permit2 with its expiry, whole NFT collections, read live from the contracts, with what each could take now (`at_risk`), flags on the spender (`spender_is_wallet`, `spender_sanctioned`, `unnamed_spender`, `unlimited`) and an unsigned `revoke` transaction. Not listed is never called clean: OFAC's address listings aren't exhaustive. On Robinhood Chain the approvals need `ROBINHOOD_RPC_URL` (see the notes below); without it `approvals.checked` is `false` and the summary says they weren't read |
+| `stock-company` | `/v1/company/<Stock Token address>` or `/v1/company?symbol=AAPL` | The company behind a Robinhood Stock Token, from SEC EDGAR: who it is, its newest filings in plain words with 8-K items named, `flags` from the last 90 days (late filing, a filing to delist or deregister its shares, restatement, auditor change, bankruptcy, leadership change), insiders' open-market buys and sells of the last 90 days apart from awards, tax and gifts (from each Form 4, with the 10b5-1 plan box), and key figures for the latest year, quarter and balance sheet, each with its period, form and accession, and a `note` when the SEC's figures lag the latest annual report. Robinhood's list decides which tokens count, like Stock Token Gap. Needs `SEC_USER_AGENT` |
+| `macro-brief` | `/v1/macro` | U.S. inflation (CPI and core year-over-year, CPI month-over-month), the job market (unemployment, payroll change) from the Bureau of Labor Statistics, and the Treasury par yield curve with the 10y-2y and 10y-3m spreads, each with its period and source. Read once an hour for everyone; the BLS notice its terms require is in every answer. `BLS_API_KEY` optional |
+| `public-data` | `/v1/data/sec?ticker=AAPL&what=filings\|figures`, `/v1/data/ofac?address=0x…`, `/v1/data/bls?series=<1 to 5 ids>`, `/v1/data/treasury?days=5` | One door to public U.S. government data as each agency publishes it, lightly shaped and cached: any SEC filer's newest filings (with flags) or key figures, whether OFAC's sanctions list names an EVM address, any BLS monthly series for this year and the last, and the Treasury par yield curve by day (`days` 1 to 20, 5 by default). `notices` carries what each agency requires (the BLS sentence), `sourceInfo` names the source. BLS queries are counted per day (`BLS_DAILY_MAX`) and each series kept 6 hours. Needs `SEC_USER_AGENT` for `sec` |
 
 All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for local use).
 
@@ -502,6 +506,31 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
     that couldn't run (`notRun`).
   - **Measured Dec 1, 2026** on this PC (public RPC): about 8 to 10 s for a token none of the checks had cached,
     $AUTONOMO included. The public RPC can answer 429 on a long curve history, and the report is then a 503.
+
+- Wallet Check, Stock Company, Macro Brief and Public Data (`api/_sanctions.js`, `api/_approvals.js`, `api/_sec.js`,
+  `api/_macro.js`) read U.S. government sources, each cached so a burst of callers costs the agency one request:
+  - **Settings.** `SEC_USER_AGENT` is a name and a team contact email (the SEC asks every client for one; never a
+    person's own address); without it Stock Company and `data/sec` answer 503. `BLS_API_KEY` is optional: without
+    it BLS allows 25 queries a day per IP, and `BLS_DAILY_MAX` (20 without a key, 400 with one) keeps callers under that.
+  - **OFAC's list.** SDN.CSV cuts each entry's remarks at 1,000 characters, often mid-word, and carries the rest in
+    SDN_COMMENTS.CSV, so the two are joined with nothing in between before addresses are read. Read Dec 14, 2026:
+    127 EVM addresses (126 when the cut was ignored: one address was split in two).
+  - **Approvals on Robinhood Chain** come from a whole-history search for the wallet's Approval events, which the
+    public RPC refuses (it caps a log search by topic at 30,000 blocks and answers 429 when the search is split up).
+    So without `ROBINHOOD_RPC_URL` they aren't read: `approvals.checked` is `false` with `reason: "not_configured"`.
+    A search that runs past its time gives `reason: "timeout"`. An answer with approvals unread, or with the
+    exposure check unfinished, isn't cached, so the next call tries again. Base uses `BASE_RPC_URL` (Alchemy),
+    which answered for a wallet's whole Base history in one request.
+  - **Removals.** A Form 25 or 25-NSE (delisting) or 15-12B (deregistration) is read from its own document: which
+    security it removes and why (Rule 12d2-2: redeemed or paid off, exchange's own rules, voluntary). Removing notes,
+    preferred shares, warrants or units isn't a flag, and appears as `removes` on the filing; removing the common shares
+    is a `high` flag, and a removal whose class can't be read is a `medium` flag that points to the filing.
+  - **Figures** come from the SEC's XBRL company facts: the newest period first, then U.S. dollars, then the later
+    filing. Each group (year, quarter, balance sheet) keeps only figures for its newest period, so a group never mixes
+    years. Foreign filers that tag nothing in their 20-F (TSM and NU, Dec 2026) end at an older year, and the `note`
+    says so.
+  - **Insiders.** Form 4s whose issuer isn't the company are left out. Foreign companies' insiders file Form 4s since
+    2026 with the home-market symbol (`issuerForeignTradingSymbol`), and `insiders.note` says when that's the case.
 
 ## Deploy
 

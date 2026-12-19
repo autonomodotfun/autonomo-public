@@ -107,6 +107,10 @@ test("each new API's example question routes to that API, with the path it needs
     ["endpoint-health", "endpoint", `/endpoint?url=${encodeURIComponent("https://autonomo.fun/x/token-lookup")}`],
     ["website-check", "website", `/site?url=${encodeURIComponent("autonomo.fun")}`],
     ["token-lookup", "lookup", "/price/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96"],
+    ["wallet-check", "approvals", "/wallet-check/0x098b716b8aaf21512996dc57eb0615e2383e2f96"],
+    ["stock-company", "company", "/company?symbol=AAPL"],
+    ["macro-brief", "macro", "/macro"],
+    ["public-data", "bls", "/data/bls?series=CUUR0000SA0,LNS14000000"],
   ];
   for (const [slug, keyword, path] of cases) {
     const question = exampleQuestion(slug, slug);
@@ -260,6 +264,72 @@ test("a chart question goes to Token Chart with the candle length and indicators
   assert.match(answer, /Data, not financial advice\.$/);
   const empty = answerFrom({ ...EXAMPLES["token-chart"], candles: [], pools: [], indicators: { rsi: [] }, coverage: { first_trade: null, complete: false } });
   assert.match(empty, /\nNo trades in this window\.\nRSI needs more history\nOlder trades are still being read/);
+});
+
+test("the data APIs: a wallet's checks, a Stock Token's company, U.S. macro and agency data each go to their own API", () => {
+  const W = "0x098b716b8aaf21512996dc57eb0615e2383e2f96";
+  const AAPL = "0xaf3d76f1834a1d425780943c99ea8a608f8a93f9";
+  // Wallet Check, and the cheaper OFAC lookup when only the list is asked about.
+  assert.equal(gatewayPath("wallet-check", `Is it safe to pay ${W}?`), `/wallet-check/${W}`);
+  assert.equal(gatewayPath("wallet-check", `Which approvals should ${W} revoke on Base?`), `/wallet-check/${W}?chain=base`);
+  assert.equal(gatewayPath("wallet-check", `What does ${W} hold?`), null);
+  assert.equal(gatewayPath("wallet-check", "Is $AUTONOMO sanctioned?"), null, "a wallet, not the token by name");
+  assert.ok(intentKeywords(`Is ${W} on the OFAC list?`).includes("ofac"));
+  assert.ok(!intentKeywords(`Is ${W} on the OFAC list?`).includes("approvals"));
+  assert.ok(intentKeywords(`Is ${W} sanctioned, and is it safe to pay?`).includes("approvals"));
+  assert.ok(!intentKeywords(`Is ${W} safe to pay?`).includes("risk"), "a wallet to pay isn't a token's rug risk");
+  // Stock Company by ticker or Stock Token address; EPS and CEO aren't tickers.
+  assert.equal(gatewayPath("stock-company", "What's the EPS of AAPL?"), "/company?symbol=AAPL");
+  assert.equal(gatewayPath("stock-company", `Insider selling at ${AAPL}?`), `/company/${AAPL}`);
+  assert.equal(gatewayPath("stock-company", "What is the price gap on AAPL?"), null);
+  assert.ok(intentKeywords("Latest SEC filings of TSLA").includes("company"));
+  assert.ok(intentKeywords("What is the price gap on the AAPL stock token?").includes("gap"), "gap questions stay with the Gap");
+  // "Insiders" beside a ticker is the company's; beside an address alone it is Insider Check's, unless the company is asked.
+  assert.ok(intentKeywords("Are AAPL insiders selling?").includes("company"));
+  assert.ok(intentKeywords(`What has the company behind ${AAPL} filed, and are insiders selling?`).includes("company"));
+  assert.ok(intentKeywords(`Insiders in ${W}`).includes("insider"));
+  // Macro Brief, or Public Data's Treasury curve when days are named.
+  assert.equal(gatewayPath("macro-brief", "Is the yield curve inverted?"), "/macro");
+  assert.equal(gatewayPath("macro-brief", `Price of ${W}`), null);
+  assert.ok(intentKeywords("Latest CPI and unemployment").includes("inflation"));
+  assert.ok(intentKeywords("Treasury yields for the last 10 days").includes("treasury"));
+  // Public Data's four sources.
+  assert.equal(gatewayPath("public-data", "Treasury yield curve over the last 10 days"), "/data/treasury?days=10");
+  assert.equal(gatewayPath("public-data", "Treasury yield curve over the last 90 days"), "/data/treasury?days=20");
+  assert.equal(gatewayPath("public-data", `Is ${W} on OFAC's SDN list?`), `/data/ofac?address=${W}`);
+  assert.equal(gatewayPath("public-data", "SEC filings of MSFT"), "/data/sec?ticker=MSFT");
+  assert.equal(gatewayPath("public-data", "Revenue and net income of BRK.B from the SEC"), "/data/sec?ticker=BRK.B&what=figures");
+  assert.equal(gatewayPath("public-data", "What's new?"), null);
+});
+
+test("the data APIs' answers: the summary and what stands out, each with its period and the agency's notice", () => {
+  const wallet = answerFrom(EXAMPLES["wallet-check"]);
+  assert.match(wallet, /^On OFAC's sanctions list\. /);
+  assert.match(wallet, /\n• OFAC lists it under LAZARUS GROUP \(DPRK3\)\n/);
+  assert.match(wallet, /\nOFAC's list of \d{4}-\d{2}-\d{2}\.$/);
+  const withApproval = answerFrom({
+    ...EXAMPLES["wallet-check"],
+    approvals: { ...EXAMPLES["wallet-check"].approvals, live: [{ kind: "erc20", symbol: "USDC", amount: "unlimited", at_risk: 81.816095, spender: { address: "0xb13c", name: "True Yield Dollar" }, flags: [{ code: "unlimited", severity: "medium" }] }] },
+  });
+  assert.match(withApproval, /\n• unlimited USDC approved to True Yield Dollar, 81\.8161 at risk now \(unlimited\)\n/);
+
+  const company = answerFrom(EXAMPLES["stock-company"]);
+  assert.match(company, /^Apple Inc\. \(AAPL Stock Token\), Nasdaq · Electronic Computers\n/);
+  assert.match(company, /\nYear to 2026-09-26: revenue \$478\.8B · net income \$132\.2B · EPS \$8\.98\n/);
+  assert.match(company, /\nInsiders on the market, 90 days: 0 buys · 28 sells \(\$143\.6M\), 24 under a 10b5-1 plan, from 15 of 27 filings\n/);
+  assert.match(company, /Data, not financial advice\.$/);
+
+  const macro = answerFrom(EXAMPLES["macro-brief"]);
+  assert.match(macro, /^US inflation \(2026-11\): CPI 3\.68% a year · core 2\.89% · -0\.08% on the month\n/);
+  assert.match(macro, /\nJobs \(2026-11\): unemployment 4% \(4\.1% before\) · payrolls -6k \(preliminary\)\n/);
+  assert.match(macro, /\nTreasury yields \(2026-12-11\): 3m 4\.37% · 2y 4\.74% · 10y 4\.88% · 30y 5\.26%; 10y-2y \+14 bps\n/);
+  assert.match(macro, /BLS\.gov cannot vouch for the data/);
+
+  const data = answerFrom(EXAMPLES["public-data"]);
+  assert.match(data, /^2026-12-11: 3m 4\.37% · 2y 4\.74% · 10y 4\.88% · 30y 5\.26%\n2026-12-10: /);
+  assert.match(data, /The agency doesn't endorse this service\.$/);
+  const ofac = answerFrom({ source: "ofac", address: "0x1", listed: false, entries: [], notices: ["n"], sourceInfo: {} });
+  assert.equal(ofac, "0x1 isn't on OFAC's sanctions list (which isn't exhaustive).\nn");
 });
 
 test("a transaction to preview is taken as its JSON or as a transfer in words, and nothing else is guessed", () => {

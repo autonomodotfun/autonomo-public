@@ -13,7 +13,7 @@ export const JOBS: Job[] = [
   { id: "token", title: "Check a token", about: "Before buying: who holds it, who made it and what it trades like." },
   { id: "sign", title: "Before you sign", about: "What a swap or a transaction would cost and do." },
   { id: "address", title: "Know an address", about: "Who you're paying, what they hold and what happened." },
-  { id: "now", title: "What's happening", about: "New launches, gas and open jobs." },
+  { id: "now", title: "What's happening", about: "New launches, gas, the US economy and open jobs." },
   { id: "web", title: "Check the web", about: "Websites, pages and other paid APIs." },
 ];
 const MORE: Job = { id: "more", title: "More", about: "Other APIs listed on Autonomo." };
@@ -92,6 +92,12 @@ const INFO: Record<string, Info> = {
     icon: "M4 19V5M4 19h16M7 14l4-4 3 2 5-6",
     show: ["token.symbol", "state", "gap_pct", "reference.source", "reference.priceUsd", "pool.priceUsd"],
   },
+  "stock-company": {
+    job: "token",
+    line: "The company behind a Stock Token: SEC filings, figures and insider trades.",
+    icon: "M4 21h16M6 21V5h8v16M14 9h4v12M9 8h2M9 12h2M9 16h2",
+    show: ["token.symbol", "company.name", "flags", "filings.latestAnnual.form", "filings.latestAnnual.filed", "insiders.openMarket.sells.valueUsd"],
+  },
   "stoa-quote": { job: "sign", line: "A swap quote from Stoa's router, across every venue it reads.", icon: "M4 20h16M6 20V9M10 20V9M14 20V9M18 20V9M3 9h18l-9-5z" },
   "stoa-safety": { job: "sign", line: "A buy and a sell-back simulated through Stoa's router before you buy.", icon: "M4 20h16M6 20V9M18 20V9M3 9h18l-9-5zM9.5 14l2 2 3.5-4" },
   "address-profile": {
@@ -99,6 +105,12 @@ const INFO: Record<string, Info> = {
     line: "What an address is before you pay it, approve it or trust it.",
     icon: "M8 8a4 4 0 1 0 8 0 4 4 0 1 0-8 0M4 21c1-5 4-7 8-7s7 2 8 7",
     show: ["kind", "contract.name", "contract.verified", "safe.threshold", "safe.official", "labels[].name"],
+  },
+  "wallet-check": {
+    job: "address",
+    line: "Is a wallet on a sanctions list, and what approvals has it left open?",
+    icon: "M3 7h16v13H3zM3 7l13-3v3M8 13.5l2 2 4-4",
+    show: ["flags[].text", "sanctions.listed", "sanctions.entries[].name", "sanctions.list.publishedAt", "approvals.count"],
   },
   "wallet-portfolio": {
     job: "address",
@@ -135,6 +147,18 @@ const INFO: Record<string, Info> = {
     line: "Gas right now, and what common actions cost.",
     icon: "M5 20V5h8v15M4 20h10M13 9h3l2 2v6a1.5 1.5 0 0 0 3 0V9l-3-3M7 9h4",
     show: ["gasPriceGwei", "costs[2].action", "costs[2].feeUsd"],
+  },
+  "macro-brief": {
+    job: "now",
+    line: "US inflation, jobs and the yield curve, as the agencies published them.",
+    icon: "M5 19 19 5M5 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M15 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0",
+    show: ["inflation.cpiYoY.value", "inflation.cpiYoY.period", "labor.unemploymentRate.value", "rates.yields.2y", "rates.yields.10y", "rates.spreadsBps.10y-2y"],
+  },
+  "public-data": {
+    job: "now",
+    line: "US public records: SEC filings, the OFAC list, BLS series and Treasury yields.",
+    icon: "M5 6c0-1.7 3.1-3 7-3s7 1.3 7 3-3.1 3-7 3-7-1.3-7-3zM5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3",
+    show: ["source", "curves[2].date", "curves[2].2y", "curves[2].10y"],
   },
   "tokyo-futuro-job-finder": {
     job: "now",

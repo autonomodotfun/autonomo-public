@@ -5,6 +5,17 @@ repo gets a copy of each release.
 
 ## December 18, 2026
 
+- **Four new official APIs on U.S. public data.** Wallet Check says whether OFAC's sanctions list names a wallet,
+  whether listed addresses show up among its newest transactions, and which spending permissions it has left open,
+  with what each could take now and an unsigned transaction to revoke it, on Robinhood Chain or Base. Not being on
+  the list isn't a clearance: OFAC's address listings aren't complete. Stock Company reads SEC EDGAR for the company
+  behind a Robinhood Stock Token: its newest filings in plain words, flags from the last 90 days such as a late filing
+  or a filing to delist its shares, insiders' open-market buys and sells, and key figures. Macro Brief gives U.S.
+  inflation, jobs and the Treasury yield curve in one call, and Public Data gives SEC filings and figures, the OFAC
+  list, any BLS series and Treasury yields as each agency publishes them. At `autonomo.fun/x/wallet-check`,
+  `/x/stock-company`, `/x/macro-brief` and `/x/public-data`. The Playground knows how to call them, and the
+  [official APIs page](https://autonomo.fun/docs/official-apis) lists each path.
+
 - **Trader Profile: gains a launch handed out no longer count.** On the launchpad, whoever launches a token can exempt
   wallets from its anti-snipe tax, so they buy before everyone and pay none of it. What such a wallet makes on that token
   says nothing about skill, so [Trader Profile](https://autonomo.fun/projects/trader-profile) now leaves it out of the

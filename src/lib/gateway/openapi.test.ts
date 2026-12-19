@@ -8,6 +8,9 @@ import { buildOpenApi, OPENAPI_CONTACT, schemaOf } from "@/lib/gateway/openapi";
 
 const ORIGIN = "https://autonomo.fun";
 const LISTED = Object.keys(BAZAAR_LISTINGS).filter((slug) => slug !== "ostrapad-offer-finder");
+// Macro Brief takes no input at all, and a catalogue wants an input schema for each route, so it is left out.
+const NO_INPUT = new Set(["macro-brief"]);
+const ROUTED = LISTED.filter((slug) => !NO_INPUT.has(slug));
 const gateways = LISTED.map((slug) => ({ slug, name: `Name of ${slug}`, priceUsd: slug === "gas-now" ? "0.005000" : "0.01" }));
 
 type Operation = {
@@ -31,8 +34,8 @@ test("the document has the top-level fields a catalogue requires", () => {
 });
 
 test("every listed official API is one GET route, and nothing else is in it", () => {
-  assert.equal(operations.length, LISTED.length);
-  for (const slug of LISTED) {
+  assert.equal(operations.length, ROUTED.length);
+  for (const slug of ROUTED) {
     const path = operations.find(([p]) => p.startsWith(`/x/${slug}/`));
     assert.ok(path, `${slug} is missing`);
     assert.deepEqual(Object.keys(path[1]), ["get"], `${slug} should only answer GET`);
@@ -43,7 +46,8 @@ test("an API that isn't passed in, or has no listing, is left out", () => {
   // The caller passes only listed, active gateways, so an API taken off the site never appears here.
   assert.ok(!operations.some(([p]) => p.includes("ostrapad")));
   const withOutsider = buildOpenApi([...gateways, { slug: "someone-elses-api", name: "Outside", priceUsd: "0.02" }], { origin: ORIGIN });
-  assert.equal(Object.keys(withOutsider.paths).length, LISTED.length);
+  assert.equal(Object.keys(withOutsider.paths).length, ROUTED.length);
+  assert.ok(!operations.some(([p]) => p.startsWith("/x/macro-brief/")), "a route with no input is left out");
   assert.deepEqual(buildOpenApi([], { origin: ORIGIN }).paths, {});
 });
 

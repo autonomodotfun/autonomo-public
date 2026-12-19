@@ -347,6 +347,50 @@ export const BAZAAR_LISTINGS: Record<keyof typeof EXAMPLES, Listing> = {
       required: ["token_in", "token_out", "amount_in", "taker"],
     },
   },
+  // The four data APIs read U.S. agencies' own publications. The Wallet Check example is the Lazarus Group's address
+  // as OFAC lists it, read on Base.
+  "wallet-check": {
+    routeTemplate: "/x/wallet-check/wallet-check/:address",
+    description:
+      "Checks on a wallet before dealing with it: whether OFAC's sanctions list (SDN) names the address, with the entry and the list's date; listed addresses among its 1,000 newest transactions and token transfers; and every spending permission it has left open (ERC-20, Permit2, whole NFT collections), read live from the contracts, with what each could take now, flags on the spender and an unsigned transaction that revokes it. Not listed is never called clean.",
+    tags: ["sanctions", "ofac", "approvals", "base", "robinhood-chain"],
+    pathParams: { address: "0x098b716b8aaf21512996dc57eb0615e2383e2f96" },
+    pathParamsSchema: { properties: { address: { ...ADDRESS, description: "The wallet to check" } }, required: ["address"] },
+    query: { chain: "base" },
+    querySchema: { properties: { chain: { type: "string", enum: ["robinhood", "base"], description: "Optional: robinhood (the default) or base" } } },
+  },
+  "stock-company": {
+    routeTemplate: "/x/stock-company/company/:token",
+    description:
+      "The company behind a Robinhood Stock Token, from its SEC filings: who it is, its newest filings in plain words with 8-K items named, flags from the last 90 days (late filing, delisting, restatement, auditor change, bankruptcy), insiders' open-market buys and sells apart from awards and tax, and key figures for the latest year, quarter and balance sheet, each traced to the filing it came from. Only tokens on Robinhood's own list.",
+    tags: ["stocks", "sec", "filings", "insiders", "robinhood-chain"],
+    pathParams: { token: "0xaf3d76f1834a1d425780943c99ea8a608f8a93f9" },
+    pathParamsSchema: { properties: { token: { ...ADDRESS, description: "The Stock Token's address. By ticker instead: /company?symbol=AAPL" } }, required: ["token"] },
+  },
+  "macro-brief": {
+    routeTemplate: "/x/macro-brief/macro",
+    description:
+      "U.S. macro numbers from the agencies that publish them: CPI and core CPI year over year and CPI month over month, the unemployment rate and the payroll change from the Bureau of Labor Statistics, and the latest Treasury par yield curve from 1 month to 30 years with the 10y-2y and 10y-3m spreads and whether each is inverted. Each number with its period and source, read once an hour.",
+    tags: ["macro", "inflation", "interest-rates", "treasury", "economics"],
+  },
+  "public-data": {
+    routeTemplate: "/x/public-data/data/:source",
+    description:
+      "Public U.S. government data as each agency publishes it, lightly shaped and cached, with its source and notices: any SEC filer's newest filings with flags, or its key figures (sec); whether OFAC's sanctions list names an EVM address (ofac); any BLS monthly series for this year and the last (bls); and the Treasury par yield curve by day (treasury).",
+    tags: ["sec", "bls", "treasury", "ofac", "government-data"],
+    pathParams: { source: "treasury" },
+    pathParamsSchema: { properties: { source: { type: "string", enum: ["sec", "ofac", "bls", "treasury"], description: "The agency: sec, ofac, bls or treasury" } }, required: ["source"] },
+    query: { days: "2" },
+    querySchema: {
+      properties: {
+        ticker: { type: "string", pattern: "^[A-Za-z0-9.-]{1,10}$", description: "For sec: the company's ticker" },
+        what: { type: "string", enum: ["filings", "figures"], description: "For sec: filings (the default) or figures" },
+        address: { ...ADDRESS, description: "For ofac: the EVM address" },
+        series: { type: "string", pattern: "^[A-Za-z0-9_#,-]+$", description: "For bls: 1 to 5 series ids, separated by commas" },
+        days: { type: "string", pattern: "^[0-9]{1,2}$", description: "For treasury: 1 to 20 business days, the newest first; 5 when left out" },
+      },
+    },
+  },
 };
 
 /** The Bazaar extension for an official API, or null when it has no listing. */

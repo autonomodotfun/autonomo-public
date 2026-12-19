@@ -147,6 +147,39 @@ function chartQueryIn(q: string) {
   return `?interval=${interval}&limit=50${indicators.length ? `&indicators=${indicators.join(",")}` : ""}`;
 }
 
+// Checks on a wallet before dealing with it: the sanctions list and the approvals it left open. A token's own risk stays
+// with the Risk Checker.
+const WALLET_CHECK_WORDS =
+  /\b(sanction(s|ed)?|ofac|sdn|approvals?|allowances?|revokes?|revoking|permit2|drainers?|blacklist(ed)?|aml|(safe|ok|okay) to (pay|send to|receive from|sign for|deal with|trade with)|counterpart(y|ies))\b/i;
+// The sanctions list alone: Public Data's OFAC lookup answers that, a full Wallet Check the rest.
+const SANCTION_WORDS = /\b(sanction(s|ed)?|ofac|sdn|blacklist(ed)?)\b/i;
+const BEYOND_SANCTIONS = /\b(approvals?|allowances?|revokes?|revoking|permit2|drainers?|to (pay|send|receive|sign|deal|trade))\b/i;
+// The company behind a Stock Token, from its SEC filings.
+const COMPANY_WORDS = /\b(company|business|filings?|10-?k|10-?q|8-?k|insiders?|earnings|revenue|net income|fundamentals|financials|balance sheet|eps|edgar|sec)\b/i;
+const FIGURE_WORDS = /\b(figures|financials|fundamentals|revenue|net income|earnings|eps|balance sheet)\b/i;
+// U.S. macro numbers, from the BLS and the Treasury.
+const MACRO_WORDS =
+  /\b(inflation|cpi|consumer prices|unemployment|jobless|jobs report|payrolls?|nonfarm|labou?r market|yield curve|treasury (yields?|rates?)|treasuries|bond yields?|interest rates?|macro|recession|inverted|inversion)\b/i;
+// A BLS series id: capitals, then capitals and digits, with a digit somewhere (CUUR0000SA0, LNS14000000).
+const BLS_SERIES = /\b(?=[A-Z0-9]*\d)[A-Z]{2,4}[A-Z0-9]{5,20}\b/g;
+const blsSeriesIn = (q: string) => (/\b(bls|series)\b/i.test(q) ? [...new Set(q.match(BLS_SERIES) ?? [])].slice(0, 5) : []);
+
+/** Public Data's path for a question: BLS series ids, an address against OFAC's list, the Treasury curve over some
+ * days, or a ticker's SEC filings or figures. Null when it names none of them. */
+function publicDataIn(q: string) {
+  const series = blsSeriesIn(q);
+  if (series.length) return `/data/bls?series=${series.join(",")}`;
+  const address = addressIn(q, false);
+  if (address && SANCTION_WORDS.test(q)) return `/data/ofac?address=${address}`;
+  if (/\b(yield curve|treasury|treasuries|par yields?)\b/i.test(q)) {
+    const days = Number(q.match(/\b(\d{1,2})\s*(?:business |trading )?days?\b/i)?.[1] ?? 5);
+    return `/data/treasury?days=${Math.min(Math.max(days, 1), 20)}`;
+  }
+  const stock = COMPANY_WORDS.test(q) ? stockIn(q) : null;
+  if (stock && "symbol" in stock) return `/data/sec?ticker=${stock.symbol}${FIGURE_WORDS.test(q) ? "&what=figures" : ""}`;
+  return null;
+}
+
 /** The dollar sizes a question names ($250, $1,000, $5k), as Pool Depth takes them, or nothing when it names none. */
 function sizesIn(q: string) {
   const sizes = [...q.matchAll(/\$\s?(\d[\d,]*(?:\.\d{1,2})?)(k)?\b/gi)].map((m) => Number(m[1].replace(/,/g, "")) * (m[2] ? 1_000 : 1));
@@ -158,7 +191,10 @@ function sizesIn(q: string) {
 // address, which stockIn finds.
 const GAP_WORDS = /\b(gaps?|premium|discount|reference price|stock tokens?|tokeni[sz]ed stocks?)\b/i;
 // Words in capitals that aren't a ticker here.
-const NOT_TICKERS = new Set(["A", "I", "US", "USA", "UK", "USD", "USDG", "USDC", "ETH", "WETH", "API", "APIS", "NYSE", "SEC", "ETF", "OK", "DEX", "AUTONOMO", "BASE", "RH"]);
+const NOT_TICKERS = new Set([
+  "A", "I", "US", "USA", "UK", "USD", "USDG", "USDC", "USDT", "ETH", "WETH", "API", "APIS", "NYSE", "SEC", "ETF", "OK", "DEX", "AUTONOMO", "BASE", "RH",
+  "EPS", "CEO", "CFO", "COO", "CTO", "IPO", "OFAC", "SDN", "BLS", "CPI", "GDP", "FED", "FOMC", "AML", "KYC", "NFT", "EVM", "ADR", "ADS", "YOY",
+]);
 
 /** The Stock Token a question is about: an address, $AAPL, or a word in capitals. */
 function stockIn(q: string) {
@@ -249,6 +285,17 @@ const GATEWAY_PATHS: Record<string, (question: string) => string | null> = {
     const request = previewIn(q);
     return request ? `/preview?request=${request}` : null;
   },
+  "wallet-check": (q) => {
+    const address = addressIn(q, false);
+    return address && WALLET_CHECK_WORDS.test(q) ? `/wallet-check/${address}${/\bbase\b/i.test(q) ? "?chain=base" : ""}` : null;
+  },
+  "stock-company": (q) => {
+    const stock = COMPANY_WORDS.test(q) ? stockIn(q) : null;
+    if (!stock) return null;
+    return "address" in stock ? `/company/${stock.address}` : `/company?symbol=${stock.symbol}`;
+  },
+  "macro-brief": (q) => (MACRO_WORDS.test(q) ? "/macro" : null),
+  "public-data": publicDataIn,
   "payment-check": (q) => {
     const hash = q.match(TX_HASH)?.[0];
     if (!hash || !PAYMENT_WORDS.test(q)) return null;
@@ -321,6 +368,10 @@ export const GATEWAY_USAGE: Record<string, string> = {
   "pool-depth": "/depth/<token contract address> (Robinhood Chain only; optional: ?sizes=<up to 6 dollar sizes, 10 to 50000, separated by commas>)",
   "insider-check": "/insider/<token contract address> (the Robinhood Chain launchpad only; optional: ?depth=full adds twins; answers in up to 50 seconds; priced above the default per-call cap of 0.5 USDG)",
   "token-chart": "/chart/<token contract address> (Robinhood Chain only; optional: ?interval=1m|5m|15m|1h|4h|1d&limit=<1 to 500>&indicators=<up to 6 of sma<n>, ema<n>, rsi, macd, atr, vwap>)",
+  "wallet-check": "/wallet-check/<wallet address> (optional: ?chain=base)",
+  "stock-company": "/company?symbol=<ticker> or /company/<Stock Token address> (Robinhood's Stock Tokens only)",
+  "macro-brief": "/macro",
+  "public-data": "/data/sec?ticker=<ticker> or /data/ofac?address=<any address> or /data/bls?series=<BLS series ids> or /data/treasury?days=<days> (sec: add &what=figures for key figures; bls: 1 to 5 series ids, separated by commas; treasury: 1 to 20 days)",
   "tx-preview": '/preview?request=<URL-encoded JSON: {"chain":"robinhood","from":"0x…","calls":[{"to":"0x…","data":"0x…","value":"0"}]}> (1 to 3 unsigned calls, value in wei, chain robinhood or base; or POST the same JSON to /preview)',
   "payment-check": "/payment/<transaction hash> (optional: ?to=<address>&amount=<number>&asset=usdg|autonomo)",
   "gas-now": "/gas",
@@ -342,6 +393,10 @@ export const MISSING_INPUT: Record<string, string> = {
   "pool-depth": "a token contract address, and the word depth or slippage",
   "token-chart": "a token contract address, and the word chart or candles",
   "insider-check": "a token contract address, and the word insiders or exempted",
+  "wallet-check": "a wallet address, and a word like sanctions or approvals",
+  "stock-company": "a ticker such as AAPL or a Stock Token's address, and a word like company, filings or insiders",
+  "macro-brief": "a word like inflation, unemployment or yield curve",
+  "public-data": "BLS series ids and the word series, an address and the word OFAC, a ticker and the word SEC, or the words yield curve",
   "tx-preview": "the word preview and the transaction: its JSON (chain, from, calls), or a transfer such as 0x… sends 5 USDG to 0x…",
   "payment-check": "a transaction hash, and the word payment",
   "gas-now": "the word gas",
@@ -374,6 +429,10 @@ const EXAMPLE_QUESTIONS: Record<string, string> = {
   "pool-depth": "What is the pool depth of $AUTONOMO? What would a $100 buy lose to slippage?",
   "token-chart": "Show me the hourly chart of $AUTONOMO with RSI and EMA 20",
   "insider-check": "Who really controls $AUTONOMO's launch? Run an insider check",
+  "wallet-check": "Is 0x098b716b8aaf21512996dc57eb0615e2383e2f96 on a sanctions list, and what approvals has it left open?",
+  "stock-company": "What has the company behind the AAPL stock token filed lately, and are insiders selling?",
+  "macro-brief": "What are US inflation and the yield curve doing right now?",
+  "public-data": "Get the BLS series CUUR0000SA0 and LNS14000000",
   "tx-preview": "Preview this before I sign: 0x92a99FBD386F87277b6009BFF4C56728Ec5f7354 sends 0.01 USDG to 0x68aa21699247a5f0b90661c50004e426507fe9f8",
   "payment-check": "Did this payment settle? 0x01295eba2c428270708417f658d9a4a2f0fb08bfecd1d1229e0b0752c7bfd612",
   "gas-now": "What does gas cost on Robinhood Chain right now?",
@@ -410,6 +469,20 @@ export function intentKeywords(question: string) {
   if (/\b(tokyo|futuro|zeni)\b/i.test(question)) extra.push("tokyo", "futuro", "job", "finder");
   // These three are settled by now; an address beside them is a detail of the question, not a token to look up.
   if (aboutPayment || aboutSite || (hasLink && ENDPOINT_WORDS.test(question))) return extra;
+  // BLS series ids, a wallet's sanctions and approvals, U.S. macro and the company behind a Stock Token are each named
+  // by words of their own, so they come before the token questions an address or a ticker would otherwise go to.
+  if (blsSeriesIn(question).length) return [...extra, "public", "data", "bls", "series"];
+  if (hasAddress && WALLET_CHECK_WORDS.test(question)) {
+    const listOnly = SANCTION_WORDS.test(question) && !BEYOND_SANCTIONS.test(question);
+    return [...extra, ...(listOnly ? ["ofac", "sanctions", "public", "data"] : ["wallet", "check", "sanctions", "approvals"])];
+  }
+  if (!hasAddress && MACRO_WORDS.test(question)) {
+    const byDay = /\b\d{1,2}\s*(business |trading )?days?\b/i.test(question);
+    return [...extra, ...(byDay ? ["treasury", "public", "data"] : ["macro", "inflation", "rates", "brief"])];
+  }
+  // Beside a token's address, "insiders" asks Insider Check about a launch; beside a ticker alone, a company's insiders.
+  const companyAsked = COMPANY_WORDS.test(aboutToken ? question.replace(/\binsiders?\b/gi, " ") : question);
+  if (companyAsked && stockIn(question) && !(aboutToken && REPORT_WORDS.test(question))) return [...extra, "stock", "company", "sec", "filings"];
   // A report covers the creator and the holders too, so asking for one wins over either. A ticker and no address is a
   // Stock Token: no other API reads tickers.
   // Depth words name one API, so they win over every other, a report aside. Insider words come first: "full depth"
@@ -434,6 +507,34 @@ const usd = (n: number) => (n >= 0.01 ? `$${n.toFixed(4)}` : `$${n.toPrecision(3
 
 const compactUsd = (n: number) =>
   n >= 1e6 ? `$${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `$${(n / 1e3).toFixed(1)}K` : n >= 10 ? `$${n.toFixed(0)}` : `$${n.toFixed(2)}`;
+
+/** A company's figure in its own unit: $478.8B, $8.98 a share, 3.8T TWD. */
+function money(v: { value?: unknown; unit?: unknown } | null | undefined) {
+  if (!v || typeof v.value !== "number") return null;
+  const n = v.value;
+  const unit = String(v.unit ?? "");
+  const currency = unit.replace(/\/shares$/, "");
+  const sign = n < 0 ? "-" : "";
+  const a = Math.abs(n);
+  const body = unit.endsWith("/shares") ? a.toFixed(2) : a >= 1e12 ? `${(a / 1e12).toFixed(2)}T` : a >= 1e9 ? `${(a / 1e9).toFixed(1)}B` : a >= 1e6 ? `${(a / 1e6).toFixed(1)}M` : a.toLocaleString("en-US");
+  return currency === "USD" ? `${sign}$${body}` : `${sign}${body} ${currency}`;
+}
+
+const amountText = (n: number) => n.toLocaleString("en-US", { maximumFractionDigits: 4 });
+
+/** A company's key figures for one period, in one line: "Year to 2026-09-26: revenue $478.8B · net income …". */
+function figuresLine(label: string, group: Record<string, any> | null | undefined) {
+  if (!group) return "";
+  const end = Object.values(group).find((v) => v?.periodEnd)?.periodEnd;
+  const parts = [
+    money(group.revenue) && `revenue ${money(group.revenue)}`,
+    money(group.netIncome) && `net income ${money(group.netIncome)}`,
+    money(group.epsDiluted) && `EPS ${money(group.epsDiluted)}`,
+  ].filter(Boolean);
+  return end && parts.length ? `${label} to ${end}: ${parts.join(" · ")}` : "";
+}
+
+const yields = (c: Record<string, any>) => ["3m", "2y", "10y", "30y"].filter((k) => typeof c[k] === "number").map((k) => `${k} ${c[k]}%`).join(" · ");
 
 /**
  * A Token Report's builder card from HEY Research Lab, in one line: HEY's own status words and always its link, which is
@@ -482,6 +583,73 @@ export function answerFrom(data: unknown): string {
         late,
         "None found never means clean. Data, not financial advice.",
       ].filter(Boolean).join("\n");
+    }
+    // Wallet Check: its own sentence, then the listing, listed counterparties and the riskiest approvals.
+    if (d.sanctions && typeof d.sanctions.listed === "boolean" && d.approvals && typeof d.summary === "string") {
+      const lines: string[] = [d.summary];
+      for (const e of (d.sanctions.entries ?? []).slice(0, 2)) lines.push(`• OFAC lists it under ${e.name}${e.programs?.length ? ` (${e.programs.join(", ")})` : ""}`);
+      for (const c of (d.exposure?.listedCounterparties ?? []).slice(0, 2)) lines.push(`• Dealt with ${c.address}, listed under ${(c.listedAs ?? []).join(", ")}: ${c.sent} sent, ${c.received} received`);
+      for (const a of (d.approvals.live ?? []).slice(0, 3)) {
+        const what = a.kind === "nft_all" ? `every item of ${a.symbol ?? "a collection"}` : `${typeof a.amount === "number" ? amountText(a.amount) : a.amount} ${a.symbol ?? "tokens"}`;
+        const now = typeof a.at_risk === "number" ? `, ${amountText(a.at_risk)} at risk now` : "";
+        const flags = (a.flags ?? []).filter((f: Record<string, any>) => f.severity !== "low").map((f: Record<string, any>) => String(f.code).replace(/_/g, " "));
+        lines.push(`• ${what} approved to ${a.spender?.name ?? a.spender?.address}${now}${flags.length ? ` (${flags.join(", ")})` : ""}`);
+      }
+      const listed = Date.parse(d.sanctions.list?.publishedAt ?? "");
+      if (Number.isFinite(listed)) lines.push(`OFAC's list of ${new Date(listed).toISOString().slice(0, 10)}${d.sanctions.list.stale ? ", kept from an earlier read" : ""}.`);
+      return lines.join("\n");
+    }
+    // Stock Company: who it is, what stands out in its filings, its latest figures, what insiders did on the market.
+    if (d.company && typeof d.company.cik === "number" && d.filings && d.insiders) {
+      const c = d.company;
+      const lines = [`${c.name}${d.token?.symbol ? ` (${d.token.symbol} Stock Token)` : ""}${c.exchanges?.length ? `, ${c.exchanges.join(", ")}` : ""}${c.industry ? ` · ${c.industry}` : ""}`];
+      for (const f of (d.flags ?? []).slice(0, 3)) lines.push(`⚠ ${f.text} (${f.form}, filed ${f.filed})`);
+      lines.push(figuresLine("Year", d.figures?.latestYear), figuresLine("Quarter", d.figures?.latestQuarter));
+      const m = d.insiders.openMarket;
+      if (m) {
+        const side = (s: Record<string, number>, word: string) => `${s.transactions} ${word}${s.transactions === 1 ? "" : "s"}${s.transactions ? ` (${compactUsd(s.valueUsd)})` : ""}`;
+        const read = d.insiders.complete ? "" : `, from ${d.insiders.filingsRead} of ${d.insiders.filings} filings`;
+        lines.push(`Insiders on the market, ${d.insiders.windowDays} days: ${side(m.buys, "buy")} · ${side(m.sells, "sell")}${m.sellsUnderPlan ? `, ${m.sellsUnderPlan} under a 10b5-1 plan` : ""}${read}`);
+      }
+      const last = d.filings.recent?.[0];
+      if (last) lines.push(`Latest filing: ${last.name ?? last.form}, ${last.filed}`);
+      lines.push("From its SEC filings. Data, not financial advice.");
+      return lines.filter(Boolean).join("\n");
+    }
+    // Macro Brief: inflation, jobs and the yield curve, each with its period, then the notice BLS asks for.
+    if (d.inflation && d.labor && d.rates !== undefined && Array.isArray(d.notices)) {
+      const i = d.inflation;
+      const u = d.labor.unemploymentRate;
+      const p = d.labor.payrollsChange;
+      const r = d.rates;
+      const lines = [
+        i.cpiYoY ? `US inflation (${i.cpiYoY.period}): CPI ${i.cpiYoY.value}% a year${i.coreCpiYoY ? ` · core ${i.coreCpiYoY.value}%` : ""}${i.cpiMoM ? ` · ${i.cpiMoM.value}% on the month` : ""}` : "",
+        u ? `Jobs (${u.period}): unemployment ${u.value}%${typeof u.previous === "number" ? ` (${u.previous}% before)` : ""}${p ? ` · payrolls ${p.value >= 0 ? "+" : ""}${p.value}k${p.preliminary ? " (preliminary)" : ""}` : ""}` : "",
+        r ? `Treasury yields (${r.date}): ${yields(r.yields ?? {})}${typeof r.spreadsBps?.["10y-2y"] === "number" ? `; 10y-2y ${r.spreadsBps["10y-2y"] >= 0 ? "+" : ""}${r.spreadsBps["10y-2y"]} bps${r.inverted?.["10y-2y"] ? " (inverted)" : ""}` : ""}` : "",
+        d.stale ? "Kept from an earlier read: an agency didn't answer just now." : "",
+        d.notices[0],
+      ];
+      return lines.filter(Boolean).join("\n");
+    }
+    // Public Data: each agency's answer in a few lines, then its notices.
+    if (d.sourceInfo && typeof d.source === "string" && Array.isArray(d.notices)) {
+      const lines: string[] = [];
+      if (d.source === "ofac") {
+        lines.push(d.listed ? `${d.address} is on OFAC's sanctions list: ${(d.entries ?? []).map((e: Record<string, any>) => e.name).join(", ")}.` : `${d.address} isn't on OFAC's sanctions list (which isn't exhaustive).`);
+      } else if (d.source === "bls") {
+        for (const s of (d.series ?? []).slice(0, 5)) {
+          const [now, before] = s.points ?? [];
+          lines.push(now ? `${s.id}: ${now.value} (${now.period}${now.preliminary ? ", preliminary" : ""})${before ? `, ${before.value} the month before` : ""}` : `${s.id}: no monthly data`);
+        }
+      } else if (d.source === "treasury") {
+        for (const c of (d.curves ?? []).slice(0, 5)) lines.push(`${c.date}: ${yields(c)}`);
+      } else if (d.source === "sec") {
+        lines.push(`${d.company?.name ?? d.ticker} (${d.ticker}), from its SEC filings:`);
+        for (const f of (d.flags ?? []).slice(0, 3)) lines.push(`⚠ ${f.text} (${f.form}, filed ${f.filed})`);
+        if (d.what === "figures") lines.push(figuresLine("Year", d.figures?.latestYear) || "No figures tagged in its filings.", figuresLine("Quarter", d.figures?.latestQuarter));
+        else for (const f of (d.filings ?? []).slice(0, 5)) lines.push(`• ${f.filed} ${f.name ?? f.form}`);
+      }
+      return [...lines, ...d.notices].filter(Boolean).join("\n");
     }
     // Address Profile: its own sentence, which already carries any high warning, then the cautions.
     if (typeof d.kind === "string" && d.activity && typeof d.summary === "string" && Array.isArray(d.flags)) {

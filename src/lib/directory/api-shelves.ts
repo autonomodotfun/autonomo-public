@@ -5,7 +5,7 @@
 import { isRetired } from "@/lib/gateway/retired";
 import { OFFICIAL_OWNER } from "@/lib/directory/track-record";
 
-export type ShelfId = "tokens" | "wallets" | "transactions" | "web" | "partners" | "other" | "creators";
+export type ShelfId = "tokens" | "wallets" | "transactions" | "web" | "data" | "partners" | "other" | "creators";
 
 export type Shelf = { id: ShelfId; title: string; about: string; onchain: boolean };
 
@@ -14,6 +14,7 @@ export const SHELVES: Shelf[] = [
   { id: "wallets", title: "Wallets", about: "What a wallet holds and what it has done", onchain: true },
   { id: "transactions", title: "Transactions", about: "What a transaction did, whether a payment settled, and what gas costs", onchain: true },
   { id: "web", title: "Web and x402", about: "Check a website or a paid API before relying on it, and read pages", onchain: false },
+  { id: "data", title: "Public data", about: "US government records: company filings, sanctions, inflation, jobs and interest rates", onchain: false },
   { id: "partners", title: "Partner tools", about: "Built by Autonomo on a partner's public data", onchain: false },
   { id: "other", title: "Other tools", about: "Everything else an agent can pay for here", onchain: false },
   { id: "creators", title: "Creator APIs", about: "Built and run by other teams, paid through Autonomo", onchain: false },
@@ -31,7 +32,9 @@ const SHELF_OF: Record<string, ShelfId> = {
   "pool-depth": "tokens",
   "token-chart": "tokens",
   "stock-token-gap": "tokens",
+  "stock-company": "tokens",
   "address-profile": "wallets",
+  "wallet-check": "wallets",
   "wallet-portfolio": "wallets",
   "trader-profile": "wallets",
   "dev-wallet": "wallets",
@@ -44,6 +47,8 @@ const SHELF_OF: Record<string, ShelfId> = {
   "endpoint-health": "web",
   "website-check": "web",
   "page-reader": "web",
+  "macro-brief": "data",
+  "public-data": "data",
 };
 
 const ORDER = Object.keys(SHELF_OF);

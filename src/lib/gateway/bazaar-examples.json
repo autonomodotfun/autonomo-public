@@ -1746,5 +1746,469 @@
       "Gains count only tokens the index saw this wallet buy. Tokens that arrived another way, or were bought before indexed_since, add nothing (sold_unbought_tokens).",
       "launch_insider is the only label so far. Smart money, whale, early buyer and others come later, once they have been checked."
     ]
+  },
+  "wallet-check": {
+    "address": "0x098b716b8aaf21512996dc57eb0615e2383e2f96",
+    "chain": "base",
+    "kind": "wallet",
+    "summary": "On OFAC's sanctions list. No listed address in its recent history. No live approvals found.",
+    "flags": [
+      {
+        "code": "sanctioned",
+        "severity": "high",
+        "text": "This address is on OFAC's sanctions list."
+      }
+    ],
+    "sanctions": {
+      "listed": true,
+      "entries": [
+        {
+          "entry": 27307,
+          "name": "LAZARUS GROUP",
+          "type": "entity",
+          "programs": [
+            "DPRK3"
+          ],
+          "currencies": [
+            "ETH"
+          ]
+        }
+      ],
+      "list": {
+        "source": "OFAC Specially Designated Nationals list (U.S. Treasury)",
+        "readAt": "2026-12-14T07:08:20.038Z",
+        "publishedAt": "Thu, 10 Dec 2026 15:01:58 GMT",
+        "stale": false,
+        "evmAddressesOnList": 127
+      }
+    },
+    "exposure": {
+      "checked": true,
+      "transactionsRead": 1,
+      "tokenTransfersRead": 29,
+      "complete": true,
+      "listedCounterparties": []
+    },
+    "approvals": {
+      "checked": true,
+      "complete": true,
+      "pairsSeen": 0,
+      "pairsReadLive": 0,
+      "block": 70208623,
+      "count": 0,
+      "unlimited": 0,
+      "live": []
+    },
+    "sources": [
+      {
+        "name": "OFAC Specially Designated Nationals list (U.S. Treasury)",
+        "url": "https://sanctionslist.ofac.treas.gov/Home/static/sdn.html",
+        "note": "OFAC says its digital currency address listings are not likely to be exhaustive. Not listed is not a clearance."
+      },
+      {
+        "name": "Base, read directly",
+        "note": "Approvals are read live from the token contracts and Permit2."
+      }
+    ]
+  },
+  "stock-company": {
+    "token": {
+      "address": "0xaf3d76f1834a1d425780943c99ea8a608f8a93f9",
+      "symbol": "AAPL",
+      "name": "Apple • Robinhood Token",
+      "status": "active",
+      "multiplier": 1.0010906169653886
+    },
+    "company": {
+      "name": "Apple Inc.",
+      "cik": 320193,
+      "tickers": [
+        "AAPL"
+      ],
+      "exchanges": [
+        "Nasdaq"
+      ],
+      "industry": "Electronic Computers",
+      "fiscalYearEnd": "09-25",
+      "incorporatedIn": "CA",
+      "filerCategory": "Large accelerated filer",
+      "secPage": "https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=0000320193"
+    },
+    "flags": [],
+    "filings": {
+      "latestAnnual": {
+        "form": "10-K",
+        "filed": "2026-11-03",
+        "period": "2026-09-26"
+      },
+      "latestQuarterly": {
+        "form": "10-Q",
+        "filed": "2026-07-31",
+        "period": "2026-06-27"
+      },
+      "recent": [
+        {
+          "form": "144",
+          "name": "Notice of a planned insider sale",
+          "filed": "2026-11-27",
+          "period": null,
+          "url": "https://www.sec.gov/Archives/edgar/data/320193/000195004726011560/0001950047-26-011560-index.htm"
+        },
+        {
+          "form": "144",
+          "name": "Notice of a planned insider sale",
+          "filed": "2026-11-25",
+          "period": null,
+          "url": "https://www.sec.gov/Archives/edgar/data/320193/000195004726011519/0001950047-26-011519-index.htm"
+        }
+      ]
+    },
+    "insiders": {
+      "windowDays": 90,
+      "filings": 27,
+      "filingsRead": 15,
+      "complete": false,
+      "openMarket": {
+        "buys": {
+          "transactions": 0,
+          "shares": 0,
+          "valueUsd": 0,
+          "insiders": 0
+        },
+        "sells": {
+          "transactions": 28,
+          "shares": 418411,
+          "valueUsd": 143592229,
+          "insiders": 6
+        },
+        "sellsUnderPlan": 24
+      },
+      "other": {
+        "gift": 2,
+        "option exercise": 3,
+        "shares withheld for tax": 3
+      },
+      "latest": [
+        {
+          "date": "2026-12-08",
+          "insider": "Newstead Jennifer",
+          "roles": [
+            "SVP, GC and Government Affairs"
+          ],
+          "kind": "open-market sell",
+          "shares": 2398,
+          "price": 350.37,
+          "valueUsd": 840187.26,
+          "plan10b5_1": true,
+          "filed": "2026-12-10",
+          "url": "https://www.sec.gov/Archives/edgar/data/320193/000114036126047716/0001140361-26-047716-index.htm"
+        },
+        {
+          "date": "2026-12-01",
+          "insider": "Newstead Jennifer",
+          "roles": [
+            "SVP, GC and Government Affairs"
+          ],
+          "kind": "open-market sell",
+          "shares": 2398,
+          "price": 350.93,
+          "valueUsd": 841530.14,
+          "plan10b5_1": true,
+          "filed": "2026-12-03",
+          "url": "https://www.sec.gov/Archives/edgar/data/320193/000114036126046868/0001140361-26-046868-index.htm"
+        }
+      ]
+    },
+    "figures": {
+      "latestYear": {
+        "revenue": {
+          "value": 478834000000,
+          "unit": "USD",
+          "periodStart": "2025-09-28",
+          "periodEnd": "2026-09-26",
+          "form": "10-K",
+          "filed": "2026-11-03",
+          "accession": "0000320193-26-000026",
+          "tag": "RevenueFromContractWithCustomerExcludingAssessedTax"
+        },
+        "operatingIncome": {
+          "value": 158063000000,
+          "unit": "USD",
+          "periodStart": "2025-09-28",
+          "periodEnd": "2026-09-26",
+          "form": "10-K",
+          "filed": "2026-11-03",
+          "accession": "0000320193-26-000026",
+          "tag": "OperatingIncomeLoss"
+        },
+        "netIncome": {
+          "value": 132175000000,
+          "unit": "USD",
+          "periodStart": "2025-09-28",
+          "periodEnd": "2026-09-26",
+          "form": "10-K",
+          "filed": "2026-11-03",
+          "accession": "0000320193-26-000026",
+          "tag": "NetIncomeLoss"
+        },
+        "epsDiluted": {
+          "value": 8.98,
+          "unit": "USD/shares",
+          "periodStart": "2025-09-28",
+          "periodEnd": "2026-09-26",
+          "form": "10-K",
+          "filed": "2026-11-03",
+          "accession": "0000320193-26-000026",
+          "tag": "EarningsPerShareDiluted"
+        },
+        "operatingCashFlow": {
+          "value": 145097000000,
+          "unit": "USD",
+          "periodStart": "2025-09-28",
+          "periodEnd": "2026-09-26",
+          "form": "10-K",
+          "filed": "2026-11-03",
+          "accession": "0000320193-26-000026",
+          "tag": "NetCashProvidedByUsedInOperatingActivities"
+        }
+      },
+      "latestQuarter": {
+        "revenue": {
+          "value": 109417000000,
+          "unit": "USD",
+          "periodStart": "2026-03-29",
+          "periodEnd": "2026-06-27",
+          "form": "10-Q",
+          "filed": "2026-07-31",
+          "accession": "0000320193-26-000020",
+          "tag": "RevenueFromContractWithCustomerExcludingAssessedTax"
+        },
+        "operatingIncome": {
+          "value": 35695000000,
+          "unit": "USD",
+          "periodStart": "2026-03-29",
+          "periodEnd": "2026-06-27",
+          "form": "10-Q",
+          "filed": "2026-07-31",
+          "accession": "0000320193-26-000020",
+          "tag": "OperatingIncomeLoss"
+        },
+        "netIncome": {
+          "value": 29789000000,
+          "unit": "USD",
+          "periodStart": "2026-03-29",
+          "periodEnd": "2026-06-27",
+          "form": "10-Q",
+          "filed": "2026-07-31",
+          "accession": "0000320193-26-000020",
+          "tag": "NetIncomeLoss"
+        },
+        "epsDiluted": {
+          "value": 2.02,
+          "unit": "USD/shares",
+          "periodStart": "2026-03-29",
+          "periodEnd": "2026-06-27",
+          "form": "10-Q",
+          "filed": "2026-07-31",
+          "accession": "0000320193-26-000020",
+          "tag": "EarningsPerShareDiluted"
+        },
+        "operatingCashFlow": null
+      },
+      "balanceSheet": {
+        "cash": {
+          "value": 36305000000,
+          "unit": "USD",
+          "periodStart": null,
+          "periodEnd": "2026-09-26",
+          "form": "10-K",
+          "filed": "2026-11-03",
+          "accession": "0000320193-26-000026",
+          "tag": "CashAndCashEquivalentsAtCarryingValue"
+        },
+        "totalAssets": {
+          "value": 404548000000,
+          "unit": "USD",
+          "periodStart": null,
+          "periodEnd": "2026-09-26",
+          "form": "10-K",
+          "filed": "2026-11-03",
+          "accession": "0000320193-26-000026",
+          "tag": "Assets"
+        },
+        "totalLiabilities": {
+          "value": 292455000000,
+          "unit": "USD",
+          "periodStart": null,
+          "periodEnd": "2026-09-26",
+          "form": "10-K",
+          "filed": "2026-11-03",
+          "accession": "0000320193-26-000026",
+          "tag": "Liabilities"
+        },
+        "longTermDebt": {
+          "value": 68208000000,
+          "unit": "USD",
+          "periodStart": null,
+          "periodEnd": "2026-09-26",
+          "form": "10-K",
+          "filed": "2026-11-03",
+          "accession": "0000320193-26-000026",
+          "tag": "LongTermDebtNoncurrent"
+        },
+        "equity": {
+          "value": 112093000000,
+          "unit": "USD",
+          "periodStart": null,
+          "periodEnd": "2026-09-26",
+          "form": "10-K",
+          "filed": "2026-11-03",
+          "accession": "0000320193-26-000026",
+          "tag": "StockholdersEquity"
+        }
+      },
+      "sharesOutstanding": {
+        "value": 14532182000,
+        "unit": "shares",
+        "asOf": "2026-10-23",
+        "classes": 1,
+        "filed": "2026-11-03",
+        "accession": "0000320193-26-000026"
+      }
+    },
+    "figuresNote": "Each figure names its period, the form and the filing it came from (accession). latestYear and latestQuarter are separate periods: don't add them. A figure the latest period doesn't have is null.",
+    "readAt": "2026-12-14T07:08:25.178Z",
+    "sources": [
+      {
+        "name": "SEC EDGAR (U.S. Securities and Exchange Commission)",
+        "url": "https://www.sec.gov/edgar/search/",
+        "note": "Public filings, read under the SEC's fair access rules. Figures are as the company tagged them in its filings; each one names the filing it came from."
+      },
+      {
+        "name": "Robinhood's list of Stock Tokens",
+        "url": "https://api.robinhood.com/rhj/assets",
+        "note": "Which company a Stock Token stands for."
+      }
+    ]
+  },
+  "macro-brief": {
+    "inflation": {
+      "cpiYoY": {
+        "value": 3.68,
+        "period": "2026-11",
+        "preliminary": false
+      },
+      "coreCpiYoY": {
+        "value": 2.89,
+        "period": "2026-11",
+        "preliminary": false
+      },
+      "cpiMoM": {
+        "value": -0.08,
+        "period": "2026-11",
+        "seasonallyAdjusted": true
+      },
+      "unit": "percent"
+    },
+    "labor": {
+      "unemploymentRate": {
+        "value": 4,
+        "previous": 4.1,
+        "period": "2026-11",
+        "preliminary": false
+      },
+      "payrollsChange": {
+        "value": -6,
+        "period": "2026-11",
+        "preliminary": true,
+        "unit": "thousands of jobs"
+      }
+    },
+    "rates": {
+      "date": "2026-12-11",
+      "yields": {
+        "1m": 4.29,
+        "3m": 4.37,
+        "6m": 4.55,
+        "1y": 4.69,
+        "2y": 4.74,
+        "5y": 4.73,
+        "10y": 4.88,
+        "30y": 5.26
+      },
+      "unit": "percent",
+      "spreadsBps": {
+        "10y-2y": 14,
+        "10y-3m": 51
+      },
+      "inverted": {
+        "10y-2y": false,
+        "10y-3m": false
+      },
+      "previous": {
+        "date": "2026-12-10",
+        "2y": 4.78,
+        "10y": 4.93
+      }
+    },
+    "readAt": {
+      "bls": "2026-12-14T07:08:29.223Z",
+      "treasury": "2026-12-14T07:08:29.223Z"
+    },
+    "stale": false,
+    "notices": [
+      "BLS.gov cannot vouch for the data or analyses derived from these data after the data have been retrieved from BLS.gov.",
+      "Numbers as the agencies published them. Neither agency endorses this service."
+    ],
+    "sources": [
+      {
+        "name": "U.S. Bureau of Labor Statistics, Public Data API",
+        "url": "https://www.bls.gov/developers/",
+        "series": [
+          "CUUR0000SA0",
+          "CUUR0000SA0L1E"
+        ]
+      },
+      {
+        "name": "U.S. Department of the Treasury, Daily Treasury Par Yield Curve Rates",
+        "url": "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve"
+      }
+    ]
+  },
+  "public-data": {
+    "source": "treasury",
+    "unit": "percent",
+    "curves": [
+      {
+        "date": "2026-12-11",
+        "1m": 4.29,
+        "3m": 4.37,
+        "6m": 4.55,
+        "1y": 4.69,
+        "2y": 4.74,
+        "5y": 4.73,
+        "10y": 4.88,
+        "30y": 5.26
+      },
+      {
+        "date": "2026-12-10",
+        "1m": 4.29,
+        "3m": 4.36,
+        "6m": 4.54,
+        "1y": 4.7,
+        "2y": 4.78,
+        "5y": 4.78,
+        "10y": 4.93,
+        "30y": 5.3
+      }
+    ],
+    "note": "Par yields by maturity, one row per business day, newest first.",
+    "notices": [
+      "Data as the agency published it. The agency doesn't endorse this service."
+    ],
+    "sourceInfo": {
+      "name": "U.S. Department of the Treasury, Daily Treasury Par Yield Curve Rates",
+      "url": "https://home.treasury.gov/resource-center/data-chart-center/interest-rates/TextView?type=daily_treasury_yield_curve"
+    }
   }
 }

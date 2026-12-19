@@ -25,6 +25,10 @@ $AUTONOMO or USDG, and the Agent Playground and the Telegram bot use them to ans
 | Endpoint Health | `autonomo.fun/x/endpoint-health` | `tools/` → `/v1/endpoint?url=…` |
 | Website Check | `autonomo.fun/x/website-check` | `tools/` → `/v1/site?url=…` |
 | Page Reader | `autonomo.fun/x/page-reader` | `tools/` → `/v1/page?url=…` |
+| Wallet Check | `autonomo.fun/x/wallet-check` | `tools/` → `/v1/wallet-check/<address>` |
+| Stock Company | `autonomo.fun/x/stock-company` | `tools/` → `/v1/company/<token>`, `/v1/company?symbol=<ticker>` |
+| Macro Brief | `autonomo.fun/x/macro-brief` | `tools/` → `/v1/macro` |
+| Public Data | `autonomo.fun/x/public-data` | `tools/` → `/v1/data/<sec\|ofac\|bls\|treasury>` |
 
 All of them are served by one Vercel project, [`tools/`](tools/) (tools.autonomo.fun). Details and safety limits are
 in its README.
