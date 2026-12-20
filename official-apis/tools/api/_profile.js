@@ -9,6 +9,9 @@
 //
 // Labels are never taken from what an address says about itself. A splitter is labelled only when one of Autonomo's
 // factories derives exactly that address for the recipient it names; everything else comes from our own list.
+//
+// On Robinhood Chain, an address that is the owner or a key of an Upoch agent also gets an `upoch` block: its role from
+// Upoch's contract, and the agent's Upoch Verified status and Upoch Score from Upoch's public API (_upoch.js).
 
 import { formatEther, formatUnits, keccak256, parseAbi } from "viem";
 import {
@@ -16,6 +19,7 @@ import {
   splittersFor, USDG, WETH,
 } from "./_lib.js";
 import { stockTokens } from "./_stocks.js";
+import { EPOCH, upochFor } from "./_upoch.js";
 
 const PROFILE_MS = 5 * 60_000;
 const EXPLORER_MS = 7_000; // the explorer's share of the answer time; past it, its fields are "unknown"
@@ -94,6 +98,7 @@ const KNOWN = {
     [AUTONOMO]: ["Autonomo-token", "autonomo"],
     "0x402085c248eea27d92e8b30b2c58ed07f9e20001": ["x402 Permit2 proxy", "payments"],
     "0x8004a169fb4a3325136eb29fa0ceb6d2e539a432": ["ERC-8004 identity registry", "registry"],
+    [EPOCH]: ["Upoch checkpoint registry", "registry"],
     "0x8691b73ebe4064fbaaef05ea893cd2e5584b2c37": ["Autonomo BurnSplitterFactoryV2", "autonomo"],
     "0x70a76f1e4bb8e8ffa2a8451beb93c1900c45bbd8": ["Autonomo BurnSplitterFactory", "autonomo"],
     "0x4d0d18a0ecba457a4a8db093553eadec37d08464": ["Autonomo BuybackBurner", "autonomo"],
@@ -259,7 +264,7 @@ const shortA = (a) => (a ? `${a.slice(0, 6)}…${a.slice(-4)}` : "");
 const txOf = (row) => (row === UNKNOWN ? UNKNOWN : row ? { time: new Date(Number(row.timeStamp) * 1000).toISOString(), hash: row.hash } : null);
 
 /** The answer, from the chain's and the explorer's reads. No network: everything it needs is passed in. */
-export function describe(raw, ex, { stocks = null, ethPrice = null, launch = null } = {}) {
+export function describe(raw, ex, { stocks = null, ethPrice = null, launch = null, upoch = null } = {}) {
   const chain = CHAINS[raw.chain];
   const address = raw.address;
   const { kind, delegate } = kindOfCode(raw.code);
@@ -346,6 +351,15 @@ export function describe(raw, ex, { stocks = null, ethPrice = null, launch = nul
   const stock = chain.key === "robinhood" ? stocks?.byAddress?.get(address) : null;
   if (stock) label(`Robinhood Stock Token ${stock.symbol}`, "stock_token", "list");
   if (launch) label(`Token launched on the ${LAUNCHPAD} launchpad`, "launchpad", "derived");
+  // Upoch roles, from Upoch's contract. The agent's name is its owner's own text, so it stays out of the labels.
+  if (upoch && upoch !== UNKNOWN) {
+    const few = upoch.more === 0 && upoch.agents.length <= 3;
+    for (const [role, said, n] of [["owner", "Owner", upoch.owner_of], ["agent_key", "Agent key", upoch.key_of]]) {
+      if (!n) continue;
+      if (few) for (const a of upoch.agents.filter((x) => x.roles.includes(role))) label(`${said} of Upoch agent #${a.id}`, "upoch", "derived");
+      else label(`${said} of ${n} Upoch agent${n === 1 ? "" : "s"}`, "upoch", "derived");
+    }
+  }
 
   const firstTx = ex ? txOf(ex.first) : UNKNOWN;
   const lastTx = ex ? txOf(ex.last) : UNKNOWN;
@@ -375,6 +389,7 @@ export function describe(raw, ex, { stocks = null, ethPrice = null, launch = nul
     activity,
     labels,
     flags,
+    upoch,
     explorer: `${chain.explorer}/address/${address}`,
   };
   if (!ex) body.note = "The explorer isn't set up here, so verification, creation, holders and transaction history are unknown.";
@@ -419,6 +434,15 @@ export function sentence(b) {
     }
   }
   if (b.labels.length) parts.push(`Known as: ${b.labels.map((l) => l.name).join("; ")}.`);
+  // Upoch's own words for its checks, with its name on them: "Upoch Verified" is not a verdict of ours.
+  if (b.upoch && b.upoch !== UNKNOWN && b.upoch.agents.length === 1 && b.upoch.more === 0) {
+    const a = b.upoch.agents[0];
+    // Verified needs a checkpoint in the last 7 days, so it is said with the time it was read.
+    const at = a.as_of && a.as_of !== UNKNOWN ? ` (as of ${a.as_of.slice(0, 16).replace("T", " ")} UTC)` : "";
+    const v = a.verified === true ? `is Upoch Verified${at}` : a.verified === false ? `is not Upoch Verified${at}` : null;
+    const sc = a.score && a.score !== UNKNOWN ? `has an Upoch Score of ${a.score.total} out of ${a.score.max}` : null;
+    if (v || sc) parts.push(`Agent #${a.id} ${[v, sc].filter(Boolean).join(" and ")}.`);
+  }
   const a = b.activity;
   const first = a.firstTx && a.firstTx !== UNKNOWN ? when(a.firstTx.time) : null;
   if (a.firstTx === null) parts.push("No transactions yet.");
@@ -442,14 +466,16 @@ export async function profileOf(address, chain = CHAINS.robinhood) {
 
   const raw = await readChain(address, chain);
   const isToken = raw.tokenReads && raw.tokenReads.totalSupply !== null;
-  const [ex, stocks, ethPrice, launch] = await Promise.all([
+  const [ex, stocks, ethPrice, launch, upoch] = await Promise.all([
     within(EXPLORER_MS, readExplorer(address, chain, raw).catch(() => UNKNOWN)),
     chain.key === "robinhood" ? stockTokens() : null,
     ethUsd().catch(() => null),
     chain.key === "robinhood" && isToken ? within(EXPLORER_MS, findLaunch(address, BigInt(raw.block)).catch(() => null)).then((l) => (l === UNKNOWN ? null : l)) : null,
+    // Upoch runs on Robinhood Chain only. It has the explorer's time: past it, the block is "unknown".
+    chain.key === "robinhood" ? within(EXPLORER_MS, upochFor(address).catch(() => UNKNOWN)) : null,
   ]);
   const explorer = ex === UNKNOWN ? { about: UNKNOWN, counters: UNKNOWN, first: UNKNOWN, last: UNKNOWN, creation: UNKNOWN, delegate: UNKNOWN, implementation: UNKNOWN } : ex;
-  const body = describe(raw, explorer, { stocks, ethPrice, launch });
+  const body = describe(raw, explorer, { stocks, ethPrice, launch, upoch });
   if (profiles.size > 5000) profiles.clear();
   profiles.set(key, { at: Date.now(), body });
   return body;

@@ -4,7 +4,8 @@
 //
 // The kind of address (wallet, EIP-7702 smart wallet with the contract it delegates to, or contract), and for a
 // contract: verified or not, creator and age, proxy and implementation, Safe (version, threshold, owners, modules),
-// token (standard, symbol, supply, holders), plus activity, the roles Autonomo knows it by and plain warnings. The
+// token (standard, symbol, supply, holders), plus activity, the roles Autonomo knows it by and plain warnings. On
+// Robinhood Chain, the owner or a key of an Upoch agent also gets an `upoch` block (_upoch.js). The
 // work is in _profile.js. Left out, the chain is Robinhood Chain; there is no fallback to Base, since every address
 // exists on both chains.
 //

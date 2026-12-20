@@ -5,6 +5,14 @@ repo gets a copy of each release.
 
 ## December 20, 2026
 
+- **Address Profile now says when an address belongs to an Upoch agent.** [Upoch](https://upoch.tech) keeps checkpoints
+  and recovery for agents on Robinhood Chain. When the address you ask about is the owner or a key of an Upoch agent,
+  the answer has a new `upoch` block: its role, read from Upoch's contract on the chain, and the agent's Upoch Verified
+  status and Upoch Score, read from Upoch's public API, with a link to the agent's page on upoch.tech. Upoch Verified
+  is Upoch's own check that an agent is active, checkpointed in the last 7 days and has a guardian for recovery. It can
+  change from week to week, so each agent carries the time it was read (`as_of`). It is not an audit. For every other
+  address `upoch` is `null`, and the price stays $0.02.
+
 - **Buyers & Sellers now says when buyers no longer hold what they bought.** It read trades only, so a wallet that
   bought a token and then sent it to another wallet still looked like a buyer holding on. On one new token, 18 wallets
   showed as buying when all of them had moved their tokens out, most of them to a single wallet that sold the lot 17

@@ -135,7 +135,7 @@ export const BAZAAR_LISTINGS: Record<keyof typeof EXAMPLES, Listing> = {
   "address-profile": {
     routeTemplate: "/x/address-profile/address/:address",
     description:
-      "What an address is on Robinhood Chain or Base: a wallet, an EIP-7702 smart wallet and the contract it delegates to, or a contract, with whether its source is verified, its creator and age, proxy and implementation, Safe version, owners and threshold, token standard, supply and holders, its activity, the roles it is known by, and warnings such as a copied token symbol.",
+      "What an address is on Robinhood Chain or Base: a wallet, an EIP-7702 smart wallet and the contract it delegates to, or a contract, with whether its source is verified, its creator and age, proxy and implementation, Safe version, owners and threshold, token standard, supply and holders, its activity, the roles it is known by, and warnings such as a copied token symbol. The owner or a key of an Upoch agent also gets its Upoch Verified status and Upoch Score.",
     tags: ["address", "contract", "safe", "base", "robinhood-chain"],
     pathParams: { address: "0x92a99fbd386f87277b6009bff4c56728ec5f7354" },
     pathParamsSchema: { properties: { address: { ...ADDRESS, description: "Any address: a wallet, a contract or a token" } }, required: ["address"] },

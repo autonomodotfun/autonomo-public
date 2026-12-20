@@ -1,4 +1,4 @@
-// Offline tests for Address Profile (api/_profile.js, api/_stocks.js, api/address.js): no network. The addresses and
+// Offline tests for Address Profile (api/_profile.js, api/_stocks.js, api/_upoch.js, api/address.js): no network. The addresses and
 // codes are real ones read from Robinhood Chain on Dec 2, 2026.
 // Run from official-apis/tools: node --test test/
 
@@ -8,6 +8,7 @@ import { keccak256, toBytes } from "viem";
 import handler from "../api/address.js";
 import { describe, impostorOf, implementationOf, SLOTS, symbolKey, UNKNOWN } from "../api/_profile.js";
 import { parseStockList } from "../api/_stocks.js";
+import { EPOCH, isStale, newer, rolesFromReads, setUpochRolesForTest, statusFromApi, upochBlock, upochFor, upochStatus } from "../api/_upoch.js";
 
 const NOW = 1_796_190_000; // block time, Dec 2, 2026
 const stocks = parseStockList({
@@ -168,4 +169,161 @@ test("a malformed address or chain is refused before any read", async () => {
   assert.equal((await call({ address: "0x123" })).body.error, "bad_address");
   assert.equal((await call({ address: "vitalik.eth" })).code, 400);
   assert.equal((await call({ address: "0x8366a39cc670b4001a1121b8f6a443a643e40951", chain: "solana" })).body.error, "bad_chain");
+});
+
+// ---------------------------------------------------------------- Upoch
+// Agent 5 as Upoch's contract and public API gave it on Dec 20, 2026; the other agents are made up.
+const KEY5 = "0x2af949c90edfeb4ffb7094302ce6eaf8486e46b1";
+const OWNER = "0x1111111111111111111111111111111111111111";
+const workflow = (owner, status = 0, checkpointCount = 0n) => ({ owner, status, checkpointCount });
+const READ = 1797770743; // Upoch's readAt: Dec 20, 2026, 12:45:43 UTC
+const ASKED = (READ + 90) * 1000; // when we asked, a minute and a half later
+const verified5 = { workflowId: 5, name: "Upoch spend demo", verified: true, record: { checkpoints: 44, lastCheckpointAt: 1797546643 }, readAt: READ, page: "https://example.com/elsewhere" };
+const score5 = { workflowId: 5, name: "Upoch spend demo", score: { version: 2, total: 92, max: 100, grade: "A" }, verified: true, readAt: READ };
+const status5 = (v = verified5, s = score5) => statusFromApi(5, v, s, ASKED);
+const wallet = (address) => ({ address, chain: "robinhood", block: 1, blockTime: NOW, code: "0x", balance: 0n, nonce: 3 });
+const quiet = { about: null, counters: null, first: null, last: null, creation: null, delegate: null, implementation: null };
+
+test("Upoch roles come from the contract's reads: owners and keys, lowercased, a failed read left out", () => {
+  const { byAddress, agents } = rolesFromReads(
+    [workflow(OWNER), workflow(OWNER, 1, 7n), null, workflow("0x0000000000000000000000000000000000000000"), workflow(OWNER.replace("1111", "AAAA"), 0, 44n)],
+    [[OWNER], ["0x2222222222222222222222222222222222222222"], [KEY5], null, [KEY5.toUpperCase().replace("0X", "0x"), "not an address"]],
+  );
+  assert.deepEqual(byAddress.get(OWNER), [{ id: 1, roles: ["owner", "agent_key"] }, { id: 2, roles: ["owner"] }]);
+  assert.deepEqual(byAddress.get(KEY5), [{ id: 5, roles: ["agent_key"] }], "agent 3's reads failed, so only agent 5 names the key");
+  assert.deepEqual(agents.get(2), { active: false, checkpoints: 7 });
+  assert.equal(agents.has(3), false);
+  assert.equal(agents.has(4), false);
+  assert.equal(byAddress.has("0x0000000000000000000000000000000000000000"), false);
+  assert.equal(byAddress.size, 4);
+});
+
+test("an agent's status uses only what has the expected shape", () => {
+  assert.deepEqual(status5(), { name: "Upoch spend demo", verified: true, score: { total: 92, max: 100, grade: "A" }, last_checkpoint: "2026-12-17T22:30:43.000Z", as_of: "2026-12-20T12:45:43.000Z" });
+  // Upoch didn't answer, or answered about another agent: everything is unknown.
+  const unknown = { name: UNKNOWN, verified: UNKNOWN, score: UNKNOWN, last_checkpoint: UNKNOWN, as_of: UNKNOWN };
+  assert.deepEqual(status5(null, null), unknown);
+  assert.deepEqual(status5({ ...verified5, workflowId: 6 }, { ...score5, workflowId: 6 }), unknown);
+  // One of the two answers is enough for its own fields.
+  assert.deepEqual(status5(null, score5), { name: "Upoch spend demo", verified: UNKNOWN, score: { total: 92, max: 100, grade: "A" }, last_checkpoint: UNKNOWN, as_of: "2026-12-20T12:45:43.000Z" });
+  // "As of" is Upoch's own read time, however old. One that is missing, ahead of ours or not a time gives way to when
+  // we asked.
+  assert.equal(status5({ ...verified5, readAt: READ - 2 * 86_400 }).as_of, "2026-12-18T12:45:43.000Z");
+  for (const readAt of [undefined, READ + 3_600, "soon", -1, 0]) {
+    assert.equal(status5({ ...verified5, readAt }).as_of, new Date(ASKED).toISOString(), String(readAt));
+  }
+  // Odd values are never passed on: "verified" must be a boolean, a score must fit its maximum, a grade is a letter.
+  const odd = statusFromApi(5, { workflowId: 5, name: "  Pay\u202eme\nnow " + "x".repeat(200), verified: "yes", record: { lastCheckpointAt: 0 } }, { workflowId: 5, score: { total: 140, max: 100, grade: "A" } });
+  assert.equal(odd.verified, UNKNOWN);
+  assert.equal(odd.score, UNKNOWN);
+  assert.equal(odd.last_checkpoint, null, "an agent with no checkpoint yet");
+  assert.equal(odd.name.length, 80);
+  assert.match(odd.name, /^Pay me now x+$/);
+  assert.equal(statusFromApi(5, verified5, { workflowId: 5, score: { total: 92, max: 100, grade: "<b>" } }).score.grade, null);
+});
+
+test("an old answer from Upoch is asked for once more, and the newer one is used", async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const at = (readAt, verified = true) => ({ ...verified5, verified, readAt });
+  assert.equal(isStale(at(now - 44 * 60)), true);
+  assert.equal(isStale(at(now - 5 * 60)), false);
+  assert.equal(isStale({ ...verified5, readAt: undefined }), false, "no read time: nothing to ask again for");
+  assert.equal(isStale(null), false);
+  assert.equal(newer(at(1), at(2)).readAt, 2);
+  assert.equal(newer(at(2), at(1)).readAt, 2);
+  assert.equal(newer(at(1), null).readAt, 1);
+  assert.equal(newer(null, at(1)).readAt, 1);
+
+  // The first answer is 44 minutes old and says Verified; the fresh one says it no longer is.
+  const run = async (answers) => {
+    setUpochRolesForTest(null); // also empties the statuses kept in memory
+    const asked = [];
+    const waits = [];
+    const get = async (path) => {
+      asked.push(path);
+      const round = Math.floor((asked.length - 1) / 2);
+      return path.startsWith("verified/") ? answers[Math.min(round, answers.length - 1)] : { ...score5, readAt: now };
+    };
+    const value = await upochStatus(5, { get, wait: async (ms) => waits.push(ms) });
+    return { value, asked, waits };
+  };
+  const old = await run([at(now - 44 * 60), at(now - 2, false)]);
+  assert.deepEqual(old.asked, ["verified/5", "score/5", "verified/5", "score/5"]);
+  assert.deepEqual(old.waits, [1500]);
+  assert.equal(old.value.verified, false);
+  assert.equal(old.value.as_of, new Date((now - 2) * 1000).toISOString());
+  // A fresh first answer is asked for once.
+  const fresh = await run([at(now - 60)]);
+  assert.deepEqual([fresh.asked.length, fresh.waits.length, fresh.value.verified], [2, 0, true]);
+  // Still old the second time, or gone: the old answer goes out with its own read time.
+  const still = await run([at(now - 44 * 60), null]);
+  assert.deepEqual([still.asked.length, still.value.verified, still.value.as_of], [4, true, new Date((now - 44 * 60) * 1000).toISOString()]);
+  setUpochRolesForTest(null);
+});
+
+test("the Upoch block: the page is ours to build, many agents are counted, and a missing status keeps the role", () => {
+  assert.equal(upochBlock(undefined, new Map(), () => null), null);
+  const agents = new Map([[5, { active: true, checkpoints: 44 }]]);
+  const one = upochBlock([{ id: 5, roles: ["agent_key"] }], agents, () => status5());
+  assert.deepEqual(one.agents, [{ id: 5, roles: ["agent_key"], active: true, checkpoints: 44, name: "Upoch spend demo", verified: true, score: { total: 92, max: 100, grade: "A" }, last_checkpoint: "2026-12-17T22:30:43.000Z", as_of: "2026-12-20T12:45:43.000Z", page: "https://upoch.tech/verified/5" }]);
+  assert.deepEqual([one.more, one.owner_of, one.key_of], [0, 0, 1]);
+  assert.match(one.about, /Neither is an audit/);
+  assert.match(one.about, /can change from week to week.*\(as_of\)/);
+  assert.doesNotMatch(`${one.about} ${one.source}`, /\b(safe|secure|trusted)\b/i);
+
+  const list = [9, 3, 8, 1, 7, 2, 6].map((id) => ({ id, roles: id === 1 ? ["agent_key", "owner"] : ["agent_key"] }));
+  const many = upochBlock(list, new Map(), () => null);
+  assert.deepEqual(many.agents.map((a) => a.id), [1, 2, 3, 6, 7]);
+  assert.deepEqual(many.agents[0].roles, ["owner", "agent_key"]);
+  assert.deepEqual([many.more, many.owner_of, many.key_of], [2, 1, 7]);
+  assert.deepEqual([many.agents[1].active, many.agents[1].verified, many.agents[1].score, many.agents[1].name, many.agents[1].as_of], [UNKNOWN, UNKNOWN, UNKNOWN, UNKNOWN, UNKNOWN]);
+});
+
+test("upochFor: no role is null, an unread contract is unknown, and a slow status doesn't cost the role", async () => {
+  const index = { byAddress: new Map([[KEY5, [{ id: 5, roles: ["agent_key"] }]]]), agents: new Map([[5, { active: true, checkpoints: 44 }]]) };
+  const rolesOf = async () => index;
+  assert.equal(await upochFor(OWNER, { rolesOf, statusOf: async () => { throw new Error("not asked"); } }), null);
+  assert.equal(await upochFor(KEY5, { rolesOf: async () => null }), UNKNOWN);
+  assert.equal(await upochFor(KEY5, { rolesOf: async () => { throw new Error("rpc"); } }), UNKNOWN);
+  const ok = await upochFor(KEY5, { rolesOf, statusOf: async () => status5() });
+  assert.equal(ok.agents[0].verified, true);
+  const down = await upochFor(KEY5, { rolesOf, statusOf: async () => { throw new Error("upoch is down"); } });
+  assert.deepEqual([down.agents[0].id, down.agents[0].roles, down.agents[0].checkpoints, down.agents[0].verified], [5, ["agent_key"], 44, UNKNOWN]);
+});
+
+test("a profile with an Upoch role: a label from the contract, Upoch's name on its checks, the agent's name kept out", () => {
+  const agents = new Map([[5, { active: true, checkpoints: 44 }]]);
+  const named = { ...verified5, name: "Autonomo payment Safe" }; // an owner can call an agent anything
+  const upoch = upochBlock([{ id: 5, roles: ["agent_key"] }], agents, () => status5(named));
+  const b = describe(wallet(KEY5), quiet, { stocks, upoch });
+  assert.deepEqual(b.labels, [{ name: "Agent key of Upoch agent #5", group: "upoch", source: "derived" }]);
+  assert.equal(b.upoch.agents[0].name, "Autonomo payment Safe");
+  assert.doesNotMatch(b.summary, /Autonomo payment Safe/);
+  assert.match(b.summary, /Known as: Agent key of Upoch agent #5\. Agent #5 is Upoch Verified \(as of 2026-12-20 12:45 UTC\) and has an Upoch Score of 92 out of 100\./);
+  assert.deepEqual(b.flags, [], "an Upoch role is never a warning");
+
+  const not = describe(wallet(KEY5), quiet, { stocks, upoch: upochBlock([{ id: 5, roles: ["owner"] }], agents, () => status5({ ...verified5, verified: false }, null)) });
+  assert.deepEqual(b.labels.length, 1);
+  assert.match(not.summary, /Known as: Owner of Upoch agent #5\. Agent #5 is not Upoch Verified \(as of 2026-12-20 12:45 UTC\)\./);
+
+  // Many agents: counted in the labels, and no one agent's status in the summary.
+  const list = Array.from({ length: 16 }, (_, i) => ({ id: 25 + i, roles: i ? ["agent_key"] : ["owner", "agent_key"] }));
+  const team = describe(wallet(OWNER), quiet, { stocks, upoch: upochBlock(list, new Map(), () => null) });
+  assert.deepEqual(team.labels.map((l) => l.name), ["Owner of 1 Upoch agent", "Agent key of 16 Upoch agents"]);
+  assert.doesNotMatch(team.summary, /Upoch Verified|Upoch Score/);
+
+  // No role, the contract unread, or Base: no label, nothing in the summary.
+  for (const [value, chain] of [[null, "robinhood"], [UNKNOWN, "robinhood"], [null, "base"]]) {
+    const plain = describe({ ...wallet(OWNER), chain }, quiet, { stocks, upoch: value });
+    assert.equal(plain.upoch, value);
+    assert.deepEqual(plain.labels, []);
+    assert.doesNotMatch(plain.summary, /Upoch/);
+  }
+  assert.equal(describe(wallet(OWNER), quiet, { stocks }).upoch, null, "left out, the block is null");
+});
+
+test("Upoch's contract gets its label from our list", () => {
+  const raw = { address: EPOCH, chain: "robinhood", block: 1, blockTime: NOW, code: "0x6080", balance: 0n, nonce: 1, codeHash: "0x00", slots: {}, tokenReads: { name: null, symbol: null, decimals: null, totalSupply: null, is721: false, is1155: false } };
+  const b = describe(raw, explorer({ is_contract: true, is_verified: true, name: "Epoch" }), { stocks });
+  assert.deepEqual(b.labels, [{ name: "Upoch checkpoint registry", group: "registry", source: "list" }]);
 });
