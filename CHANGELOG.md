@@ -3,6 +3,16 @@
 What shipped on [autonomo.fun](https://autonomo.fun), newest first. Development happens in a private repo; this
 repo gets a copy of each release.
 
+## December 20, 2026
+
+- **Buyers & Sellers now says when buyers no longer hold what they bought.** It read trades only, so a wallet that
+  bought a token and then sent it to another wallet still looked like a buyer holding on. On one new token, 18 wallets
+  showed as buying when all of them had moved their tokens out, most of them to a single wallet that sold the lot 17
+  minutes after the launch. Each answer now reads what the buyers hold: how many of them still have what they bought,
+  how many moved it away and how much of the supply that is, the same for first-hour buyers, and for each listed wallet
+  what it holds now. A seller that sold tokens it never bought is marked too. It doesn't follow where the tokens went.
+  Same price, and the answer takes no longer.
+
 ## December 19, 2026
 
 - **Buyers & Sellers: who is buying a token and who is selling it, as a new official API.**

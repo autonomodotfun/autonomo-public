@@ -1,20 +1,23 @@
 // Offline tests for Buyers & Sellers (api/_smbuyers.js, api/buyers.js): who bought and sold a token, read from the Smart
 // Money index. The database is a real Postgres in memory (PGlite), filled the way the index fills it (pageWrites,
-// writeExemptions), so the SQL is the SQL production runs. The chain read (symbol, decimals, supply) is stood in for.
+// writeExemptions), so the SQL is the SQL production runs. The chain read (symbol, decimals, supply, balances) is stood
+// in for, except in the last test, where tokenFacts reads a node that runs inside the test.
 // Run from the repo root: node --test official-apis/tools/test/smbuyers.test.mjs
 
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import { test } from "node:test";
+import { decodeFunctionData, encodeAbiParameters, encodeFunctionResult, parseAbi } from "viem";
 import { PGlite } from "@electric-sql/pglite";
 import handler from "../api/buyers.js";
-import { buyersAndSellers, MAX_LISTED } from "../api/_smbuyers.js";
+import { buyersAndSellers, MAX_CHECKED, MAX_LISTED, tokenFacts } from "../api/_smbuyers.js";
 import { pageWrites } from "../api/_smindex.js";
 import { STALE_SECONDS } from "../api/_smprofile.js";
 import { ensureSmSchema, resetSmSchemaFlag, setSmState, writeExemptions } from "../api/_smstore.js";
 
 const E18 = 10n ** 18n;
 const who = (n) => `0x${n.toString(16).padStart(40, "0")}`;
-const [ALICE, BOB, CAROL, DAVE, ERIN, BOT] = [0xa1, 0xb0, 0xca, 0xda, 0xe1, 0xcc].map(who);
+const [ALICE, BOB, CAROL, DAVE, ERIN, BOT, FRANK] = [0xa1, 0xb0, 0xca, 0xda, 0xe1, 0xcc, 0xf0].map(who);
 const [TOKEN, OTHER, QUIET, NEVER] = [0xc3, 0xc4, 0xc5, 0xc6].map(who);
 const DAY = 1_796_515_200; // 2026-12-06 00:00 UTC, when the index starts
 const TO = DAY + 3 * 86_400; // the last block the index has read
@@ -77,8 +80,14 @@ async function filled({ to = TO, launches = true } = {}) {
   ]);
   return db;
 }
-const basics = async () => ({ symbol: "TOK", decimals: 18, supply: 10_000n * E18 });
-const ask = (db, token = TOKEN, over = {}) => buyersAndSellers(db, token, { now: NOW, basics, pairOf: async () => null, ...over });
+/** What the trades above leave each wallet with: the balances of a chain where nobody moved anything. */
+const AS_TRADED = { [ALICE]: 400n * E18, [BOB]: 0n, [CAROL]: 0n, [DAVE]: 500n * E18 };
+/** The chain read, stood in for: the token, and `balances` for the wallets asked about (others can't be read). */
+const chain = (balances = AS_TRADED, seen = [], latest = false) => async (token, wallets, block) => {
+  seen.push({ token, wallets, block });
+  return { symbol: "TOK", decimals: 18, supply: 10_000n * E18, held: balances && new Map(wallets.filter((w) => w in balances).map((w) => [w, balances[w]])), latest };
+};
+const ask = (db, token = TOKEN, over = {}) => buyersAndSellers(db, token, { now: NOW, facts: chain(), pairOf: async () => null, ...over });
 
 test("24 hours: who is buying, who is selling, and the net of it", async () => {
   const { status, body } = await ask(await filled(), TOKEN.toUpperCase().replace("0X", "0x"));
@@ -116,9 +125,79 @@ test("the launch: who it let in early and what they do now, and its first-hour b
   assert.equal(body.launch.exempted_trading.selling, 1);
   assert.equal(body.launch.exempted_trading.sold_usd, 50);
   // Dave still holds half of his 1,000, Carol sold all of her 200; Alice came two days later.
-  assert.deepEqual(body.launch.early_buyers, { wallets: 2, still_open: 1, sold_all: 1, bought_percent_of_supply: 12, still_open_percent_of_supply: 5 });
+  assert.deepEqual(body.launch.early_buyers, {
+    wallets: 2, still_open: 1, sold_all: 1, bought_percent_of_supply: 12, still_open_percent_of_supply: 5,
+    checked: 1, holding_now: 1, moved_away: 0, moved_away_percent_of_supply: 0,
+  });
   assert.equal(body.by_label.launch_insider.selling, 1);
   assert.equal(body.by_label.launch_insider.net_usd, -50);
+});
+
+test("wallets that hold what they bought: nothing moved away", async () => {
+  const seen = [];
+  const db = await filled();
+  await db.tx([setSmState("cursor", 4321)]);
+  const { body } = await ask(db, TOKEN, { facts: chain(AS_TRADED, seen) });
+  assert.deepEqual(body.buyers_now, { checked: 1, holding: 1, moved_away: 0, moved_away_tokens: "0", moved_away_percent_of_supply: 0 });
+  const [alice] = body.top_buyers;
+  assert.deepEqual([alice.holds_now, alice.holds_percent_of_supply, alice.moved_away_tokens, alice.sold_unbought_tokens], ["400", 4, "0", "0"]);
+  const [dave] = body.top_sellers;
+  assert.deepEqual([dave.holds_now, dave.moved_away_tokens, dave.sold_unbought_tokens], ["500", "0", "0"]);
+  // One read, at the block the index stopped at, of the wallets named or counted, each once.
+  assert.equal(seen.length, 1);
+  assert.equal(seen[0].block, 4321);
+  assert.deepEqual([...seen[0].wallets].sort(), [ALICE, DAVE]);
+  assert.equal(body.balances_at, "window_to");
+  assert.ok(body.notes.some((x) => /balance at window\.to\. moved_away is what its trades left it with/.test(x) && /for the wallets buying\.$/.test(x)));
+  // The block couldn't be read, so the balances are newer than the trades: the answer says so.
+  const newer = (await ask(db, TOKEN, { facts: chain(AS_TRADED, [], true) })).body;
+  assert.equal(newer.balances_at, "latest");
+  assert.ok(newer.notes.some((x) => /balances_at is latest/.test(x)));
+});
+
+test("tokens sent away and sold by another wallet: the buyer is marked, and so is the seller", async () => {
+  const db = await filled();
+  // Alice and Dave sent everything to Frank, who sold Alice's 400 without ever buying.
+  await db.tx(await pageWrites(db, [trade({ wallet: FRANK, side: "sell", time: TO - 300, tokenAmount: 400n * E18, usd: 44, eth: 0.022 })]));
+  const { body } = await ask(db, TOKEN, { facts: chain({ ...AS_TRADED, [ALICE]: 0n, [DAVE]: 0n, [FRANK]: 0n }) });
+  // By its trades Alice is still the one wallet buying.
+  assert.equal(body.wallets.buying, 1);
+  assert.deepEqual(body.buyers_now, { checked: 1, holding: 0, moved_away: 1, moved_away_tokens: "400", moved_away_percent_of_supply: 4 });
+  const [alice] = body.top_buyers;
+  assert.deepEqual([alice.wallet, alice.net_tokens, alice.holds_now, alice.holds_percent_of_supply, alice.moved_away_tokens], [ALICE, "400", "0", 0, "400"]);
+  const frank = body.top_sellers.find((s) => s.wallet === FRANK);
+  assert.deepEqual([frank.net_tokens, frank.sold_unbought_tokens, frank.holds_now, frank.moved_away_tokens], ["-400", "400", "0", "0"]);
+  // Dave bought 1,000 and sold 500 of them himself: nothing sold beyond his buys, 500 gone another way.
+  const dave = body.top_sellers.find((s) => s.wallet === DAVE);
+  assert.deepEqual([dave.sold_unbought_tokens, dave.moved_away_tokens], ["0", "500"]);
+  const early = body.launch.early_buyers;
+  assert.deepEqual([early.still_open, early.checked, early.holding_now, early.moved_away, early.moved_away_percent_of_supply], [1, 1, 0, 1, 5]);
+});
+
+test("a balance within 1% of what the trades left counts as held; a wallet that got more is not marked", async () => {
+  const db = await filled();
+  const at = async (alice) => (await ask(db, TOKEN, { facts: chain({ ...AS_TRADED, [ALICE]: alice }) })).body;
+  assert.equal((await at(396n * E18)).top_buyers[0].moved_away_tokens, "0");
+  assert.equal((await at(396n * E18)).buyers_now.holding, 1);
+  const less = await at(395n * E18);
+  assert.equal(less.top_buyers[0].moved_away_tokens, "5");
+  assert.deepEqual([less.buyers_now.holding, less.buyers_now.moved_away, less.buyers_now.moved_away_percent_of_supply], [0, 1, 0.05]);
+  const more = await at(900n * E18);
+  assert.deepEqual([more.top_buyers[0].holds_now, more.top_buyers[0].moved_away_tokens, more.buyers_now.holding], ["900", "0", 1]);
+});
+
+test("balances that can't be read: the answer says unknown, never that everyone holds", async () => {
+  const none = (await ask(await filled(), TOKEN, { facts: chain(null) })).body;
+  assert.equal(none.buyers_now, null);
+  assert.equal(none.balances_at, null);
+  assert.deepEqual([none.top_buyers[0].holds_now, none.top_buyers[0].holds_percent_of_supply, none.top_buyers[0].moved_away_tokens], [null, null, null]);
+  assert.equal(none.top_buyers[0].sold_unbought_tokens, "0");
+  const early = none.launch.early_buyers;
+  assert.deepEqual([early.still_open, early.checked, early.holding_now, early.moved_away, early.moved_away_percent_of_supply], [1, null, null, null, null]);
+  assert.ok(none.notes.some((x) => /balances couldn't be read/.test(x)));
+  // One wallet unread among others: it is left out of the count, the rest is counted.
+  const some = (await ask(await filled(), TOKEN, { facts: chain({ [DAVE]: 500n * E18 }) })).body;
+  assert.deepEqual([some.buyers_now.checked, some.top_buyers[0].holds_now, some.top_sellers[0].holds_now], [0, null, "500"]);
 });
 
 test("an hour leaves older trades out; 7 days goes back to the index's start and says so", async () => {
@@ -185,8 +264,24 @@ test("the lists stop at ten, ranked by net tokens, while the totals count everyo
   assert.ok(body.top_buyers.every((b, i, all) => i === 0 || Number(all[i - 1].net_tokens) >= Number(b.net_tokens)));
 });
 
+test("only the biggest buyers have their balance read, and the answer says how many", async () => {
+  const db = await filled();
+  const crowd = Array.from({ length: MAX_CHECKED + 4 }, (_, i) => trade({ wallet: who(0x1000 + i), tokenAmount: BigInt(i + 1) * 1000n * E18, usd: 1 }));
+  await db.tx(await pageWrites(db, crowd));
+  const seen = [];
+  // Every wallet asked about holds nothing: all of them moved it away.
+  const empty = new Proxy({}, { has: () => true, get: () => 0n });
+  const { body } = await ask(db, TOKEN, { facts: chain(empty, seen) });
+  assert.equal(body.wallets.buying, crowd.length + 1);
+  assert.deepEqual([body.buyers_now.checked, body.buyers_now.holding, body.buyers_now.moved_away], [MAX_CHECKED, 0, MAX_CHECKED]);
+  // The smallest buyers (and Alice, with 400) are the ones left out; Dave is asked about as a seller and early buyer.
+  assert.equal(seen[0].wallets.length, MAX_CHECKED + 1);
+  assert.ok(!seen[0].wallets.includes(ALICE) && !seen[0].wallets.includes(who(0x1000)) && seen[0].wallets.includes(who(0x1000 + crowd.length - 1)));
+  assert.ok(body.notes.some((x) => x.includes(`for the ${MAX_CHECKED} biggest of the ${crowd.length + 1} wallets buying`)));
+});
+
 test("a token the chain can't describe still answers, without token amounts", async () => {
-  const { status, body } = await ask(await filled(), TOKEN, { basics: async () => ({ symbol: null, decimals: null, supply: null }) });
+  const { status, body } = await ask(await filled(), TOKEN, { facts: async () => ({ symbol: null, decimals: null, supply: null, held: null }) });
   assert.equal(status, 200);
   assert.equal(body.wallets.net_tokens, null);
   assert.equal(body.wallets.net_percent_of_supply, null);
@@ -222,4 +317,65 @@ test("the route: bad input, other chains, and no database set up", async () => {
   } finally {
     if (saved !== undefined) process.env.SM_DATABASE_URL = saved;
   }
+});
+
+const ERC20 = parseAbi([
+  "function symbol() view returns (string)", "function decimals() view returns (uint8)", "function totalSupply() view returns (uint256)", "function balanceOf(address) view returns (uint256)",
+  "struct Call3 { address target; bool allowFailure; bytes callData; }", "struct Result { bool success; bytes returnData; }",
+  "function aggregate3(Call3[] calls) payable returns (Result[] returnData)",
+]);
+
+test("tokenFacts: one eth_call for the token and every balance, at the block asked; the newest block when that one is gone", async () => {
+  const requests = [];
+  const balances = { [ALICE]: 7n * E18, [BOB]: 0n };
+  let knowsOldBlocks = true;
+  const node = createServer((req, res) => {
+    let raw = "";
+    req.on("data", (c) => (raw += c));
+    req.on("end", () => {
+      const { id, method, params } = JSON.parse(raw);
+      requests.push({ method, block: params[1] });
+      const answer = (body) => res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id, ...body }));
+      if (method !== "eth_call") return answer({ error: { code: -32601, message: "no such method" } });
+      if (params[1] !== "latest" && !knowsOldBlocks) return answer({ error: { code: -32000, message: "missing trie node" } });
+      const { args } = decodeFunctionData({ abi: ERC20, data: params[0].data });
+      const results = args[0].map(({ callData }) => {
+        const call = decodeFunctionData({ abi: ERC20, data: callData });
+        if (call.functionName === "symbol") return { success: true, returnData: encodeAbiParameters([{ type: "string" }], ["TOK"]) };
+        if (call.functionName === "decimals") return { success: true, returnData: encodeAbiParameters([{ type: "uint8" }], [6]) };
+        if (call.functionName === "totalSupply") return { success: true, returnData: encodeAbiParameters([{ type: "uint256" }], [1000n * E18]) };
+        const has = balances[call.args[0].toLowerCase()];
+        return has === undefined ? { success: false, returnData: "0x" } : { success: true, returnData: encodeAbiParameters([{ type: "uint256" }], [has]) };
+      });
+      answer({ result: encodeFunctionResult({ abi: ERC20, functionName: "aggregate3", result: results }) });
+    });
+  });
+  await new Promise((done) => node.listen(0, "127.0.0.1", done));
+  const saved = process.env.SM_RPC_URL;
+  process.env.SM_RPC_URL = `http://127.0.0.1:${node.address().port}`;
+  try {
+    const facts = await tokenFacts(TOKEN, [ALICE, BOB, CAROL], 4321);
+    assert.deepEqual([facts.symbol, facts.decimals, facts.supply, facts.latest], ["TOK", 6, 1000n * E18, false]);
+    // Carol's balance couldn't be read: she is left out, not counted as holding nothing.
+    assert.deepEqual([...facts.held], [[ALICE, 7n * E18], [BOB, 0n]]);
+    assert.deepEqual(requests, [{ method: "eth_call", block: "0x10e1" }]);
+
+    knowsOldBlocks = false;
+    requests.length = 0;
+    const later = await tokenFacts(TOKEN, [ALICE], 4321);
+    assert.deepEqual([...later.held], [[ALICE, 7n * E18]]);
+    assert.equal(later.latest, true);
+    assert.deepEqual(requests.map((r) => r.block), ["0x10e1", "latest"]);
+
+    // No wallets: the token alone, and an empty map rather than "unknown".
+    assert.equal((await tokenFacts(TOKEN)).held.size, 0);
+    // No balance readable at all: unknown.
+    assert.equal((await tokenFacts(TOKEN, [CAROL])).held, null);
+  } finally {
+    await new Promise((done) => node.close(done));
+    if (saved === undefined) delete process.env.SM_RPC_URL;
+    else process.env.SM_RPC_URL = saved;
+  }
+  // A node that doesn't answer: everything unknown, and no throw.
+  assert.deepEqual(await tokenFacts(TOKEN, [ALICE], 4321), { symbol: null, decimals: null, supply: null, held: null, latest: false });
 });

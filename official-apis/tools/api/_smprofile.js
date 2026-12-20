@@ -68,11 +68,12 @@ export async function tokenFacts(tokens) {
 /** Where the index stands: { since, to } in seconds, with the stretch whose launches have been read (`launches`, null
  * until the first has been), or null before its first run. */
 export async function indexState(db) {
-  const rows = await db.query(`select name, value from sm_state where name in ('indexed_since', 'indexed_to', 'launches_from_time', 'launches_to_time')`);
+  const rows = await db.query(`select name, value from sm_state where name in ('indexed_since', 'indexed_to', 'cursor', 'launches_from_time', 'launches_to_time')`);
   const state = Object.fromEntries(rows.map((r) => [r.name, Number(r.value)]));
   if (!state.indexed_since || !state.indexed_to) return null;
   const launches = state.launches_from_time && state.launches_to_time ? { from: state.launches_from_time, to: state.launches_to_time } : null;
-  return { since: state.indexed_since, to: state.indexed_to, launches };
+  // block: the last block read, the one indexed_to is the time of. Null in a database that never stored it.
+  return { since: state.indexed_since, to: state.indexed_to, block: state.cursor ?? null, launches };
 }
 
 /** The answer instead of data when the index hasn't run yet or is more than STALE_SECONDS behind at `now` (ms), as

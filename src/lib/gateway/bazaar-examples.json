@@ -2217,18 +2217,18 @@
     "chain": "robinhood",
     "window": {
       "asked": "24h",
-      "from": "2026-12-18T05:22:41.000Z",
-      "to": "2026-12-19T05:22:41.000Z"
+      "from": "2026-12-18T02:02:11.000Z",
+      "to": "2026-12-19T02:02:11.000Z"
     },
-    "indexed_since": "2026-12-17T05:22:41.000Z",
+    "indexed_since": "2026-12-06T12:10:20.000Z",
     "wallets": {
       "trading": 30,
       "buying": 18,
       "selling": 1,
       "in_and_out": 11,
-      "bought_usd": 1966.53,
-      "sold_usd": 1824.72,
-      "net_usd": 141.82,
+      "bought_usd": 1965.28,
+      "sold_usd": 1823.55,
+      "net_usd": 141.73,
       "net_eth": 0.091254,
       "net_tokens": "10000000.000000001343571428",
       "net_percent_of_supply": 1,
@@ -2236,15 +2236,23 @@
       "sells": 29,
       "new_buyers": 30
     },
+    "balances_at": "window_to",
+    "buyers_now": {
+      "checked": 18,
+      "holding": 0,
+      "moved_away": 18,
+      "moved_away_tokens": "164922031.150623770272427975",
+      "moved_away_percent_of_supply": 16.492
+    },
     "top_buyers": [
       {
         "wallet": "0xf1ca3f0ac0e6fa2ff418e1d0be742aae5fd65e8c",
         "kind": "wallet",
         "buys": 1,
         "sells": 0,
-        "bought_usd": 52.46,
+        "bought_usd": 52.43,
         "sold_usd": 0,
-        "net_usd": 52.46,
+        "net_usd": 52.43,
         "net_eth": 0.033757,
         "net_tokens": "13198435.283176175542762844",
         "net_percent_of_supply": 1.32,
@@ -2252,6 +2260,10 @@
         "last_trade": "2026-12-19T00:53:32.000Z",
         "new_buyer": true,
         "exempted_at_launch": false,
+        "holds_now": "0",
+        "holds_percent_of_supply": 0,
+        "moved_away_tokens": "13198435.283176175542762844",
+        "sold_unbought_tokens": "0",
         "labels": []
       },
       {
@@ -2259,9 +2271,9 @@
         "kind": "wallet",
         "buys": 1,
         "sells": 0,
-        "bought_usd": 47.01,
+        "bought_usd": 46.98,
         "sold_usd": 0,
-        "net_usd": 47.01,
+        "net_usd": 46.98,
         "net_eth": 0.030251,
         "net_tokens": "11860508.57140197542516684",
         "net_percent_of_supply": 1.186,
@@ -2269,6 +2281,10 @@
         "last_trade": "2026-12-19T00:53:56.000Z",
         "new_buyer": true,
         "exempted_at_launch": false,
+        "holds_now": "0",
+        "holds_percent_of_supply": 0,
+        "moved_away_tokens": "11860508.57140197542516684",
+        "sold_unbought_tokens": "0",
         "labels": []
       }
     ],
@@ -2278,9 +2294,9 @@
         "kind": "wallet",
         "buys": 1,
         "sells": 1,
-        "bought_usd": 20.29,
-        "sold_usd": 504.12,
-        "net_usd": -483.83,
+        "bought_usd": 20.28,
+        "sold_usd": 503.8,
+        "net_usd": -483.53,
         "net_eth": -0.311329,
         "net_tokens": "-154922031.150623768928856547",
         "net_percent_of_supply": -15.492,
@@ -2288,6 +2304,10 @@
         "last_trade": "2026-12-19T01:08:35.000Z",
         "new_buyer": true,
         "exempted_at_launch": false,
+        "holds_now": "0",
+        "holds_percent_of_supply": 0,
+        "moved_away_tokens": "0",
+        "sold_unbought_tokens": "154922031.150623768928856547",
         "labels": []
       }
     ],
@@ -2306,7 +2326,7 @@
       }
     },
     "launch": {
-      "launched_at": "2026-12-19T00:51:24.000Z",
+      "launched_at": "2026-12-19T00:51:34.000Z",
       "launch_tx": "0xe90071b41c00773e946b78898b35f244bc1abafa4521cdb95de208b863ccf857",
       "exempted_wallets": 4,
       "own_wallets": 1,
@@ -2315,9 +2335,9 @@
         "buying": 1,
         "selling": 0,
         "in_and_out": 4,
-        "bought_usd": 631.37,
-        "sold_usd": 655.07,
-        "net_usd": -23.7,
+        "bought_usd": 630.97,
+        "sold_usd": 654.66,
+        "net_usd": -23.69,
         "net_eth": -0.015253,
         "net_tokens": "10000000.000000001343571428",
         "net_percent_of_supply": 1
@@ -2327,7 +2347,11 @@
         "still_open": 18,
         "sold_all": 12,
         "bought_percent_of_supply": 53.175,
-        "still_open_percent_of_supply": 16.492
+        "still_open_percent_of_supply": 16.492,
+        "checked": 18,
+        "holding_now": 0,
+        "moved_away": 18,
+        "moved_away_percent_of_supply": 16.492
       }
     },
     "contracts": {
@@ -2343,8 +2367,8 @@
       "net_percent_of_supply": 0
     },
     "coverage": {
-      "from": "2026-12-18T05:00:00.000Z",
-      "volume_usd": 3791.25,
+      "from": "2026-12-18T02:00:00.000Z",
+      "volume_usd": 3788.84,
       "trades": 59,
       "wallets_percent": 100,
       "contracts_percent": 0,
@@ -2353,10 +2377,12 @@
     "notes": [
       "A wallet is buying when its trades in the window left it with more of the token, selling when they left it with less, and in_and_out when both sides are within 1%. Lists are ranked by net tokens.",
       "Only trades against ETH, WETH or USDG are read: a pool or curve against another token, such as a Stock Token, isn't in here.",
-      "Trades only: tokens that arrived or left by plain transfer aren't seen. new_buyer means the first buy the index saw by that wallet, since indexed_since.",
+      "Trades are read, transfers aren't followed. new_buyer means the first buy the index saw by that wallet, since indexed_since.",
+      "holds_now is a wallet's balance at window.to. moved_away is what its trades left it with and it no longer holds, beyond 1%: sent to another wallet, put in a contract, or sold against a pair that isn't read. Where it went isn't followed. buyers_now counts this for the wallets buying.",
+      "sold_unbought_tokens is what a wallet sold, since indexed_since, beyond what the index saw it buy: tokens that reached it another way.",
       "coverage says who made the token's volume, counted by whole hours from coverage.from. no_trader_percent is volume the index couldn't tie to anyone.",
       "exempted_wallets: the accounts this launch let buy before everyone, without the anti-snipe tax, beyond the launch's own people (own_wallets). exempted_trading is what both did in the window.",
-      "early_buyers bought in the first hour. still_open may include tokens moved to another wallet.",
+      "early_buyers bought in the first hour. still_open and sold_all go by their trades; holding_now and moved_away by the balance of the still_open ones.",
       "launch_insider (two launches or more chose to exempt the wallet) is the only label so far. Smart money, whale and others come later, once they have been checked."
     ]
   }

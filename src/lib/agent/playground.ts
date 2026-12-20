@@ -827,7 +827,8 @@ export function answerFrom(data: unknown): string {
       const fee = typeof d.feeUsd === "number" ? ` Fee: $${d.feeUsd < 0.01 ? d.feeUsd.toPrecision(2) : d.feeUsd.toFixed(2)}.` : "";
       return `${d.summary}${fee}`;
     }
-    // Buyers & Sellers: both sides in one line, the biggest of each, then what the launch's early wallets do.
+    // Buyers & Sellers: both sides in one line, how many buyers no longer hold what they bought, the biggest of each,
+    // then what the launch's early wallets do.
     if (d.wallets && Array.isArray(d.top_buyers) && Array.isArray(d.top_sellers)) {
       const w = d.wallets;
       const name = d.symbol ? `$${d.symbol}` : "this token";
@@ -835,15 +836,29 @@ export function answerFrom(data: unknown): string {
       if (!w.trading) return `No wallet traded ${name} on Robinhood Chain in the last ${span}.`;
       const people = (n: number) => `${n} wallet${n === 1 ? "" : "s"}`;
       const signed = (n: number) => `${n >= 0 ? "+" : "-"}${compactUsd(Math.abs(n))}`;
+      const some = (v: unknown) => Number(v) > 0;
       const row = (label: string, x: Record<string, any> | undefined) =>
-        x ? `• ${label}: ${String(x.wallet).slice(0, 8)}…, ${signed(x.net_usd)} net${typeof x.net_percent_of_supply === "number" ? ` (${Math.abs(x.net_percent_of_supply)}% of the supply)` : ""}${x.exempted_at_launch ? ", let in early by the launch" : ""}` : "";
+        x
+          ? `• ${label}: ${String(x.wallet).slice(0, 8)}…, ${signed(x.net_usd)} net${typeof x.net_percent_of_supply === "number" ? ` (${Math.abs(x.net_percent_of_supply)}% of the supply)` : ""}` +
+            `${x.exempted_at_launch ? ", let in early by the launch" : ""}${some(x.moved_away_tokens) ? (some(x.holds_now) ? ", moved part of it away since" : ", holds none of it now") : ""}` +
+            `${some(x.sold_unbought_tokens) ? ", sold tokens it never bought here" : ""}`
+          : "";
       const early = d.launch?.early_buyers;
       const letIn = d.launch?.exempted_trading;
+      const held = d.buyers_now;
+      // Buyers by their trades who no longer hold what those trades left them with.
+      const moved = held?.moved_away
+        ? `• ${held.moved_away} of the ${held.checked}${held.checked < w.buying ? " biggest" : ""} buyers no longer hold what they bought` +
+          `${typeof held.moved_away_percent_of_supply === "number" ? `: ${held.moved_away_percent_of_supply}% of the supply left their wallets without a sale` : ""}`
+        : held
+          ? ""
+          : "• Whether the buyers still hold what they bought couldn't be checked this time";
       return [
         `${name}, last ${span}: ${people(w.buying)} buying, ${w.selling} selling, ${w.in_and_out} in and out. Bought ${compactUsd(w.bought_usd)}, sold ${compactUsd(w.sold_usd)} (net ${signed(w.net_usd)}).`,
+        moved,
         row("Biggest buyer", d.top_buyers[0]),
         row("Biggest seller", d.top_sellers[0]),
-        early ? `• First-hour buyers: ${early.sold_all} of ${early.wallets} have sold everything` : "",
+        early ? `• First-hour buyers: ${early.sold_all} of ${early.wallets} have sold everything${early.moved_away ? `, ${early.moved_away} more moved tokens away` : ""}` : "",
         letIn?.trading ? `• Wallets its launch let in early: ${letIn.trading} traded, ${letIn.selling} selling` : "",
         "Trades against ETH, WETH or USDG only. Data, not financial advice.",
       ].filter(Boolean).join("\n");

@@ -167,14 +167,26 @@ test("who is buying or selling a token goes to Buyers & Sellers, with the window
   assert.equal(path(`What has wallet ${A} been buying?`), null);
 });
 
-test("a Buyers & Sellers answer says both sides, the biggest of each and what the early wallets did", () => {
-  const text = answerFrom(EXAMPLES["buyers-sellers"]);
+test("a Buyers & Sellers answer says both sides, who no longer holds what they bought, and the biggest of each", () => {
+  const example = EXAMPLES["buyers-sellers"];
+  const text = answerFrom(example);
   assert.match(text, /^\$VELA, last 24 hours: 18 wallets buying, 1 selling, 11 in and out\. Bought \$2\.0K, sold \$1\.8K \(net \+\$142\)\.\n/);
-  assert.match(text, /Biggest seller: 0x4390e5…, -\$484 net \(15\.492% of the supply\)/);
-  assert.match(text, /First-hour buyers: 12 of 30 have sold everything/);
+  // Straight after the headline, so "18 buying" is never read alone.
+  assert.equal(text.split("\n")[1], "• 18 of the 18 buyers no longer hold what they bought: 16.492% of the supply left their wallets without a sale");
+  assert.match(text, /Biggest buyer: 0xf1ca3f…, \+\$52 net \(1\.32% of the supply\), holds none of it now\n/);
+  assert.match(text, /Biggest seller: 0x4390e5…, -\$484 net \(15\.492% of the supply\), sold tokens it never bought here\n/);
+  assert.match(text, /First-hour buyers: 12 of 30 have sold everything, 18 more moved tokens away/);
   assert.match(text, /Data, not financial advice\.$/);
-  const quiet = answerFrom({ ...EXAMPLES["buyers-sellers"], top_buyers: [], top_sellers: [], wallets: { ...EXAMPLES["buyers-sellers"].wallets, trading: 0 } });
+  const quiet = answerFrom({ ...example, top_buyers: [], top_sellers: [], wallets: { ...example.wallets, trading: 0 } });
   assert.equal(quiet, "No wallet traded $VELA on Robinhood Chain in the last 24 hours.");
+  // Buyers who hold what they bought: no such line. Balances unread: it says it couldn't check, never that they hold.
+  const holding = { ...example, buyers_now: { ...example.buyers_now, holding: 18, moved_away: 0 }, top_buyers: [{ ...example.top_buyers[0], holds_now: example.top_buyers[0].net_tokens, moved_away_tokens: "0" }] };
+  assert.ok(!/no longer hold|holds none|couldn't be checked/.test(answerFrom(holding)));
+  assert.match(answerFrom({ ...example, buyers_now: null }), /\n• Whether the buyers still hold what they bought couldn't be checked this time\n/);
+  // Only the biggest were checked, and a buyer that kept some.
+  const part = { ...example, buyers_now: { ...example.buyers_now, checked: 10, moved_away: 4 }, top_buyers: [{ ...example.top_buyers[0], holds_now: "5", moved_away_tokens: "7" }] };
+  assert.match(answerFrom(part), /• 4 of the 10 biggest buyers no longer hold what they bought/);
+  assert.match(answerFrom(part), /Biggest buyer: .*, moved part of it away since\n/);
 });
 
 test("an Insider Check answer gives both answers, then the strongest reasons first", () => {

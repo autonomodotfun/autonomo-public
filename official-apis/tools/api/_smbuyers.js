@@ -11,8 +11,15 @@
 // 11 of 35 launches checked on Dec 19, 2026) has trades it never sees, so such a token gets a refusal that names its
 // pair, never "no trades".
 //
+// Trades are not the whole story: on Dec 19, 2026, 17 of the 18 wallets "buying" one new token had sent everything to
+// one wallet, which sold it 17 minutes after the launch. So the answer also reads, in the same eth_call as the token's
+// name, what the listed wallets, the biggest buyers and the first-hour buyers hold at the last block the index read,
+// and says how much of what their trades left them with is gone (moved_away). It never says where it went: transfers
+// aren't followed. A seller's sold_unbought_tokens is the other side of it, straight from the index.
+//
 // The only label is launch_insider. Nothing here says smart money, whale or bot: those come once they are checked.
 
+import { parseAbi } from "viem";
 import { multicall } from "./_chartindex.js";
 import { FACTORY, USDG, WETH } from "./_lib.js";
 import { smClient } from "./_smindex.js";
@@ -24,21 +31,64 @@ export const DEFAULT_WINDOW = "24h";
 export const MAX_LISTED = 10;
 /** A token's first hour: who bought in it is an early buyer. */
 export const EARLY_SECONDS = 3_600;
+/** How many of the biggest buyers, and of the biggest first-hour buyers, have their balance read. */
+export const MAX_CHECKED = 200;
+const MULTICALL3 = "0xca11bde05977b3631167028862be2a173976ca11";
+const TOKEN_ABI = parseAbi([
+  "function symbol() view returns (string)",
+  "function decimals() view returns (uint8)",
+  "function totalSupply() view returns (uint256)",
+  "function balanceOf(address) view returns (uint256)",
+]);
 
 const low = (a) => String(a ?? "").toLowerCase();
 const whole = (v) => BigInt(String(v ?? 0).split(".")[0]);
 const parsed = (v) => (typeof v === "string" ? JSON.parse(v) : v);
 const share = (part, all) => (all > 0 ? Math.round((1000 * part) / all) / 10 : null);
 
-/** A token's symbol, decimals and total supply (a bigint), in one call through the index's own connection. What can't
- * be read is null. Never throws. */
-export async function tokenBasics(token) {
+/**
+ * A token's symbol, decimals and total supply (a bigint), and what each of `wallets` holds of it (`held`, a Map of
+ * address to bigint), in one eth_call through the index's own connection. Read at `block` when given, so balances match
+ * the trades the index has read; at the newest block when that one can't be read (the public node keeps about 2 to 20
+ * minutes of state, measured Dec 20, 2026), and `latest` says so. What can't be read is null, a wallet whose balance
+ * can't be read is left out of `held`, and `held` is null when nothing could be. Never throws.
+ */
+export async function tokenFacts(token, wallets = [], block = null) {
+  const contracts = [
+    ...["symbol", "decimals", "totalSupply"].map((functionName) => ({ address: token, abi: TOKEN_ABI, functionName })),
+    ...wallets.map((w) => ({ address: token, abi: TOKEN_ABI, functionName: "balanceOf", args: [w] })),
+  ];
+  // viem doesn't throw when the eth_call itself fails: it marks every read as failed. That is what "can't be read" is here.
+  const read = async (blockNumber) => {
+    const got = await smClient().multicall({ multicallAddress: MULTICALL3, batchSize: 1_000_000, allowFailure: true, contracts, ...(blockNumber === null ? {} : { blockNumber }) });
+    if (got.every((r) => r.status !== "success")) throw new Error("unreadable");
+    return got;
+  };
+  const began = Date.now();
+  let got;
+  let latest = block === null;
   try {
-    const [symbol, decimals, supply] = await multicall(["symbol", "decimals", "totalSupply"].map((fn) => ({ target: token, fn })), smClient());
-    return { symbol: typeof symbol === "string" ? symbol : null, decimals: decimals === null || decimals === undefined ? null : Number(decimals), supply: typeof supply === "bigint" ? supply : null };
+    got = await read(block === null ? null : BigInt(block));
   } catch {
-    return { symbol: null, decimals: null, supply: null };
+    // A block the node no longer answers for: the newest one, unless the node itself is what is slow.
+    try {
+      if (block === null || Date.now() - began > 5_000) throw new Error("unreadable");
+      got = await read(null);
+      latest = true;
+    } catch {
+      return { symbol: null, decimals: null, supply: null, held: null, latest: false };
+    }
   }
+  const [symbol, decimals, supply, ...balances] = got.map((r) => (r.status === "success" ? r.result : null));
+  const held = new Map();
+  balances.forEach((b, i) => typeof b === "bigint" && held.set(low(wallets[i]), b));
+  return {
+    symbol: typeof symbol === "string" ? symbol : null,
+    decimals: decimals === null ? null : Number(decimals),
+    supply: typeof supply === "bigint" ? supply : null,
+    held: wallets.length && !held.size ? null : held,
+    latest,
+  };
 }
 
 /** What a launchpad token trades against when the index doesn't read it: { address, symbol }. Null when it does, when the
@@ -48,7 +98,7 @@ export async function unreadPair(token) {
     const [launch] = await multicall([{ target: FACTORY, fn: "getLaunchedToken", args: [token] }], smClient());
     const pair = low(launch?.pairToken);
     if (!launch?.exists || /^0x0{40}$/.test(pair) || pair === WETH || pair === USDG) return null;
-    const { symbol } = await tokenBasics(pair);
+    const { symbol } = await tokenFacts(pair);
     return { address: pair, symbol };
   } catch {
     return null;
@@ -64,10 +114,12 @@ const SUMS = (where) => `count(*) filter (where ${where})::int as trading,
   coalesce(sum(bought_eth) filter (where ${where}), 0) as bought_eth, coalesce(sum(sold_eth) filter (where ${where}), 0) as sold_eth,
   coalesce(sum(net_tokens) filter (where ${where}), 0)::text as net_tokens`;
 
-const LISTED = `wallet, kind, buys, sells, bought_usd, sold_usd, bought_eth, sold_eth, net_tokens::text as net_tokens, first_trade, last_trade, new_buyer, exempted, insider`;
+const LISTED = `wallet, kind, buys, sells, bought_usd, sold_usd, bought_eth, sold_eth, net_tokens::text as net_tokens, first_trade, last_trade, new_buyer, exempted, insider,
+  open_tokens::text as open, sold_unbought::text as sold_unbought`;
 
 /** Everything the window says, in one pass over the token's trades. $1 the token, $2 the window's start, $3 how many to
- * list, $4 the launches that make a launch_insider. */
+ * list, $4 the launches that make a launch_insider, $5 how many buyers to have their balance read. `open` is what all
+ * the trades the index saw left the wallet with, `sold_unbought` what it sold beyond them. */
 const WINDOW_SQL = `
   with g as (
     select wallet, bool_and(trader_kind = 'contract') as is_contract,
@@ -87,6 +139,7 @@ const WINDOW_SQL = `
       case when abs(g.bought_tokens - g.sold_tokens) * 100 <= greatest(g.bought_tokens, g.sold_tokens) then 0
         when g.bought_tokens > g.sold_tokens then 1 else -1 end as direction,
       coalesce(p.first_buy_time >= $2, false) as new_buyer,
+      coalesce(p.open_tokens, 0) as open_tokens, coalesce(p.sold_unbought_tokens, 0) as sold_unbought,
       x.account is not null as exempted, i.account is not null as insider
     from g
       left join sm_positions p on p.wallet = g.wallet and p.token = $1
@@ -99,15 +152,16 @@ const WINDOW_SQL = `
     (select row_to_json(a) from (select ${SUMS("exempted and not is_contract")} from w) a) as exempted,
     (select row_to_json(a) from (select ${SUMS("insider and not is_contract")} from w) a) as insiders,
     (select coalesce(json_agg(b), '[]'::json) from (select ${LISTED} from w where not is_contract and direction = 1 order by w.net_tokens desc, wallet limit $3) b) as buyers,
-    (select coalesce(json_agg(s), '[]'::json) from (select ${LISTED} from w where not is_contract and direction = -1 order by w.net_tokens, wallet limit $3) s) as sellers`;
+    (select coalesce(json_agg(s), '[]'::json) from (select ${LISTED} from w where not is_contract and direction = -1 order by w.net_tokens, wallet limit $3) s) as sellers,
+    (select coalesce(json_agg(c), '[]'::json) from (select wallet, open_tokens::text as open from w where not is_contract and direction = 1 order by w.net_tokens desc, wallet limit $5) c) as buying`;
 
 /**
  * Who bought and sold `token` (its address) in `window` (a key of WINDOWS) at `now` (ms). Returns { status, body }: 200
  * with the answer, 404 when the index has never seen the token trade (saying so when its pair is one the index doesn't
- * read), 503 when the index hasn't run yet or is too far behind. `basics` and `pairOf` read the chain (stood in for by
+ * read), 503 when the index hasn't run yet or is too far behind. `facts` and `pairOf` read the chain (stood in for by
  * tests).
  */
-export async function buyersAndSellers(db, token, { window = DEFAULT_WINDOW, now = Date.now(), basics = tokenBasics, pairOf = unreadPair } = {}) {
+export async function buyersAndSellers(db, token, { window = DEFAULT_WINDOW, now = Date.now(), facts = tokenFacts, pairOf = unreadPair } = {}) {
   const t = low(token);
   const state = await indexState(db);
   const stale = staleAnswer(state, now);
@@ -118,7 +172,7 @@ export async function buyersAndSellers(db, token, { window = DEFAULT_WINDOW, now
 
   const [[seen], [got], [hours], [launch]] = await Promise.all([
     db.query(`select exists (select 1 from sm_token_hourly where token = $1) or exists (select 1 from sm_positions where token = $1) as yes`, [t]),
-    db.query(WINDOW_SQL, [t, from, MAX_LISTED, INSIDER_LAUNCHES]),
+    db.query(WINDOW_SQL, [t, from, MAX_LISTED, INSIDER_LAUNCHES, MAX_CHECKED]),
     db.query(
       `select coalesce(sum(volume_usd), 0) as volume, coalesce(sum(wallet_usd), 0) as wallets, coalesce(sum(contract_usd), 0) as contracts,
          coalesce(sum(unattributed_usd), 0) as nobody, coalesce(sum(trades), 0)::int as trades
@@ -149,15 +203,31 @@ export async function buyersAndSellers(db, token, { window = DEFAULT_WINDOW, now
       ? (
           await db.query(
             `select count(*)::int as wallets, count(*) filter (where open_tokens > 0)::int as still_open, count(*) filter (where open_tokens = 0)::int as sold_all,
-               coalesce(sum(bought_tokens), 0)::text as bought, coalesce(sum(open_tokens), 0)::text as open
+               coalesce(sum(bought_tokens), 0)::text as bought, coalesce(sum(open_tokens), 0)::text as open,
+               (select coalesce(json_agg(e), '[]'::json) from (
+                  select wallet, open_tokens::text as open from sm_positions
+                  where token = $1 and first_buy_time is not null and first_buy_time < $2 and open_tokens > 0 order by open_tokens desc, wallet limit $3) e) as open_wallets
              from sm_positions where token = $1 and first_buy_time is not null and first_buy_time < $2`,
-            [t, launchedAt + EARLY_SECONDS],
+            [t, launchedAt + EARLY_SECONDS, MAX_CHECKED],
           )
         )[0]
       : null;
 
-  const { symbol, decimals, supply } = await basics(t);
+  // One read of the chain: the token, and the balance of every wallet named or counted below.
+  const [buyers, sellers, buying] = [got.buyers, got.sellers, got.buying].map(parsed);
+  const earlyOpen = early ? parsed(early.open_wallets) : [];
+  const asked = [...new Set([...buyers, ...sellers, ...buying, ...earlyOpen].map((r) => r.wallet))];
+  const { symbol, decimals, supply, held, latest } = await facts(t, asked, state.block);
   const ofSupply = (raw) => (supply ? Math.round((Number(whole(raw)) / Number(supply)) * 1e5) / 1e3 : null);
+  /** How much of what a wallet's trades left it with (`open`) it no longer holds: 0n when it holds it all, within 1%. */
+  const gone = (open, has) => (has * 100n < whole(open) * 99n ? whole(open) - has : 0n);
+  /** Of `rows` ({ wallet, open }), how many still hold what their trades left them with. Null when no balance was read. */
+  const holding = (rows) => {
+    if (!held) return null;
+    const moved = rows.filter((r) => held.has(r.wallet)).map((r) => gone(r.open, held.get(r.wallet)));
+    const tokens = moved.reduce((a, b) => a + b, 0n);
+    return { checked: moved.length, holding: moved.filter((m) => m === 0n).length, moved_away: moved.filter((m) => m > 0n).length, tokens };
+  };
   const sums = (r) => ({
     trading: r.trading,
     buying: r.buying,
@@ -170,6 +240,11 @@ export async function buyersAndSellers(db, token, { window = DEFAULT_WINDOW, now
     net_tokens: amount(r.net_tokens, decimals),
     net_percent_of_supply: ofSupply(r.net_tokens),
   });
+  const heldBy = (r) => {
+    const has = held?.get(r.wallet);
+    if (has === undefined) return { holds_now: null, holds_percent_of_supply: null, moved_away_tokens: null };
+    return { holds_now: amount(has, decimals), holds_percent_of_supply: ofSupply(has), moved_away_tokens: amount(gone(r.open, has), decimals) };
+  };
   const listed = (r) => ({
     wallet: r.wallet,
     kind: r.kind,
@@ -185,11 +260,14 @@ export async function buyersAndSellers(db, token, { window = DEFAULT_WINDOW, now
     last_trade: iso(r.last_trade),
     new_buyer: r.new_buyer,
     exempted_at_launch: r.exempted,
+    ...heldBy(r),
+    sold_unbought_tokens: amount(r.sold_unbought, decimals),
     // Null until the index has read its first launches: an empty list would be a guess.
     labels: state.launches && (r.insider ? ["launch_insider"] : []),
   });
   const [wallets, contracts, exempted, insiders] = [got.wallets, got.contracts, got.exempted, got.insiders].map(parsed);
   const volume = Number(hours.volume);
+  const [buyersNow, earlyNow] = [holding(buying), early && holding(earlyOpen)];
   const short = state.to - from < WINDOWS[window];
 
   const body = {
@@ -199,8 +277,17 @@ export async function buyersAndSellers(db, token, { window = DEFAULT_WINDOW, now
     window: { asked: window, from: iso(from), to: iso(state.to) },
     indexed_since: iso(state.since),
     wallets: { ...sums(wallets), buys: wallets.buys, sells: wallets.sells, new_buyers: wallets.new_buyers },
-    top_buyers: parsed(got.buyers).map(listed),
-    top_sellers: parsed(got.sellers).map(listed),
+    // Which block the balances below are from: the window's last one, or the chain's newest when that one couldn't be read.
+    balances_at: held ? (latest ? "latest" : "window_to") : null,
+    buyers_now: buyersNow && {
+      checked: buyersNow.checked,
+      holding: buyersNow.holding,
+      moved_away: buyersNow.moved_away,
+      moved_away_tokens: amount(buyersNow.tokens, decimals),
+      moved_away_percent_of_supply: ofSupply(buyersNow.tokens),
+    },
+    top_buyers: buyers.map(listed),
+    top_sellers: sellers.map(listed),
     by_label: state.launches && { launch_insider: sums(insiders) },
     launch:
       launchedAt === null
@@ -217,6 +304,10 @@ export async function buyersAndSellers(db, token, { window = DEFAULT_WINDOW, now
               sold_all: early.sold_all,
               bought_percent_of_supply: ofSupply(early.bought),
               still_open_percent_of_supply: ofSupply(early.open),
+              checked: earlyNow ? earlyNow.checked : null,
+              holding_now: earlyNow ? earlyNow.holding : null,
+              moved_away: earlyNow ? earlyNow.moved_away : null,
+              moved_away_percent_of_supply: earlyNow ? ofSupply(earlyNow.tokens) : null,
             },
           },
     contracts: sums(contracts),
@@ -231,7 +322,11 @@ export async function buyersAndSellers(db, token, { window = DEFAULT_WINDOW, now
     notes: [
       "A wallet is buying when its trades in the window left it with more of the token, selling when they left it with less, and in_and_out when both sides are within 1%. Lists are ranked by net tokens.",
       "Only trades against ETH, WETH or USDG are read: a pool or curve against another token, such as a Stock Token, isn't in here.",
-      "Trades only: tokens that arrived or left by plain transfer aren't seen. new_buyer means the first buy the index saw by that wallet, since indexed_since.",
+      "Trades are read, transfers aren't followed. new_buyer means the first buy the index saw by that wallet, since indexed_since.",
+      held
+        ? `holds_now is a wallet's balance ${latest ? "at the chain's newest block (balances_at is latest: the one at window.to couldn't be read, so a trade made since then shows as a difference)" : "at window.to"}. moved_away is what its trades left it with and it no longer holds, beyond 1%: sent to another wallet, put in a contract, or sold against a pair that isn't read. Where it went isn't followed. buyers_now counts this for the ${buying.length < wallets.buying ? `${buying.length} biggest of the ${wallets.buying} wallets buying` : "wallets buying"}.`
+        : "buyers_now and holds_now are null: the wallets' balances couldn't be read from the chain, so nothing here says whether buyers still hold what they bought.",
+      "sold_unbought_tokens is what a wallet sold, since indexed_since, beyond what the index saw it buy: tokens that reached it another way.",
       "coverage says who made the token's volume, counted by whole hours from coverage.from. no_trader_percent is volume the index couldn't tie to anyone.",
       ...(short ? ["The index is younger than the window asked for, so it covers the time since indexed_since."] : []),
       ...(wallets.trading + contracts.trading ? [] : ["No trades in this window. The token has traded before."]),
@@ -239,7 +334,9 @@ export async function buyersAndSellers(db, token, { window = DEFAULT_WINDOW, now
         ? ["launch is null: this token's launch isn't among those the index has read (the Robinhood Chain launchpad's, about the 30 days before indexed_since and all since)."]
         : [
             "exempted_wallets: the accounts this launch let buy before everyone, without the anti-snipe tax, beyond the launch's own people (own_wallets). exempted_trading is what both did in the window.",
-            early ? "early_buyers bought in the first hour. still_open may include tokens moved to another wallet." : "early_buyers is null: the token launched before the index started.",
+            early
+              ? `early_buyers bought in the first hour. still_open and sold_all go by their trades; holding_now and moved_away by the balance of the ${earlyOpen.length < early.still_open ? `${earlyOpen.length} biggest of them` : "still_open ones"}.`
+              : "early_buyers is null: the token launched before the index started.",
           ]),
       "launch_insider (two launches or more chose to exempt the wallet) is the only label so far. Smart money, whale and others come later, once they have been checked.",
     ],

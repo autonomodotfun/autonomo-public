@@ -5,7 +5,8 @@
 // Read from the Smart Money index (SM_DATABASE_URL), which records every trade on the chain with the wallet that really
 // made it: how many wallets are buying and selling, the net amount in dollars, ETH and tokens, the biggest buyers and
 // sellers, what the wallets its launch let in early are doing, what its first-hour buyers did since, and how much of the
-// volume has no wallet behind it. The work is in _smbuyers.js.
+// volume has no wallet behind it. One read of the chain adds what the buyers hold now, so tokens moved away without a
+// sale show. The work is in _smbuyers.js.
 //
 // Charged only when it answers: a bad address, window or chain is a 400, a token the index never saw trade a 404 (one
 // paired with something other than ETH, WETH or USDG says which, `pair_not_read`), and a 503 when the index isn't set up,
