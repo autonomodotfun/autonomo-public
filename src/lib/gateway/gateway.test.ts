@@ -34,9 +34,18 @@ test("without the app's secret key set, no saved key is sent", () => {
   assert.deepEqual(uptimeHeaders({ upstreamAuthHeader: "x-api-key", upstreamAuthSecret: sealed }), { "user-agent": "autonomo-uptime/1" });
 });
 
-test("only the official Insider Check waits longer for its upstream; every other API keeps 25 seconds", () => {
-  assert.equal(upstreamTimeoutMs({ owner: OFFICIAL_OWNER, slug: "insider-check" }), 55_000);
-  assert.equal(upstreamTimeoutMs({ owner: OFFICIAL_OWNER, slug: "holders-bundles" }), 25_000);
+test("only the official Insider Check and Kestrel wait longer for their upstream; every other API keeps 25 seconds", () => {
+  const creator = "0x00000000000000000000000000000000000000c1";
+  const treasury = "0xb98bc88b879ef457f8f59a3459ade38b1f1f43b9";
+  assert.equal(upstreamTimeoutMs({ owner: OFFICIAL_OWNER, slug: "insider-check", payTo: null }), 55_000);
+  assert.equal(upstreamTimeoutMs({ owner: OFFICIAL_OWNER, slug: "holders-bundles", payTo: null }), 25_000);
   // A creator's API under the same slug gets no more than any other.
-  assert.equal(upstreamTimeoutMs({ owner: "0x00000000000000000000000000000000000000c1", slug: "insider-check" }), 25_000);
+  assert.equal(upstreamTimeoutMs({ owner: creator, slug: "insider-check", payTo: null }), 25_000);
+  // Kestrel is known by its paid address and the wallet it pays, whoever signs in for it.
+  assert.equal(upstreamTimeoutMs({ owner: creator, slug: "kestrel", payTo: treasury }), 50_000);
+  assert.equal(upstreamTimeoutMs({ owner: treasury, slug: "kestrel", payTo: null }), 50_000);
+  assert.equal(upstreamTimeoutMs({ owner: creator, slug: "kestrel", payTo: null }), 25_000);
+  assert.equal(upstreamTimeoutMs({ owner: creator, slug: "kestrel", payTo: creator }), 25_000);
+  assert.equal(upstreamTimeoutMs({ owner: creator, slug: "other-api", payTo: treasury }), 25_000);
+  assert.equal(upstreamTimeoutMs({ owner: OFFICIAL_OWNER, slug: "kestrel", payTo: treasury }), 25_000);
 });

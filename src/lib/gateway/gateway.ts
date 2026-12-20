@@ -22,10 +22,17 @@ const UPSTREAM_TIMEOUT_MS = 25_000;
 // (official-apis/tools/api/insider.js DONE_BY_MS). The /x route's maxDuration leaves room for it. Only an official
 // gateway gets it, so a creator's API under the same slug never would.
 const SLOW_UPSTREAM_MS: Record<string, number> = { "insider-check": 55_000 };
+// A creator's API given longer, named by its paid address and the wallet it pays, so the same address under anyone
+// else never gets it. Kestrel (Enclaus) scans a contract in 16 to 25 s, stops by itself at 45 s and answers a 504 then.
+const SLOW_CREATOR_MS: Record<string, { payee: string; ms: number }> = {
+  kestrel: { payee: "0xb98bc88b879ef457f8f59a3459ade38b1f1f43b9", ms: 50_000 },
+};
 
 /** How long forward() waits for a gateway's upstream. */
-export function upstreamTimeoutMs(g: Pick<Gateway, "owner" | "slug">) {
-  return (isOfficial(g) && SLOW_UPSTREAM_MS[g.slug]) || UPSTREAM_TIMEOUT_MS;
+export function upstreamTimeoutMs(g: Pick<Gateway, "owner" | "slug" | "payTo">) {
+  if (isOfficial(g)) return SLOW_UPSTREAM_MS[g.slug] ?? UPSTREAM_TIMEOUT_MS;
+  const slow = SLOW_CREATOR_MS[g.slug];
+  return slow && payeeOf(g) === slow.payee ? slow.ms : UPSTREAM_TIMEOUT_MS;
 }
 
 // ---------- upstream secret encryption (AES-256-GCM, key derived from GATEWAY_SECRET_KEY) ----------

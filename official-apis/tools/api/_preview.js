@@ -24,6 +24,17 @@ const MAX_APPROVALS = 20; // approvals read and listed
 const MAX_CHANGES = 40;
 const MAX_TOUCHED = 8;
 const MAX_RECIPIENTS = 20;
+const MAX_FURTHER = 2; // contracts a further check is named for
+
+// Kestrel, Enclaus's exploit check, as it is listed on Autonomo. It reads verified source on Robinhood Chain.
+const KESTREL_CHAIN = "robinhood";
+const KESTREL_ABOUT = "Kestrel, by Enclaus, tries exploits against this contract's verified source on a fresh chain. Paid per scan through Autonomo, and a scan that can't run isn't charged. Finding nothing is not proof the contract is safe.";
+/** Where Kestrel is listed: KESTREL_CHECK_URL, such as https://autonomo.fun/x/kestrel. Null until it's set, and then
+ * no answer names it. */
+export function kestrelBase(env = process.env) {
+  const url = String(env.KESTREL_CHECK_URL ?? "").trim().replace(/\/+$/, "");
+  return /^https:\/\/[\w.-]+(\/[\w./-]*)?$/.test(url) ? url : null;
+}
 const READ_GAS = "0xf4240"; // 1M for each balance or allowance read, so one token can't use up the others' gas
 const MIN_LIQUIDITY_USD = 1_000; // a price only counts from a pool with at least this much USDG, USDC or ETH in it
 
@@ -618,6 +629,7 @@ export async function preview({ chain, from, calls }, net = network) {
     profiles: new Map(profiles.map((p) => [p.address, p])),
     more: Math.max(0, roles.size - listed.length),
     kinds, stocks, ethPrice: ethUsdNow, prices, gasPrice, l1Fees, ethBefore,
+    kestrel: net.kestrel === undefined ? kestrelBase() : net.kestrel,
     metas: new Map(tokenList.map((t, i) => [t, metas[i]])),
     decimals: new Map(names.filter((n) => n.startsWith("decimals:")).map((n) => [n.slice(9), after(n) ?? before(n)])),
     approvalsRead: names.filter((n) => n.startsWith("allowed:")).map((n) => n.slice(8)),
@@ -739,6 +751,7 @@ export function compose(d) {
     const i = d.approvalsRead.indexOf(keyOf(a));
     return i < 0 ? Infinity : i;
   };
+  const standing = new Set(); // spenders left with an approval once the calls are done
   const ranked = approvals.map((a) => [rank(a), a]).sort(([x], [y]) => (x === y ? 0 : x - y)).map(([, a]) => a);
   const shown = ranked.slice(0, MAX_APPROVALS).map((a) => {
     const revoked = a.amount === 0n || isBurnAddress(a.spender);
@@ -752,6 +765,7 @@ export function compose(d) {
       ...(a.kind === "Permit2" ? { expires: a.expires ? new Date(Math.min(a.expires, 8.64e12) * 1000).toISOString() : null } : {}),
     };
     if (revoked || (a.left === 0n && !a.id)) return row; // taken back, or used up by the calls after it
+    standing.add(a.spender);
     const spender = label(a.spender);
     if (a.unlimited) warn("unlimited_approval", `It gives unlimited approval of ${assetName(a.token)} to ${spender}.`);
     const proxy = p?.proxy && p.proxy !== UNKNOWN ? p.proxy : null;
@@ -790,6 +804,19 @@ export function compose(d) {
     if (row.kind === "contract" && row.created_recently === true && (roles.includes("called") || roles.includes("involved"))) warn("new_contract", "It calls a contract created less than 24 hours ago.");
     return row;
   }).filter((t) => t.kind === "contract" || t.kind === UNKNOWN || t.role.some((r) => r !== "involved"));
+
+  // ---- a further check, once one is listed. Kestrel works from a contract's verified source, so it's named only for
+  // a contract that has one, that is called or left with an approval, and that isn't a proxy (its code can't be set up
+  // alone), a token (a launchpad's tokens all share one contract) or a contract we know. Only when the calls go through.
+  const further = [];
+  if (d.kestrel && chain.key === KESTREL_CHAIN && failed < 0) {
+    for (const t of touched) {
+      const role = standing.has(t.address) ? "approved" : t.role.includes("called") && !d.metas.has(t.address) ? "called" : null;
+      if (!role || t.kind !== "contract" || t.verified !== true || t.proxy !== null || knownName(chain.key, t.address, stocks)) continue;
+      further.push({ address: t.address, name: t.name, role, api: "Kestrel", url: `${d.kestrel}/${t.address}`, about: KESTREL_ABOUT });
+      if (further.length === MAX_FURTHER) break;
+    }
+  }
 
   // ---- look-alike tokens
   for (const asset of new Set([...d.changes.map((c) => c.asset), ...approvals.map((a) => a.token)])) {
@@ -860,6 +887,7 @@ export function compose(d) {
     ...(others.length > MAX_RECIPIENTS ? { other_recipients_more: others.length - MAX_RECIPIENTS } : {}),
     touched,
     ...(d.more ? { touched_more: d.more } : {}),
+    ...(further.length ? { further_checks: further } : {}),
     warnings,
     explanation: parts.join(" "),
     limits,

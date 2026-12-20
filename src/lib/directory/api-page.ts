@@ -82,6 +82,7 @@ const SHORTCUT: Record<string, string> = {
 /** Example values for the placeholders in an API's usage path, so a command can be pasted as it is. */
 const FILL: Record<string, string> = {
   "token contract address": TOKEN.address,
+  "contract address": TOKEN.address,
   "Stock Token address": "0xSTOCK_TOKEN_ADDRESS",
   "any address": "0xANY_ADDRESS",
   "wallet address": "0xWALLET_ADDRESS",

@@ -10,6 +10,7 @@ test("a usage path is filled with example values and loses its optional parts", 
   assert.equal(examplePath(GATEWAY_USAGE["token-report"]), `/report/${TOKEN.address}`);
   assert.equal(examplePath(GATEWAY_USAGE["page-reader"]), "/page?url=https%3A%2F%2Fexample.com");
   assert.equal(examplePath(GATEWAY_USAGE["stock-token-gap"]), "/gap?symbol=AAPL");
+  assert.equal(examplePath(GATEWAY_USAGE["kestrel"]), `/${TOKEN.address}`);
   assert.equal(examplePath("/gas"), "/gas");
 });
 

@@ -7,7 +7,7 @@ import { afterEach, test } from "node:test";
 import { encodeAbiParameters, encodeErrorResult, encodeFunctionData, pad, parseAbi, toEventSelector, toHex } from "viem";
 import handler from "../api/preview.js";
 import {
-  approvalAsked, approvalEvents, approvalsGiven, CannotSimulate, decodeRevert, ETH_LOG, GAS_CAP, inTime, movesOf, network, parseRequest, PERMIT2, plainAmount, preview,
+  approvalAsked, approvalEvents, approvalsGiven, CannotSimulate, decodeRevert, ETH_LOG, GAS_CAP, inTime, kestrelBase, movesOf, network, parseRequest, PERMIT2, plainAmount, preview,
   pricesFor, readsFor, receivers, requestFromQuery, simulate, tidy,
 } from "../api/_preview.js";
 import { CHAINS, TRANSFER, USDG, WETH } from "../api/_lib.js";
@@ -286,7 +286,7 @@ const METAS = { [USDG]: { symbol: "USDG", decimals: 6 }, [WETH]: { symbol: "WETH
 const contract = (address, more = {}) => ({ address, kind: "contract", delegate: null, verified: true, name: "Thing", created: "2026-01-01T00:00:00.000Z", createdRecently: false, proxy: null, ...more });
 
 /** A preview of `calls` with these results: everything the network would say is given here. */
-function previewOf(calls, results, { from = ME, chain = "robinhood", before = {}, after = {}, profiles = {}, metas = {}, kinds = {}, prices = {}, down = {} } = {}) {
+function previewOf(calls, results, { from = ME, chain = "robinhood", before = {}, after = {}, profiles = {}, metas = {}, kinds = {}, prices = {}, down = {}, kestrel = null } = {}) {
   const request = parseRequest({ chain, from, calls: calls.map((c) => ({ ...c, value: String(c.value ?? 0) })) });
   assert.equal(request.error, undefined, request.message);
   const all = { ...METAS, ...metas };
@@ -301,6 +301,7 @@ function previewOf(calls, results, { from = ME, chain = "robinhood", before = {}
     prices: async () => new Map([[USDG, 1], [USDC, 1], ["eth", 1600], [WETH, 1600], ...Object.entries(prices)]),
     gasPrice: async () => 20_000_000n,
     l1Fee: async () => 100_000_000_000n,
+    kestrel,
     ...down,
   });
 }
@@ -454,6 +455,43 @@ test("new contracts, look-alike tokens and odd names", async () => {
   assert.ok(odd.balance_changes[1].symbol.length <= 24 && !/\n/.test(odd.explanation));
   // A verified contract can be called anything, so its address always goes with its name.
   assert.match((await run({ profiles: { [SPENDER]: contract(SPENDER, { name: "Uniswap Universal Router" }) } })).explanation, /Uniswap Universal Router \(0x1234…7890\)/);
+});
+
+test("a further check is named for a verified contract we don't know, once it's listed", async () => {
+  const kestrel = "https://autonomo.fun/x/kestrel";
+  const take = [moved(USDG, ME, SPENDER, 10_000_000n)];
+  const balances = { before: { [`balance:${USDG}`]: 10_000_000n, [`decimals:${USDG}`]: 6n }, after: { [`balance:${USDG}`]: 0n } };
+  const call = (more) => previewOf([{ to: SPENDER, data: "0x12345678" }], [good(90_000, take)], { ...balances, kestrel, ...more });
+  const called = await call();
+  assert.deepEqual(called.further_checks.map(({ about, ...row }) => row), [{ address: SPENDER, name: "Thing", role: "called", api: "Kestrel", url: `${kestrel}/${SPENDER}` }]);
+  assert.match(called.further_checks[0].about, /not proof the contract is safe/);
+  // It adds no warning and no sentence: it's a pointer, not a finding.
+  const plain = await call({ kestrel: null });
+  assert.equal(plain.further_checks, undefined);
+  assert.deepEqual([called.warnings, called.explanation], [plain.warnings, plain.explanation]);
+  // Not verified, a proxy, on Base, or reverting: Kestrel has nothing to work from, or there's nothing to send.
+  assert.equal((await call({ profiles: { [SPENDER]: contract(SPENDER, { verified: false }) } })).further_checks, undefined);
+  assert.equal((await call({ profiles: { [SPENDER]: contract(SPENDER, { verified: "unknown" }) } })).further_checks, undefined);
+  assert.equal((await call({ profiles: { [SPENDER]: contract(SPENDER, { proxy: { type: "eip1967", upgradeable: true, implementation: POOL, implementationVerified: true, implementationName: "Vault" } }) } })).further_checks, undefined);
+  assert.equal((await call({ profiles: { [SPENDER]: contract(SPENDER, { proxy: "unknown" }) } })).further_checks, undefined);
+  assert.equal((await call({ chain: "base" })).further_checks, undefined);
+  assert.equal((await previewOf([{ to: SPENDER, data: "0x12345678" }], [reverted(30_000)], { kestrel })).further_checks, undefined);
+  // A token that is only moved or approved isn't checked; the contract left with the approval is.
+  const approval = await previewOf([{ to: USDG, data: approve(SPENDER, 5_000_000n) }], [good(46_000, [approved(USDG, ME, SPENDER, 5_000_000n)])], {
+    before: { [`allowed:ERC-20:${USDG}:${SPENDER}:`]: 0n, [`decimals:${USDG}`]: 6n }, after: { [`allowed:ERC-20:${USDG}:${SPENDER}:`]: 5_000_000n }, kestrel,
+  });
+  assert.deepEqual(approval.further_checks.map((c) => [c.address, c.role]), [[SPENDER, "approved"]]);
+  // Taking an approval back leaves nothing to check.
+  const revoke = await previewOf([{ to: USDG, data: approve(SPENDER, 0n) }], [good(26_000, [approved(USDG, ME, SPENDER, 0n)])], {
+    before: { [`allowed:ERC-20:${USDG}:${SPENDER}:`]: 5n, [`decimals:${USDG}`]: 6n }, after: { [`allowed:ERC-20:${USDG}:${SPENDER}:`]: 0n }, kestrel,
+  });
+  assert.equal(revoke.further_checks, undefined);
+});
+
+test("where Kestrel is listed comes from one setting, and only an https address counts", () => {
+  assert.equal(kestrelBase({}), null);
+  assert.equal(kestrelBase({ KESTREL_CHECK_URL: " https://autonomo.fun/x/kestrel/ " }), "https://autonomo.fun/x/kestrel");
+  for (const bad of ["", "kestrel", "http://autonomo.fun/x/kestrel", "https://autonomo.fun/x/kestrel?a=1", "https://a.b/x y"]) assert.equal(kestrelBase({ KESTREL_CHECK_URL: bad }), null, bad);
 });
 
 test("a call to an address with no contract says its data does nothing", async () => {
