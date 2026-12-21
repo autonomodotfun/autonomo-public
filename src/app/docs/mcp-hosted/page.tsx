@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { TOKEN } from "@/lib/constants";
-import { allowanceEnv } from "@/lib/mcp/allowance-rules";
+import { allowanceEnv, hasPayeeRule } from "@/lib/mcp/allowance-rules";
 import { ALLOWANCE_PAGE, CLAUDE_CODE_ADD, HOSTED_TOOLS, MCP_JSON, MCP_URL } from "@/lib/mcp/hosted-info";
 import { Code, Page, Section, Step, Table } from "../ui";
 
@@ -189,9 +189,17 @@ export default function HostedMcpPage() {
             The caps hold per allowance, not per wallet. The contract caps each allowance&apos;s total at 50 USDG or
             360,000 {TOKEN.symbol} for now, but a wallet can open several allowances, and what they can take adds up.
           </p>
+          {hasPayeeRule(allowanceEnv().contract ?? "") && (
+            // AgentKeys only (src/lib/mcp/allowance-rules.ts hasPayeeRule): the first version paid any listed API.
+            <p>
+              A key pays the APIs that are listed when you make it. An API listed later is refused, with a note saying
+              so, until you include newer APIs on the same page: one transaction from the wallet that made the key, and
+              the key itself stays the same.
+            </p>
+          )}
           <p>
-            The AgentAllowance contract&apos;s outside audit is in progress. Until it&apos;s done, keep allowances
-            small: one can never take more than its total cap.
+            The contract&apos;s outside audit is in progress. Until it&apos;s done, keep allowances small: one can never
+            take more than its total cap.
           </p>
           <p>Claude (Messages API, MCP connector):</p>
           <Code code={CLAUDE_ALLOWANCE} lang="bash" />

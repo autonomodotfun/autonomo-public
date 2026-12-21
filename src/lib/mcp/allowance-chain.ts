@@ -9,7 +9,7 @@ import { TOKEN } from "@/lib/constants";
 import { forward, getGateway, recordCall } from "@/lib/gateway/gateway";
 import { BURN_BPS, noteBurnCall } from "@/lib/payments/burn";
 import { railForAsset } from "@/lib/payments/payments";
-import { ALLOWANCE_ABI, LOCK_MS, LOOK_MS, OWED_MAX_MS, allowanceEnv, chargeStateOf, makeCallId, type Allowance, type ChargeState, type Sent } from "./allowance-rules";
+import { ALLOWANCE_ABI, FIRST_VERSION_ABI, LOCK_MS, LOOK_MS, OWED_MAX_MS, allowanceEnv, chargeStateOf, contractOf, hasPayeeRule, makeCallId, type Allowance, type ChargeState, type Sent } from "./allowance-rules";
 import { noteKnownKey } from "./limit";
 import type { AllowanceDeps } from "./allowance-mode";
 import { decodeHeader, isPaymentRequired, PAYER_HEADER } from "./x402-pass";
@@ -18,7 +18,9 @@ import { decodeHeader, isPaymentRequired, PAYER_HEADER } from "./x402-pass";
 //
 // Env (allowance mode stays off without the first four, see allowanceEnv):
 //   HOSTED_MCP_ALLOWANCE=on            the switch
-//   AGENT_ALLOWANCE_ADDRESS            the AgentAllowance contract (deployed Dec 13, 2026)
+//   AGENT_ALLOWANCE_ADDRESS            the allowance contract in use: AgentKeys, or the first version before it,
+//                                      AgentAllowance (deployed Dec 13, 2026). A charge already sent is still looked
+//                                      for on the contract it was sent to (Sent.contract).
 //   AGENT_ALLOWANCE_OPERATOR_KEY       the operator's key: a wallet with a little ETH for gas and nothing else
 //   AGENT_ALLOWANCE_CALL_SECRET        signs this server's call ids (allowance-rules.ts makeCallId): its own random
 //                                      value, at least 32 characters, used for nothing else
@@ -90,16 +92,31 @@ async function withOperatorLock<T>(run: () => Promise<T>): Promise<T> {
 
 const chain: AllowanceDeps["chain"] = {
   async allowanceOf(id) {
-    return (await publicClient().readContract({ address: contract(), abi: ALLOWANCE_ABI, functionName: "allowanceOf", args: [id] })) as Allowance;
+    const address = contract();
+    // The first version's allowance is one field shorter (no payeesAsOf), so it is read in its own shape.
+    const abi = hasPayeeRule(address) ? ALLOWANCE_ABI : FIRST_VERSION_ABI;
+    return (await publicClient().readContract({ address, abi, functionName: "allowanceOf", args: [id] })) as Allowance;
   },
   chargeable: (id) => publicClient().readContract({ address: contract(), abi: ALLOWANCE_ABI, functionName: "chargeable", args: [id] }),
-  isPayee: (recipient) => publicClient().readContract({ address: contract(), abi: ALLOWANCE_ABI, functionName: "isPayee", args: [getAddress(recipient)] }),
+  async payee(id, recipient) {
+    const address = contract();
+    const to = getAddress(recipient);
+    const listed = () => publicClient().readContract({ address, abi: ALLOWANCE_ABI, functionName: "isPayee", args: [to] });
+    // The first version pays any payee that is payable now.
+    if (!hasPayeeRule(address)) return (await listed()) ? "payable" : "unlisted";
+    // AgentKeys: canPay is charge's own two payee conditions for this allowance. When it says no, isPayee tells a payee
+    // listed after the allowance's owner last accepted the payees from one that isn't payable at all.
+    if (await publicClient().readContract({ address, abi: ALLOWANCE_ABI, functionName: "canPay", args: [id, to] })) return "payable";
+    return (await listed()) ? "later" : "unlisted";
+  },
   async charge(id, recipient, amount, callId, { onSigned, waitBy }) {
     const account = operator();
+    // Read once: the whole charge goes to one contract, also if the setting changes while it runs.
+    const address = contract();
     const args = [id, getAddress(recipient), amount, callId] as const;
     // Simulated first, so a charge the contract would refuse costs no gas. A refusal is thrown under its own name.
     try {
-      await publicClient().simulateContract({ account, address: contract(), abi: ALLOWANCE_ABI, functionName: "charge", args });
+      await publicClient().simulateContract({ account, address, abi: ALLOWANCE_ABI, functionName: "charge", args });
     } catch (e) {
       const name = revertName(e);
       if (name) throw Object.assign(new Error(name), { name });
@@ -119,9 +136,9 @@ const chain: AllowanceDeps["chain"] = {
         const pending = await publicClient().getTransactionCount({ address: account.address, blockTag: "pending" });
         const [n, at] = ((await state.get(NONCE)) ?? "0:0").split(":").map(Number);
         const nonce = Date.now() - at < NONCE_TRUST_MS ? Math.max(pending, n) : pending;
-        const prepared = await wallet.prepareTransactionRequest({ account, chain: robinhood, to: contract(), data, nonce });
+        const prepared = await wallet.prepareTransactionRequest({ account, chain: robinhood, to: address, data, nonce });
         const raw = (await account.signTransaction(prepared as never)) as Hex;
-        const next: Sent = { tx: keccak256(raw), nonce, raw };
+        const next: Sent = { tx: keccak256(raw), nonce, raw, contract: address };
         await onSigned(next);
         signed = next;
         try {
@@ -157,9 +174,11 @@ const chain: AllowanceDeps["chain"] = {
   },
   async chargeState(p, within) {
     const client = quickClient();
+    // Asked of the contract the charge was sent to, which may no longer be the one in use.
+    const address = contractOf(p);
     // The rules, and why "its nonce went to another transaction" is read at one block: chargeStateOf.
     const state = chargeStateOf(p.nonce, {
-      charged: (blockNumber) => client.readContract({ address: contract(), abi: ALLOWANCE_ABI, functionName: "charged", args: [p.id, p.callId], ...(blockNumber === undefined ? {} : { blockNumber }) }),
+      charged: (blockNumber) => client.readContract({ address, abi: ALLOWANCE_ABI, functionName: "charged", args: [p.id, p.callId], ...(blockNumber === undefined ? {} : { blockNumber }) }),
       receipt: () => client.getTransactionReceipt({ hash: p.tx }),
       blockNumber: () => client.getBlockNumber({ cacheTime: 0 }),
       minedCount: (blockNumber) => client.getTransactionCount({ address: operator().address, blockNumber }),
@@ -172,9 +191,9 @@ const chain: AllowanceDeps["chain"] = {
     const late = new Promise<ChargeState>((resolve) => (timer = setTimeout(() => resolve("unknown"), within)));
     return Promise.race([state, late]).finally(() => clearTimeout(timer));
   },
-  async wasCharged(id, callId) {
+  async wasCharged(id, callId, on) {
     try {
-      return await quickClient().readContract({ address: contract(), abi: ALLOWANCE_ABI, functionName: "charged", args: [id, callId] });
+      return await quickClient().readContract({ address: on, abi: ALLOWANCE_ABI, functionName: "charged", args: [id, callId] });
     } catch (e) {
       console.error("allowance charged lookup failed", (e as Error)?.name);
       return null;

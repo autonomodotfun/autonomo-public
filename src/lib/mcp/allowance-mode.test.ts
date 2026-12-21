@@ -7,10 +7,14 @@ import {
   allowanceId,
   CALL_BUDGET_MS,
   chargeStateOf,
+  contractOf,
+  FIRST_VERSION,
+  hasPayeeRule,
   heldName,
   HELD_MS,
   isOurCallId,
   lastName,
+  listedLater,
   LOCK_MS,
   lockName,
   makeCallId,
@@ -24,8 +28,10 @@ import {
   PENDING_STEP_MS,
   priceIn,
   refusal,
+  watchBlockName,
   type Allowance,
   type ChargeReads,
+  type PayeeState,
   type Sent,
 } from "./allowance-rules";
 import { MAX_ANSWER_CHARS } from "./x402-pass";
@@ -35,6 +41,10 @@ const SECRET = "11".repeat(32);
 const USDG = "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168";
 const SAFE = "0x92a99FBD386F87277b6009BFF4C56728Ec5f7354";
 const ORIGIN = "https://autonomo.test";
+/** The Agent keys page, as a key is told it. */
+const PAGE = `${ORIGIN}/mcp/allowance`;
+/** An AgentKeys contract: any address but the first version's. */
+const KEYS = "0x1111111111111111111111111111111111111111" as Hex;
 const NOW = new Date("2026-12-20T12:00:00Z");
 const TODAY = BigInt(Math.floor(NOW.getTime() / 86_400_000));
 const CALL_SECRET = "s".repeat(32);
@@ -70,9 +80,18 @@ const AFTER_SEND = new Set(["ChargeReverted", "ChargeReplaced"]);
  * name before anything is signed (or, for AFTER_SEND, once mined); or `sent`, after its transaction was signed and
  * sent, which then lands at once (`lands`), can never land (`dies`), or stays unknown until land() or kill(). As the
  * real one does, a charge hands its signed transaction to `onSigned` before sending it, and sends nothing if that
- * throws; and its error never says that anything was sent: only chargeState does.
+ * throws; and its error never says that anything was sent: only chargeState does. `payee` is what the contract says
+ * of the API's payee for this allowance; `contract`, when given, is the contract each charge says it was sent to.
  */
-function fakes({ allowance = open(), chargeable = 500_000n, upstream = 200, payee = true, price = PRICE, answer = { score: "low" } as unknown } = {}) {
+function fakes({
+  allowance = open(),
+  chargeable = 500_000n,
+  upstream = 200,
+  payee = "payable" as PayeeState,
+  price = PRICE,
+  answer = { score: "low" } as unknown,
+  contract = undefined as Hex | undefined,
+} = {}) {
   const log: string[] = [];
   const kv = new Map<string, string>();
   const recorded: { id: number; settled: boolean; tx: string | null; amount: string; payer: string; status: number }[] = [];
@@ -90,7 +109,7 @@ function fakes({ allowance = open(), chargeable = 500_000n, upstream = 200, paye
     chain: {
       allowanceOf: async () => (reads.push("allowanceOf"), allowance),
       chargeable: async () => (reads.push("chargeable"), chargeable),
-      isPayee: async (r) => (log.push(`isPayee ${r}`), payee),
+      payee: async (id, r) => (log.push(`payee ${id.slice(0, 6)} ${r}`), payee),
       charge: async (_id, recipient, amount, callId, how) => {
         log.push(`charge ${recipient} ${amount} ${callId.slice(0, 6)}`);
         const { name, sent: goesOut, lands, dies } = failing;
@@ -98,7 +117,7 @@ function fakes({ allowance = open(), chargeable = 500_000n, upstream = 200, paye
         // Refused before anything is signed: nothing to store, nothing sent.
         if (name && !goesOut && !AFTER_SEND.has(name)) throw Object.assign(new Error(name), { name });
         const tx = (name && goesOut ? hash(++n) : `0xtx${++n}`) as Hex;
-        const sent: Sent = { tx, nonce: n, raw: `0xf8${n}` };
+        const sent: Sent = { tx, nonce: n, raw: `0xf8${n}`, ...(contract ? { contract } : {}) };
         await how.onSigned(sent);
         if (name) {
           if (lands) onChain.set(callId, tx);
@@ -113,7 +132,7 @@ function fakes({ allowance = open(), chargeable = 500_000n, upstream = 200, paye
         log.push(`chargeState ${p.tx.slice(-2)}`);
         return onChain.has(p.callId) ? "charged" : dead.has(p.tx) ? "failed" : "unknown";
       },
-      wasCharged: async (_id, callId) => (log.push(`wasCharged ${callId.slice(0, 6)}`), onChain.has(callId)),
+      wasCharged: async (_id, callId, on) => (log.push(`wasCharged ${callId.slice(0, 6)} on ${on}`), onChain.has(callId)),
       chargeTx: async (_id, callId) => onChain.get(callId) ?? null,
       lastCharges: async () => (reads.push("lastCharges"), [...onChain.values()].reverse().map((tx) => ({ tx, amount: 30_000n, recipient: SAFE }))),
     },
@@ -213,12 +232,12 @@ test("the price is the gateway's, in the allowance's token on Robinhood Chain on
 });
 
 test("refusals: closed, ended, unlisted payee, caps per call, total and day, and what the wallet can cover", () => {
-  const ok = (a: Allowance, chargeable = 500_000n, price = 30_000n, payee = true) => refusal(a, chargeable, price, NOW, payee);
+  const ok = (a: Allowance, chargeable = 500_000n, price = 30_000n, payee: PayeeState = "payable") => refusal(a, chargeable, price, NOW, payee, PAGE);
   assert.equal(ok(open()), null);
   assert.match(ok(open({ closed: true }))!, /closed/);
   assert.match(ok(open({ expiry: BigInt(NOW.getTime() / 1000 - 1) }))!, /ended/);
   assert.match(ok(open({ expiry: BigInt(NOW.getTime() / 1000 + 60) }))!, /less than two minutes/, "too close to the end for the charge after the call");
-  assert.match(ok(open(), 500_000n, 30_000n, false)!, /can't be paid from an allowance/);
+  assert.match(ok(open(), 500_000n, 30_000n, "unlisted")!, /can't be paid from an allowance/);
   assert.match(ok(open(), 500_000n, 600_000n)!, /cap per call/);
   assert.match(ok(open({ spent: 4_990_000n }))!, /left of the allowance/);
   assert.match(ok(open({ day: TODAY, daySpent: 1_990_000n }))!, /Today's cap/);
@@ -238,7 +257,7 @@ test("a call the allowance covers: key checked, priced as the owner, served, cha
     "get mcp_allowance_pending",
     "get mcp_allowance_last",
     `quote /x/token-risk/risk/0xabc as ${OWNER}`,
-    `isPayee ${SAFE}`,
+    `payee ${key.id.slice(0, 6)} ${SAFE}`,
     "forward /x/token-risk/risk/0xabc /risk/0xabc",
     `callId ${SAFE} 30000`,
     `charge ${SAFE} 30000 0x0100`,
@@ -263,7 +282,7 @@ test("a call the allowance covers: key checked, priced as the owner, served, cha
 });
 
 test("no call is served when the allowance can't cover it", async () => {
-  for (const over of [{ chargeable: 10_000n }, { allowance: open({ closed: true }) }, { payee: false }, { allowance: open({ owner: "0x0000000000000000000000000000000000000000" }) }]) {
+  for (const over of [{ chargeable: 10_000n }, { allowance: open({ closed: true }) }, { payee: "unlisted" as const }, { payee: "later" as const }, { allowance: open({ owner: "0x0000000000000000000000000000000000000000" }) }]) {
     const f = fakes(over);
     const result = await allowancePayer({ key, origin: ORIGIN, deps: f.deps }).call("token-risk", "/risk/0xabc");
     assert.equal(result.isError, true, JSON.stringify(over, (_, v) => (typeof v === "bigint" ? String(v) : v)));
@@ -983,4 +1002,106 @@ test("allowance status: what is left, today and in all, and the last charges", a
   assert.equal(s.leftToday, "1.5");
   assert.equal(s.perCallCap, "0.5");
   assert.deepEqual(s.lastCharges, [{ amount: "0.03", to: SAFE, transaction: "0xtx1" }]);
+});
+
+// ---------- AgentKeys: a key pays the payees that were payable when its owner made it, or last accepted the payees
+
+test("refusals: an API listed after the key was made names the page where the key's owner can include it", () => {
+  assert.equal(refusal(open(), 500_000n, 30_000n, NOW, "later", PAGE), listedLater(PAGE));
+  assert.match(listedLater(PAGE), /The key's owner can include newer APIs at https:\/\/autonomo\.test\/mcp\/allowance, with one transaction/);
+  assert.match(listedLater(PAGE), /The key stays the same\.$/);
+  // The allowance's own state comes first: a closed or ended key isn't sent to the page for nothing.
+  assert.match(refusal(open({ closed: true }), 500_000n, 30_000n, NOW, "later", PAGE)!, /closed/);
+  assert.match(refusal(open({ expiry: BigInt(NOW.getTime() / 1000 - 1) }), 500_000n, 30_000n, NOW, "later", PAGE)!, /ended/);
+  // And it comes before the caps: accepting is what the owner has to do first.
+  assert.equal(refusal(open(), 500_000n, 600_000n, NOW, "later", PAGE), listedLater(PAGE));
+});
+
+test("an API listed after the key was made isn't called and nothing is charged; the key is told where its owner can include it", async () => {
+  const f = fakes({ payee: "later" });
+  // The origin may come with a slash at its end: the page's address has one slash all the same.
+  const result = await allowancePayer({ key, origin: `${ORIGIN}/`, deps: f.deps }).call("token-risk", "/risk/0xabc");
+  assert.equal(result.isError, true);
+  assert.equal(textOf(result), listedLater(PAGE));
+  assert.ok(f.log.includes(`payee ${key.id.slice(0, 6)} ${SAFE}`), "asked for this key and the API's payee");
+  assert.ok(!f.log.some((l) => l.startsWith("forward") || l.startsWith("charge") || l.startsWith("callId") || l.startsWith("alert")));
+  assert.deepEqual(f.recorded, []);
+  assert.equal(f.kv.size, 0, "the lock is released and nothing is kept");
+});
+
+test("a payee that the key can't pay any more when the charge is made: the answer is withheld, with why", async () => {
+  // Payable when the call was checked, then removed and listed again before its charge: the contract refuses it.
+  const f = fakes();
+  f.fail("PayeeListedLater");
+  const result = await allowancePayer({ key, origin: ORIGIN, deps: f.deps }).call("token-risk", "/risk/0xabc");
+  assert.equal(result.isError, true);
+  assert.equal(
+    textOf(result),
+    "The API answered, but the payment from the allowance didn't go through (this API was added after the key was made, and the key's owner hasn't included it yet), so the answer is withheld. Nothing was charged.",
+  );
+  assert.deepEqual(result._meta?.[CHARGE_META], { charged: null });
+  assert.equal(f.kv.size, 0);
+});
+
+test("the allowance tool says by when the APIs a key pays were listed, on AgentKeys only", async () => {
+  const asOf = BigInt(NOW.getTime() / 1000 - 3_600);
+  const onKeys = (await allowancePayer({ key, origin: ORIGIN, deps: fakes({ allowance: open({ payeesAsOf: asOf }) }).deps }).status()) as Record<string, unknown>;
+  assert.equal(onKeys.paysApisListedBy, new Date(NOW.getTime() - 3_600_000).toISOString());
+  // The first version's allowance has no such moment: it pays any payee that is payable when the charge is made.
+  const onFirst = (await allowancePayer({ key, origin: ORIGIN, deps: fakes().deps }).status()) as Record<string, unknown>;
+  assert.equal("paysApisListedBy" in onFirst, false);
+});
+
+test("a charge on record and its answer name the contract the charge was sent to, and are looked for there", async () => {
+  const f = fakes({ contract: KEYS });
+  f.fail("TimeoutError", { sent: true });
+  const payer = allowancePayer({ key, origin: ORIGIN, deps: f.deps });
+  assert.match(textOf(await payer.call("token-risk", "/risk/0xabc")), /isn't confirmed yet, so the answer is held/);
+  const pending = parsePending(f.kv.get(pendingName(OWNER))!)!;
+  assert.equal(pending.contract, KEYS);
+  assert.equal(parseHeld(f.kv.get(heldName(OWNER, pending.callId))!)!.contract, KEYS);
+
+  // The allowance tool asks that contract whether the charge landed, for the pending note and for the held answer.
+  f.land();
+  f.log.length = 0;
+  const s = (await payer.status()) as { pending?: string; heldAnswers?: { answer: string }[] };
+  assert.deepEqual(f.log.filter((l) => l.startsWith("wasCharged")), [`wasCharged ${pending.callId.slice(0, 6)} on ${KEYS}`, `wasCharged ${pending.callId.slice(0, 6)} on ${KEYS}`]);
+  assert.equal(s.pending, undefined, "landed, so not pending");
+  assert.deepEqual(s.heldAnswers?.map((h) => JSON.parse(h.answer)), [{ score: "low" }]);
+});
+
+test("a record that names no contract is the first version's; one that names something else isn't read", () => {
+  assert.equal(contractOf({}), FIRST_VERSION);
+  assert.equal(contractOf({ contract: KEYS }), KEYS);
+  // Signed before Dec 21, 2026: no contract on record. The allowance tool asks the first version about it.
+  const stored = { id: key.id, recipient: SAFE, amount: "30000", callId: hash(9), token: USDG, slug: "token-risk", at: NOW.toISOString(), tx: hash(1), nonce: 3, raw: "0xf801" };
+  assert.equal(parsePending(JSON.stringify(stored))?.contract, undefined);
+  assert.equal(parsePending(JSON.stringify({ ...stored, contract: KEYS }))?.contract, KEYS);
+  assert.equal(parsePending(JSON.stringify({ ...stored, contract: "0x12" })), null);
+  assert.equal(parsePending(JSON.stringify({ ...stored, contract: 7 })), null);
+  const held = { id: key.id, callId: hash(9), slug: "token-risk", at: NOW.toISOString(), answer: "{}" };
+  assert.equal(parseHeld(JSON.stringify({ ...held, contract: KEYS }))?.contract, KEYS);
+  assert.equal(parseHeld(JSON.stringify({ ...held, contract: "nowhere" })), null);
+});
+
+test("a charge on record from before contracts were named is asked of the first version", async () => {
+  const f = fakes();
+  f.fail("TimeoutError", { sent: true });
+  const payer = allowancePayer({ key, origin: ORIGIN, deps: f.deps });
+  await payer.call("token-risk", "/risk/0xabc");
+  const pending = parsePending(f.kv.get(pendingName(OWNER))!)!;
+  assert.equal(pending.contract, undefined);
+  f.log.length = 0;
+  await payer.status();
+  assert.ok(f.log.includes(`wasCharged ${pending.callId.slice(0, 6)} on ${FIRST_VERSION}`));
+});
+
+test("which contract has the payee rule, and where the watch keeps its place on each", () => {
+  assert.equal(hasPayeeRule(FIRST_VERSION), false);
+  assert.equal(hasPayeeRule(FIRST_VERSION.toLowerCase()), false);
+  assert.equal(hasPayeeRule(KEYS), true);
+  // The first version keeps the name it had, so its place isn't lost; every other contract has its own.
+  assert.equal(watchBlockName(FIRST_VERSION), "mcp_allowance_watch_block");
+  assert.equal(watchBlockName(FIRST_VERSION.toUpperCase().replace("0X", "0x")), "mcp_allowance_watch_block");
+  assert.equal(watchBlockName("0xABCDEFabcdefABCDEFabcdefABCDEFabcdefABCD"), "mcp_allowance_watch_block:0xabcdefabcdefabcdefabcdefabcdefabcdefabcd");
 });

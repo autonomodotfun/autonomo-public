@@ -4,9 +4,13 @@ import { encodeAbiParameters, keccak256, parseAbi, toHex, type Hex } from "viem"
 // Allowance mode for the hosted MCP server: the rules, kept free of the chain and the database so they can be tested.
 //
 // An agent whose calls come from an AI provider's servers (the Grok API, OpenAI, Claude's connector) can't sign per
-// call. Its developer opens an allowance on the AgentAllowance contract instead: capped, with an end date, revocable,
+// call. Its developer opens an allowance on the allowance contract instead: capped, with an end date, revocable,
 // the money staying in the developer's wallet. The agent then sends an agent key with each request, in the
 // Authorization header, and each call it makes is charged from the allowance to the API's payee.
+//
+// The contract is AgentKeys, or the first version before it, AgentAllowance: AGENT_ALLOWANCE_ADDRESS names the one in
+// use, and this server works with either. They differ in one rule (hasPayeeRule below): on AgentKeys an allowance pays
+// only the payees that were payable at the moment its owner named when opening it, or when last accepting the payees.
 //
 // The agent key is "<owner address>.<64 hex characters>". The second part is a random secret made in the developer's
 // browser. Only its hash is on chain, in the allowance's id: keccak256(abi.encode(owner, keccak256(secret))). The key
@@ -19,7 +23,8 @@ import { encodeAbiParameters, keccak256, parseAbi, toHex, type Hex } from "viem"
 // landed or can no longer land (allowance-mode.ts).
 //
 // OFF unless HOSTED_MCP_ALLOWANCE=on and AGENT_ALLOWANCE_ADDRESS, AGENT_ALLOWANCE_OPERATOR_KEY and
-// AGENT_ALLOWANCE_CALL_SECRET are all set. The contract's review: contracts/robinhood/AGENT_ALLOWANCE.md.
+// AGENT_ALLOWANCE_CALL_SECRET are all set. The contracts' notes: contracts/robinhood/AGENT_KEYS.md and, for the first
+// version, AGENT_ALLOWANCE.md.
 
 export const ALLOWANCE_NETWORK = "eip155:4663";
 
@@ -62,10 +67,24 @@ export const EXPIRY_MARGIN_S = 120n;
 export const MIN_CHARGE_USDG = 10_000n;
 export const USDG_ADDRESS = "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168";
 
+/**
+ * The first version of the contract, AgentAllowance (deployed Dec 13, 2026). An allowance there pays any payee that is
+ * payable when the charge is made, and it has no payeesAsOf and no canPay. Every other address is read as AgentKeys.
+ */
+export const FIRST_VERSION = "0xa0840302E0aAC4d5b357e882c1625D9dE67cbf28";
+/**
+ * Whether the contract has AgentKeys' payee rule: an allowance pays only the payees that were payable at the moment its
+ * owner named when opening it or last accepting the payees (acceptPayees), so a payee listed later isn't paid from it
+ * until then.
+ */
+export const hasPayeeRule = (contract: string) => contract.toLowerCase() !== FIRST_VERSION.toLowerCase();
+
+/** AgentKeys. The first version has all of it but canPay, PayeeListedLater and the allowance's last field (FIRST_VERSION_ABI). */
 export const ALLOWANCE_ABI = parseAbi([
-  "function allowanceOf(bytes32 id) view returns ((address owner, uint64 expiry, bool closed, address token, uint64 day, uint128 totalCap, uint128 spent, uint128 perCallCap, uint128 dailyCap, uint128 daySpent))",
+  "function allowanceOf(bytes32 id) view returns ((address owner, uint64 expiry, bool closed, address token, uint64 day, uint128 totalCap, uint128 spent, uint128 perCallCap, uint128 dailyCap, uint128 daySpent, uint64 payeesAsOf))",
   "function chargeable(bytes32 id) view returns (uint256)",
   "function isPayee(address recipient) view returns (bool)",
+  "function canPay(bytes32 id, address recipient) view returns (bool)",
   "function operator() view returns (address)",
   "function paused() view returns (bool)",
   "function charge(bytes32 id, address recipient, uint128 amount, bytes32 callId) returns (address)",
@@ -80,6 +99,7 @@ export const ALLOWANCE_ABI = parseAbi([
   "error OverTotalCap()",
   "error OverDailyCap()",
   "error PayeeNotListed()",
+  "error PayeeListedLater()",
   "error AlreadyCharged()",
   "error EnforcedPause()",
   "error TransferFailed()",
@@ -92,6 +112,11 @@ export const ALLOWANCE_ABI = parseAbi([
   "event Unpaused(address account)",
   "event OwnershipTransferStarted(address indexed previousOwner, address indexed newOwner)",
   "event OwnershipTransferred(address indexed previousOwner, address indexed newOwner)",
+]);
+
+/** An allowance as the first version returns it: without payeesAsOf. */
+export const FIRST_VERSION_ABI = parseAbi([
+  "function allowanceOf(bytes32 id) view returns ((address owner, uint64 expiry, bool closed, address token, uint64 day, uint128 totalCap, uint128 spent, uint128 perCallCap, uint128 dailyCap, uint128 daySpent))",
 ]);
 
 export type AllowanceEnv = { on: boolean; contract: Hex | null; operatorKey: boolean; callSecret: string | null };
@@ -141,7 +166,24 @@ export type Allowance = {
   perCallCap: bigint;
   dailyCap: bigint;
   daySpent: bigint;
+  /**
+   * AgentKeys only: the moment (unix time) whose payees the allowance pays. Its owner names it when opening the
+   * allowance (the moment they read the list of payees, never later than the block), and moves it forward with
+   * acceptPayees. Absent on the first version, which pays any payable payee.
+   */
+  payeesAsOf?: bigint;
 };
+
+/**
+ * Whether an allowance can pay an API's payee. "payable": it can. "later": the payee is payable, but became so after
+ * the allowance's owner opened it or last accepted the payees, so this allowance doesn't pay it until its owner accepts
+ * the payees again (AgentKeys only). "unlisted": it isn't a payee, or is still in the day after its listing.
+ */
+export type PayeeState = "payable" | "later" | "unlisted";
+
+/** What a key is told about an API listed after it was made. `page` is the Agent keys page's address. */
+export const listedLater = (page: string) =>
+  `This agent key doesn't pay this API yet: the API was added after the key was made. The key's owner can include newer APIs at ${page}, with one transaction from the wallet that made the key. The key stays the same.`;
 
 type Accept = { scheme?: string; network: string; asset: string; amount: string; payTo: string };
 
@@ -164,13 +206,18 @@ export function over(a: Allowance, now: Date): string | null {
   return null;
 }
 
-/** Why an allowance can't pay this call, or null when it can. `chargeable` is the contract's own answer. */
-export function refusal(a: Allowance | null, chargeable: bigint, price: bigint, now: Date, isPayee: boolean): string | null {
+/**
+ * Why an allowance can't pay this call, or null when it can. `chargeable` is the contract's own answer, `payee` what
+ * the contract says of the API's payee for this allowance, and `page` the Agent keys page, named to a key that has to
+ * accept a newer payee there.
+ */
+export function refusal(a: Allowance | null, chargeable: bigint, price: bigint, now: Date, payee: PayeeState, page: string): string | null {
   if (!a || a.owner === "0x0000000000000000000000000000000000000000") return "No open allowance for this agent key.";
   const ended = over(a, now);
   if (ended) return ended;
   if (BigInt(Math.floor(now.getTime() / 1000)) + EXPIRY_MARGIN_S > a.expiry) return "This allowance ends in less than two minutes, so it serves no more calls.";
-  if (!isPayee) return "This API can't be paid from an allowance yet.";
+  if (payee === "later") return listedLater(page);
+  if (payee !== "payable") return "This API can't be paid from an allowance yet.";
   if (price > a.perCallCap) return "This call costs more than the allowance's cap per call.";
   if (price > a.totalCap - a.spent) return "What is left of the allowance doesn't cover this call.";
   const today = BigInt(Math.floor(now.getTime() / 86_400_000));
@@ -191,13 +238,26 @@ export const LAST_PREFIX = "mcp_allowance_last:";
 export const lastName = (id: string) => `${LAST_PREFIX}${id.toLowerCase()}`;
 /** Charges owed under the old rules, before Dec 17, 2026: the watch settles or drops any left (allowance-mode.ts). */
 export const OWED_PREFIX = "mcp_allowance_owed:";
+/**
+ * Where the watch keeps the last block it read on a contract (allowance-watch.ts): one name per contract, so a switch
+ * to another contract starts at that one's own start block and reads everything since its deployment. The first
+ * version keeps the name it had when it was the only one.
+ */
+export const watchBlockName = (contract: string) => (hasPayeeRule(contract) ? `mcp_allowance_watch_block:${contract.toLowerCase()}` : "mcp_allowance_watch_block");
 
 /** 32 bytes in hex: allowance ids, call ids, transaction hashes. */
 export const BYTES32 = /^0x[0-9a-f]{64}$/i;
 const HEX = /^0x[0-9a-f]+$/i;
 
-/** A charge's signed transaction: its hash, its nonce and its bytes, so it can be looked for, and sent again as it is. */
-export type Sent = { tx: Hex; nonce: number; raw: Hex };
+/**
+ * A charge's signed transaction: its hash, its nonce and its bytes, so it can be looked for, and sent again as it is.
+ * `contract` is the contract it charges on, so it is looked for there even after AGENT_ALLOWANCE_ADDRESS names another.
+ * A charge on record without one was signed before Dec 21, 2026, when the first version was the only contract.
+ */
+export type Sent = { tx: Hex; nonce: number; raw: Hex; contract?: Hex };
+
+/** The contract a stored charge, or a stored answer, belongs to: the one it names, else the first version (see Sent). */
+export const contractOf = (record: { contract?: string }): Hex => (record.contract ?? FIRST_VERSION) as Hex;
 
 /** Where a sent charge stands: its call id charged; it can never land; or not known yet. */
 export type ChargeState = "charged" | "failed" | "unknown";
@@ -263,6 +323,7 @@ export function parsePending(value: string | null): Pending | null {
     const { row, ...p } = JSON.parse(value) as Pending;
     if (!BYTES32.test(p.id) || !BYTES32.test(p.callId) || !BYTES32.test(p.tx) || !/^\d+$/.test(p.amount)) return null;
     if (!Number.isSafeInteger(p.nonce) || p.nonce < 0 || typeof p.raw !== "string" || !HEX.test(p.raw)) return null;
+    if (p.contract !== undefined && (typeof p.contract !== "string" || !ADDRESS.test(p.contract))) return null;
     return { ...p, ...(Number.isSafeInteger(row) && row! > 0 ? { row } : {}) };
   } catch {
     return null;
@@ -273,13 +334,14 @@ export function parsePending(value: string | null): Pending | null {
  * The answer of a call, stored before its charge is sent. Removed when the call gives it itself; if the call ended or
  * was stopped before its charge was seen to land, the allowance tool gives it once the charge has landed, for HELD_MS.
  */
-export type Held = { id: Hex; callId: Hex; slug: string; at: string; answer: string };
+export type Held = { id: Hex; callId: Hex; slug: string; at: string; answer: string; contract?: Hex };
 
 export function parseHeld(value: string | null): Held | null {
   if (!value) return null;
   try {
     const h = JSON.parse(value) as Held;
     if (!BYTES32.test(h.id) || !BYTES32.test(h.callId) || typeof h.answer !== "string" || Number.isNaN(Date.parse(h.at))) return null;
+    if (h.contract !== undefined && (typeof h.contract !== "string" || !ADDRESS.test(h.contract))) return null;
     return h;
   } catch {
     return null;

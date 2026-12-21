@@ -21,6 +21,15 @@ import { TOKEN } from "@/lib/constants";
 // The dialog can be closed while the wallet is still busy; when the key is ready it opens again to show it. A key that
 // wasn't copied is only cleared after a question, and if the browser closes the dialog without asking, the page offers
 // the key again until it's copied or let go.
+//
+// On AgentKeys (`payeeRule`) a key pays the payees that were payable at one moment, and one listed later only once
+// the key's owner accepts the payees again. So the dialog says which payees a new key pays, read from the contract's
+// own events, and a key that doesn't pay a newer one yet says so on its row, with a button that accepts them
+// (acceptPayees: one transaction, and the key stays the same). The moment goes into both transactions: it is the
+// chain's time when the page read the list it shows, less a few seconds, so the wallet signs for the payees named on
+// the page and no other, whenever the transaction runs. It is always a moment already past: the contract can't tell
+// when a moment was signed, and one still to come would accept whatever becomes payable by then. The first version
+// pays any payable payee, so there the page shows neither.
 
 type Eip1193 = {
   request(args: { method: string; params?: unknown[] }): Promise<unknown>;
@@ -37,11 +46,18 @@ const robinhood = defineChain({
 const reader = createPublicClient({ chain: robinhood, transport: http(TOKEN.rpcUrl) });
 
 const ABI = parseAbi([
-  "function open(bytes32 keyHash, address token, uint128 totalCap, uint128 perCallCap, uint128 dailyCap, uint64 expiry) returns (bytes32)",
+  "function open(bytes32 keyHash, address token, uint128 totalCap, uint128 perCallCap, uint128 dailyCap, uint64 expiry, uint64 asOf) returns (bytes32)",
   "function close(bytes32 id)",
-  "function allowanceOf(bytes32 id) view returns ((address owner, uint64 expiry, bool closed, address token, uint64 day, uint128 totalCap, uint128 spent, uint128 perCallCap, uint128 dailyCap, uint128 daySpent))",
+  "function acceptPayees(bytes32 id, uint64 asOf)",
+  "function allowanceOf(bytes32 id) view returns ((address owner, uint64 expiry, bool closed, address token, uint64 day, uint128 totalCap, uint128 spent, uint128 perCallCap, uint128 dailyCap, uint128 daySpent, uint64 payeesAsOf))",
   "function maxTotalCap(address token) view returns (uint128)",
   "event Opened(bytes32 indexed id, address indexed owner, bytes32 keyHash, address token, uint128 totalCap, uint128 perCallCap, uint128 dailyCap, uint64 expiry)",
+  "event PayeeSet(address indexed recipient, uint64 payableFrom)",
+]);
+/** The first version's own: open takes no moment, and an allowance is one field shorter, with no payeesAsOf. */
+const FIRST_ABI = parseAbi([
+  "function open(bytes32 keyHash, address token, uint128 totalCap, uint128 perCallCap, uint128 dailyCap, uint64 expiry) returns (bytes32)",
+  "function allowanceOf(bytes32 id) view returns ((address owner, uint64 expiry, bool closed, address token, uint64 day, uint128 totalCap, uint128 spent, uint128 perCallCap, uint128 dailyCap, uint128 daySpent))",
 ]);
 
 const TOKENS = {
@@ -103,34 +119,57 @@ type Open = {
   /** The UTC day (unix time / 1 day) that daySpent counts. */
   day: bigint;
   daySpent: bigint;
+  /** AgentKeys: the moment (unix time) whose payees the key pays. Null on the first version, which pays any payable payee. */
+  payeesAsOf: bigint | null;
 };
+
+/** A payee listed on the contract, and when it can first be paid (unix time). */
+type Payee = { address: Hex; from: bigint };
+/**
+ * The contract's listed payees as of one block, with the moment a new key, or an include, is signed for: that block's
+ * time less MOMENT_MARGIN. The payees payable by that moment are the ones the page names as paid.
+ */
+type Payees = { list: Payee[]; now: bigint };
+/**
+ * How far before the block it read the page sets the moment it signs for, in seconds. The contract refuses a moment
+ * later than the block a transaction runs in, and a wallet first tries a transaction on its own node, which can be a
+ * few seconds behind the one this page reads from.
+ */
+const MOMENT_MARGIN = 5n;
 
 /** The public RPC answers at most this many blocks of events at once (10M); the chain makes about 8.7 blocks a second. */
 const EVENT_RANGE = 9_000_000n;
 
-/** The wallet's allowances that are still open, from its Opened events, read in pieces the RPC accepts. */
-async function openAllowances(contract: Hex, owner: Hex, fromBlock: bigint): Promise<Open[]> {
-  const latest = await reader.getBlockNumber();
+/**
+ * Events from `fromBlock` to `latest`, read in pieces the RPC accepts, four at a time. Without `latest`, up to the
+ * chain's newest block, asked for each time: the block number viem keeps for some seconds can be older than a change
+ * made a moment ago outside the page.
+ */
+async function inPieces<T>(fromBlock: bigint, read: (from: bigint, to: bigint) => Promise<T[]>, upTo?: bigint): Promise<T[]> {
+  const latest = upTo ?? (await reader.getBlockNumber({ cacheTime: 0 }));
   const ranges: [bigint, bigint][] = [];
   for (let from = fromBlock; from <= latest; from += EVENT_RANGE) ranges.push([from, from + EVENT_RANGE - 1n < latest ? from + EVENT_RANGE - 1n : latest]);
-  const logs = [];
-  for (let i = 0; i < ranges.length; i += 4) {
-    const part = await Promise.all(
-      ranges.slice(i, i + 4).map(([from, to]) => reader.getContractEvents({ address: contract, abi: ABI, eventName: "Opened", args: { owner }, fromBlock: from, toBlock: to })),
-    );
-    logs.push(...part.flat());
-  }
+  const out: T[] = [];
+  for (let i = 0; i < ranges.length; i += 4) out.push(...(await Promise.all(ranges.slice(i, i + 4).map(([from, to]) => read(from, to)))).flat());
+  return out;
+}
+
+/** The wallet's allowances that are still open, from its Opened events. */
+async function openAllowances(contract: Hex, owner: Hex, fromBlock: bigint, payeeRule: boolean): Promise<Open[]> {
+  const logs = await inPieces(fromBlock, (from, to) => reader.getContractEvents({ address: contract, abi: ABI, eventName: "Opened", args: { owner }, fromBlock: from, toBlock: to }));
   const now = Date.now() / 1000;
   const rows = await Promise.all(
     logs.map(async (l) => {
       const id = l.args.id as Hex;
+      const keyHash = l.args.keyHash as Hex;
+      if (!payeeRule) return { id, keyHash, a: await reader.readContract({ address: contract, abi: FIRST_ABI, functionName: "allowanceOf", args: [id] }), payeesAsOf: null };
       const a = await reader.readContract({ address: contract, abi: ABI, functionName: "allowanceOf", args: [id] });
-      return { id, keyHash: l.args.keyHash as Hex, a };
+      return { id, keyHash, a, payeesAsOf: a.payeesAsOf };
     }),
   );
   return rows
     .filter(({ a }) => !a.closed && Number(a.expiry) > now)
-    .map(({ id, keyHash, a }) => ({
+    .map(({ id, keyHash, a, payeesAsOf }) => ({
       id,
       keyHash,
       token: a.token,
@@ -141,8 +180,31 @@ async function openAllowances(contract: Hex, owner: Hex, fromBlock: bigint): Pro
       dailyCap: a.dailyCap,
       day: a.day,
       daySpent: a.daySpent,
+      payeesAsOf,
     }));
 }
+
+/**
+ * The payees listed on the contract as of the chain's latest block, from its PayeeSet events up to that block in the
+ * order they happened: a payee's latest event counts, and one that is payable from 0 took it off the list. With the
+ * moment the page signs for (that block's time less MOMENT_MARGIN), which the contract compares a payee's start with.
+ */
+async function listedPayees(contract: Hex, fromBlock: bigint): Promise<Payees> {
+  const block = await reader.getBlock({ blockTag: "latest" });
+  const logs = await inPieces(fromBlock, (from, to) => reader.getContractEvents({ address: contract, abi: ABI, eventName: "PayeeSet", fromBlock: from, toBlock: to }), block.number);
+  const listed = new Map<string, Payee>();
+  for (const l of logs.sort((a, b) => (a.blockNumber === b.blockNumber ? a.logIndex - b.logIndex : a.blockNumber < b.blockNumber ? -1 : 1))) {
+    const address = l.args.recipient as Hex;
+    const from = BigInt(l.args.payableFrom ?? 0);
+    if (from === 0n) listed.delete(address.toLowerCase());
+    else listed.set(address.toLowerCase(), { address, from });
+  }
+  return { list: [...listed.values()].sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : 0)), now: block.timestamp - MOMENT_MARGIN };
+}
+
+/** The payees a key doesn't pay yet and would after acceptPayees: payable now, and only since after the key's moment. */
+const newerPayees = (o: Open, payees: Payees | null): Payee[] =>
+  o.payeesAsOf === null || !payees ? [] : payees.list.filter((p) => p.from <= payees.now && p.from > o.payeesAsOf!);
 
 const wallet = () => (globalThis as { ethereum?: Eip1193 }).ethereum;
 
@@ -188,6 +250,11 @@ function utcDate(d: Date) {
   return d.toLocaleDateString("en-US", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 }
 
+/** A moment to the minute, in UTC: "Dec 22, 2026, 14:05 UTC". */
+function utcMinute(d: Date) {
+  return `${d.toLocaleString("en-US", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "UTC" })} UTC`;
+}
+
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 
 /** How the list names a key: the end of its hash, which is on chain, so it's the same wherever it's read. */
@@ -206,6 +273,8 @@ const COLUMNS = "md:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_minmax(0,1.2fr)_min
 
 export function AgentKeys({
   contract,
+  payeeRule,
+  payeeNames,
   startBlock,
   mcpUrl,
   guide,
@@ -214,6 +283,10 @@ export function AgentKeys({
   auditNote,
 }: {
   contract: Hex;
+  /** Whether the contract is AgentKeys: a key then pays only the payees its owner accepted, when making it or since. */
+  payeeRule: boolean;
+  /** What the site calls the payees it knows, by lowercased address. Any other is shown by its address. */
+  payeeNames: Record<string, string>;
   startBlock: string;
   mcpUrl: string;
   /** The guide's section on allowances, with the examples for each AI provider. */
@@ -242,6 +315,8 @@ export function AgentKeys({
   const [mine, setMine] = useState<{ owner: Hex; list: Open[] } | null>(null);
   const [listBusy, setListBusy] = useState<string | null>(null);
   const [closing, setClosing] = useState<Hex | null>(null);
+  const [accepting, setAccepting] = useState<Hex | null>(null);
+  const [payees, setPayees] = useState<Payees | null>(null);
   const [listError, setListError] = useState<string | null>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const keyHeading = useRef<HTMLHeadingElement>(null);
@@ -278,14 +353,43 @@ export function AgentKeys({
   const ends = daysOk ? new Date(Date.now() + d * 86_400_000) : null;
   const report = token === "usdg" ? `${Number(prices.usdg.report).toFixed(2)} USDG` : prices.autonomo ? `${plain(prices.autonomo.report)} today` : null;
 
+  /** The contract's payees, read again whenever the keys are: a key's row compares itself with them. Kept if it can't be read. */
+  async function loadPayees() {
+    if (!payeeRule) return;
+    await listedPayees(contract, BigInt(startBlock)).then(setPayees, () => {});
+  }
+
+  /** The payees as the dialog names them, read now if they weren't yet: a new key is signed for that reading's time. */
+  async function payeesShown(): Promise<Payees> {
+    if (payees) return payees;
+    const read = await listedPayees(contract, BigInt(startBlock)).catch(() => null);
+    if (!read) throw new Error("Couldn't read which APIs a key pays right now. Try again in a moment.");
+    setPayees(read);
+    return read;
+  }
+
   async function load(owner: Hex) {
     setListBusy("Reading your keys…");
     try {
-      setMine({ owner, list: await openAllowances(contract, owner, BigInt(startBlock)) });
+      const [list] = await Promise.all([openAllowances(contract, owner, BigInt(startBlock), payeeRule), loadPayees()]);
+      setMine({ owner, list });
     } finally {
       setListBusy(null);
     }
   }
+
+  // The payees a new key would pay are shown in the dialog before any wallet is connected.
+  useEffect(() => {
+    if (!payeeRule) return;
+    let live = true;
+    listedPayees(contract, BigInt(startBlock)).then(
+      (p) => live && setPayees(p),
+      () => {},
+    );
+    return () => {
+      live = false;
+    };
+  }, [contract, startBlock, payeeRule]);
 
   // A wallet that already let this site see its account shows its keys right away, without a prompt; another account
   // picked in the wallet shows that account's keys.
@@ -309,7 +413,7 @@ export function AgentKeys({
       live = false;
       eth.removeListener?.("accountsChanged", changed);
     };
-  }, [contract, startBlock]);
+  }, [contract, startBlock, payeeRule]);
 
   // Connect wallet goes away once the keys are read, and Refresh gives way to "Reading your keys…" while they are: the
   // focus either had moves to the list's heading, rather than back to the top of the page.
@@ -332,6 +436,9 @@ export function AgentKeys({
 
   function openDialog() {
     if (!busy && !agentKey) setError(null);
+    // A new key is signed for the reading the dialog shows, so the dialog starts from a fresh one: a page left open
+    // would otherwise make a key that doesn't pay an API that became payable since.
+    if (!busy && !agentKey && !dialog.current?.open) void loadPayees();
     if (!dialog.current?.open) dialog.current?.showModal();
     setDialogOpen(true);
   }
@@ -377,9 +484,11 @@ export function AgentKeys({
 
       // One approval for every open allowance of this wallet in this token, plus the new one.
       setPhase("read");
-      const open = (await openAllowances(contract, account, BigInt(startBlock))).filter((o) => o.token.toLowerCase() === t.address.toLowerCase());
+      const open = (await openAllowances(contract, account, BigInt(startBlock), payeeRule)).filter((o) => o.token.toLowerCase() === t.address.toLowerCase());
       const need = open.reduce((s, o) => s + o.left, 0n) + totalCap;
       const approved = await reader.readContract({ address: t.address, abi: erc20Abi, functionName: "allowance", args: [account, contract] });
+      // AgentKeys: the key pays the payees the dialog names, those payable at the time of that reading (asOf).
+      const asOf = payeeRule ? (await payeesShown()).now : null;
       setPhase("approve");
       if (approved < need) {
         setApproveAmount(`${show(need, t.decimals)} ${t.symbol}`);
@@ -389,7 +498,11 @@ export function AgentKeys({
       }
       setPhase("open");
       const expiry = BigInt(Math.floor(Date.now() / 1000) + d * 86_400);
-      await send(provider, account, contract, encodeFunctionData({ abi: ABI, functionName: "open", args: [keyHash, t.address, totalCap, perCallCap, dailyCap, expiry] }));
+      const openData =
+        asOf === null
+          ? encodeFunctionData({ abi: FIRST_ABI, functionName: "open", args: [keyHash, t.address, totalCap, perCallCap, dailyCap, expiry] })
+          : encodeFunctionData({ abi: ABI, functionName: "open", args: [keyHash, t.address, totalCap, perCallCap, dailyCap, expiry, asOf] });
+      await send(provider, account, contract, openData);
       setOpened(
         `${show(totalCap, t.decimals)} ${t.symbol} in all, at most ${show(perCallCap, t.decimals)} a call and ${show(dailyCap, t.decimals)} a UTC day, until ${utcDate(new Date(Number(expiry) * 1000))} UTC.`,
       );
@@ -434,6 +547,26 @@ export function AgentKeys({
       setListError(walletError(e));
     } finally {
       setClosing(null);
+    }
+  }
+
+  /**
+   * Lets a key pay the payees its row names as not paid yet (acceptPayees): its limits, its end date and the key itself
+   * stay. Signed for the time of the reading that row was drawn from, so it accepts those payees and no later one.
+   */
+  async function acceptOne(o: Open) {
+    if (!payees) return;
+    const asOf = payees.now;
+    setListError(null);
+    setAccepting(o.id);
+    try {
+      const { provider, account } = await connect();
+      await send(provider, account, contract, encodeFunctionData({ abi: ABI, functionName: "acceptPayees", args: [o.id, asOf] }));
+      await load(account);
+    } catch (e) {
+      setListError(walletError(e));
+    } finally {
+      setAccepting(null);
     }
   }
 
@@ -483,7 +616,10 @@ export function AgentKeys({
           ? "Your approval already covers it, so it's one transaction: create the key."
           : "2 of 2: create the key."
         : `Two transactions in your wallet: approve ${t.symbol}, then create the key.`;
-  const rowsBusy = listBusy !== null || closing !== null || busy;
+  const rowsBusy = listBusy !== null || closing !== null || accepting !== null || busy;
+  // What a key made now would pay, and what it would only pay if made later: payees still in the day after their listing.
+  const payable = payees ? payees.list.filter((p) => p.from <= payees.now) : [];
+  const soon = payees ? payees.list.filter((p) => p.from > payees.now) : [];
 
   return (
     <>
@@ -568,7 +704,17 @@ export function AgentKeys({
             </div>
             <ul className="divide-y divide-line">
               {mine.list.map((o) => (
-                <KeyRow key={o.id} o={o} busy={rowsBusy} closing={closing === o.id} close={() => closeOne(o)} />
+                <KeyRow
+                  key={o.id}
+                  o={o}
+                  busy={rowsBusy}
+                  closing={closing === o.id}
+                  close={() => closeOne(o)}
+                  newer={newerPayees(o, payees)}
+                  names={payeeNames}
+                  accepting={accepting === o.id}
+                  accept={() => acceptOne(o)}
+                />
               ))}
             </ul>
           </div>
@@ -745,6 +891,25 @@ export function AgentKeys({
                   </>
                 )}
               </p>
+              {payeeRule && payees && (
+                // What the key pays is fixed when it's made: the payees payable then. One listed later is paid only
+                // once the developer includes it, from the key's row.
+                <p id="key-pays" className="mt-3 text-sm leading-relaxed text-muted">
+                  {payable.length > 0 ? (
+                    <>
+                      It pays <PayeeList payees={payable} names={payeeNames} />. APIs added later are paid only once you include them on this page.
+                    </>
+                  ) : (
+                    <span className="text-warn">No API can be paid from a key right now.</span>
+                  )}
+                  {soon.length > 0 && (
+                    <>
+                      {" "}
+                      Not yet: <PayeeList payees={soon} names={payeeNames} from />.
+                    </>
+                  )}
+                </p>
+              )}
               <p className="mt-3 flex gap-2.5 text-xs leading-relaxed text-muted">
                 <span aria-hidden className="mt-[5px] size-1.5 shrink-0 rounded-full bg-warn" />
                 <span>
@@ -792,7 +957,26 @@ export function AgentKeys({
  * closes it. From md up the cells sit in the list's columns under the header row; below that they stack, each saying
  * what it is. The words a cell needs without the header ("left", "today") stay for screen readers on wide screens.
  */
-function KeyRow({ o, busy, closing, close }: { o: Open; busy: boolean; closing: boolean; close: () => void }) {
+function KeyRow({
+  o,
+  busy,
+  closing,
+  close,
+  newer,
+  names,
+  accepting,
+  accept,
+}: {
+  o: Open;
+  busy: boolean;
+  closing: boolean;
+  close: () => void;
+  /** Payees listed since the key was made, which it doesn't pay yet. */
+  newer: Payee[];
+  names: Record<string, string>;
+  accepting: boolean;
+  accept: () => void;
+}) {
   const tk = Object.values(TOKENS).find((x) => x.address.toLowerCase() === o.token.toLowerCase()) ?? TOKENS.usdg;
   const today = BigInt(Math.floor(Date.now() / 86_400_000));
   const spentToday = o.day === today ? o.daySpent : 0n;
@@ -838,7 +1022,53 @@ function KeyRow({ o, busy, closing, close }: { o: Open; busy: boolean; closing: 
       >
         {closing ? "Closing…" : "Close"}
       </button>
+      {newer.length > 0 && (
+        // Under the key's cells, across the row: what was listed since the key was made, and the button that lets the
+        // key pay it. Nothing else about the key changes.
+        <div className="col-span-full mt-2.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-md border border-line bg-surface px-3 py-2 text-xs leading-relaxed text-muted">
+          <p className="min-w-0">
+            <span className="font-medium text-ink">Doesn&apos;t pay yet:</span> <PayeeList payees={newer} names={names} />, added after this key was made.
+          </p>
+          <button
+            type="button"
+            onClick={accept}
+            disabled={busy}
+            aria-label={`Include newer APIs in key ${name}`}
+            className="cursor-pointer rounded-md border border-line px-3 py-1 font-medium whitespace-nowrap text-ink hover:border-faint disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {accepting ? "Confirm in your wallet…" : "Include newer APIs"}
+          </button>
+        </div>
+      )}
     </li>
+  );
+}
+
+/** Payees in a sentence: by the site's name for them, or by address with a link to the explorer. With `from`, each with when it can first be paid. */
+function PayeeList({ payees, names, from = false }: { payees: Payee[]; names: Record<string, string>; from?: boolean }) {
+  return (
+    <>
+      {payees.map((p, i) => {
+        const name = names[p.address.toLowerCase()];
+        return (
+          <span key={p.address}>
+            {i > 0 && (i === payees.length - 1 ? " and " : ", ")}
+            {name ? (
+              <span className="text-ink">{name}</span>
+            ) : (
+              <a
+                href={`${TOKEN.explorer}/address/${p.address}`}
+                title={p.address}
+                className="font-mono text-ink underline decoration-faint underline-offset-2 hover:decoration-ink"
+              >
+                {short(p.address)}
+              </a>
+            )}
+            {from && ` (from ${utcMinute(new Date(Number(p.from) * 1000))})`}
+          </span>
+        );
+      })}
+    </>
   );
 }
 

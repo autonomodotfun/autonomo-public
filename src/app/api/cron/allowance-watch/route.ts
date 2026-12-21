@@ -4,8 +4,9 @@ import { allowanceDeps } from "@/lib/mcp/allowance-chain";
 import { settlePending } from "@/lib/mcp/allowance-mode";
 import { watchAllowance } from "@/lib/mcp/allowance-watch";
 
-// Every 10 minutes (scheduled in vercel.json): reads the AgentAllowance contract's events since the last run and sends
-// the team any change of operator, payee, guardian, cap, pause or owner, and a warning when the operator is low on gas
+// Every 10 minutes (scheduled in vercel.json): reads the events of the allowance contract in use since the last run and
+// sends the team any change of operator, payee, guardian, cap, pause or owner, a warning when the operator is low on
+// gas, and, once AgentKeys is in use, a line while the first version isn't paused
 // (src/lib/mcp/allowance-watch.ts). Then settles charges sent and not seen to land when their call ended: one that
 // landed is marked paid (its answer waits in the allowance tool), one that can't land any more is dropped, without
 // waiting for the wallet's next call (src/lib/mcp/allowance-mode.ts settlePending). Without

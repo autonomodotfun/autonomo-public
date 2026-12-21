@@ -201,6 +201,9 @@ payable when it was opened (a payee still in its delay then, or removed and list
 
 ## For the next version
 
+Written on Dec 21, 2026 as `src/AgentKeys.sol`, with these three changes and a way for an allowance's own owner to
+accept the payees listed since: see [`AGENT_KEYS.md`](AGENT_KEYS.md). It is not deployed.
+
 - Payees per allowance: `payeeFrom[recipient] <= openedAt` (above).
 - `setPayee(x, false)` returns early when `x` isn't listed, as listing does when it is, so a removal that changes
   nothing emits nothing.

@@ -4,6 +4,7 @@ import { officialPathAllowed } from "@/lib/gateway/official-paths";
 import type { AllowancePayer } from "./hosted";
 import {
   CALL_BUDGET_MS,
+  FIRST_VERSION,
   HELD_MS,
   HELD_PREFIX,
   LAST_PREFIX,
@@ -17,6 +18,7 @@ import {
   REPEAT_MS,
   SEND_MARGIN_MS,
   USDG_ADDRESS,
+  contractOf,
   heldName,
   heldPrefixOf,
   lastName,
@@ -34,16 +36,23 @@ import {
   type ChargeState,
   type Held,
   type LastCall,
+  type PayeeState,
   type Pending,
   type Sent,
 } from "./allowance-rules";
+import { ALLOWANCE_PAGE } from "./hosted-info";
 import { answerText, text, type ToolResult } from "./x402-pass";
 
 // Allowance mode: a call paid from an agent key's on-chain allowance instead of by x402 (allowance-rules.ts says why).
 // The order matches the gateway's: check the key, price the call, check the allowance covers it, call the API, charge
 // only when the API answered below 400, and give the answer only once its charge has landed, as x402 withholds an
-// answer whose payment doesn't settle. The charge is the operator's transaction on AgentAllowance; the money goes from
-// the developer's wallet to the API payee's burn splitter. The answer carries the transaction.
+// answer whose payment doesn't settle. The charge is the operator's transaction on the allowance contract (AgentKeys,
+// or the first version, AgentAllowance); the money goes from the developer's wallet to the API payee's burn splitter.
+// The answer carries the transaction.
+//
+// On AgentKeys a key pays the payees that were payable when its owner made it, or last accepted the payees. An API
+// whose payee was listed later is refused before it is called, with where the owner can include it (the Agent keys
+// page): the key stays the same.
 //
 // The key is checked before anything else: a key that doesn't open an allowance of the wallet it names gets the same
 // short refusal, and nothing of that wallet is locked, read or charged for it. The same goes for a key whose allowance
@@ -85,7 +94,8 @@ export type AllowanceDeps = {
   chain: {
     allowanceOf(id: Hex): Promise<Allowance>;
     chargeable(id: Hex): Promise<bigint>;
-    isPayee(recipient: string): Promise<boolean>;
+    /** Whether the allowance `id` can pay `recipient`, and if not, whether its owner could let it (PayeeState). */
+    payee(id: Hex, recipient: string): Promise<PayeeState>;
     /**
      * Sends the charge and waits for it. Throws if the contract refuses it, if it reverts or if it isn't seen to land;
      * a contract refusal throws an error named after it.
@@ -103,8 +113,8 @@ export type AllowanceDeps = {
      * said by then.
      */
     chargeState(p: Sent & { id: Hex; callId: Hex }, within?: number): Promise<ChargeState>;
-    /** Whether the contract has charged this call id on this allowance; null when the chain couldn't say. */
-    wasCharged(id: Hex, callId: Hex): Promise<boolean | null>;
+    /** Whether the contract `on` has charged this call id on this allowance; null when the chain couldn't say. */
+    wasCharged(id: Hex, callId: Hex, on: Hex): Promise<boolean | null>;
     /** The transaction that charged this call id, looked for as far back as old owed charges go; null when not found. */
     chargeTx(id: Hex, callId: Hex): Promise<string | null>;
     /** The allowance's latest charges, newest first, or null when the chain couldn't say. */
@@ -165,6 +175,7 @@ const WHY: Record<string, string> = {
   OverTotalCap: "what is left of the allowance doesn't cover it",
   OverDailyCap: "today's cap of the allowance is reached",
   PayeeNotListed: "this API can't be paid from an allowance",
+  PayeeListedLater: "this API was added after the key was made, and the key's owner hasn't included it yet",
   EnforcedPause: "allowances are paused",
   ChargeReverted: "the charge was refused on chain",
   ChargeTooLate: "the call took too long for its payment to be made in time",
@@ -255,7 +266,8 @@ export async function settlePending(deps: AllowanceDeps): Promise<{ settled: num
   for (const { name, value } of await deps.state.list(OWED_PREFIX)) {
     const wallet = name.slice(OWED_PREFIX.length);
     const owed = parseOwed(value);
-    const charged = owed ? await deps.chain.wasCharged(owed.id, owed.callId) : false;
+    // Owed charges are all older than AgentKeys: they were made on the first version.
+    const charged = owed ? await deps.chain.wasCharged(owed.id, owed.callId, FIRST_VERSION as Hex) : false;
     if (charged === null) continue;
     await deps.state.remove(name);
     if (!owed) continue;
@@ -349,8 +361,8 @@ export function allowancePayer({ key, origin, deps }: { key: AgentKey; origin: s
       }
       // The recipient is the API's payee as the gateway knows it, never anything from the request.
       const recipient = g.payTo ?? g.owner;
-      const [chargeable, isPayee] = await Promise.all([deps.chain.chargeable(key.id), deps.chain.isPayee(recipient)]);
-      const no = refusal(a, chargeable, price, now, isPayee);
+      const [chargeable, payee] = await Promise.all([deps.chain.chargeable(key.id), deps.chain.payee(key.id, recipient)]);
+      const no = refusal(a, chargeable, price, now, payee, `${base}${ALLOWANCE_PAGE}`);
       if (no) return text(no, true);
 
       const started = Date.now();
@@ -383,7 +395,7 @@ export function allowancePayer({ key, origin, deps }: { key: AgentKey; origin: s
       const store = async (sent: Sent) => {
         if (deps.now().getTime() > by - SEND_MARGIN_MS) throw Object.assign(new Error("too late to charge"), { name: "ChargeTooLate" });
         stored = true;
-        const held: Held = { id: key.id, callId, slug, at, answer };
+        const held: Held = { id: key.id, callId, slug, at, answer, ...(sent.contract ? { contract: sent.contract } : {}) };
         const pending: Pending = { id: key.id, recipient, amount: price.toString(), callId, token: a.token, slug, at, ...(rowId ? { row: rowId } : {}), ...sent };
         await deps.state.set(heldName(wallet, callId), JSON.stringify(held));
         await deps.state.set(pendingName(wallet), JSON.stringify(pending));
@@ -487,12 +499,12 @@ export function allowancePayer({ key, origin, deps }: { key: AgentKey; origin: s
       deps.state.list(heldPrefixOf(wallet)),
     ]);
     // A charge the chain shows as made isn't pending, even before it is settled: it landed late.
-    const pending = pendingNow && (await deps.chain.wasCharged(pendingNow.id, pendingNow.callId)) !== true ? pendingNow : null;
+    const pending = pendingNow && (await deps.chain.wasCharged(pendingNow.id, pendingNow.callId, contractOf(pendingNow))) !== true ? pendingNow : null;
     // Answers held for this key's calls whose charge has landed, within their hour.
     const heldAnswers: { api: string; calledAt: string; answer: string }[] = [];
     for (const h of heldRows.map((r) => parseHeld(r.value))) {
       if (!h || h.id.toLowerCase() !== key.id.toLowerCase() || now.getTime() - Date.parse(h.at) > HELD_MS) continue;
-      if ((await deps.chain.wasCharged(h.id, h.callId)) === true) heldAnswers.push({ api: h.slug, calledAt: h.at, answer: h.answer });
+      if ((await deps.chain.wasCharged(h.id, h.callId, contractOf(h))) === true) heldAnswers.push({ api: h.slug, calledAt: h.at, answer: h.answer });
     }
     const today = BigInt(Math.floor(now.getTime() / 86_400_000));
     const spentToday = a.day === today ? a.daySpent : 0n;
@@ -508,6 +520,8 @@ export function allowancePayer({ key, origin, deps }: { key: AgentKey; origin: s
       nextCallUpTo: formatUnits(chargeable, tokenOf(a.token).decimals),
       ends: new Date(Number(a.expiry) * 1000).toISOString(),
       closed: a.closed,
+      // AgentKeys: the key pays the APIs whose payee was payable by then. Its owner moves it on the Agent keys page.
+      ...(a.payeesAsOf !== undefined ? { paysApisListedBy: new Date(Number(a.payeesAsOf) * 1000).toISOString() } : {}),
       lastCharges: last?.slice(0, 10).map((c) => ({ amount: formatUnits(c.amount, tokenOf(a.token).decimals), to: c.recipient, transaction: c.tx })) ?? null,
       ...(pending ? { pending: pendingText(pending) } : {}),
       ...(heldAnswers.length ? { heldAnswers } : {}),

@@ -267,3 +267,13 @@ can do, the standards checked first and the questions for a reviewer: [`AGENT_AL
 Deploy with `script/DeployAgentAllowance.s.sol` (its comments list the settings; it refuses an owner that isn't a Safe
 and roles that share a key). Tests: `forge test --match-contract AgentAllowance` and, with `ROBINHOOD_RPC_URL` set,
 `--match-contract AgentAllowanceFork`. The one-file copy is [`flat/AgentAllowance.flat.sol`](flat/AgentAllowance.flat.sol).
+
+**`AgentKeys`** is its second version, written and deployed on Dec 21, 2026, at [`0xe57658D156d488A48bd7eB79018c80D33a92F1eC`](https://robinhoodchain.blockscout.com/address/0xe57658D156d488A48bd7eB79018c80D33a92F1eC) (block 143465770): **not reviewed from outside yet.** An
+allowance there pays only the payees that were payable at a moment its owner names when opening it, and one that
+became payable later only once the allowance's own owner accepts it (`acceptPayees`); a removal that changes nothing
+emits nothing; and the trust-model comment names the owner and the payees apart. Everything else is the first
+version's, whose source stays beside it, unchanged. What changed and why, what it means for a developer, the tests
+and the move from the first version: [`AGENT_KEYS.md`](AGENT_KEYS.md). Deployed with `script/DeployAgentKeys.s.sol`,
+which takes the first version's settings, makes the same checks, and stops on any party or cap that isn't the first
+version's own. Tests: `forge test --match-path test/AgentKeys.t.sol` and, with `ROBINHOOD_RPC_URL` set,
+`--match-path test/AgentKeysFork.t.sol`. The one-file copy is [`flat/AgentKeys.flat.sol`](flat/AgentKeys.flat.sol).

@@ -4,14 +4,20 @@ import { createPublicClient, defineChain, formatEther, getAddress, http, type He
 import { privateKeyToAccount } from "viem/accounts";
 import { getDb, schema } from "@/db";
 import { TOKEN } from "@/lib/constants";
-import { ALLOWANCE_ABI, allowanceEnv, isOurCallId } from "./allowance-rules";
+import { ALLOWANCE_ABI, FIRST_VERSION, allowanceEnv, hasPayeeRule, isOurCallId, watchBlockName } from "./allowance-rules";
 
-// The watch on the AgentAllowance contract, run by /api/cron/allowance-watch. Every change of who can charge or be
-// paid is a public event; this reads them and tells the team, so a change nobody planned is seen within minutes. The
-// payee and operator changes only take effect a day later, which leaves time to pause (the guardian can) and to warn
-// developers. It also says when the operator is low on gas, since then calls can't be charged, and when a charge
-// carries a call id this server didn't sign for exactly that charge (allowance, payee and amount): the operator key is
-// then being used by someone else, and the guardian should pause. Without the call-id secret it says so on every run.
+// The watch on the allowance contract in use (AgentKeys, or the first version, AgentAllowance), run by
+// /api/cron/allowance-watch. Every change of who can charge or be paid is a public event; this reads them and tells
+// the team, so a change nobody planned is seen within minutes. The payee and operator changes only take effect a day
+// later, which leaves time to pause (the guardian can) and to warn developers. It also says when the operator is low
+// on gas, since then calls can't be charged, and when a charge carries a call id this server didn't sign for exactly
+// that charge (allowance, payee and amount): the operator key is then being used by someone else, and the guardian
+// should pause. Without the call-id secret it says so on every run.
+//
+// It reads one contract, the one AGENT_ALLOWANCE_ADDRESS names, and keeps its place per contract: after a switch to
+// another contract it starts at AGENT_ALLOWANCE_START_BLOCK, so that contract's events since its deployment are all
+// read. The contract left behind is no longer read. The operator's key still works there, so while the first version
+// isn't paused the watch says so on every run: once AgentKeys is in use, the guardian pauses the first version.
 //
 // Runs whenever AGENT_ALLOWANCE_ADDRESS is set, with allowance mode on or off.
 
@@ -19,7 +25,6 @@ import { ALLOWANCE_ABI, allowanceEnv, isOurCallId } from "./allowance-rules";
 const HISTORY_RANGE = 5_000_000n;
 
 const WATCHED = ["OperatorSet", "PayeeSet", "GuardianSet", "MaxTotalCapSet", "Paused", "Unpaused", "OwnershipTransferStarted", "OwnershipTransferred"] as const;
-const LAST_BLOCK = "mcp_allowance_watch_block";
 /** At most this many blocks per run (about 6 hours of Robinhood Chain, ~8.7 blocks a second), so a long gap catches up over a few runs. */
 const MAX_RANGE = 200_000n;
 /** Below this, the operator is about to run out of gas for charges. */
@@ -89,7 +94,9 @@ export async function watchAllowance(): Promise<{ from: string; to: string; line
   const client = createPublicClient({ chain: robinhood, transport: http(process.env.ROBINHOOD_RPC_URL?.trim() || TOKEN.rpcUrl, { timeout: 15_000 }) });
   const db = await getDb();
   const { deskState } = schema;
-  const [row] = await db.select({ value: deskState.value }).from(deskState).where(eq(deskState.name, LAST_BLOCK)).limit(1);
+  // The last block read on this contract (watchBlockName): another contract's place says nothing about this one.
+  const lastBlock = watchBlockName(address);
+  const [row] = await db.select({ value: deskState.value }).from(deskState).where(eq(deskState.name, lastBlock)).limit(1);
   const latest = await client.getBlockNumber();
   const start = BigInt(process.env.AGENT_ALLOWANCE_START_BLOCK?.trim() || "0");
   const from = row ? BigInt(row.value) + 1n : start > 0n ? start : latest - MAX_RANGE;
@@ -116,6 +123,12 @@ export async function watchAllowance(): Promise<{ from: string; to: string; line
   if (latest - to > MAX_RANGE) {
     lines.push(`The watch is ${latest - to} blocks behind (from block ${from}). Check AGENT_ALLOWANCE_START_BLOCK: it is Robinhood Chain's own block number.`);
   }
+  // The first version, once it is no longer the contract in use: nothing reads it any more, and the operator's key
+  // can still charge its open allowances until it is paused.
+  if (hasPayeeRule(address)) {
+    const stillOpen = await client.readContract({ address: FIRST_VERSION as Hex, abi: ALLOWANCE_ABI, functionName: "paused" }).then((paused) => !paused, () => false);
+    if (stillOpen) lines.push(`The first version (${FIRST_VERSION}) isn't paused. Nothing watches it now, and the operator's key can still charge its open allowances: pause it (guardian).`);
+  }
   const key = process.env.AGENT_ALLOWANCE_OPERATOR_KEY?.trim();
   if (key) {
     const op = privateKeyToAccount((key.startsWith("0x") ? key : `0x${key}`) as Hex).address;
@@ -133,6 +146,6 @@ export async function watchAllowance(): Promise<{ from: string; to: string; line
     }
   }
   const value = String(to);
-  await db.insert(deskState).values({ name: LAST_BLOCK, value }).onConflictDoUpdate({ target: deskState.name, set: { value, updatedAt: sql`now()` } });
+  await db.insert(deskState).values({ name: lastBlock, value }).onConflictDoUpdate({ target: deskState.name, set: { value, updatedAt: sql`now()` } });
   return { from: String(from), to: value, lines };
 }

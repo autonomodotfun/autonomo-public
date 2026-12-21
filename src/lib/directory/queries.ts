@@ -13,7 +13,7 @@ import { holdsMinimum } from "@/lib/trust/verified";
 import { GLOAM_VAULT } from "@/lib/payments/gloam-check";
 import { fundersOnFile } from "@/lib/directory/payer-funding";
 import { payerHistory, pastPayees } from "@/lib/directory/customers";
-import { internalWallets, summarize, TRACK_RECORD_DAYS, type PayerFacts, type TrackRecord } from "@/lib/directory/track-record";
+import { internalWallets, OFFICIAL_OWNER, summarize, TRACK_RECORD_DAYS, type PayerFacts, type TrackRecord } from "@/lib/directory/track-record";
 import { summarizeThanks } from "@/lib/directory/thanks";
 import { PRICE_BANDS, priceBand, topic, TOPICS, topicTsQuery, type PriceBand, type Topic } from "@/lib/directory/topics";
 
@@ -236,6 +236,18 @@ async function listAutonomoGatewaysFresh() {
       ),
     )
     .orderBy(asc(gateways.createdAt));
+}
+
+// Agent keys page: the wallets the listed official APIs are paid to (one, as of Dec 2026), so the page can call that
+// payee by name where it lists what a key pays.
+async function officialPayeesFresh() {
+  const db = await getDb();
+  const { gateways } = schema;
+  const rows = await db
+    .selectDistinct({ payee: sql<string>`coalesce(${gateways.payTo}, ${gateways.owner})` })
+    .from(gateways)
+    .where(and(eq(gateways.owner, OFFICIAL_OWNER), eq(gateways.listing, "listed"), eq(gateways.status, "active")));
+  return rows.map((r) => r.payee);
 }
 
 // Every listed, active gateway with the wallet it pays, which is the wallet Verified and the bond are read on.
@@ -594,6 +606,7 @@ export const getFeatured = cachedRead(getFeaturedFresh, "featured", DAY, CATALOG
 export const getAllSlugs = cachedRead(getAllSlugsFresh, "all-slugs", DAY, CATALOG_TAGS.directory);
 export const getProject = cache(cachedRead(getProjectFresh, "project", DAY, CATALOG_TAGS.directory));
 export const listAutonomoGateways = cachedRead(listAutonomoGatewaysFresh, "autonomo-gateways", 300, CATALOG_TAGS.gateways);
+export const getOfficialPayees = cachedRead(officialPayeesFresh, "official-payees", 300, CATALOG_TAGS.gateways);
 /** Track records keyed by gateway slug, refreshed hourly so page views don't keep the database awake. */
 export const getTrackRecords = cachedRead(trackRecordsFresh, "track-records", 3600, CATALOG_TAGS.gateways);
 export const getThanks = cachedRead(thanksFresh, "thanks", 3600, CATALOG_TAGS.gateways);

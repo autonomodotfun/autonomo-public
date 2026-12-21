@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { PageHead } from "@/components/page-head";
 import { TOKEN } from "@/lib/constants";
-import { listAutonomoGateways } from "@/lib/directory/queries";
-import { allowanceEnv } from "@/lib/mcp/allowance-rules";
+import { getOfficialPayees, listAutonomoGateways } from "@/lib/directory/queries";
+import { allowanceEnv, hasPayeeRule } from "@/lib/mcp/allowance-rules";
 import { MCP_URL } from "@/lib/mcp/hosted-info";
 import { AgentKeys, type Prices } from "./allowance";
 
@@ -13,9 +13,14 @@ import { AgentKeys, type Prices } from "./allowance";
 // (HOSTED_MCP_ALLOWANCE=on, with the contract's address, the operator key and the call-id secret set). Until Dec 17,
 // 2026 it was /playground/allowance, which now redirects here (next.config.ts).
 //
-// The caps named below are the contract's maxTotalCap as set at deploy (Dec 13, 2026); the guide (docs/mcp-hosted)
-// names them too. If the owner changes them (MaxTotalCapSet), change MAX_TOTAL here and the guide's text. Opening an
-// allowance still reads the live cap from the contract, so a stale number here only misleads the hint, never the check.
+// The contract is the one AGENT_ALLOWANCE_ADDRESS names: AgentKeys, or the first version before it. On AgentKeys a key
+// pays the payees that were payable when it was made, so the page says which those are and lets a key's owner include
+// the ones listed since (allowance.tsx).
+//
+// The caps named below are the contract's maxTotalCap as set at deploy, the same on both versions; the guide
+// (docs/mcp-hosted) names them too. If the owner changes them (MaxTotalCapSet), change MAX_TOTAL here and the guide's
+// text. Opening an allowance still reads the live cap from the contract, so a stale number here only misleads the hint,
+// never the check.
 const MAX_TOTAL = { usdg: "50", autonomo: "360000" } as const;
 const GUIDE = "/docs/mcp-hosted#allowance";
 
@@ -49,10 +54,25 @@ async function todaysPrices(): Promise<Prices> {
   }
 }
 
+/**
+ * What the page calls the payees it knows, by lowercased address: the wallets the listed official APIs are paid to
+ * (cached for five minutes). Any other payee listed on the contract is shown by its address, with a link to the
+ * explorer, and so is every payee if this can't be read.
+ */
+async function payeeNames(): Promise<Record<string, string>> {
+  try {
+    return Object.fromEntries((await getOfficialPayees()).map((payee) => [payee.toLowerCase(), "Autonomo's official APIs"]));
+  } catch {
+    return {};
+  }
+}
+
 export default async function AllowancePage() {
   const env = allowanceEnv();
   if (!env.on || !env.contract) notFound();
-  const prices = await todaysPrices();
+  // On the first version a key pays any payable payee, so the page lists none and needs no names.
+  const payeeRule = hasPayeeRule(env.contract);
+  const [prices, names] = await Promise.all([todaysPrices(), payeeRule ? payeeNames() : {}]);
   return (
     <div className="mx-auto max-w-6xl px-4 pb-24 sm:px-6">
       <PageHead label="Hosted MCP · Allowance" title="Agent keys" link={{ href: GUIDE, label: "How agents use the key" }}>
@@ -62,6 +82,8 @@ export default async function AllowancePage() {
 
       <AgentKeys
         contract={env.contract}
+        payeeRule={payeeRule}
+        payeeNames={names}
         startBlock={process.env.AGENT_ALLOWANCE_START_BLOCK?.trim() || "0"}
         mcpUrl={MCP_URL}
         guide={GUIDE}

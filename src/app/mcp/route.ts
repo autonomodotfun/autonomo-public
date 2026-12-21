@@ -9,7 +9,7 @@ import { mcpOverLimit } from "@/lib/mcp/limit";
 // Free tools, and paid tools paid per call by x402 over MCP and passed through to the gateway (src/lib/mcp/hosted.ts).
 // It holds no wallet and settles nothing itself.
 //
-// Allowance mode (src/lib/mcp/allowance-mode.ts), on since Dec 13, 2026 (HOSTED_MCP_ALLOWANCE; the AgentAllowance
+// Allowance mode (src/lib/mcp/allowance-mode.ts), on since Dec 13, 2026 (HOSTED_MCP_ALLOWANCE; the allowance
 // contract's audit is in progress): a request carrying an agent key in its Authorization header has its paid calls
 // charged to that key's on-chain allowance. Without the switch, the header is ignored and paid tools answer with their
 // x402 price list.
