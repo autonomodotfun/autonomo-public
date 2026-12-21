@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { BorroLogo } from "@/components/borro-logo";
+import { EnclausLogo } from "@/components/enclaus-logo";
 import { GloamLogo } from "@/components/gloam-logo";
 import { HeyLogo } from "@/components/hey-logo";
 import { KannLogo } from "@/components/kann-logo";
@@ -168,6 +169,20 @@ export const PARTNERS: Partner[] = [
       "Latens brings live GPU offers from many clouds together on Robinhood Chain, for people and for agents. Its Model Sizer is in our directory, paid per call over x402: an agent names a model and gets back the GPU memory it needs and the live offers that fit, each with its hourly price and the total for the rental. The other way, Latens' SDK and MCP server can run the approve and the escrow lock through our Tx Preview before an agent signs: it simulates both, and signs or sends nothing.",
     guides: [
       { href: "/projects/latens-model-sizer", label: "The Model Sizer" },
+      { href: "/projects/tx-preview", label: "Our Tx Preview" },
+    ],
+  },
+  {
+    // Worded from Kestrel's listing and what Tx Preview shows. Never "safe", "secure" or "audited": finding nothing
+    // proves nothing. The bond and Enclaus's token stay out.
+    name: "Enclaus",
+    Logo: EnclausLogo,
+    href: "https://enclaus.dev",
+    what: "Exploit check",
+    about:
+      "Enclaus makes Kestrel, an exploit check for smart contracts on Robinhood Chain. It is in our directory, paid per call over x402: an agent names a contract with verified source, Kestrel sets it up on a fresh chain, tries exploits against it and says whether one worked, with what broke and which functions, never the exploit code. A contract it can't scan is an error and isn't charged. Our Tx Preview names Kestrel when a transaction calls or approves a verified contract it doesn't know. It is not an audit: finding nothing is not proof a contract is safe.",
+    guides: [
+      { href: "/projects/kestrel", label: "Check a contract with Kestrel" },
       { href: "/projects/tx-preview", label: "Our Tx Preview" },
     ],
   },
