@@ -8,7 +8,7 @@ import { ALLOWANCE_PAGE, CLAUDE_CODE_ADD, MCP_URL } from "@/lib/mcp/hosted-info"
 // phone), listing an API first. A link with #list, or #launch (its name from before), lands on the listing card, and
 // #connect on the agent card. What the agent card says matches /docs/mcp-hosted and, while allowance mode is on, the
 // agent keys page (which answers 404 while it's off): an agent with no wallet pays from its owner's wallet within caps,
-// charged only once the API has answered (allowance-mode.ts), and the contract's audit is in progress.
+// charged only once the API has answered (allowance-mode.ts). What the audit covers is on the agent keys page.
 
 const GUIDE = new URL("/docs/mcp-hosted", MCP_URL).href;
 /** Where an agent with a wallet of its own is set up: the local MCP server or the SDK, with daily limits. */
@@ -105,8 +105,7 @@ export function StartHere({ burn, payIn, allowance }: Props) {
                 <Link href={ALLOWANCE_PAGE} className={INLINE}>
                   Open an allowance
                 </Link>
-                : it pays from yours, within limits you set. <strong className="font-semibold text-ink">Audit in progress,</strong> so keep
-                it small.
+                : it pays from yours, within limits you set. Audited by Kann.
               </Check>
             )}
             <Check>Charged only when the API answers, with a status below 400.</Check>

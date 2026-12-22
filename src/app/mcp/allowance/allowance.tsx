@@ -755,7 +755,7 @@ export function AgentKeys({
         )}
 
         <p className="mt-6 flex gap-2.5 text-sm leading-relaxed text-muted">
-          <span aria-hidden className="mt-[7px] size-1.5 shrink-0 rounded-full bg-warn" />
+          <span aria-hidden className="mt-[7px] size-1.5 shrink-0 rounded-full bg-brand" />
           <span>{auditNote}</span>
         </p>
         <ul className="mt-10 grid gap-x-8 gap-y-3 border-t border-line pt-6 text-sm leading-relaxed text-muted sm:grid-cols-3">
@@ -911,9 +911,9 @@ export function AgentKeys({
                 </p>
               )}
               <p className="mt-3 flex gap-2.5 text-xs leading-relaxed text-muted">
-                <span aria-hidden className="mt-[5px] size-1.5 shrink-0 rounded-full bg-warn" />
+                <span aria-hidden className="mt-[5px] size-1.5 shrink-0 rounded-full bg-brand" />
                 <span>
-                  <strong className="font-semibold text-ink">Audit in progress,</strong> so keep it small: one key holds at most {plain(maxTotal[token])}{" "}
+                  <strong className="font-semibold text-ink">Audited by Kann Audits.</strong> Keep it small: one key holds at most {plain(maxTotal[token])}{" "}
                   {t.symbol} for now.
                 </span>
               </p>

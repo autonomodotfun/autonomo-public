@@ -260,7 +260,8 @@ developer's wallet. The developer opens an allowance (a total cap, a cap per cal
 USDG or $AUTONOMO) and approves the contract; the server's operator key charges each call that answered, straight to the
 burn splitter of a payee the owner listed. The contract holds no funds and can't be upgraded. A guardian key can pause.
 
-**Status: audit in progress.** An outside audit is under way and not finished yet; it is tested (63 tests with fuzzing, 4 on a fork of the
+**Status: audited by Kann Audits.** [The report](https://kannaudits.com/audits/autonomo-agent-allowances-december-2026), dated Dec 19, 2026, has 11 findings on this contract and the
+server code that charges it, none critical or high: 8 are fixed, and 3 are acknowledged and answered in `AgentKeys` below. It is tested (63 tests with fuzzing, 4 on a fork of the
 chain) and one allowance can hold at most `maxTotalCap` for its token. Deployed on Dec 13, 2026 with `script/DeployAgentAllowance.s.sol`, at [`0xa0840302E0aAC4d5b357e882c1625D9dE67cbf28`](https://robinhoodchain.blockscout.com/address/0xa0840302E0aAC4d5b357e882c1625D9dE67cbf28) (block 137142515). Design, what each role
 can do, the standards checked first and the questions for a reviewer: [`AGENT_ALLOWANCE.md`](AGENT_ALLOWANCE.md).
 
@@ -268,7 +269,7 @@ Deploy with `script/DeployAgentAllowance.s.sol` (its comments list the settings;
 and roles that share a key). Tests: `forge test --match-contract AgentAllowance` and, with `ROBINHOOD_RPC_URL` set,
 `--match-contract AgentAllowanceFork`. The one-file copy is [`flat/AgentAllowance.flat.sol`](flat/AgentAllowance.flat.sol).
 
-**`AgentKeys`** is its second version, written and deployed on Dec 21, 2026, at [`0xe57658D156d488A48bd7eB79018c80D33a92F1eC`](https://robinhoodchain.blockscout.com/address/0xe57658D156d488A48bd7eB79018c80D33a92F1eC) (block 143465770): **not reviewed from outside yet.** An
+**`AgentKeys`** is its second version, written and deployed on Dec 21, 2026, at [`0xe57658D156d488A48bd7eB79018c80D33a92F1eC`](https://robinhoodchain.blockscout.com/address/0xe57658D156d488A48bd7eB79018c80D33a92F1eC) (block 143465770): **in use on the site since that day.** Kann's report covers the first version; Kann confirmed this one on Dec 22, 2026. An
 allowance there pays only the payees that were payable at a moment its owner names when opening it, and one that
 became payable later only once the allowance's own owner accepts it (`acceptPayees`); a removal that changes nothing
 emits nothing; and the trust-model comment names the owner and the payees apart. Everything else is the first

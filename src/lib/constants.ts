@@ -14,6 +14,12 @@ export type Category = (typeof CATEGORIES)[number];
 
 /** Kann Audits' public report on the contracts (Dec 2026). */
 export const AUDIT_REPORT = "https://kannaudits.com/audits/autonomo-x402-launchpad-december-2026";
+/**
+ * Kann Audits' public report on agent keys (Dec 19, 2026): the first version of the contract, AgentAllowance, and the
+ * server code that charges it. It doesn't cover AgentKeys, the version after it: Kann confirmed that one on Dec 22, 2026,
+ * and no report on it was public then. So the site says which version the report is on.
+ */
+export const ALLOWANCE_AUDIT_REPORT = "https://kannaudits.com/audits/autonomo-agent-allowances-december-2026";
 
 export const TOKEN = {
   symbol: "$AUTONOMO",

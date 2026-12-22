@@ -1,6 +1,8 @@
 # AgentKeys: notes for the review
 
-**Status: deployed, not reviewed from outside.** Written and deployed on Dec 21, 2026, at
+**Status: deployed and in use, confirmed by Kann Audits on Dec 22, 2026.** Kann's public
+[report](https://kannaudits.com/audits/autonomo-agent-allowances-december-2026) covers the first
+version, not this one. Written and deployed on Dec 21, 2026, at
 [`0xe57658D156d488A48bd7eB79018c80D33a92F1eC`](https://robinhoodchain.blockscout.com/address/0xe57658D156d488A48bd7eB79018c80D33a92F1eC) (block 143465770), with
 its source verified on the explorer. The site works with either version: the address in its settings says which (see
 "Moving from the first version").
@@ -121,8 +123,8 @@ New with the rule, and accepted:
 
 ## A second pass before deployment
 
-Before the deployment the contract was read and attacked a second time, independently of its writing. This is not the
-outside review, which is still to come.
+Before the deployment the contract was read and attacked a second time, independently of its writing. This was our own
+check, not Kann's.
 
 - **One finding, low: fixed.** The first draft dated `open` and `acceptPayees` by their block. Shown on a fork with a
   real Safe: a developer's signed `acceptPayees`, run by a thief a day after the thief listed a payee, accepted that
@@ -224,8 +226,8 @@ In order:
 4. One paid call with a new key.
 5. The first version: paused by the guardian, its open allowances closed, the approvals to it set to zero. Until it is
    paused, the operator's key can still charge its open allowances, and nothing watches it.
-6. The outside review of this contract, as a comparison with the first version. Until it is done the contract runs as
-   the first version did before its own: with small caps.
+6. The outside review of this contract, as a comparison with the first version: confirmed by Kann on Dec 22, 2026. The
+   caps stay small for now.
 7. The guide, these notes and the changelog.
 
 ## Settings for the deployment

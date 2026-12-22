@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { TOKEN } from "@/lib/constants";
+import { ALLOWANCE_AUDIT_REPORT, TOKEN } from "@/lib/constants";
 import { allowanceEnv, hasPayeeRule } from "@/lib/mcp/allowance-rules";
 import { ALLOWANCE_PAGE, CLAUDE_CODE_ADD, HOSTED_TOOLS, MCP_JSON, MCP_URL } from "@/lib/mcp/hosted-info";
 import { Code, Page, Section, Step, Table } from "../ui";
@@ -198,8 +198,13 @@ export default function HostedMcpPage() {
             </p>
           )}
           <p>
-            The contract&apos;s outside audit is in progress. Until it&apos;s done, keep allowances small: one can never
-            take more than its total cap.
+            Kann Audits audited the contract&apos;s first version and the server code that charges it.{" "}
+            <a href={ALLOWANCE_AUDIT_REPORT}>Its report</a> has 11 findings, none critical or high: 8 are fixed, and 3 were
+            left for the contract&apos;s next version.{" "}
+            {hasPayeeRule(allowanceEnv().contract ?? "") && (
+              <>That next version is the one in use now, and Kann has confirmed it. </>
+            )}
+            Keep allowances small: one can never take more than its total cap.
           </p>
           <p>Claude (Messages API, MCP connector):</p>
           <Code code={CLAUDE_ALLOWANCE} lang="bash" />

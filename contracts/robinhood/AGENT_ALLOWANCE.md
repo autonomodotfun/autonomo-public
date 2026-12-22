@@ -1,9 +1,15 @@
 # AgentAllowance: notes for the review
 
-**Status: deployed, audit in progress.** Deployed on Dec 13, 2026 at 14:49 UTC, at
+**Status: deployed, audited by Kann Audits.** Deployed on Dec 13, 2026 at 14:49 UTC, at
 [`0xa0840302E0aAC4d5b357e882c1625D9dE67cbf28`](https://robinhoodchain.blockscout.com/address/0xa0840302E0aAC4d5b357e882c1625D9dE67cbf28)
 (block 137142515). The founder chose to launch it before an outside audit, with small caps and a note on the
-allowance page and in the guide. The outside audit is now in progress.
+allowance page and in the guide. [Kann Audits' report](https://kannaudits.com/audits/autonomo-agent-allowances-december-2026)
+([PDF](https://kannaudits.com/reports/Autonomo-AgentAllowance-security-review-2026-12-19.pdf)),
+dated Dec 19, 2026, covers this contract and the server code that charges it, up to commit
+[`c2c0ad9`](https://github.com/autonomodotfun/autonomo-public/commit/c2c0ad9ac1) of the public repo: 11 findings, none
+critical or high. The 2 medium and 4 low ones and 2 of the 5 informational ones are fixed. The other 3 (I-02, I-03 and
+I-04) are acknowledged: they are in this contract, which can't change, and `AgentKeys` answers them. The site moved to
+[`AgentKeys`](AGENT_KEYS.md) on Dec 21, 2026.
 
 `src/AgentAllowance.sol` lets an agent with no wallet (one called by Grok, OpenAI or Claude's servers through the
 hosted MCP server) pay per API call from its developer's wallet. The developer opens an allowance once: a total cap, a

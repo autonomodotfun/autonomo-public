@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { PageHead } from "@/components/page-head";
-import { TOKEN } from "@/lib/constants";
+import { ALLOWANCE_AUDIT_REPORT, TOKEN } from "@/lib/constants";
 import { getOfficialPayees, listAutonomoGateways } from "@/lib/directory/queries";
 import { allowanceEnv, hasPayeeRule } from "@/lib/mcp/allowance-rules";
 import { MCP_URL } from "@/lib/mcp/hosted-info";
@@ -91,8 +91,15 @@ export default async function AllowancePage() {
         prices={prices}
         auditNote={
           <>
-            <strong className="font-semibold text-ink">Audit in progress.</strong> Keep keys small: one can spend at most{" "}
-            {MAX_TOTAL.usdg} USDG or {Number(MAX_TOTAL.autonomo).toLocaleString("en-US")} {TOKEN.symbol} for now.{" "}
+            <strong className="font-semibold text-ink">Audited by Kann Audits.</strong>{" "}
+            {/* The public report is on the first version, so the note says where the word on this one comes from. */}
+            {payeeRule && <>The report covers the contract&apos;s first version, and Kann has confirmed this one, the second. </>}
+            Keep keys small: one can spend at most {MAX_TOTAL.usdg} USDG or{" "}
+            {Number(MAX_TOTAL.autonomo).toLocaleString("en-US")} {TOKEN.symbol} for now.{" "}
+            <a href={ALLOWANCE_AUDIT_REPORT} className="whitespace-nowrap underline decoration-faint underline-offset-2 hover:text-ink">
+              Read the audit
+            </a>{" "}
+            ·{" "}
             <a
               href={`${TOKEN.explorer}/address/${env.contract}`}
               className="whitespace-nowrap underline decoration-faint underline-offset-2 hover:text-ink"
