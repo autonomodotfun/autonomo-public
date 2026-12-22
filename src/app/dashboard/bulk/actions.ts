@@ -11,9 +11,9 @@ import { currentOwner } from "@/lib/auth/session";
 
 const { gateways } = schema;
 
-// "Launch several at once": APIs that live at one address and share one key, launched together. Every API goes
+// "List several at once": APIs that live at one address and share one key, listed together. Every API goes
 // through the same rules and the same test call as the one-at-a-time form. It is all or nothing: if one API has a
-// problem, none is launched, so a list never ends up half done.
+// problem, none is listed, so a list never ends up half done.
 
 const MAX_APIS = 20;
 const CHECKS_PER_MINUTE = 6;

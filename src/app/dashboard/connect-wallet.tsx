@@ -68,18 +68,3 @@ export function ConnectWallet() {
     </div>
   );
 }
-
-export function SignOut() {
-  const router = useRouter();
-  return (
-    <button
-      onClick={async () => {
-        await fetch("/api/auth/logout", { method: "POST" });
-        router.refresh();
-      }}
-      className="text-sm text-muted underline hover:text-ink"
-    >
-      Sign out
-    </button>
-  );
-}

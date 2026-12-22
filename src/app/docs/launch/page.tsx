@@ -69,12 +69,13 @@ export default function LaunchGuidePage() {
             </p>
             <Shot src="/docs/launch/1-sign-in.png" width={1100} height={496} alt="The dashboard sign-in screen with a Sign in button" caption="The dashboard before you sign in." />
           </Step>
-          <Step n={2} title="Choose List your API">
+          <Step n={2} title="Paste your API's address">
             <p>
-              Choose <b>List your API</b> at the top of the dashboard. The form has three short steps: your API, your
+              Paste your API&apos;s address in the field and choose <b>List it</b>. If you already have an API here, choose{" "}
+              <b>List another API</b> under your list instead. The form that opens has three short steps: your API, your
               price, then a review before you list it.
             </p>
-            <Shot src="/docs/launch/2-dashboard.png" width={1100} height={612} alt="The dashboard showing your APIs, with a List your API button" caption="Your dashboard. List your API is at the top right; your APIs are below." />
+            <Shot src="/docs/launch/2-dashboard.png" width={768} height={498} alt="The dashboard before your first API: how it works in three steps, and a field for your API's address with a List it button" caption="Your dashboard before the first API. The account you're signed in with is at the top right." />
           </Step>
           <Step n={3} title="Step 1: name it and pick its paid address">
             <ul className="list-disc space-y-1 pl-5">

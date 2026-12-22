@@ -7,9 +7,9 @@ import { registerRefCodeAction } from "./actions";
 const whole = (n: number) => n.toLocaleString("en-US");
 
 /**
- * On the dashboard: the signed-in wallet's ref code for the monthly rewards. A wallet registers one code, sends it
- * with the paid calls it brings, and is paid for them at the end of the month. Shown to every signed-in wallet,
- * whether or not it has launched an API: an integrator usually hasn't.
+ * In the dashboard's "Ref code" window: the signed-in wallet's ref code for the monthly rewards. A wallet registers one
+ * code, sends it with the paid calls it brings, and is paid for them at the end of the month. Shown to every signed-in
+ * wallet, whether or not it has listed an API: an integrator usually hasn't.
  */
 export async function RefCodePanel({ owner, draft, note }: { owner: string; draft?: string; note?: string }) {
   const mine = await walletRewards(owner).catch((e) => (console.error("ref code panel failed", e), null));
@@ -17,7 +17,7 @@ export async function RefCodePanel({ owner, draft, note }: { owner: string; draf
   const brought = mine?.counts.brought ?? null;
 
   return (
-    <section id="ref-code" className="mt-10 scroll-mt-6 rounded-lg border border-line p-5 text-sm">
+    <section className="px-5 pb-6 text-sm sm:px-6">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="heading text-xl">Your ref code</h2>
         <Link href="/rewards" className="text-muted underline hover:text-ink">

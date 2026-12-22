@@ -1,5 +1,6 @@
 import { desc, eq } from "drizzle-orm";
 import Link from "next/link";
+import { cache } from "react";
 import { getDb, schema } from "@/db";
 import { TOKEN } from "@/lib/constants";
 import { shortAddr } from "@/lib/gateway/gateway-format";
@@ -8,12 +9,8 @@ import { safeInfo } from "@/lib/trust/verified";
 import { cancelPayToRequest } from "./actions";
 import { FirstSafeBrowser, FirstSafePrivy, SafeChangeBrowser, SafeChangePrivy } from "./first-safe";
 
-/**
- * On the dashboard: which wallet the owner's APIs pay. A Safe is set once the Safe's own signers have signed for it.
- * The first one also takes a signature from the sign-in wallet and applies at once; moving to another Safe after that
- * is a request approved in /admin. The sign-in wallet keeps launching and managing APIs either way.
- */
-export async function PayoutWallet({ owner, payee }: { owner: string; payee: string }) {
+/** The owner's latest request to move to another Safe, if any. Read once per page. */
+export const lastPayToRequest = cache(async (owner: string) => {
   const db = await getDb();
   const [latest] = await db
     .select()
@@ -21,13 +18,25 @@ export async function PayoutWallet({ owner, payee }: { owner: string; payee: str
     .where(eq(schema.payToRequests.owner, owner))
     .orderBy(desc(schema.payToRequests.createdAt))
     .limit(1);
+  return latest;
+});
+
+/**
+ * In the dashboard's "Paid to" window: which wallet the owner's APIs pay. A Safe is set once the Safe's own signers
+ * have signed for it. The first one also takes a signature from the sign-in wallet and applies at once; moving to
+ * another Safe after that is a request approved in /admin. The sign-in wallet lists and manages APIs either way.
+ *
+ * `elsewhere` are the owner's APIs that pay another wallet than `payee`, usually none.
+ */
+export async function PayoutWallet({ owner, payee, elsewhere }: { owner: string; payee: string; elsewhere: { slug: string; name: string; holder: string }[] }) {
+  const latest = await lastPayToRequest(owner);
   const pending = latest?.status === "pending" ? latest : null;
   const rejected = latest?.status === "rejected" ? latest : null;
   const paysSafe = payee !== owner;
   const safe = paysSafe ? await safeInfo(payee).catch(() => null) : null;
 
   return (
-    <section id="payout" className="mt-10 scroll-mt-6 rounded-lg border border-line p-5 text-sm">
+    <section className="px-5 pb-6 text-sm sm:px-6">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="heading text-xl">Where your APIs get paid</h2>
         <Link href="/docs/safe" className="text-muted underline hover:text-ink">
@@ -35,7 +44,7 @@ export async function PayoutWallet({ owner, payee }: { owner: string; payee: str
         </Link>
       </div>
       <p className="mt-1 text-muted">
-        Your sign-in wallet launches and manages your APIs, and gets paid unless you choose a Safe. A Safe is optional:
+        Your sign-in wallet lists and manages your APIs, and gets paid unless you choose a Safe. A Safe is optional:
         it&apos;s a separate multisig wallet on {TOKEN.chainName} that then gets the payments and holds the {TOKEN.symbol}{" "}
         for Verified, so a lost or stolen sign-in wallet can&apos;t take your earnings with it.
       </p>
@@ -61,6 +70,21 @@ export async function PayoutWallet({ owner, payee }: { owner: string; payee: str
           </dd>
         </div>
       </dl>
+      {elsewhere.length > 0 && (
+        <p className="mt-3 text-muted">
+          Not all your APIs pay this wallet:{" "}
+          {elsewhere.map((a, i) => (
+            <span key={a.slug}>
+              {i > 0 && ", "}
+              {a.name} pays{" "}
+              <a href={`${TOKEN.explorer}/address/${a.holder}`} target="_blank" rel="noreferrer" className="font-mono underline hover:text-ink">
+                {shortAddr(a.holder)}
+              </a>
+            </span>
+          ))}
+          .
+        </p>
+      )}
 
       {!paysSafe ? (
         privyEnabled() ? (

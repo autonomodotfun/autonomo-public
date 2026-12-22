@@ -1,118 +1,77 @@
-// What the dashboard says about a creator's earnings, kept free of server-only imports so it can be tested on its own:
-// each of the last 30 days, a light per API, and the one next step worth taking. The numbers come from
-// ownerEarnings() in gateway.ts; amounts are atomic strings, the creator's share after the burn.
+// What the dashboard says about a creator's APIs, kept free of server-only imports so it can be tested on its own: the
+// totals, and a line per API with its light, what that means in words, and the one thing worth doing about it. The
+// numbers come from ownerEarnings() in gateway.ts; amounts are atomic strings, the creator's share after the burn.
 
-const DAY_MS = 86_400_000;
+/** What was earned in a stretch of time: dollars (USDG and USDC on Base, both 6 decimals), $AUTONOMO, and paid calls. */
+export type Sum = { usd: string; tokens: string; paid: number };
 
-/** A day's earnings: dollars (USDG and USDC on Base, both 6 decimals) and $AUTONOMO, in atomic units. */
-export type DayEarnings = { day: string; usd: string; tokens: string; paid: number };
+/**
+ * One API's earnings. Today starts at 00:00 UTC, and the week is today and the 6 UTC days before it, for the money, the
+ * calls and the light alike, so a row and the totals always count the same calls.
+ */
+export type ApiEarnings = {
+  today: Sum;
+  week: Sum;
+  all: Sum;
+  /** The week's calls that came with a valid payment (refused ones, 402, left out). */
+  attempts: number;
+  /** The week's valid payments the API didn't answer (5xx): nobody was charged. */
+  failed: number;
+};
 
-/** The last `days` UTC days, oldest first, today last, with a zero row for each day nothing was paid. */
-export function lastDays(rows: DayEarnings[], now: number, days = 30): DayEarnings[] {
-  const byDay = new Map(rows.map((r) => [r.day, r]));
-  return Array.from({ length: days }, (_, i) => {
-    const day = new Date(now - (days - 1 - i) * DAY_MS).toISOString().slice(0, 10);
-    return byDay.get(day) ?? { day, usd: "0", tokens: "0", paid: 0 };
-  });
-}
+const NOTHING: Sum = { usd: "0", tokens: "0", paid: 0 };
+/** An API nobody has called. */
+export const NO_EARNINGS: ApiEarnings = { today: NOTHING, week: NOTHING, all: NOTHING, attempts: 0, failed: 0 };
 
-/** Days added up: the amounts stay exact, as atomic strings. */
-export function addUp(days: DayEarnings[]): Omit<DayEarnings, "day"> {
+/** Sums added up: the amounts stay exact, as atomic strings. */
+export function addUp(sums: Sum[]): Sum {
   let usd = 0n;
   let tokens = 0n;
   let paid = 0;
-  for (const d of days) {
-    usd += BigInt(d.usd || "0");
-    tokens += BigInt(d.tokens || "0");
-    paid += d.paid;
+  for (const s of sums) {
+    usd += BigInt(s.usd);
+    tokens += BigInt(s.tokens);
+    paid += s.paid;
   }
   return { usd: usd.toString(), tokens: tokens.toString(), paid };
 }
 
-/** An API's last 7 days, from the gateway's own call log. */
-export type ApiWeek = {
-  status: string;
-  /** Calls whose payment settled: the payer was charged and the creator earned. */
-  paid: number;
-  /** Calls that came with a valid payment (refused ones, 402, left out). */
-  attempts: number;
-  /** Valid payments the API didn't answer (5xx): nobody was charged. */
-  failed: number;
-  /** The last settled call, ever. */
-  lastPaidAt: Date | null;
-};
-
-export type Light = { tone: "green" | "orange" | "red" | "grey"; label: string; note: string };
-
 /** Failed calls that turn an API's light red, once they are also half its paid attempts in the week. */
 export const FAILING_MIN = 3;
 
-export function apiLight(a: ApiWeek, now: number): Light {
-  if (a.status !== "active") return { tone: "grey", label: "Paused", note: "Agents can't pay for it until you resume it." };
-  if (a.failed >= FAILING_MIN && a.failed * 2 >= a.attempts) {
-    return { tone: "red", label: "Failing", note: `${a.failed} of ${a.attempts} paid calls failed this week. Nobody was charged for them.` };
-  }
-  if (a.paid > 0) return { tone: "green", label: "Earning", note: `${a.paid.toLocaleString("en")} paid ${a.paid === 1 ? "call" : "calls"} this week.` };
-  if (a.lastPaidAt) return { tone: "orange", label: "Quiet", note: `No paid calls this week. The last was ${ago(now - a.lastPaidAt.getTime())}.` };
-  return { tone: "orange", label: "Waiting", note: "No paid calls yet." };
-}
-
-/** "3 hours ago", "2 days ago": rounded down, never "0 minutes". */
-export function ago(ms: number): string {
-  const units: [number, string][] = [
-    [DAY_MS, "day"],
-    [3_600_000, "hour"],
-    [60_000, "minute"],
-  ];
-  for (const [size, name] of units) {
-    const n = Math.floor(ms / size);
-    if (n >= 1) return `${n} ${name}${n === 1 ? "" : "s"} ago`;
-  }
-  return "just now";
-}
-
-export type DashboardApi = { slug: string; name: string; listing: string; light: Light; everPaid: boolean };
-export type Step = { title: string; body: string; href: string; label: string };
+/** Green earns, orange waits for calls, red fails, grey is paused. */
+export type Tone = "green" | "orange" | "red" | "grey";
+export type ApiLine = { tone: Tone; says: string; ask: { label: string; href: string } | null };
 
 /**
- * The one thing most worth doing next, in this order: fix a failing API, get an API listed, make a first paid call,
- * add a bond once something earns, then launch another. A paused API is the creator's choice, so it's never nagged.
+ * One API's line. `ask` is the one thing most worth doing about it, in this order: fix it when it fails, get it into
+ * the directory, see what an agent sees when it's there and nobody has paid yet. A paused API is the creator's choice,
+ * so it asks for nothing, and one waiting for review only says so.
  */
-export function nextStep(apis: DashboardApi[], bond: { on: boolean; bonded: boolean }): Step {
-  const failing = apis.find((a) => a.light.tone === "red");
-  if (failing) {
-    return {
-      title: `Check ${failing.name}`,
-      body: `${failing.light.note} Make sure the address it forwards to still answers.`,
-      href: `/dashboard/${failing.slug}`,
-      label: `Open ${failing.name}`,
-    };
+export function apiLine(api: { slug: string; status: string; listing: string }, e: ApiEarnings): ApiLine {
+  const page = `/dashboard/${api.slug}`;
+  const waits = api.listing === "pending" ? " · waiting for review" : "";
+  if (api.status !== "active") return { tone: "grey", says: `Paused${waits}`, ask: null };
+  if (e.failed >= FAILING_MIN && e.failed * 2 >= e.attempts) {
+    return { tone: "red", says: `${e.failed.toLocaleString("en")} of ${e.attempts.toLocaleString("en")} calls failed this week${waits}`, ask: { label: "Check it", href: page } };
   }
-  const active = apis.filter((a) => a.light.tone !== "grey");
-  const rejected = active.find((a) => a.listing === "rejected");
-  if (rejected) {
-    return { title: `See why ${rejected.name} wasn't listed`, body: "The note from the review is on its page. Change what it asks, then ask again.", href: `/dashboard/${rejected.slug}`, label: "Read the note" };
-  }
-  const unlisted = active.find((a) => a.listing === "unlisted");
-  if (unlisted) {
-    return {
-      title: `Ask for ${unlisted.name} to be listed`,
-      body: "Listed APIs show in the directory, where agents look for APIs to pay for. Each one is reviewed by hand.",
-      href: `/dashboard/${unlisted.slug}`,
-      label: "Ask to be listed",
-    };
-  }
-  const unpaid = active.find((a) => !a.everPaid);
-  if (unpaid) {
-    return {
-      title: `See what an agent sees`,
-      body: `Call ${unpaid.name}'s paid address without paying: it answers with the price, which is how an agent learns what a call costs.`,
-      href: `/dashboard/${unpaid.slug}#try`,
-      label: "Show me the command",
-    };
-  }
-  if (bond.on && !bond.bonded && apis.some((a) => a.everPaid)) {
-    return { title: "Add a bond", body: "Lock a bond to show agents you stand behind your APIs. Bonded APIs carry a badge in the directory.", href: "#bond", label: "See how it works" };
-  }
-  return { title: "List another API", body: "Each one gets its own paid address and its own price.", href: "/dashboard/new", label: "List an API" };
+  const calls = `${e.week.paid.toLocaleString("en")} paid ${e.week.paid === 1 ? "call" : "calls"} this week`;
+  const says = e.week.paid > 0 ? calls : e.all.paid > 0 ? "No paid calls this week" : "No paid calls yet";
+  const ask =
+    api.listing === "rejected"
+      ? { label: "See why it wasn't listed", href: page }
+      : api.listing === "unlisted"
+        ? { label: "Show it in the directory", href: page }
+        : api.listing === "listed" && e.all.paid === 0
+          ? { label: "See what an agent sees", href: `${page}#try` }
+          : null;
+  return { tone: e.week.paid > 0 ? "green" : "orange", says: says + waits, ask };
+}
+
+const RANK: Record<Tone, number> = { red: 0, green: 1, orange: 2, grey: 3 };
+
+/** Failing first, then the ones earning (most dollars this week, then most calls), then the quiet ones, then the paused. */
+export function byNeed(a: { tone: Tone; week: Sum }, b: { tone: Tone; week: Sum }): number {
+  const dollars = BigInt(b.week.usd) - BigInt(a.week.usd);
+  return RANK[a.tone] - RANK[b.tone] || (dollars > 0n ? 1 : dollars < 0n ? -1 : 0) || b.week.paid - a.week.paid;
 }

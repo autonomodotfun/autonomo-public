@@ -1,4 +1,4 @@
-// The rules a launched API's fields must pass. Shared by the one-at-a-time launch form and "Launch several at once",
+// The rules a listed API's fields must pass. Shared by the one-at-a-time form and "List several at once",
 // so the two can't drift apart. Pure functions: nothing here touches the database or the network.
 
 import type { UpstreamTest } from "@/lib/gateway/gateway";

@@ -1,9 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 
-/** `label` is what a screen reader hears; `caption` is the button's own text, "Copy" unless given. */
-export function CopyButton({ text, label, caption = "Copy", className }: { text: string; label: string; caption?: string; className?: string }) {
+type Props = { text: string; label: string; caption?: ReactNode; done?: ReactNode; className?: string };
+
+/** `label` is what a screen reader hears; `caption` is what the button shows, and `done` what it shows once copied. */
+export function CopyButton({ text, label, caption = "Copy", done = "Copied", className }: Props) {
   const [copied, setCopied] = useState(false);
 
   async function copy() {
@@ -18,7 +20,7 @@ export function CopyButton({ text, label, caption = "Copy", className }: { text:
 
   return (
     <button type="button" onClick={copy} aria-label={label} className={className}>
-      {copied ? "Copied" : caption}
+      {copied ? done : caption}
     </button>
   );
 }

@@ -77,20 +77,3 @@ export function PrivySignIn() {
     </div>
   );
 }
-
-/** Signs out of both Privy and the Autonomo session. */
-export function PrivySignOut() {
-  const router = useRouter();
-  const { logout } = usePrivy();
-  return (
-    <button
-      onClick={async () => {
-        await Promise.allSettled([logout(), fetch("/api/auth/logout", { method: "POST" })]);
-        router.refresh();
-      }}
-      className="text-sm text-muted underline hover:text-ink"
-    >
-      Sign out
-    </button>
-  );
-}

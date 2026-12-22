@@ -105,9 +105,9 @@ export default function SafeGuidePage() {
         <Section title="Point your APIs at it">
           <Step n={6} title="Check it on the dashboard">
             <p>
-              Sign in to the <Link href="/dashboard">dashboard</Link> with your usual wallet, paste the Safe&apos;s address
-              under <b>Where your APIs get paid</b> and choose <b>Check Safe</b>. We read it from {TOKEN.chainName} and
-              show its signers and threshold. Make sure they&apos;re your wallets. A Safe that isn&apos;t on{" "}
+              Sign in to the <Link href="/dashboard">dashboard</Link> with your usual wallet and choose <b>Paid to</b>, under
+              your APIs. Paste the Safe&apos;s address there and choose <b>Check Safe</b>. We read it from {TOKEN.chainName}{" "}
+              and show its signers and threshold. Make sure they&apos;re your wallets. A Safe that isn&apos;t on{" "}
               {TOKEN.chainName}, or that needs only one signature, is turned down.
             </p>
           </Step>
@@ -129,7 +129,7 @@ export default function SafeGuidePage() {
           </Step>
           <Step n={9} title="See it working">
             <p>
-              Your dashboard now shows the Safe under <b>Payments go to</b>, every API&apos;s page says it pays
+              Your dashboard now shows the Safe under <b>Paid to</b>, every API&apos;s page says it pays
               the Safe, and the <code>402</code> answer from your gateway names it as <code>payTo</code>. It covers all your
               APIs, including ones you list later. Payments already made stay where they went.
             </p>

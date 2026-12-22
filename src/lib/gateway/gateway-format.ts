@@ -17,6 +17,21 @@ export function fmtAutonomo(atomic: string | null | undefined) {
   return `${trim(formatUnits(BigInt(atomic || "0"), TOKEN.decimals), 4)} AUTONOMO`;
 }
 
+/** Dollars as people write them: cents from 10 cents up ($0.30, $4.01), two significant digits under it ($0.086), and
+ *  no cents from $100,000, which would be more digits than a column holds. */
+export function fmtDollars(atomic: string) {
+  const exact = Number(formatUnits(BigInt(atomic), 6));
+  const usd = exact < 0.1 ? Number(exact.toPrecision(2)) : exact;
+  const digits = usd < 100_000 ? 2 : 0;
+  return usd < 0.1 ? `$${usd}` : `$${usd.toLocaleString("en", { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
+}
+
+/** Whole tokens, rounded down, without the symbol. A fraction shows only while there isn't a whole one: 4,545 or 0.05. */
+export function fmtTokens(atomic: string) {
+  const whole = BigInt(atomic) / 10n ** BigInt(TOKEN.decimals);
+  return whole > 0n ? whole.toLocaleString("en") : trim(formatUnits(BigInt(atomic), TOKEN.decimals), 4);
+}
+
 /** The part of a payment its payee keeps, rounded the same way as the splitter contract. */
 export function afterBurn(atomic: string | null, burnBps: number) {
   if (!atomic) return atomic;

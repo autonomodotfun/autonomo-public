@@ -8,17 +8,21 @@ import { isContractWallet } from "@/lib/trust/verified";
 import { BondStepsBrowser, BondStepsManual, BondStepsPrivy, type BondStepsProps } from "./bond-steps";
 
 /**
- * On the dashboard: the bond of the wallet the owner's APIs pay, and how to lock it or take it out. The bond is read
- * on the paid wallet, like Verified, so a Safe bonds from the Safe.
+ * In the dashboard's "Bond" window: the bond of the wallet the owner's APIs pay, and how to lock it or take it out. The
+ * bond is read on the paid wallet, like Verified, so a Safe bonds from the Safe.
  *
  * `earlier` is for a wallet the APIs were paid at before: a bond left there no longer counts for them, but it is still
- * the creator's and can still be slashed, so it stays in view until it is taken out. Nothing shows once it is empty.
+ * the creator's and can still be slashed, so it stays in view until it is taken out. Nothing shows once it is empty and
+ * no slash is open on it.
+ *
+ * `held` are the APIs, out of `apis`, that can't show the badge before a day, whatever is locked here: they carry a
+ * slash from a wallet they were paid at before (bond-carry.ts).
  */
-export async function BondPanel({ owner, payee, earlier = false }: { owner: string; payee: string; earlier?: boolean }) {
-  const read = await walletBondOrNull(payee);
-  if (!read) return null;
+export async function BondPanel({ owner, payee, earlier = false, apis = 0, held: reading }: { owner: string; payee: string; earlier?: boolean; apis?: number; held?: Promise<Held[]> }) {
+  const [read, held = []] = await Promise.all([walletBondOrNull(payee), reading]);
+  if (!read) return earlier ? null : <p className="px-5 pt-1 pb-8 text-sm text-muted sm:px-6">Your bond couldn&apos;t be read just now. Reload in a moment.</p>;
   const { contract, settings, bond, heldBySlash } = read;
-  if (earlier && BigInt(bond.amount) === 0n) return null;
+  if (earlier && BigInt(bond.amount) === 0n && bond.openSlashId === 0) return null;
   const required = BigInt(bond.required) * 10n ** 18n;
   const state = {
     amount: BigInt(bond.amount),
@@ -29,6 +33,7 @@ export async function BondPanel({ owner, payee, earlier = false }: { owner: stri
   };
   const short = shortOfMinimum(state, required);
   const contractWallet = payee !== owner ? await isContractWallet(payee) : false;
+  const shown = apis - held.length;
 
   const steps: BondStepsProps = {
     bond: contract,
@@ -45,7 +50,7 @@ export async function BondPanel({ owner, payee, earlier = false }: { owner: stri
   };
 
   return (
-    <section id={earlier ? undefined : "bond"} className="mt-10 scroll-mt-6 rounded-lg border border-line p-5 text-sm">
+    <section className={`px-5 pb-6 text-sm sm:px-6 ${earlier ? "border-t border-line pt-6" : ""}`}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className="heading text-xl">{earlier ? "Bond on an earlier wallet" : "Provider bond"}</h2>
         <Link href="/bond" className="text-muted underline hover:text-ink">
@@ -78,7 +83,11 @@ export async function BondPanel({ owner, payee, earlier = false }: { owner: stri
               : earlier
                 ? "No longer counts for your APIs"
                 : bond.bonded
-                  ? "Bonded"
+                  ? held.length === 0
+                    ? "Bonded"
+                    : shown > 0
+                      ? `Bonded on ${shown} of ${apis} APIs`
+                      : `Badge hidden until ${fmtDay(Math.min(...held.map((h) => h.until)))}`
                   : state.amount === 0n
                     ? "Not bonded"
                     : `Not bonded: ${fmtBond(short.toString())} short`
@@ -96,6 +105,15 @@ export async function BondPanel({ owner, payee, earlier = false }: { owner: stri
         <p className="mt-3 text-muted">
           No second slash can be opened before {fmtDay(bond.hiddenUntil)}. If you ask to withdraw at any time before then, the
           wait ends on that day at the latest, so you can always take the rest out first.
+        </p>
+      )}
+      {held.length > 0 && (
+        <p className="mt-3 text-muted">
+          A slash follows an API to the next wallet it pays. {heldWords(held, apis)} See it on{" "}
+          <Link href="/bond#slashes" className="underline hover:text-ink">
+            the slash list
+          </Link>
+          .
         </p>
       )}
       {bond.openSlashId > 0 && (
@@ -127,6 +145,19 @@ export async function BondPanel({ owner, payee, earlier = false }: { owner: stri
       )}
     </section>
   );
+}
+
+type Held = { name: string; until: number };
+
+/** "Tide Times and City Air can't show as Bonded before Jan 4, 2027.", with a sentence for each day. */
+function heldWords(held: Held[], apis: number) {
+  const days = [...new Set(held.map((h) => fmtDay(h.until)))];
+  return days
+    .map((day) => {
+      const names = held.filter((h) => fmtDay(h.until) === day).map((h) => h.name);
+      return `${names.length === apis && apis > 1 ? "Your APIs" : new Intl.ListFormat("en").format(names)} can't show as Bonded before ${day}.`;
+    })
+    .join(" ");
 }
 
 function Fact({ label, value }: { label: string; value: string }) {

@@ -1,12 +1,28 @@
-import { CardBones, HeadingBones, Loading } from "@/components/skeleton";
+import { Bone, Loading } from "@/components/skeleton";
 
-// The launch dashboard and an API's page in it, while the owner's data loads.
+// The dashboard's list, or a page behind it, while the owner's data loads: a title, a box beside it and a few rows.
 export default function DashboardLoading() {
   return (
-    <Loading className="mx-auto max-w-5xl px-4 pt-10 sm:px-6">
-      <HeadingBones />
-      <div className="mt-10">
-        <CardBones cards={3} />
+    <Loading className="mx-auto max-w-6xl px-4 sm:px-6">
+      <div className="max-w-4xl pt-14 sm:pt-20">
+        <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-5">
+          <div>
+            <Bone className="h-3 w-32" />
+            <Bone className="mt-4 h-10 w-52 sm:h-12 sm:w-60" />
+          </div>
+          <Bone className="h-[66px] w-full rounded-xl sm:w-[23rem]" />
+        </div>
+        <div className="mt-8 divide-y divide-line rounded-xl border border-line">
+          {Array.from({ length: 4 }, (_, i) => (
+            <div key={i} className="flex items-center justify-between gap-4 px-4 py-4 md:px-5">
+              <div className="min-w-0 flex-1">
+                <Bone className="h-4 w-36 max-w-full" />
+                <Bone className="mt-2.5 h-3 w-52 max-w-full" />
+              </div>
+              <Bone className="h-4 w-14" />
+            </div>
+          ))}
+        </div>
       </div>
     </Loading>
   );

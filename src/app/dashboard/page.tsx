@@ -1,277 +1,378 @@
 import type { Metadata } from "next";
-import { formatUnits } from "viem";
 import Link from "next/link";
+import { Suspense, type ReactNode } from "react";
 import { BondedBadge } from "@/components/bonded";
-import { PageHead, SectionHead } from "@/components/page-head";
-import { Receipt } from "@/components/receipt";
+import { LaunchField } from "@/components/home/launch-field";
 import { VerifiedBadge } from "@/components/verified";
-import { TOKEN } from "@/lib/constants";
-import { bondEnabled, readWalletBonds } from "@/lib/trust/bond";
-import { carriedSlashesOf, earlierPayeesOf } from "@/lib/trust/bond-carry";
-import { verifiedStatus } from "@/lib/trust/verified";
-import { addUp, apiLight, lastDays, nextStep, type Light } from "@/lib/gateway/earnings";
-import { listOwnerGateways, ownerEarnings, payeeOf } from "@/lib/gateway/gateway";
-import { afterBurn, fmtAutonomo, fmtRail, shortAddr, txUrl } from "@/lib/gateway/gateway-format";
-import { burnPercent } from "@/lib/payments/burn";
-import { platform } from "@/lib/payments/payments";
+import { getDb } from "@/db";
 import { privyEnabled } from "@/lib/auth/privy";
 import { currentOwner } from "@/lib/auth/session";
-import { rewardsEnabled } from "@/lib/rewards/rewards";
-import { getDb } from "@/db";
+import { TOKEN } from "@/lib/constants";
 import { OFFICIAL_OWNER } from "@/lib/directory/track-record";
-import { dayName, dayOf } from "@/lib/payments/holder-rules";
+import { addUp, apiLine, byNeed, NO_EARNINGS, type ApiEarnings, type ApiLine, type Sum, type Tone } from "@/lib/gateway/earnings";
+import { listOwnerGateways, ownerEarnings, payeeOf } from "@/lib/gateway/gateway";
+import { fmtDollars, fmtTokens, shortAddr } from "@/lib/gateway/gateway-format";
+import { burnPercent } from "@/lib/payments/burn";
+import { platform } from "@/lib/payments/payments";
 import { quotaEnabled } from "@/lib/quota/quota-rules";
-import { quotaSummary } from "@/lib/quota/quota-store";
-import { Badge } from "./badge";
+import { rewardsEnabled } from "@/lib/rewards/rewards";
+import { refCodeOf } from "@/lib/rewards/rewards-store";
+import { bondEnabled, readWalletBonds } from "@/lib/trust/bond";
+import { carriedSlashesOf, earlierPayeesOf, type ApiHolder } from "@/lib/trust/bond-carry";
+import { verifiedStatus } from "@/lib/trust/verified";
+import { Account, PrivyAccount } from "./account";
 import { BondPanel } from "./bond-panel";
-import { SignOut } from "./connect-wallet";
-import { EarningsChart, money } from "./earnings-chart";
+import { bondWords } from "./bond-words";
+import { HolderQuota } from "./holder-quota";
+import { Chevron, Plus } from "./icons";
 import { ResumeLaunch } from "./launch-draft";
-import { PayoutWallet } from "./payout-wallet";
-import { PrivySignOut } from "./privy";
+import { lastPayToRequest, PayoutWallet } from "./payout-wallet";
 import { RefCodePanel } from "./ref-code";
+import { Settings, type Setting } from "./settings";
 import { SignedOut } from "./signed-out";
 
-// A signed-in creator's dashboard opens with what their APIs earned: today, this week and all time, each of the last
-// 30 days, the one next step worth taking, a light per API and the latest paid calls as receipts. Where they get
-// paid, the bond and the ref code follow.
+// A signed-in creator's dashboard is one list: what all their APIs earned in its first row, then a row per API with
+// its light, its numbers and the one thing worth doing about it. Under it, what is set once (where they get paid, the
+// bond, the ref code) shows how it stands and opens in a window. An API's own page has its payments, its last 14 days
+// and its settings. The list needs only the database: what is read from a chain arrives after it, so a slow chain
+// never holds it up.
 
 export const metadata: Metadata = { title: "Dashboard", robots: { index: false } };
 
-const when = new Intl.DateTimeFormat("en", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "UTC" });
-const LIGHT_DOT: Record<Light["tone"], string> = {
-  green: "bg-green-600 dark:bg-green-400",
-  orange: "bg-orange-500 dark:bg-orange-400",
-  red: "bg-red-600 dark:bg-red-400",
-  grey: "bg-faint",
-};
-const LIGHT_ORDER: Record<Light["tone"], number> = { red: 0, green: 1, orange: 2, grey: 3 };
-const tokens = (atomic: string) => fmtAutonomo(atomic).replace(" AUTONOMO", ` ${TOKEN.symbol}`);
-/** Totals in dollars, written as money() writes them: $4.01, $0.30, $0.0095. */
-const dollars = (atomic: string) => money(Number(formatUnits(BigInt(atomic), 6)));
-const speed = (ms: number) => (ms < 1000 ? `${ms} ms` : `${(ms / 1000).toFixed(1)} s`);
+const COLS = "md:grid-cols-[minmax(0,1fr)_6.5rem_6.5rem_6.5rem_1rem]";
+const DOT: Record<Tone, string> = { green: "bg-green-400", orange: "bg-orange-400", red: "bg-red-400", grey: "bg-faint" };
 
-export default async function DashboardPage({
-  searchParams,
-}: {
-  searchParams: Promise<{ refCode?: string; refNote?: string }>;
-}) {
+type Api = ApiEarnings & ApiLine & { slug: string; name: string };
+
+export default async function DashboardPage({ searchParams }: { searchParams: Promise<{ refCode?: string; refNote?: string }> }) {
   const owner = await currentOwner();
-  const params = await searchParams;
-
   if (!owner) return <SignedOut />;
 
-  const [rows, earnings] = await Promise.all([listOwnerGateways(owner), ownerEarnings(owner)]);
-  const holders = [...new Set(rows.map((r) => payeeOf(r.gateway)))];
-  const verified = new Map(await Promise.all(holders.map(async (h) => [h, (await verifiedStatus(h)).verified] as const)));
-  // A failed read only hides the badges here; the bond panel below says so itself.
-  const bonds = await readWalletBonds(holders).catch((e) => (console.error("bond read failed", e), {} as Awaited<ReturnType<typeof readWalletBonds>>));
-  // A slash follows the API (src/lib/trust/bond-carry.ts): one carried from an earlier wallet hides the badge here as
-  // it does in public, and a bond left on an earlier wallet stays in view below until it is taken out.
-  const paidAt = rows.map((r) => ({ slug: r.gateway.slug, holder: payeeOf(r.gateway) }));
-  type BondHistory = [Awaited<ReturnType<typeof carriedSlashesOf>>, Awaited<ReturnType<typeof earlierPayeesOf>>];
-  const [carriedHidden, earlier]: BondHistory = bondEnabled()
-    ? await Promise.all([carriedSlashesOf(paidAt, Math.floor(Date.now() / 1000)), earlierPayeesOf(paidAt)]).catch((e): BondHistory => (console.error("bond history read failed", e), [{}, {}]))
-    : [{}, {}];
-  const earlierWallets = [...new Set(Object.values(earlier).flat().map((e) => e.wallet))];
-  // The holder quota's calls, for the official APIs' owner only, and never added to the paid calls above.
-  const quota =
-    owner === OFFICIAL_OWNER && quotaEnabled()
-      ? await quotaSummary(await getDb(), dayName(dayOf(Date.now() / 1000))).catch((e) => (console.error("quota summary failed", e), null))
-      : null;
-
-  const now = Date.now();
+  const params = await searchParams;
+  const [gateways, earnings] = await Promise.all([listOwnerGateways(owner), getDb().then((db) => ownerEarnings(db, owner))]);
+  const apis = gateways
+    .map((g): Api => {
+      const earned = earnings.get(g.id) ?? NO_EARNINGS;
+      return { slug: g.slug, name: g.name, ...earned, ...apiLine(g, earned) };
+    })
+    .sort(byNeed);
+  const paidAt = gateways.map((g) => ({ slug: g.slug, name: g.name, holder: payeeOf(g) }));
   const burn = burnPercent();
-  const days = lastDays(earnings.daily, now);
-  const periods = [
-    { label: "Today", note: "Since 00:00 UTC", ...addUp(days.slice(-1)) },
-    { label: "Last 7 days", note: "Today and the 6 days before", ...addUp(days.slice(-7)) },
-    { label: "All time", note: "Since your first paid call", ...earnings.allTime },
-  ];
-  const apis = rows.map(({ gateway: g, last30 }) => {
-    const week = earnings.apis.get(g.id);
-    const light = apiLight({ status: g.status, paid: week?.paid ?? 0, attempts: week?.attempts ?? 0, failed: week?.failed ?? 0, lastPaidAt: week?.lastPaidAt ?? null }, now);
-    return { g, last30, light, everPaid: Boolean(week?.lastPaidAt) };
-  });
-  // Failing first, then the ones earning (busiest first), then the quiet ones, then the paused.
-  apis.sort((a, b) => LIGHT_ORDER[a.light.tone] - LIGHT_ORDER[b.light.tone] || (b.last30?.settled ?? 0) - (a.last30?.settled ?? 0));
-  const payee = rows.length ? payeeOf(rows[0].gateway) : null;
-  const step = nextStep(
-    apis.map(({ g, light, everPaid }) => ({ slug: g.slug, name: g.name, listing: g.listing, light, everPaid })),
-    { on: bondEnabled(), bonded: Boolean(payee && bonds[payee.toLowerCase()]?.bonded) },
-  );
-  const signedIn = (
-    <p className="font-mono text-xs text-muted">
-      Signed in as {shortAddr(owner)} · {privyEnabled() ? <PrivySignOut /> : <SignOut />}
-    </p>
-  );
+  const Box = privyEnabled() ? PrivyAccount : Account;
 
   return (
     <div className="mx-auto max-w-6xl px-4 sm:px-6">
       <ResumeLaunch />
-      {rows.length === 0 ? (
-        <PageHead label="Your dashboard" title="List your first API" action={{ href: "/dashboard/new", label: "List your API" }} link={{ href: "/dashboard/bulk", label: "Launch several at once" }} below={signedIn}>
-          Paste the address of an API you run and set a price. Agents then pay your wallet for each call.
-        </PageHead>
-      ) : (
-        <PageHead label="Your dashboard" title="What your APIs earned" action={{ href: "/dashboard/new", label: "List your API" }} link={{ href: "/dashboard/bulk", label: "Launch several at once" }} below={signedIn}>
-          {burn ? `Your share after the ${burn}% burn, ` : "What agents paid you, "}in dollars and {TOKEN.symbol}. Days run on UTC.
-        </PageHead>
-      )}
-
-      {!platform.robinhood && (
-        <p className="mb-8 rounded-lg border border-dashed border-line px-4 py-3 text-sm text-muted">
-          Payments aren&apos;t switched on for this deployment yet, so gateways answer <code>503</code> until they are.
-          You can still set everything up now.
-        </p>
-      )}
-
-      {rows.length > 0 && (
-        <>
-          <ul aria-label="Earnings" className="reveal grid gap-px overflow-hidden rounded-lg border border-line bg-line sm:grid-cols-3">
-            {periods.map((p) => {
-              const usd = BigInt(p.usd) > 0n || BigInt(p.tokens) === 0n;
-              return (
-                <li key={p.label} className="bg-bg px-5 py-6 sm:px-6">
-                  <p className="font-mono text-xs tracking-wide text-faint uppercase">{p.label}</p>
-                  <p className="heading mt-3 text-4xl leading-none break-words sm:text-5xl">{usd ? dollars(p.usd) : tokens(p.tokens)}</p>
-                  {usd && BigInt(p.tokens) > 0n && <p className="mt-2 font-mono text-sm">+ {tokens(p.tokens)}</p>}
-                  <p className="mt-3 text-sm text-muted">
-                    {p.paid.toLocaleString("en")} paid {p.paid === 1 ? "call" : "calls"} · <span className="text-faint">{p.note}</span>
-                  </p>
-                </li>
-              );
-            })}
-          </ul>
-          {burn && (
-            <p className="mt-3 text-xs text-faint">New payments reach your wallet through your splitter contract, usually within a day.</p>
-          )}
-          {quota && (
-            <section aria-label="Holder quota" className="reveal mt-5 rounded-lg border border-line p-5 sm:p-6">
-              <p className="font-mono text-xs tracking-wide text-faint uppercase">Holder quota · paid by the project</p>
-              <p className="mt-2 text-sm text-muted">
-                Calls holders made without paying, which the project pays for once a day. Not part of the paid calls above.
-              </p>
-              <dl className="mt-4 grid gap-4 font-mono text-sm sm:grid-cols-4">
-                <div>
-                  <dt className="text-xs text-faint">Today</dt>
-                  <dd className="mt-1">{quota.todayCalls.toLocaleString("en")} calls</dd>
-                </div>
-                <div>
-                  <dt className="text-xs text-faint">Last 30 days</dt>
-                  <dd className="mt-1">
-                    {quota.calls30.toLocaleString("en")} calls · {quota.holders30.toLocaleString("en")} {quota.holders30 === 1 ? "holder" : "holders"}
-                  </dd>
-                </div>
-                <div>
-                  <dt className="text-xs text-faint">Worth, at holder prices</dt>
-                  <dd className="mt-1">${formatUnits(quota.value30, 6)}</dd>
-                </div>
-                <div>
-                  <dt className="text-xs text-faint">Paid by the project</dt>
-                  <dd className="mt-1">
-                    ${formatUnits(quota.paid30, 6)}
-                    {quota.open > 0 && <span className="text-faint"> · {quota.open} API-days open</span>}
-                  </dd>
-                </div>
-              </dl>
-            </section>
-          )}
-
-          <div className="mt-8 grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_20rem]">
-            <section className="reveal min-w-0 rounded-lg border border-line bg-surface p-5 sm:p-6">
-              <h2 className="heading text-xl">The last 30 days</h2>
-              <p className="mt-1.5 text-sm text-muted">Each bar is a day. Point at one for what it brought in.</p>
-              <EarningsChart days={days} />
-            </section>
-            <section aria-label="Your next step" className="reveal rounded-lg border-2 border-brand p-5 sm:p-6">
-              <p className="font-mono text-xs tracking-wide text-accent uppercase">Your next step</p>
-              <h2 className="heading mt-3 text-2xl leading-tight">{step.title}</h2>
-              <p className="mt-2 text-[15px] leading-relaxed text-muted">{step.body}</p>
-              <Link href={step.href} className="btn-brand mt-5 inline-flex h-10 items-center px-4 text-sm">
-                {step.label}
-              </Link>
-            </section>
+      <div className="max-w-4xl pt-14 sm:pt-20">
+        <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-5">
+          <div>
+            <p className="font-mono text-xs tracking-wide text-accent uppercase">Your dashboard</p>
+            <h1 className="heading page-title mt-4">Your APIs</h1>
           </div>
+          <Box owner={owner} className="w-full sm:w-[23rem]" />
+        </header>
 
-          <section className="mt-16 sm:mt-20">
-            <SectionHead title="Your APIs" link={{ href: "/dashboard/new", label: "List another" }}>
-              A light for each: green earns, orange waits for calls, red fails, grey is paused. Numbers cover the last 30 days.
-            </SectionHead>
-            <ul className="reveal mt-6 divide-y divide-line overflow-hidden rounded-lg border border-line">
-              {apis.map(({ g, last30, light }) => (
-                <li key={g.id}>
-                  <Link href={`/dashboard/${g.slug}`} className="grid gap-x-6 gap-y-3 p-4 hover:bg-surface sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:p-5">
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-medium">{g.name}</span>
-                        {verified.get(payeeOf(g)) && <VerifiedBadge />}
-                        {bonds[payeeOf(g).toLowerCase()]?.bonded && !carriedHidden[g.slug]?.hiddenUntil && <BondedBadge />}
-                        {g.listing !== "unlisted" && <Badge tone={g.listing === "listed" ? "ok" : g.listing === "rejected" ? "warn" : "muted"}>{g.listing === "listed" ? "in the directory" : g.listing}</Badge>}
-                      </div>
-                      <p className="mt-1.5 flex items-start gap-2 text-sm">
-                        <span aria-hidden className={`mt-1.5 size-2 shrink-0 rounded-full ${LIGHT_DOT[light.tone]}`} />
-                        <span>
-                          <b className="font-medium">{light.label}.</b> <span className="text-muted">{light.note}</span>
-                        </span>
-                      </p>
-                    </div>
-                    <dl className="grid grid-cols-3 gap-4 text-right max-sm:text-left sm:w-80">
-                      <Stat label="Paid calls" value={(last30?.settled ?? 0).toLocaleString("en")} />
-                      <Stat label="Dollars" value={dollars((BigInt(last30?.usdg ?? "0") + BigInt(last30?.usdcBase ?? "0")).toString())} />
-                      <Stat label={TOKEN.symbol} value={fmtAutonomo(last30?.autonomo).replace(" AUTONOMO", "")} />
-                    </dl>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          </section>
+        {!platform.robinhood && (
+          <p className="mt-8 rounded-xl border border-dashed border-line px-4 py-3 text-sm text-muted md:px-5">
+            Payments aren&apos;t switched on for this deployment yet, so gateways answer <code>503</code> until they are.
+            You can still set everything up now.
+          </p>
+        )}
 
-          {earnings.latest.length > 0 && (
-            <section className="mt-16 sm:mt-20">
-              <SectionHead title="Latest paid calls">What you earned from each, after the burn. Every one is a payment anyone can open on chain.</SectionHead>
-              <div className="reveal -mx-4 mt-8 grid snap-x snap-mandatory auto-cols-[82%] grid-flow-col gap-5 overflow-x-auto px-4 pt-1 pb-5 sm:mx-0 sm:auto-cols-auto sm:grid-flow-row sm:grid-cols-2 sm:overflow-visible sm:px-0 lg:grid-cols-4">
-                {earnings.latest.map(({ call: c, name }) => (
-                  <Receipt
-                    key={c.id}
-                    className="snap-start"
-                    kind="Paid call"
-                    date={`${when.format(c.createdAt)} UTC`}
-                    amount={fmtRail(c.rail, afterBurn(c.amount, c.burnBps))}
-                    note={["For", name]}
-                    lines={[
-                      ["From", shortAddr(c.payer)],
-                      ["Answered in", speed(c.latencyMs)],
-                      ["Paid on", c.rail === "usdc_base" ? "Base" : TOKEN.chainName],
-                    ]}
-                    foot={c.tx ? { id: shortAddr(c.tx), href: txUrl(c.rail, c.tx), label: "Open on chain" } : undefined}
-                  />
-                ))}
-              </div>
-            </section>
-          )}
-        </>
-      )}
+        {apis.length === 0 ? (
+          <NoApis burn={burn} />
+        ) : (
+          <>
+            <List apis={apis} />
+            <p className="mt-3 text-sm text-pretty text-muted">
+              {burn ? `What you keep after the ${burn}% burn. It usually reaches your wallet within a day.` : "What agents paid you."} Days run on UTC.
+            </p>
+          </>
+        )}
 
-      {payee && <PayoutWallet owner={owner} payee={payee} />}
+        <Settings items={settings(owner, paidAt, params)} className="mt-8" />
 
-      {payee && <BondPanel owner={owner} payee={payee} />}
-
-      {earlierWallets.map((wallet) => (
-        <BondPanel key={wallet} owner={owner} payee={wallet} earlier />
-      ))}
-
-      {/* For every signed-in wallet: an integrator brings calls without having an API of its own. */}
-      {rewardsEnabled() && <RefCodePanel owner={owner} draft={params.refCode} note={params.refNote} />}
+        {owner === OFFICIAL_OWNER && quotaEnabled() && (
+          <Suspense>
+            <HolderQuota />
+          </Suspense>
+        )}
+      </div>
     </div>
   );
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
+// ---------- the list ----------
+
+function List({ apis }: { apis: Api[] }) {
+  const total = { today: addUp(apis.map((a) => a.today)), week: addUp(apis.map((a) => a.week)), all: addUp(apis.map((a) => a.all)) };
+  const only = apis.length === 1;
+  // With one API its own row is the total, so the tokens get a line of their own only when the row is in dollars.
+  const tokens = total.all.tokens !== "0" && !(only && inTokens(total)) && <Totals label={`plus ${TOKEN.symbol}`} of={total} show={(s) => fmtTokens(s.tokens)} />;
   return (
-    <div className="flex min-w-0 flex-col-reverse">
-      <dt className="mt-0.5 text-xs text-faint">{label}</dt>
-      <dd className="truncate font-mono text-sm">{value}</dd>
+    <div className="mt-8 overflow-hidden rounded-xl border border-line">
+      <div aria-hidden className={`hidden gap-4 border-b border-line bg-surface px-5 py-2.5 text-sm font-medium text-muted md:grid ${COLS}`}>
+        <span>API</span>
+        <span className="text-right">Today</span>
+        <span className="text-right">7 days</span>
+        <span className="text-right">All time</span>
+      </div>
+      {!only && (
+        <dl className="border-b border-line px-4 py-3.5 md:px-5">
+          <Totals label="All APIs" of={total} show={(s) => fmtDollars(s.usd)} main />
+          {tokens}
+        </dl>
+      )}
+      <ul className="divide-y divide-line">
+        {apis.map((a) => (
+          <Row key={a.slug} api={a} only={only} />
+        ))}
+        {only && tokens && (
+          <li className="px-4 py-3 md:px-5">
+            <dl>{tokens}</dl>
+          </li>
+        )}
+        <li className="flex items-center justify-between gap-4 px-4 py-3.5 md:px-5">
+          <Link href="/dashboard/new" className="flex items-center gap-2.5 font-medium text-accent underline-offset-4 hover:underline">
+            <Plus /> List another API
+          </Link>
+          <Link href="/dashboard/bulk" className="text-[15px] text-muted underline-offset-4 hover:text-ink hover:underline">
+            or <span className="sr-only">list </span>several at once
+          </Link>
+        </li>
+      </ul>
     </div>
   );
+}
+
+/** Whether these earnings read in tokens: nothing was ever paid in dollars. */
+const inTokens = (e: { all: Sum }) => e.all.usd === "0" && e.all.tokens !== "0";
+
+/** One API. The whole row opens its page; its one thing to do, if any, has a link of its own. */
+function Row({ api, only }: { api: Api; only: boolean }) {
+  const tokens = inTokens(api);
+  // The columns hold one currency, so a row in dollars says in words what the week brought in tokens. With one API the
+  // line under it says so.
+  const also = !tokens && !only && api.week.tokens !== "0" && `plus ${fmtTokens(api.week.tokens)} ${TOKEN.symbol}`;
+  const amount = (s: Sum) => (tokens ? fmtTokens(s.tokens) : fmtDollars(s.usd));
+  const cell = (label: string, s: Sum, main = false) => {
+    const nothing = (tokens ? s.tokens : s.usd) === "0";
+    return (
+      <p className={`text-right font-mono ${main ? "text-[15px] leading-5" : "text-sm max-md:hidden"} ${nothing ? "text-faint" : main ? "font-medium" : "text-muted"}`}>
+        <span className="sr-only">{label} </span>
+        {amount(s)}
+        {tokens && <span className="block font-sans text-sm font-normal text-muted">{TOKEN.symbol}</span>}
+      </p>
+    );
+  };
+  return (
+    <li className={`group relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 px-4 py-4 hover:bg-surface md:px-5 ${COLS}`}>
+      <div className="flex min-w-0 items-start gap-3">
+        <span aria-hidden className={`mt-2 size-2 shrink-0 rounded-full ${DOT[api.tone]}`} />
+        <div className="min-w-0">
+          <Link href={`/dashboard/${api.slug}`} className="font-medium break-words after:absolute after:inset-0">
+            {api.name}
+          </Link>
+          <p className={`mt-0.5 text-sm ${api.tone === "red" ? "text-warn" : "text-muted"}`}>
+            {api.says}
+            {also && (
+              <>
+                <Dot />
+                <span className="text-muted max-sm:block sm:whitespace-nowrap">{also}</span>
+              </>
+            )}
+            {api.ask && (
+              <>
+                <Dot />
+                <Link href={api.ask.href} className="relative z-10 text-accent underline-offset-4 hover:underline max-sm:block sm:whitespace-nowrap">
+                  {api.ask.label}&nbsp;<span aria-hidden>→</span>
+                </Link>
+              </>
+            )}
+          </p>
+          {/* A phone has room for one number a row. With one API there is no first row to say the other two. */}
+          {only && api.all.paid > 0 && (
+            <p className="mt-0.5 text-sm text-muted md:hidden">
+              {amount(api.today)} {tokens && TOKEN.symbol} today, {amount(api.all)} all time
+            </p>
+          )}
+        </div>
+      </div>
+      {cell("Today", api.today)}
+      {cell("7 days", api.week, true)}
+      {cell("All time", api.all)}
+      <span className="justify-self-end max-md:hidden">
+        <Chevron />
+      </span>
+    </li>
+  );
+}
+
+/** Between two things said on one line. On a phone each has a line of its own. */
+const Dot = () => (
+  <span aria-hidden className="px-1.5 text-faint max-sm:hidden">
+    ·
+  </span>
+);
+
+function Totals({ label, of, show, main = false }: { label: string; of: { today: Sum; week: Sum; all: Sum }; show: (s: Sum) => string; main?: boolean }) {
+  const number = `text-right font-mono ${main ? "text-[15px]" : "text-sm text-muted"}`;
+  return (
+    <div className={`grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 py-0.5 ${COLS}`}>
+      <dt className={main ? "font-medium" : "text-sm text-muted"}>
+        {label}
+        {main && <span className="md:hidden"> this week</span>}
+      </dt>
+      <dd className={`max-md:hidden ${number}`}>
+        <span className="sr-only">Today </span>
+        {show(of.today)}
+      </dd>
+      <dd className={`${number} ${main ? "font-medium" : ""}`}>
+        <span className="sr-only">7 days </span>
+        {show(of.week)}
+      </dd>
+      <dd className={`max-md:hidden ${number}`}>
+        <span className="sr-only">All time </span>
+        {show(of.all)}
+      </dd>
+      <dd className="col-span-full mt-0.5 text-sm text-muted md:hidden">
+        {show(of.today)} today, {show(of.all)} all time
+      </dd>
+    </div>
+  );
+}
+
+/** Before the first API: what will happen, in three steps, and the field that starts it. */
+function NoApis({ burn }: { burn: number | undefined }) {
+  return (
+    <section aria-labelledby="first" className="mt-8 rounded-xl border border-dashed border-line px-4 py-6 sm:px-7 sm:py-7">
+      <h2 id="first" className="font-semibold">
+        No APIs yet. Here&apos;s how it works
+      </h2>
+      <ol className="mt-5 grid gap-5 sm:grid-cols-3 sm:gap-6">
+        <Step n={1} title="Paste your API's address">
+          One you already run. There&apos;s no code to change.
+        </Step>
+        <Step n={2} title="Set a price per call">
+          {burn ? `You keep ${100 - burn}% of each one. The other ${burn}% is burned.` : "Each payment goes straight to your wallet."}
+        </Step>
+        <Step n={3} title="Get a paid address">
+          Give it to agents, or show it in the directory.
+        </Step>
+      </ol>
+      <div className="mt-7 max-w-2xl">
+        <LaunchField />
+      </div>
+      <Link href="/dashboard/bulk" className="mt-4 inline-block text-muted underline-offset-4 hover:text-ink hover:underline">
+        Or list several at once <span aria-hidden>→</span>
+      </Link>
+    </section>
+  );
+}
+
+function Step({ n, title, children }: { n: number; title: string; children: ReactNode }) {
+  return (
+    <li className="flex min-w-0 gap-3.5 sm:block">
+      <span aria-hidden className="grid size-6 shrink-0 place-items-center rounded-full border border-accent font-mono text-xs text-accent">
+        {n}
+      </span>
+      <div className="min-w-0 sm:mt-3">
+        <p className="text-sm font-medium">{title}</p>
+        <p className="mt-1 text-sm leading-relaxed text-muted">{children}</p>
+      </div>
+    </li>
+  );
+}
+
+// ---------- what is set once ----------
+
+type Paid = ApiHolder & { name: string };
+
+/** Who gets paid and the bond need an API. The ref code doesn't: an integrator brings calls without having one. */
+function settings(owner: string, paidAt: Paid[], params: { refCode?: string; refNote?: string }): Setting[] {
+  const items: Setting[] = [];
+  // All of an owner's APIs pay one wallet, so the newest one's is shown. They can only differ after we moved a creator's
+  // APIs to a wallet that already had some.
+  const payee = paidAt[0]?.holder;
+  if (payee) {
+    const elsewhere = paidAt.filter((a) => a.holder !== payee);
+    items.push({
+      id: "payout",
+      name: "Paid to",
+      now: soon(<PaidNow owner={owner} payee={payee} elsewhere={elsewhere.length} />),
+      children: whole(<PayoutWallet owner={owner} payee={payee} elsewhere={elsewhere} />),
+    });
+  }
+  if (payee && bondEnabled()) {
+    // A slash and a bond left behind follow the API from the wallets it was paid at before (bond-carry.ts).
+    const earlier = earlierPayeesOf(paidAt)
+      .then((found) => [...new Set(Object.values(found).flatMap((list) => list.map((e) => e.wallet)))].filter((w) => w !== payee.toLowerCase()))
+      .catch((e) => (console.error("bond history read failed", e), null));
+    const carried = carriedSlashesOf(paidAt, Math.floor(Date.now() / 1000)).catch((e) => (console.error("carried slashes read failed", e), null));
+    const held = carried.then((by) => paidAt.flatMap(({ slug, name }) => (by?.[slug]?.hiddenUntil ? [{ name, until: by[slug].hiddenUntil }] : [])));
+    items.push({
+      id: "bond",
+      name: "Bond",
+      now: soon(<BondNow payee={payee} paidAt={paidAt} earlier={earlier} carried={carried} />),
+      children: whole(
+        <>
+          <BondPanel owner={owner} payee={payee} apis={paidAt.length} held={held} />
+          <EarlierBonds owner={owner} earlier={earlier} />
+        </>,
+      ),
+    });
+  }
+  if (rewardsEnabled()) {
+    items.push({ id: "ref-code", name: "Ref code", now: soon(<RefCodeNow owner={owner} />), children: whole(<RefCodePanel owner={owner} draft={params.refCode} note={params.refNote} />) });
+  }
+  return items;
+}
+
+const soon = (now: ReactNode) => <Suspense fallback={<span className="text-faint">Reading…</span>}>{now}</Suspense>;
+const whole = (panel: ReactNode) => <Suspense fallback={<p className="px-5 pt-1 pb-8 text-sm text-muted sm:px-6">Reading…</p>}>{panel}</Suspense>;
+const NOT_READ = <span className="text-muted">Couldn&apos;t be read just now</span>;
+
+async function PaidNow({ owner, payee, elsewhere }: { owner: string; payee: string; elsewhere: number }) {
+  const [{ verified }, request] = await Promise.all([verifiedStatus(payee), lastPayToRequest(owner)]);
+  // A request moves APIs from one Safe to another. Once they pay the sign-in wallet again it no longer says anything.
+  const asked = payee === owner ? null : request?.status;
+  return (
+    <>
+      {payee === owner ? "Your wallet" : <span className="font-mono">{shortAddr(payee)}</span>} {verified && <VerifiedBadge />}
+      {elsewhere > 0 && <span className="block text-sm text-muted">{elsewhere === 1 ? "1 API pays" : `${elsewhere} APIs pay`} another wallet</span>}
+      {asked === "pending" && <span className="block text-sm text-muted">Change waiting for review</span>}
+      {asked === "rejected" && <span className="block text-sm text-muted">Change not approved</span>}
+    </>
+  );
+}
+
+type Carried = Promise<Awaited<ReturnType<typeof carriedSlashesOf>> | null>;
+
+async function BondNow({ payee, paidAt, earlier, carried }: { payee: string; paidAt: Paid[]; earlier: Promise<string[] | null>; carried: Carried }) {
+  const before = await earlier;
+  const wallets = [...paidAt.map((a) => a.holder), ...(before ?? [])];
+  const [bonds, slashed] = await Promise.all([readWalletBonds(wallets).catch((e) => (console.error("bond read failed", e), null)), carried]);
+  if (!before || !bonds || !slashed) return NOT_READ;
+  const bond = bondWords({
+    mine: bonds[payee.toLowerCase()],
+    earlier: before.map((w) => bonds[w.toLowerCase()]),
+    apis: paidAt.map((a) => ({ bonded: bonds[a.holder.toLowerCase()].bonded, hiddenUntil: slashed[a.slug]?.hiddenUntil ?? null })),
+    now: Math.floor(Date.now() / 1000),
+  });
+  return (
+    <span className={bond.warn ? "text-warn" : undefined}>
+      {bond.badge && <BondedBadge />} {bond.words}
+    </span>
+  );
+}
+
+async function EarlierBonds({ owner, earlier }: { owner: string; earlier: Promise<string[] | null> }) {
+  return (await earlier)?.map((wallet) => <BondPanel key={wallet} owner={owner} payee={wallet} earlier />);
+}
+
+async function RefCodeNow({ owner }: { owner: string }) {
+  const code = await getDb()
+    .then((db) => refCodeOf(db, owner))
+    .catch((e) => (console.error("ref code read failed", e), undefined));
+  return code === undefined ? NOT_READ : code ? <span className="font-mono">{code}</span> : "None yet";
 }

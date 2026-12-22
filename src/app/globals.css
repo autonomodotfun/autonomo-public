@@ -56,9 +56,10 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-/* The page behind the Explore page's filter sheet, or the agent keys page's dialog, stays still. */
+/* The page behind the Explore page's filter sheet, the agent keys page's dialog, or a dashboard window, stays still. */
 html:has(dialog.filter-sheet[open]),
-html:has(dialog.key-sheet[open]) {
+html:has(dialog.key-sheet[open]),
+html:has(.settings-window:not([hidden])) {
   overflow: hidden;
 }
 
