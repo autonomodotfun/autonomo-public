@@ -58,3 +58,34 @@ test("each message in a batch counts: six batches of 10 reach the limit of 60, t
   assert.equal(next.status, 429);
   assert.equal(next.headers.get("retry-after"), "60");
 });
+
+test("a header that isn't an agent key gets told so, and the header is never repeated", async () => {
+  const env = { HOSTED_MCP_ALLOWANCE: "on", AGENT_ALLOWANCE_ADDRESS: "0xe57658D156d488A48bd7eB79018c80D33a92F1eC", AGENT_ALLOWANCE_OPERATOR_KEY: `0x${"1".repeat(64)}`, AGENT_ALLOWANCE_CALL_SECRET: "s".repeat(40) };
+  const before = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
+  const realFetch = globalThis.fetch;
+  Object.assign(process.env, env);
+  const list402 = { x402Version: 2, resource: { url: "https://autonomo.test/x/token-risk" }, accepts: [{ scheme: "exact", network: "eip155:4663", asset: "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168", amount: "20000", payTo: `0x${"9".repeat(40)}`, maxTimeoutSeconds: 60 }] };
+  globalThis.fetch = (async () => new Response("{}", { status: 402, headers: { "payment-required": Buffer.from(JSON.stringify(list402)).toString("base64") } })) as typeof fetch;
+  const call = async (authorization?: string) => {
+    const res = await POST(
+      new Request("https://autonomo.test/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "x-forwarded-for": "198.51.100.9", ...(authorization === undefined ? {} : { authorization }) },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "token_risk", arguments: { token: `0x${"c".repeat(40)}` } } }),
+      }),
+    );
+    return res.text();
+  };
+  try {
+    assert.match(await call(), /spending limit at https:\/\/autonomo\.test\/mcp\/allowance/);
+    const cut = `Bearer 0x${"a".repeat(40)}.${"7".repeat(63)}`;
+    const answer = await call(cut);
+    assert.match(answer, /isn't an Autonomo agent key/);
+    assert.equal(answer.includes("7".repeat(20)), false, "the header isn't repeated");
+    process.env.HOSTED_MCP_ALLOWANCE = "off";
+    assert.equal(/agent key/.test(await call(cut)), false, "keys off: the header is ignored, as before");
+  } finally {
+    globalThis.fetch = realFetch;
+    for (const [k, v] of Object.entries(before)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  }
+});

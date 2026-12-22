@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ALLOWANCE_AUDIT_REPORT, TOKEN } from "@/lib/constants";
 import { allowanceEnv, hasPayeeRule } from "@/lib/mcp/allowance-rules";
-import { ALLOWANCE_PAGE, CLAUDE_CODE_ADD, HOSTED_TOOLS, MCP_JSON, MCP_URL } from "@/lib/mcp/hosted-info";
+import { ALLOWANCE_PAGE, CLAUDE_CODE_ADD, claudeCodeAddWithKey, HOSTED_TOOLS, MCP_JSON, MCP_URL } from "@/lib/mcp/hosted-info";
 import { Code, Page, Section, Step, Table } from "../ui";
 
 export const metadata: Metadata = {
@@ -205,6 +205,19 @@ export default function HostedMcpPage() {
               <>That next version is the one in use now, and Kann has confirmed it. </>
             )}
             Keep allowances small: one can never take more than its total cap.
+          </p>
+          <p>Claude Code, with the key in the command (the page gives it filled in when you make a key):</p>
+          <Code code={claudeCodeAddWithKey("<agent key>")} lang="bash" />
+          <p>
+            If you added the server without a key before, remove it first: <code>claude mcp remove autonomo</code>.
+          </p>
+          <p>
+            The Claude app (web, desktop, phone): add <code>{MCP_URL}</code> as a custom connector. The free tools work as
+            they are. For the paid ones, choose <strong>API key</strong> as the sign-in, paste the agent key and send it as{" "}
+            <strong>Authorization: Bearer</strong> (Claude adds the word Bearer itself). If the dialog has no such choice,
+            pick no sign-in and add the header under <strong>Request headers</strong>: <code>authorization</code>, with{" "}
+            <code>Bearer &lt;agent key&gt;</code> as its value. In a Team or Enterprise organization, everyone who uses the
+            connector spends from that key. Never paste a key in a chat.
           </p>
           <p>Claude (Messages API, MCP connector):</p>
           <Code code={CLAUDE_ALLOWANCE} lang="bash" />

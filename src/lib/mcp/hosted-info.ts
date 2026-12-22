@@ -19,6 +19,13 @@ export const HOSTED_TOOLS: { name: string; paid: boolean; about: string }[] = [
 /** Adds the server to Claude Code. */
 export const CLAUDE_CODE_ADD = `claude mcp add --transport http autonomo ${MCP_URL}`;
 
+/**
+ * Adds the server to Claude Code with an agent key, so its paid tools are paid from that key. For the user, not the
+ * folder it is run in: without --scope user, Claude Code has the server in that one folder only.
+ */
+export const claudeCodeAddWithKey = (agentKey: string, url: string = MCP_URL) =>
+  `claude mcp add --scope user --transport http autonomo ${url} --header "Authorization: Bearer ${agentKey}"`;
+
 /** The server in an mcp.json, for Cursor and other apps that take a server address. */
 export const MCP_JSON = `{
   "mcpServers": {
@@ -28,3 +35,13 @@ export const MCP_JSON = `{
 
 /** The agent keys page, where a developer opens an allowance (an agent key) for an agent with no wallet. */
 export const ALLOWANCE_PAGE = "/mcp/allowance";
+
+/**
+ * What goes under the price list a paid tool answers with when nothing paid for the call. The list alone is for x402
+ * clients; most people reach this server from an app that can't pay it, and need to know there is another way.
+ * `badKey`: the request had an Authorization header that isn't an agent key. The header itself is never repeated.
+ */
+export const unpaidNote = (page: string, badKey: boolean) =>
+  badKey
+    ? `This call wasn't paid. The Authorization header sent with it isn't an Autonomo agent key: a key starts with 0x, has a dot in the middle, and is 107 characters long. A key that was cut short has to be copied again in full; a new one, with a spending limit, is made at ${page} and takes its place. Nothing was charged.`
+    : `This call wasn't paid. An x402 client can pay one of the options above. Without an x402 client, an agent key works: its owner makes one with a spending limit at ${page} and puts it in this server's connection settings, as the header "Authorization: Bearer <key>". The money stays in the owner's wallet and each answered call is paid from it. A key can spend, so it belongs in those settings, not in a chat. Nothing was charged.`;

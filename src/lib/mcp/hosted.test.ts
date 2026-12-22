@@ -6,7 +6,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { checkOfficialPath, gatewayUrl, hostedServer, PAY_TOKENS, type AllowancePayer } from "./hosted";
-import { HOSTED_TOOLS } from "./hosted-info";
+import { claudeCodeAddWithKey, HOSTED_TOOLS } from "./hosted-info";
 import { PAYMENT_META, PAYMENT_RESPONSE_META } from "./x402-pass";
 
 const ORIGIN = "https://autonomo.test";
@@ -67,9 +67,9 @@ function fakeSite({ upstream = 200, reject = false }: { upstream?: number; rejec
   return { asked, doFetch };
 }
 
-async function connect(doFetch: typeof fetch, allowance: AllowancePayer | null = null) {
+async function connect(doFetch: typeof fetch, allowance: AllowancePayer | null = null, keys: { badKey: boolean } | null = null) {
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-  await hostedServer({ origin: ORIGIN, fetch: doFetch, allowance }).connect(serverSide);
+  await hostedServer({ origin: ORIGIN, fetch: doFetch, allowance, keys }).connect(serverSide);
   const client = new Client({ name: "test", version: "1" });
   await client.connect(clientSide);
   return client;
@@ -371,4 +371,48 @@ test("allowance mode: an unpaid call is paid from the allowance, a call with an 
   const x402 = await client.callTool({ name: "token_risk", arguments: { token: TOKEN }, _meta: { [PAYMENT_META]: PAYMENT } });
   assert.deepEqual(x402._meta?.[PAYMENT_RESPONSE_META], SETTLED);
   assert.deepEqual(answer(await client.callTool({ name: "allowance", arguments: {} })), { left: "1" });
+});
+
+test("agent keys on: an unpaid call says where a key is made, under a price list that hasn't changed", async () => {
+  const unpaid = async (keys: { badKey: boolean } | null) => {
+    const result = await (await connect(fakeSite().doFetch, null, keys)).callTool({ name: "token_risk", arguments: { token: TOKEN } });
+    return { result, content: result.content as { text: string }[] };
+  };
+  const off = await unpaid(null);
+  assert.equal(off.content.length, 1, "keys off: nothing is added");
+
+  const none = await unpaid({ badKey: false });
+  assert.equal(none.result.isError, true);
+  assert.deepEqual(none.result.structuredContent, REQUIRED);
+  assert.deepEqual(JSON.parse(none.content[0].text), REQUIRED);
+  assert.equal(none.content.length, 2);
+  assert.match(none.content[1].text, new RegExp(`${ORIGIN}/mcp/allowance`));
+  assert.match(none.content[1].text, /Nothing was charged/);
+
+  const bad = await unpaid({ badKey: true });
+  assert.deepEqual(bad.result.structuredContent, REQUIRED);
+  assert.match(bad.content[1].text, /isn't an Autonomo agent key/);
+  assert.match(bad.content[1].text, new RegExp(`${ORIGIN}/mcp/allowance`));
+});
+
+test("agent keys on: a paid answer, a refused payment and a free tool get no note", async () => {
+  const pay = { name: "token_risk", arguments: { token: TOKEN }, _meta: { [PAYMENT_META]: PAYMENT } };
+  const paid = await (await connect(fakeSite().doFetch, null, { badKey: true })).callTool(pay);
+  assert.equal((paid.content as unknown[]).length, 1);
+  const refused = await (await connect(fakeSite({ reject: true }).doFetch, null, { badKey: false })).callTool(pay);
+  assert.equal((refused.content as unknown[]).length, 1);
+  const free = await (await connect(fakeSite().doFetch, null, { badKey: true })).callTool({ name: "find_apis", arguments: {} });
+  assert.equal((free.content as unknown[]).length, 1);
+});
+
+test("the instructions name the key page only while keys are on and the client came without one", async () => {
+  const says = async (allowance: AllowancePayer | null, keys: { badKey: boolean } | null) => /\/mcp\/allowance/.test((await connect(fakeSite().doFetch, allowance, keys)).getInstructions() ?? "");
+  const payer = { call: async () => ({ content: [] }), status: async () => ({}) } as unknown as AllowancePayer;
+  assert.deepEqual([await says(null, null), await says(null, { badKey: false }), await says(payer, { badKey: false })], [false, true, false]);
+});
+
+test("the Claude Code command carries the whole key, in quotes, after the address", () => {
+  const key = `0x${"a".repeat(40)}.${"b".repeat(64)}`;
+  assert.equal(key.length, 107, "the length the bad-key note gives");
+  assert.equal(claudeCodeAddWithKey(key), `claude mcp add --scope user --transport http autonomo https://autonomo.fun/mcp --header "Authorization: Bearer ${key}"`);
 });

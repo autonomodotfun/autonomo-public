@@ -54,13 +54,15 @@ async function handle(request: Request) {
   }
   const messages = Array.isArray(body) ? body.length : 1;
   if (messages > MAX_BATCH) return rpcError(400, `At most ${MAX_BATCH} messages in one request.`, {}, -32600);
-  const key = allowanceEnv().on ? parseAgentKey(request.headers.get("authorization")) : null;
+  const keysOn = allowanceEnv().on;
+  const authorization = request.headers.get("authorization")?.trim();
+  const key = keysOn ? parseAgentKey(authorization) : null;
   if (await mcpOverLimit(request.headers, Date.now(), key?.id, Math.max(1, messages))) {
     return rpcError(429, "Too many requests. Try again in a minute.", { "Retry-After": "60" });
   }
   try {
     const allowance = key ? allowancePayer({ key, origin, deps: allowanceDeps() }) : null;
-    const server = hostedServer({ origin, allowance });
+    const server = hostedServer({ origin, allowance, keys: keysOn ? { badKey: Boolean(authorization) && !key } : null });
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     await server.connect(transport);
     return withCors(await transport.handleRequest(request, { parsedBody: body }));

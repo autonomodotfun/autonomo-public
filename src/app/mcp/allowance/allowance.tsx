@@ -5,6 +5,7 @@ import Link from "next/link";
 import { createPublicClient, defineChain, encodeFunctionData, erc20Abi, formatUnits, http, keccak256, parseAbi, parseUnits, toHex, type Hex } from "viem";
 import { onRobinhood } from "@/app/dashboard/bond-steps";
 import { TOKEN } from "@/lib/constants";
+import { claudeCodeAddWithKey } from "@/lib/mcp/hosted-info";
 
 // Agent keys: each is an agent allowance (src/lib/mcp/allowance-rules.ts), opened from the developer's own browser
 // wallet. The page lists the wallet's open ones, with what each has left and a way to close it (with none, it shows how
@@ -218,6 +219,22 @@ async function connect(): Promise<{ provider: Eip1193; account: Hex }> {
   return { provider: eth, account };
 }
 
+/**
+ * What this wallet holds of the key's token, checked before anything is signed. Throws when a key would be no use (none
+ * of the token) or can't be made (no ETH for the two transactions). A wallet with code can have its gas paid by
+ * someone else, so its ETH isn't judged. Only a zero the chain gave stops anything: a read that failed (null) doesn't.
+ */
+async function fundsOf(account: Hex, t: (typeof TOKENS)[TokenKey]): Promise<bigint | null> {
+  const [held, eth, code] = await Promise.all([
+    reader.readContract({ address: t.address, abi: erc20Abi, functionName: "balanceOf", args: [account] }).catch(() => null),
+    reader.getBalance({ address: account }).catch(() => null),
+    reader.getCode({ address: account }).then((c) => c ?? "0x", () => null),
+  ]);
+  if (held === 0n) throw new Error(`This wallet (${short(account)}) has no ${t.symbol} on ${TOKEN.chainName}. A key pays from it, so add some first. Nothing was signed.`);
+  if (eth === 0n && code === "0x") throw new Error(`This wallet (${short(account)}) has no ETH on ${TOKEN.chainName} for the network fee of the two transactions. Add a little first. Nothing was signed.`);
+  return held;
+}
+
 async function send(provider: Eip1193, from: Hex, to: Hex, data: Hex) {
   const hash = (await provider.request({ method: "eth_sendTransaction", params: [{ from, to, data, value: "0x0" }] })) as Hex;
   const receipt = await reader.waitForTransactionReceipt({ hash, timeout: 120_000 });
@@ -309,7 +326,7 @@ export function AgentKeys({
   const [agentKey, setAgentKey] = useState<string | null>(null);
   const [newKeyName, setNewKeyName] = useState<string | null>(null);
   const [opened, setOpened] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<"key" | "command" | null>(null);
   const [keyKept, setKeyKept] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [mine, setMine] = useState<{ owner: Hex; list: Open[] } | null>(null);
@@ -479,6 +496,7 @@ export function AgentKeys({
 
       setPhase("connect");
       const { provider, account } = await connect();
+      const held = await fundsOf(account, t);
       const secret = toHex(crypto.getRandomValues(new Uint8Array(32)));
       const keyHash = keccak256(secret);
 
@@ -504,11 +522,13 @@ export function AgentKeys({
           : encodeFunctionData({ abi: ABI, functionName: "open", args: [keyHash, t.address, totalCap, perCallCap, dailyCap, expiry, asOf] });
       await send(provider, account, contract, openData);
       setOpened(
-        `${show(totalCap, t.decimals)} ${t.symbol} in all, at most ${show(perCallCap, t.decimals)} a call and ${show(dailyCap, t.decimals)} a UTC day, until ${utcDate(new Date(Number(expiry) * 1000))} UTC.`,
+        `${show(totalCap, t.decimals)} ${t.symbol} in all, at most ${show(perCallCap, t.decimals)} a call and ${show(dailyCap, t.decimals)} a UTC day, until ${utcDate(new Date(Number(expiry) * 1000))} UTC.${
+          held !== null && held < totalCap ? ` Your wallet holds ${show(held, t.decimals)} ${t.symbol} now, less than that: calls stop when it runs out.` : ""
+        }`,
       );
       setNewKeyName(keyName(keyHash));
       setKeyKept(false);
-      setCopied(false);
+      setCopied(null);
       setAgentKey(`${account.toLowerCase()}.${secret.slice(2)}`);
       setPhase("done");
       await load(account).catch(() => {});
@@ -586,13 +606,14 @@ export function AgentKeys({
     else setChoice(OWN);
   }
 
-  async function copy() {
+  /** Copies the key, or the Claude Code command that has the key in it: either one keeps the key. */
+  async function copy(what: "key" | "command") {
     if (!agentKey) return;
     try {
-      await navigator.clipboard.writeText(agentKey);
-      setCopied(true);
+      await navigator.clipboard.writeText(what === "key" ? agentKey : claudeCodeAddWithKey(agentKey, mcpUrl));
+      setCopied(what);
       setKeyKept(true);
-      setTimeout(() => setCopied(false), 1500);
+      setTimeout(() => setCopied(null), 1500);
     } catch {
       // The clipboard can be blocked; the key stays on screen to select by hand.
     }
@@ -799,16 +820,29 @@ export function AgentKeys({
               {opened && <p className="mt-2 text-sm leading-relaxed text-muted">{opened}</p>}
               <div className="mt-5 flex flex-col gap-3 rounded-lg border border-line bg-bg p-3 sm:flex-row sm:items-center">
                 <code className="min-w-0 flex-1 font-mono text-[13px] leading-relaxed break-all select-all">{agentKey}</code>
-                <button type="button" onClick={copy} aria-label="Copy the agent key" className="btn-brand h-11 shrink-0 cursor-pointer px-5 text-xs">
-                  {copied ? "Copied" : "Copy key"}
+                <button type="button" onClick={() => copy("key")} aria-label="Copy the agent key" className="btn-brand h-11 shrink-0 cursor-pointer px-5 text-xs">
+                  {copied === "key" ? "Copied" : "Copy key"}
                 </button>
               </div>
               <p className="mt-3 text-sm leading-relaxed text-muted">
                 <strong className="font-semibold text-ink">Shown once.</strong> We don&apos;t keep it, and your list shows it only as{" "}
                 <span className="font-mono text-ink">{newKeyName}</span>. Whoever has it can spend from it, within its limits.
               </p>
+              <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+                <p className="text-sm leading-relaxed text-muted">
+                  <span className="font-medium text-ink">Using Claude Code?</span> One command, with the key already in it. Paste it in your terminal.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => copy("command")}
+                  aria-label="Copy the Claude Code command, with the key in it"
+                  className="h-11 shrink-0 cursor-pointer rounded-md border border-line px-4 text-sm text-ink hover:border-faint"
+                >
+                  {copied === "command" ? "Copied" : "Copy command"}
+                </button>
+              </div>
               <p className="mt-4 text-sm leading-relaxed text-muted">
-                Your agent sends it as the authorization for <code className="font-mono text-ink">{mcpUrl}</code>.{" "}
+                Anywhere else, your agent sends it as the authorization for <code className="font-mono text-ink">{mcpUrl}</code>.{" "}
                 <Link href={guide} className="text-ink underline decoration-faint underline-offset-2 hover:decoration-ink">
                   Set it up with Claude, OpenAI or Grok
                 </Link>

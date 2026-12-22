@@ -4,6 +4,7 @@ import { z } from "zod";
 import { TOKEN } from "@/lib/constants";
 import { OFFICIAL_PATHS, officialPathsText, pathMatches } from "@/lib/gateway/official-paths";
 import { decodeHeader, fail, isPaymentRequired, PAYER_HEADER, passThrough, paymentFrom, Stop, text, type PaymentRequired, type ToolResult } from "./x402-pass";
+import { ALLOWANCE_PAGE, unpaidNote } from "./hosted-info";
 
 // The hosted MCP server at /mcp: reachable by URL, nothing to install.
 //
@@ -32,6 +33,9 @@ const INSTRUCTIONS =
   "or USDC on Base. find_apis, get_price and how_to_pay are free. token_report, holders_bundles, dev_wallet, token_risk, " +
   "new_launches and call_api are paid: called without a payment, they answer with the x402 price list, and an x402 MCP " +
   "client pays one option and calls again. This server holds no wallet and never needs a wallet key.";
+
+/** Added to the instructions while agent keys are on, for a client that came without one. */
+const KEYS_NOTE = (page: string) => `An agent with no wallet can pay with an agent key instead, sent in the Authorization header: ${page} makes one, with a spending limit.`;
 
 const PAID_NOTE =
   "Paid per call with x402 over MCP: called without a payment, it answers with the price list (USDG or $AUTONOMO on " +
@@ -95,7 +99,8 @@ export type AllowancePayer = {
   status: () => Promise<unknown>;
 };
 
-export function hostedServer({ origin, fetch: doFetch = fetch, allowance = null }: { origin: string; fetch?: typeof fetch; allowance?: AllowancePayer | null }) {
+/** `keys` is given while agent keys are on; its badKey says the request's Authorization header isn't one. */
+export function hostedServer({ origin, fetch: doFetch = fetch, allowance = null, keys = null }: { origin: string; fetch?: typeof fetch; allowance?: AllowancePayer | null; keys?: { badKey: boolean } | null }) {
   const base = origin.replace(/\/+$/, "");
 
   async function getJson<T>(url: string): Promise<T> {
@@ -153,10 +158,16 @@ export function hostedServer({ origin, fetch: doFetch = fetch, allowance = null 
     const url = gatewayUrl(base, slug, pathAndQuery);
     const payment = paymentFrom(extra?._meta);
     if (!payment && allowance) return allowance.call(slug, new URL(url).pathname.slice(`/x/${slug}`.length) + new URL(url).search);
-    return passThrough({ url, payment, payer, fetch: doFetch });
+    const result = await passThrough({ url, payment, payer, fetch: doFetch });
+    // Nothing paid for this call: under the price list, say how someone with no x402 client can pay. It goes after the
+    // list and outside structuredContent, where an x402 MCP client reads the list, so those clients see no change.
+    if (keys && !payment && result.isError && isPaymentRequired(result.structuredContent)) {
+      return { ...result, content: [...result.content, { type: "text", text: unpaidNote(base + ALLOWANCE_PAGE, keys.badKey) }] };
+    }
+    return result;
   }
 
-  const server = new McpServer({ name: "autonomo", title: HOSTED_TITLE, version: HOSTED_VERSION }, { instructions: INSTRUCTIONS });
+  const server = new McpServer({ name: "autonomo", title: HOSTED_TITLE, version: HOSTED_VERSION }, { instructions: keys && !allowance ? `${INSTRUCTIONS} ${KEYS_NOTE(base + ALLOWANCE_PAGE)}` : INSTRUCTIONS });
 
   // ---------- Free ----------
 
