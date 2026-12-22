@@ -4,6 +4,7 @@ import { erc20Abi, formatUnits, isAddress, parseAbi, type Hex } from "viem";
 import { getDb } from "@/db";
 import { TOKEN } from "@/lib/constants";
 import { client } from "@/lib/payments/pool-price";
+import { limitedAtBuild } from "@/lib/prerender";
 import { REF_HEADER, REWARDS, countingWindow, holdTokensFor, normalizeRefCode } from "@/lib/rewards/rewards-rules";
 import { refCodeOf, refCodeWallet, saveRewardsCall, walletCounts, type WalletCounts } from "@/lib/rewards/rewards-store";
 import { weeklyPriceUsd } from "@/lib/trust/verified";
@@ -45,7 +46,7 @@ export async function minimums(): Promise<Minimums> {
 }
 
 export async function minimumsOrNull() {
-  return minimums().catch((e) => (console.error("rewards minimums failed", e), null));
+  return limitedAtBuild(minimums).catch((e) => (console.error("rewards minimums failed", e), null));
 }
 
 const WEI = 10n ** BigInt(TOKEN.decimals);
@@ -151,7 +152,7 @@ const cachedVesting = unstable_cache(readVesting, ["rewards-vesting"], { revalid
 
 /** The vesting contract as read from the chain, kept for 5 minutes. Null when it can't be read. */
 export async function vestingOrNull() {
-  return cachedVesting().catch((e) => (console.error("rewards vesting read failed", e), null));
+  return limitedAtBuild(cachedVesting).catch((e) => (console.error("rewards vesting read failed", e), null));
 }
 
 // ---------- one wallet ----------

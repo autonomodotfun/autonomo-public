@@ -1,6 +1,6 @@
 import "server-only";
 import { and, desc, eq, sql } from "drizzle-orm";
-import { untilLocalDbIsFree } from "@/lib/prerender";
+import { limitedAtBuild, untilLocalDbIsFree } from "@/lib/prerender";
 import { revalidateTag, unstable_cache } from "next/cache";
 import {
   createPublicClient,
@@ -543,7 +543,7 @@ const readMirror = unstable_cache(
 /** The mirror burn's pot, what it has sent and what's still owed, for the /burn page. Null until the pot is set. */
 export async function getMirror() {
   await untilLocalDbIsFree();
-  return readMirror().catch((e) => {
+  return limitedAtBuild(readMirror).catch((e) => {
     console.error("mirror read failed", e);
     return null;
   });

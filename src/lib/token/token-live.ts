@@ -5,6 +5,7 @@ import { TOKEN } from "@/lib/constants";
 import { TOKEN_WALLETS } from "@/data/token-facts";
 import { BURN_DEAD } from "@/lib/payments/burn";
 import { client } from "@/lib/payments/pool-price";
+import { limitedAtBuild } from "@/lib/prerender";
 import { REWARDS_VESTING } from "@/lib/rewards/rewards";
 
 // The live numbers on /token: the supply, what sits at the dead address, and what each wallet named on the page holds.
@@ -34,5 +35,5 @@ const cachedLive = unstable_cache(readLive, ["token-live"], { revalidate: 300 })
 
 /** The token's live numbers as read from the chain, kept for 5 minutes. Null when the chain can't be read. */
 export async function tokenLiveOrNull() {
-  return cachedLive().catch((e) => (console.error("token live read failed", e), null));
+  return limitedAtBuild(cachedLive).catch((e) => (console.error("token live read failed", e), null));
 }

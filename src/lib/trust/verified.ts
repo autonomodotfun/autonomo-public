@@ -52,14 +52,33 @@ export function tokensFor(usd: number, priceUsd: number) {
 async function weekPriceUsd(week: number) {
   const end = week * WEEK_S;
   const [priceEth, eth] = await Promise.all([
-    // A pool younger than a week has nothing to average in the week before, so it uses what it has so far.
-    averagePriceEth(end - WEEK_S, end).catch(() => averagePriceEth(end, Math.floor(Date.now() / 1000))),
+    // A pool younger than a week has nothing to average in the week before, so it uses what it has so far. An error
+    // from the chain doesn't mean that: a price from the wrong week would be kept as this week's.
+    averagePriceEth(end - WEEK_S, end).catch((e) => {
+      if (e instanceof BaseError) throw e;
+      return averagePriceEth(end, Math.floor(Date.now() / 1000));
+    }),
     ethUsd(),
   ]);
   return priceEth * eth;
 }
 
-const cachedWeekPrice = unstable_cache(weekPriceUsd, ["verified-week-price"], { revalidate: 2 * WEEK_S });
+// Worked out once per server, however many ask: the badges need it for every listed wallet at the same moment, and it
+// takes a dozen reads or more. The cache around it doesn't share a price that is still being worked out, and Next skips
+// what it holds when another cached read asks, as the badges' does. A price that couldn't be read isn't kept.
+const weekPrices = new Map<number, Promise<number>>();
+function weekPriceOnce(week: number) {
+  let hit = weekPrices.get(week);
+  if (!hit) {
+    hit = weekPriceUsd(week);
+    hit.catch(() => weekPrices.delete(week));
+    if (weekPrices.size > 10) weekPrices.clear();
+    weekPrices.set(week, hit);
+  }
+  return hit;
+}
+
+const cachedWeekPrice = unstable_cache(weekPriceOnce, ["verified-week-price"], { revalidate: 2 * WEEK_S });
 
 /**
  * This week's price in USD per token, the average of the previous full week. Falls back to last week's; throws only if

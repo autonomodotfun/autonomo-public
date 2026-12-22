@@ -5,7 +5,7 @@ import { cache } from "react";
 import { getDb, schema } from "@/db";
 import { CATEGORIES, type Category } from "@/db/schema";
 import { TOKEN } from "@/lib/constants";
-import { retrySoon, untilLocalDbIsFree } from "@/lib/prerender";
+import { limitedAtBuild, retrySoon, untilLocalDbIsFree } from "@/lib/prerender";
 import { RETIRED_SLUGS } from "@/lib/gateway/retired";
 import { bondEnabled, readWalletBonds, type WalletBond } from "@/lib/trust/bond";
 import { carriedSlashesOf, type CarriedSlashes } from "@/lib/trust/bond-carry";
@@ -617,7 +617,7 @@ const verifiedGatewaysCached = cachedRead(verifiedGatewaysFresh, "verified-gatew
 /** Slugs of Verified gateways and their projects; empty while balances can't be read, so a badge never blocks a page. */
 export const getVerifiedGateways = cache(async () => {
   try {
-    return await verifiedGatewaysCached();
+    return await limitedAtBuild(verifiedGatewaysCached);
   } catch (e) {
     console.error("verified gateways failed", e);
     await retrySoon();
@@ -629,7 +629,7 @@ const gatewayBondsCached = cachedRead(gatewayBondsFresh, "gateway-bonds", 300, C
 /** Bonded gateways and each project's bond; empty while the chain can't be read, so a badge never blocks a page. */
 export const getGatewayBonds = cache(async (): Promise<GatewayBonds> => {
   try {
-    return await gatewayBondsCached();
+    return await limitedAtBuild(gatewayBondsCached);
   } catch (e) {
     console.error("gateway bonds failed", e);
     await retrySoon();

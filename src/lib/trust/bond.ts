@@ -3,6 +3,7 @@ import { eq, inArray } from "drizzle-orm";
 import { unstable_cache } from "next/cache";
 import { getAddress, isAddress, type Address, type Hex } from "viem";
 import { getDb, schema } from "@/db";
+import { limitedAtBuild } from "@/lib/prerender";
 import { SLASH_EVIDENCE, type SlashEvidence } from "@/data/bond-evidence";
 import { bondAbi, bondStanding, bondTokensFor, foldSlashLogs, lockStanding, type BondState, type FoldedSlash } from "@/lib/trust/bond-rules";
 import { badgeClient } from "@/lib/trust/badge-client";
@@ -101,7 +102,7 @@ export async function getBondRequirement() {
   const bond = bondContract();
   if (!bond) return null;
   try {
-    return { tokens: await weeklyBondTokens(await cachedSettings(bond)), usd: bondUsd() };
+    return { tokens: await limitedAtBuild(async () => weeklyBondTokens(await cachedSettings(bond))), usd: bondUsd() };
   } catch (e) {
     console.error("bond amount failed", e);
     return null;
@@ -322,7 +323,7 @@ export async function getSlashes(): Promise<SlashRecord[]> {
 /** getSlashes, or null when the list can't be read, for pages that still render without it. */
 export async function slashesOrNull() {
   try {
-    return await getSlashes();
+    return await limitedAtBuild(getSlashes);
   } catch (e) {
     console.error("bond slashes failed", e);
     return null;
