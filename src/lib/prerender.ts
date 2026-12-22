@@ -1,5 +1,6 @@
 import "server-only";
 import { unstable_cache } from "next/cache";
+import { PHASE_PRODUCTION_BUILD } from "next/constants";
 import { connection } from "next/server";
 
 // Pages built from cached reads are rendered once and served to every visitor from the cache, then rebuilt in the
@@ -26,4 +27,25 @@ const soon = unstable_cache(async () => null, ["retry-soon"], { revalidate: 60 }
  */
 export async function retrySoon() {
   await soon();
+}
+
+/**
+ * For a read a page can't do without. When it fails while the site is being built, there is no earlier page to keep
+ * and a throw would stop the whole build: the page gets `fallback` instead and is rebuilt a minute later. At any other
+ * time the error is thrown as before, and Next keeps serving the page it already has.
+ */
+export async function orFallbackAtBuild<T, F>(
+  read: () => Promise<T>,
+  fallback: F,
+  what: string,
+  { phase = process.env.NEXT_PHASE, retry = retrySoon }: { phase?: string; retry?: () => Promise<void> } = {},
+): Promise<T | F> {
+  try {
+    return await read();
+  } catch (e) {
+    if (phase !== PHASE_PRODUCTION_BUILD) throw e;
+    console.error(`${what} failed during the build`, e instanceof Error ? e.message : e);
+    await retry();
+    return fallback;
+  }
 }

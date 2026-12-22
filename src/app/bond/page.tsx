@@ -7,6 +7,7 @@ import { BURN_DEAD } from "@/lib/payments/burn";
 import { TOKEN } from "@/lib/constants";
 import { PageHead } from "@/components/page-head";
 import { getGatewayBonds } from "@/lib/directory/queries";
+import { orFallbackAtBuild } from "@/lib/prerender";
 
 export const metadata: Metadata = {
   title: "Provider bond",
@@ -18,11 +19,45 @@ const days = (seconds: number) => {
   return `${d} day${d === 1 ? "" : "s"}`;
 };
 
+const UNREAD = "unread" as const;
+
+/** What a build shows when it couldn't read the bond's settings from the chain. The page is rebuilt a minute later. */
+function BondUnread({ contract }: { contract: string }) {
+  return (
+    <div className="mx-auto max-w-6xl px-4 sm:px-6 [&>p]:max-w-3xl">
+      <PageHead label="Provider bond" title="Creators with something to lose" link={{ href: "/dashboard#bond", label: "Add a bond" }}>
+        A creator can lock {TOKEN.symbol} as a bond, and their APIs show as{" "}
+        <span className="inline-block whitespace-nowrap">
+          <BondedBadge />.
+        </span>{" "}
+        If one doesn&apos;t deliver, part is slashed.
+      </PageHead>
+      <p className="text-muted">
+        The bond&apos;s settings couldn&apos;t be read from the chain just now. This page reads them again within a minute.
+      </p>
+      <p className="mt-4 text-muted">
+        The bond contract on {TOKEN.chainName}:{" "}
+        <a href={`${TOKEN.explorer}/address/${contract}`} target="_blank" rel="noreferrer" className="font-mono text-xs break-all underline hover:text-ink">
+          {contract}
+        </a>
+      </p>
+    </div>
+  );
+}
+
 export default async function BondPage() {
   if (!bondEnabled()) notFound();
   const contract = bondContract()!;
-  const [settings, bonds, slashes, requirement] = await Promise.all([getBondSettings(), getGatewayBonds(), slashesOrNull(), getBondRequirement()]);
+  // The settings are read from the public RPC, which can refuse a build's burst of reads (429). That used to stop the
+  // whole build at this page.
+  const [settings, bonds, slashes, requirement] = await Promise.all([
+    orFallbackAtBuild(getBondSettings, UNREAD, "bond settings"),
+    getGatewayBonds(),
+    slashesOrNull(),
+    getBondRequirement(),
+  ]);
   if (!settings) notFound();
+  if (settings === UNREAD) return <BondUnread contract={contract} />;
   const now = Math.floor(Date.now() / 1000);
   const refundWallet = bondRefundWallet();
   const bonded = Object.entries(bonds.byProject).filter(([slug, b]) => b.bonded && !bonds.carried[slug]?.hiddenUntil);
