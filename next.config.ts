@@ -8,7 +8,11 @@ const signedIn = { type: "cookie" as const, key: "autonomo_session" };
 const nextConfig: NextConfig = {
   // PGlite ships WASM + data files that must be loaded from node_modules at runtime.
   serverExternalPackages: ["@electric-sql/pglite"],
-  images: { remotePatterns: [{ protocol: "https", hostname: "**" }] },
+  // No page has its pictures resized (they are plain <img> tags), so the resizer takes nothing: no other site's
+  // pictures and none of ours, only the build's own files, which Next.js always lets in. Keep both lists here. Without
+  // localPatterns it takes every picture on this site, and `unoptimized` doesn't close it, because Vercel's build
+  // adapter ignores it. A page that needs next/image adds the exact paths it uses. image-resizer.test.ts checks this.
+  images: { remotePatterns: [], localPatterns: [] },
   // The ERC-8004 agent registration file, readable from agent explorers in the browser.
   async headers() {
     // The public API routes that are cached whole can't have an OPTIONS handler of their own (see cachedRoute in
