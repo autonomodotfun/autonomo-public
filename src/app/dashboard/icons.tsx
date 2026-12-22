@@ -33,3 +33,15 @@ export const Tick = () => (
     <path d="M5 12.5l4.5 4.5L19 7.5" />
   </svg>
 );
+
+export const Exit = () => (
+  <svg {...line} strokeWidth="1.8" className="size-[17px] shrink-0">
+    <path d="M9 20H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h3M15.5 16.5L20 12l-4.5-4.5M20 12H9" />
+  </svg>
+);
+
+export const Wallet = () => (
+  <svg {...line} strokeWidth="1.8" className="size-5">
+    <path d="M17 8V5H6.2A2.2 2.2 0 0 0 4 7.2V17a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7a2 2 0 0 0-2-2H5M16 13.5h.01" />
+  </svg>
+);

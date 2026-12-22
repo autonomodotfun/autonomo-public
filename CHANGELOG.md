@@ -5,12 +5,13 @@ repo gets a copy of each release.
 
 ## December 22, 2026
 
-- **A simpler dashboard: your APIs in one list.** Signed in, creators now see one table with a row for each API: what it
-  earned today, in the last 7 days and in all, a dot that says how it's doing and, when there's something to do about it,
-  a link to that one thing. With more than one API, the first row adds them up. Where you get paid, your bond and your
-  ref code are in one row under the list: each shows how it stands and opens in a window. The account you're signed in
-  with has a box at the top, with your wallet to copy and the way out. The 30-day chart and the latest payments left this
-  page: each API's own page has its payments and a chart of its last 14 days.
+- **A simpler dashboard: your APIs in one list.** Signed in, creators now see one table with a row for each API: what
+  it earned today, in the last 7 days and in all, a dot that says how it's doing and, when there's something to do
+  about it, a link to that one thing. With more than one API, the first row adds them up. Where you get paid, your bond
+  and your ref code are in one row under the list: each shows how it stands and opens in a window. The account you're
+  signed in with has a box at the top, with your wallet to copy and the way out, and under it the buttons to list
+  another API or several at once. The 30-day chart and the latest payments left this page: each API's own page has its
+  payments and a chart of its last 14 days.
 
 - **The dashboard's 7 days are counted one way.** The total counted whole days on UTC, and each API's line the last 7
   times 24 hours, so the two didn't always add up. Both now count today and the six days before it, on UTC.

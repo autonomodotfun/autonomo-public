@@ -69,7 +69,10 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
             <p className="font-mono text-xs tracking-wide text-accent uppercase">Your dashboard</p>
             <h1 className="heading page-title mt-4">Your APIs</h1>
           </div>
-          <Box owner={owner} className="w-full sm:w-[23rem]" />
+          <div className="w-full sm:w-[23rem] md:w-[26rem]">
+            <Box owner={owner} />
+            {apis.length > 0 && <ListMore />}
+          </div>
         </header>
 
         {!platform.robinhood && (
@@ -98,6 +101,21 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           </Suspense>
         )}
       </div>
+    </div>
+  );
+}
+
+/** Listing more. At the top, where a long list can't push it out of sight. */
+function ListMore() {
+  const button = "inline-flex h-11 grow items-center justify-center px-3 whitespace-nowrap sm:h-10 sm:px-4";
+  return (
+    <div className="mt-3 flex flex-wrap gap-2">
+      <Link href="/dashboard/new" className={`btn-brand gap-2 text-sm ${button}`}>
+        <Plus /> List another API
+      </Link>
+      <Link href="/dashboard/bulk" className={`rounded-md border border-line text-[15px] font-medium hover:border-faint ${button}`}>
+        <span className="sr-only">List </span>Several at once
+      </Link>
     </div>
   );
 }
@@ -132,14 +150,6 @@ function List({ apis }: { apis: Api[] }) {
             <dl>{tokens}</dl>
           </li>
         )}
-        <li className="flex items-center justify-between gap-4 px-4 py-3.5 md:px-5">
-          <Link href="/dashboard/new" className="flex items-center gap-2.5 font-medium text-accent underline-offset-4 hover:underline">
-            <Plus /> List another API
-          </Link>
-          <Link href="/dashboard/bulk" className="text-[15px] text-muted underline-offset-4 hover:text-ink hover:underline">
-            or <span className="sr-only">list </span>several at once
-          </Link>
-        </li>
       </ul>
     </div>
   );
@@ -178,13 +188,13 @@ function Row({ api, only }: { api: Api; only: boolean }) {
             {also && (
               <>
                 <Dot />
-                <span className="text-muted max-sm:block sm:whitespace-nowrap">{also}</span>
+                <span className="text-muted max-lg:block lg:whitespace-nowrap">{also}</span>
               </>
             )}
             {api.ask && (
               <>
                 <Dot />
-                <Link href={api.ask.href} className="relative z-10 text-accent underline-offset-4 hover:underline max-sm:block sm:whitespace-nowrap">
+                <Link href={api.ask.href} className="relative z-10 text-accent underline-offset-4 hover:underline max-lg:block lg:whitespace-nowrap">
                   {api.ask.label}&nbsp;<span aria-hidden>→</span>
                 </Link>
               </>
@@ -208,9 +218,9 @@ function Row({ api, only }: { api: Api; only: boolean }) {
   );
 }
 
-/** Between two things said on one line. On a phone each has a line of its own. */
+/** Between two things said on one line. On a phone or a tablet each has a line of its own. */
 const Dot = () => (
-  <span aria-hidden className="px-1.5 text-faint max-sm:hidden">
+  <span aria-hidden className="px-1.5 text-faint max-lg:hidden">
     ·
   </span>
 );

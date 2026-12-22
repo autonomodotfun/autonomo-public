@@ -72,7 +72,7 @@ export default function LaunchGuidePage() {
           <Step n={2} title="Paste your API's address">
             <p>
               Paste your API&apos;s address in the field and choose <b>List it</b>. If you already have an API here, choose{" "}
-              <b>List another API</b> under your list instead. The form that opens has three short steps: your API, your
+              <b>List another API</b> at the top instead. The form that opens has three short steps: your API, your
               price, then a review before you list it.
             </p>
             <Shot src="/docs/launch/2-dashboard.png" width={768} height={498} alt="The dashboard before your first API: how it works in three steps, and a field for your API's address with a List it button" caption="Your dashboard before the first API. The account you're signed in with is at the top right." />
