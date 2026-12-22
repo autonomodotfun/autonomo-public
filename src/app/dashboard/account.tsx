@@ -5,11 +5,10 @@ import { useRouter } from "next/navigation";
 import { usePrivy } from "@privy-io/react-auth";
 import { CopyButton } from "@/components/copy-button";
 import { shortAddr } from "@/lib/gateway/gateway-format";
-import { CopyIcon, Exit, Tick, Wallet } from "./icons";
+import { CopyIcon, Tick, Wallet } from "./icons";
 
-// Who is signed in, in one box: the name they know themselves by, their wallet with a copy button, and the way out.
-// The session holds only the wallet's address. The name is what they signed in with, which Privy knows in the browser,
-// so it joins a moment after the page does; a wallet sign-in has no name and shows the address in its place.
+// Who is signed in, in one row: their wallet's address with a button to copy it, and the way out. The address is what
+// the session holds and where their APIs get paid unless they choose a Safe, however they signed in.
 
 type Props = { owner: string };
 
@@ -21,43 +20,36 @@ const endSession = () => fetch("/api/auth/logout", { method: "POST" }).then(
 
 /** For a wallet sign-in, on a deployment without Privy. */
 export function Account(props: Props) {
-  return <Box {...props} name={null} ready signOut={endSession} />;
+  return <Row {...props} signOut={endSession} />;
 }
 
 /** With Privy: signs out of both Privy and the Autonomo session. */
 export function PrivyAccount(props: Props) {
-  const { ready, user, logout } = usePrivy();
-  // A browser can hold a Privy account and be signed in here with another wallet: that account's name isn't this one's.
-  const theirs = user?.linkedAccounts.some((a) => a.type === "wallet" && a.address.toLowerCase() === props.owner);
-  const name = theirs ? (user?.email?.address ?? user?.google?.email ?? (user?.twitter?.username ? `@${user.twitter.username}` : null)) : null;
-  return <Box {...props} name={name} ready={ready} signOut={async () => (await Promise.all([endSession(), logout().catch(() => {})]))[0]} />;
+  const { logout } = usePrivy();
+  return <Row {...props} signOut={async () => (await Promise.all([endSession(), logout().catch(() => {})]))[0]} />;
 }
 
-/** `ready` says that `name` won't change any more: until then the circle beside it stays empty. */
-function Box({ owner, name, ready, signOut }: Props & { name: string | null; ready: boolean; signOut: () => Promise<boolean> }) {
+function Row({ owner, signOut }: Props & { signOut: () => Promise<boolean> }) {
   const router = useRouter();
   const [leaving, leave] = useTransition();
   const [failed, setFailed] = useState(false);
   return (
-    <section aria-label="Your account" className="flex min-h-[66px] items-center rounded-xl border border-line bg-surface">
-      <span aria-hidden className="ml-3 grid size-10 shrink-0 place-items-center rounded-full bg-accent-soft text-lg leading-none font-semibold text-brand max-[350px]:hidden">
-        {name ? name.match(/[\p{L}\p{N}]/u)?.[0].toUpperCase() : ready && <Wallet />}
+    <section aria-label="Your account" className="flex items-center gap-3.5 sm:gap-4">
+      <span aria-hidden className="grid size-11 shrink-0 place-items-center rounded-full bg-brand text-on-brand max-[350px]:hidden sm:size-[52px]">
+        <Wallet />
       </span>
-      <div className="mx-3 min-w-0 flex-1">
-        <p className={`truncate text-base leading-tight font-medium ${name ? "" : "font-mono"}`} title={name ?? undefined}>
-          <span className="sr-only">Signed in as </span>
-          {name ?? shortAddr(owner)}
+      <div className="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
+        <p className="truncate font-mono text-[17px] font-semibold sm:text-xl" title={owner}>
+          <span className="sr-only">Signed in with wallet </span>
+          {shortAddr(owner)}
         </p>
-        <p className="mt-0.5 flex items-center gap-1 text-[15px] leading-tight text-muted">
-          {name ? <span className="font-mono">{shortAddr(owner)}</span> : "Your wallet"}
-          <CopyButton
-            text={owner}
-            label="Copy your wallet address"
-            caption={<CopyIcon />}
-            done={<Tick />}
-            className="relative grid size-6 shrink-0 cursor-pointer place-items-center rounded-md after:absolute after:-inset-2 hover:bg-line hover:text-ink"
-          />
-        </p>
+        <CopyButton
+          text={owner}
+          label="Copy your wallet address"
+          caption={<><CopyIcon /><span className="max-sm:hidden">Copy</span></>}
+          done={<><Tick /><span className="max-sm:hidden">Copied</span></>}
+          className="relative flex h-8 shrink-0 cursor-pointer items-center gap-2 rounded-md px-2 text-[15px] text-muted after:absolute after:-inset-1.5 hover:bg-line hover:text-ink"
+        />
       </div>
       <button
         type="button"
@@ -69,9 +61,8 @@ function Box({ owner, name, ready, signOut }: Props & { name: string | null; rea
             if (out) router.refresh();
           })
         }
-        className="flex shrink-0 cursor-pointer items-center gap-2 self-stretch rounded-r-[11px] border-l border-line px-4 text-[15px] text-muted hover:bg-line hover:text-ink focus-visible:-outline-offset-2! disabled:opacity-50"
+        className="h-11 shrink-0 cursor-pointer rounded-md border border-line px-4 text-[15px] font-medium hover:border-faint disabled:opacity-50 sm:h-10"
       >
-        <Exit />
         {leaving ? "Signing out…" : failed ? "Try again" : "Sign out"}
       </button>
     </section>

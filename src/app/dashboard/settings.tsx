@@ -81,20 +81,18 @@ export function Settings({ items, className = "" }: { items: Setting[]; classNam
   if (items.length === 0) return null;
   return (
     <>
-      <ul className={`grid gap-px overflow-hidden rounded-xl border border-line bg-line sm:auto-cols-fr sm:grid-flow-col ${className}`}>
+      <ul className={`grid md:auto-cols-fr md:grid-flow-col md:gap-x-10 ${className}`}>
         {items.map((i) => (
-          <li key={i.id} id={i.id} className="min-w-0 scroll-mt-[50vh] bg-bg">
+          <li key={i.id} id={i.id} className="min-w-0 scroll-mt-[50vh] border-t border-line last:border-b md:border-b">
             <button
               type="button"
               ref={(el) => void (cells.current[i.id] = el)}
               aria-haspopup="dialog"
               onClick={() => setOpen(i.id)}
-              className="group flex h-full w-full cursor-pointer items-center justify-between gap-4 px-4 py-3.5 text-left hover:bg-surface focus-visible:-outline-offset-2! md:px-5"
+              className="group flex h-full w-full cursor-pointer items-center gap-3 py-4 text-left"
             >
-              <span className="min-w-0">
-                <span className="block text-sm text-muted">{i.name}</span>
-                <span className="mt-0.5 block text-base">{i.now}</span>
-              </span>
+              <span className="shrink-0 text-muted group-hover:text-ink">{i.name}</span>
+              <span className="min-w-0 flex-1 font-medium max-md:text-right">{i.now}</span>
               <Chevron />
             </button>
           </li>

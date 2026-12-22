@@ -5,6 +5,10 @@ repo gets a copy of each release.
 
 ## December 22, 2026
 
+- **The dashboard, calmer and at full width.** The page opens with who you are and your APIs, and what they all earned
+  is now the last line of the list. The account box became one row: your wallet's address with a button to
+  copy it, and the way out.
+
 - **A simpler dashboard: your APIs in one list.** Signed in, creators now see one table with a row for each API: what
   it earned today, in the last 7 days and in all, a dot that says how it's doing and, when there's something to do
   about it, a link to that one thing. With more than one API, the first row adds them up. Where you get paid, your bond

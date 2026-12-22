@@ -31,8 +31,8 @@ import { RefCodePanel } from "./ref-code";
 import { Settings, type Setting } from "./settings";
 import { SignedOut } from "./signed-out";
 
-// A signed-in creator's dashboard is one list: what all their APIs earned in its first row, then a row per API with
-// its light, its numbers and the one thing worth doing about it. Under it, what is set once (where they get paid, the
+// A signed-in creator's dashboard is one list: a row per API with its light, its numbers and the one thing worth doing
+// about it, and what they all earned in its last row. Under it, what is set once (where they get paid, the
 // bond, the ref code) shows how it stands and opens in a window. An API's own page has its payments, its last 14 days
 // and its settings. The list needs only the database: what is read from a chain arrives after it, so a slow chain
 // never holds it up.
@@ -58,21 +58,16 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
     .sort(byNeed);
   const paidAt = gateways.map((g) => ({ slug: g.slug, name: g.name, holder: payeeOf(g) }));
   const burn = burnPercent();
-  const Box = privyEnabled() ? PrivyAccount : Account;
+  const Who = privyEnabled() ? PrivyAccount : Account;
 
   return (
     <div className="mx-auto max-w-6xl px-4 sm:px-6">
       <ResumeLaunch />
-      <div className="max-w-4xl pt-14 sm:pt-20">
-        <header className="flex flex-wrap items-end justify-between gap-x-6 gap-y-5">
-          <div>
-            <p className="font-mono text-xs tracking-wide text-accent uppercase">Your dashboard</p>
-            <h1 className="heading page-title mt-4">Your APIs</h1>
-          </div>
-          <div className="w-full sm:w-[23rem] md:w-[26rem]">
-            <Box owner={owner} />
-            {apis.length > 0 && <ListMore />}
-          </div>
+      <div className="pt-7 sm:pt-11">
+        <Who owner={owner} />
+        <header className="mt-9 flex flex-wrap items-center justify-between gap-x-6 gap-y-5 sm:mt-13">
+          <h1 className="heading page-title">Your APIs</h1>
+          {apis.length > 0 && <ListMore />}
         </header>
 
         {!platform.robinhood && (
@@ -87,13 +82,13 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
         ) : (
           <>
             <List apis={apis} />
-            <p className="mt-3 text-sm text-pretty text-muted">
+            <p className="mt-3.5 text-[15px] text-pretty text-muted">
               {burn ? `What you keep after the ${burn}% burn. It usually reaches your wallet within a day.` : "What agents paid you."} Days run on UTC.
             </p>
           </>
         )}
 
-        <Settings items={settings(owner, paidAt, params)} className="mt-8" />
+        <Settings items={settings(owner, paidAt, params)} className="mt-10" />
 
         {owner === OFFICIAL_OWNER && quotaEnabled() && (
           <Suspense>
@@ -109,8 +104,8 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
 function ListMore() {
   const button = "inline-flex h-11 grow items-center justify-center px-3 whitespace-nowrap sm:h-10 sm:px-4";
   return (
-    <div className="mt-3 flex flex-wrap gap-2">
-      <Link href="/dashboard/new" className={`btn-brand gap-2 text-sm ${button}`}>
+    <div className="flex w-full flex-wrap gap-2 sm:w-auto">
+      <Link href="/dashboard/new" className={`gap-2 rounded-md bg-ink text-[15px] font-medium text-bg hover:bg-paper ${button}`}>
         <Plus /> List another API
       </Link>
       <Link href="/dashboard/bulk" className={`rounded-md border border-line text-[15px] font-medium hover:border-faint ${button}`}>
@@ -123,67 +118,80 @@ function ListMore() {
 // ---------- the list ----------
 
 function List({ apis }: { apis: Api[] }) {
-  const total = { today: addUp(apis.map((a) => a.today)), week: addUp(apis.map((a) => a.week)), all: addUp(apis.map((a) => a.all)) };
+  // With one API its own row is the total.
   const only = apis.length === 1;
-  // With one API its own row is the total, so the tokens get a line of their own only when the row is in dollars.
-  const tokens = total.all.tokens !== "0" && !(only && inTokens(total)) && <Totals label={`plus ${TOKEN.symbol}`} of={total} show={(s) => fmtTokens(s.tokens)} />;
   return (
-    <div className="mt-8 overflow-hidden rounded-xl border border-line">
-      <div aria-hidden className={`hidden gap-4 border-b border-line bg-surface px-5 py-2.5 text-sm font-medium text-muted md:grid ${COLS}`}>
+    <div className="mt-7 border-b border-line sm:mt-9">
+      <div aria-hidden className={`hidden gap-4 pb-3 text-[15px] text-muted md:grid ${COLS}`}>
         <span>API</span>
         <span className="text-right">Today</span>
         <span className="text-right">7 days</span>
         <span className="text-right">All time</span>
       </div>
-      {!only && (
-        <dl className="border-b border-line px-4 py-3.5 md:px-5">
-          <Totals label="All APIs" of={total} show={(s) => fmtDollars(s.usd)} main />
-          {tokens}
-        </dl>
-      )}
-      <ul className="divide-y divide-line">
+      <ul className="divide-y divide-line border-t border-line">
         {apis.map((a) => (
           <Row key={a.slug} api={a} only={only} />
         ))}
-        {only && tokens && (
-          <li className="px-4 py-3 md:px-5">
-            <dl>{tokens}</dl>
-          </li>
-        )}
       </ul>
+      {!only && <Total of={{ today: addUp(apis.map((a) => a.today)), week: addUp(apis.map((a) => a.week)), all: addUp(apis.map((a) => a.all)) }} />}
     </div>
   );
 }
 
+type Sums = { today: Sum; week: Sum; all: Sum };
+
 /** Whether these earnings read in tokens: nothing was ever paid in dollars. */
 const inTokens = (e: { all: Sum }) => e.all.usd === "0" && e.all.tokens !== "0";
 
-/** One API. The whole row opens its page; its one thing to do, if any, has a link of its own. */
-function Row({ api, only }: { api: Api; only: boolean }) {
-  const tokens = inTokens(api);
-  // The columns hold one currency, so a row in dollars says in words what the week brought in tokens. With one API the
-  // line under it says so.
-  const also = !tokens && !only && api.week.tokens !== "0" && `plus ${fmtTokens(api.week.tokens)} ${TOKEN.symbol}`;
-  const amount = (s: Sum) => (tokens ? fmtTokens(s.tokens) : fmtDollars(s.usd));
+/** The columns hold one currency, so a row in dollars says in words what the week brought in tokens. */
+const plusTokens = (e: Sums) => !inTokens(e) && e.week.tokens !== "0" && `plus ${fmtTokens(e.week.tokens)} ${TOKEN.symbol}`;
+
+/** A row's three amounts. A phone has room for the week's. */
+function Amounts({ of, total = false }: { of: Sums; total?: boolean }) {
+  const tokens = inTokens(of);
   const cell = (label: string, s: Sum, main = false) => {
     const nothing = (tokens ? s.tokens : s.usd) === "0";
     return (
-      <p className={`text-right font-mono ${main ? "text-[15px] leading-5" : "text-sm max-md:hidden"} ${nothing ? "text-faint" : main ? "font-medium" : "text-muted"}`}>
+      <p className={`text-right font-mono ${main ? "text-base" : "text-[15px] max-md:hidden"} ${nothing ? "text-faint" : main ? "font-medium" : total ? "" : "text-muted"}`}>
         <span className="sr-only">{label} </span>
-        {amount(s)}
+        {tokens ? fmtTokens(s.tokens) : fmtDollars(s.usd)}
         {tokens && <span className="block font-sans text-sm font-normal text-muted">{TOKEN.symbol}</span>}
       </p>
     );
   };
   return (
-    <li className={`group relative grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 px-4 py-4 hover:bg-surface md:px-5 ${COLS}`}>
-      <div className="flex min-w-0 items-start gap-3">
-        <span aria-hidden className={`mt-2 size-2 shrink-0 rounded-full ${DOT[api.tone]}`} />
+    <>
+      {cell("Today", of.today)}
+      {cell("7 days", of.week, true)}
+      {cell("All time", of.all)}
+    </>
+  );
+}
+
+/** What a phone's one number leaves out. */
+function Rest({ of }: { of: Sums }) {
+  const amount = (s: Sum) => (inTokens(of) ? `${fmtTokens(s.tokens)} ${TOKEN.symbol}` : fmtDollars(s.usd));
+  return (
+    <p className="mt-0.5 text-[15px] text-muted md:hidden">
+      {amount(of.today)} today, {amount(of.all)} all time
+    </p>
+  );
+}
+
+const ROW = `grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 py-[18px] ${COLS}`;
+
+/** One API. The whole row opens its page; its one thing to do, if any, has a link of its own. */
+function Row({ api, only }: { api: Api; only: boolean }) {
+  const also = plusTokens(api);
+  return (
+    <li className={`group relative ${ROW}`}>
+      <div className="flex min-w-0 items-start gap-3.5">
+        <span aria-hidden className={`mt-2 size-[9px] shrink-0 rounded-full ${DOT[api.tone]}`} />
         <div className="min-w-0">
-          <Link href={`/dashboard/${api.slug}`} className="font-medium break-words after:absolute after:inset-0">
+          <Link href={`/dashboard/${api.slug}`} className="text-[17px] font-medium break-words underline-offset-4 group-hover:underline after:absolute after:inset-0">
             {api.name}
           </Link>
-          <p className={`mt-0.5 text-sm ${api.tone === "red" ? "text-warn" : "text-muted"}`}>
+          <p className={`mt-0.5 text-[15px] ${api.tone === "red" ? "text-warn" : "text-muted"}`}>
             {api.says}
             {also && (
               <>
@@ -200,17 +208,11 @@ function Row({ api, only }: { api: Api; only: boolean }) {
               </>
             )}
           </p>
-          {/* A phone has room for one number a row. With one API there is no first row to say the other two. */}
-          {only && api.all.paid > 0 && (
-            <p className="mt-0.5 text-sm text-muted md:hidden">
-              {amount(api.today)} {tokens && TOKEN.symbol} today, {amount(api.all)} all time
-            </p>
-          )}
+          {/* With one API there is no total to say it. */}
+          {only && api.all.paid > 0 && <Rest of={api} />}
         </div>
       </div>
-      {cell("Today", api.today)}
-      {cell("7 days", api.week, true)}
-      {cell("All time", api.all)}
+      <Amounts of={api} />
       <span className="justify-self-end max-md:hidden">
         <Chevron />
       </span>
@@ -225,29 +227,19 @@ const Dot = () => (
   </span>
 );
 
-function Totals({ label, of, show, main = false }: { label: string; of: { today: Sum; week: Sum; all: Sum }; show: (s: Sum) => string; main?: boolean }) {
-  const number = `text-right font-mono ${main ? "text-[15px]" : "text-sm text-muted"}`;
+/** All the APIs together, as the last line of the list. */
+function Total({ of }: { of: Sums }) {
+  const also = plusTokens(of);
   return (
-    <div className={`grid grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-4 py-0.5 ${COLS}`}>
-      <dt className={main ? "font-medium" : "text-sm text-muted"}>
-        {label}
-        {main && <span className="md:hidden"> this week</span>}
-      </dt>
-      <dd className={`max-md:hidden ${number}`}>
-        <span className="sr-only">Today </span>
-        {show(of.today)}
-      </dd>
-      <dd className={`${number} ${main ? "font-medium" : ""}`}>
-        <span className="sr-only">7 days </span>
-        {show(of.week)}
-      </dd>
-      <dd className={`max-md:hidden ${number}`}>
-        <span className="sr-only">All time </span>
-        {show(of.all)}
-      </dd>
-      <dd className="col-span-full mt-0.5 text-sm text-muted md:hidden">
-        {show(of.today)} today, {show(of.all)} all time
-      </dd>
+    <div className={`border-t border-faint ${ROW}`}>
+      <div className="min-w-0">
+        <p className="text-[17px] font-medium">
+          Total<span className="md:hidden"> this week</span>
+        </p>
+        {also && <p className="mt-0.5 text-[15px] text-muted">{also} this week</p>}
+        <Rest of={of} />
+      </div>
+      <Amounts of={of} total />
     </div>
   );
 }

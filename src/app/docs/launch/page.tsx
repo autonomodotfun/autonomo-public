@@ -75,7 +75,7 @@ export default function LaunchGuidePage() {
               <b>List another API</b> at the top instead. The form that opens has three short steps: your API, your
               price, then a review before you list it.
             </p>
-            <Shot src="/docs/launch/2-dashboard.png" width={768} height={498} alt="The dashboard before your first API: how it works in three steps, and a field for your API's address with a List it button" caption="Your dashboard before the first API. The account you're signed in with is at the top right." />
+            <Shot src="/docs/launch/2-dashboard.png" width={768} height={570} alt="The dashboard before your first API: how it works in three steps, and a field for your API's address with a List it button" caption="Your dashboard before the first API. The account you're signed in with is at the top." />
           </Step>
           <Step n={3} title="Step 1: name it and pick its paid address">
             <ul className="list-disc space-y-1 pl-5">
