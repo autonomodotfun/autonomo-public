@@ -2,8 +2,8 @@
 // attached to their traders, in the index's own database. See _smindex.js.
 //
 // Env: SM_DATABASE_URL (the index's own Neon database), CRON_SECRET, and optionally SM_RPC_URL (a Robinhood Chain RPC of
-// its own; the public one otherwise) and CHART_DATABASE_URL (Token Chart's database, for ETH's price at each trade's
-// time). Vercel calls it with `Authorization: Bearer $CRON_SECRET`; anyone else gets 401.
+// its own; the public one otherwise). Token Chart's database is never opened here: this run comes every minute, and would
+// keep it from ever sleeping. Vercel calls it with `Authorization: Bearer $CRON_SECRET`; anyone else gets 401.
 //
 // After the trades come the launches of the same blocks: the wallets each one exempted from its anti-snipe tax, whose
 // gains on that token don't count (_smlaunch.js).
@@ -12,7 +12,6 @@
 // through ALERT_TELEGRAM_CHAT_ID and TELEGRAM_BOT_TOKEN (_alert.js; without them, only the log).
 
 import { timingSafeEqual } from "node:crypto";
-import { neonDb } from "./_chartstore.js";
 import { alertTeam } from "./_alert.js";
 import { sendJson } from "./_lib.js";
 import { runSmIndex } from "./_smindex.js";
@@ -49,7 +48,7 @@ export default async function handler(req, res) {
   if (!db) return sendJson(res, 200, { ok: true, skipped: "SM_DATABASE_URL isn't set." });
   try {
     const started = Date.now();
-    const run = await runSmIndex(db, { chartDb: neonDb(), budgetMs: 45_000 });
+    const run = await runSmIndex(db, { budgetMs: 45_000 });
     if (!run.skipped) run.exempted = await runLaunches(db, { deadline: started + 45_000 });
     console.log("smart money index", JSON.stringify(run));
     await watch(db, { ok: true, run });

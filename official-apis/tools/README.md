@@ -71,7 +71,8 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
 - `SM_DATABASE_URL` (the Smart Money index): its own Neon database, which the index sets up on first use. Without it
   the index does nothing. `SM_RPC_URL` is optional: a Robinhood Chain RPC for the index alone, which otherwise reads the
   public one, never `ROBINHOOD_RPC_URL` (following every block all day would use up that provider's monthly allowance).
-  It also reads `CHART_DATABASE_URL` for ETH's price at each trade's time, and runs with the same `CRON_SECRET`.
+  It keeps the ETH/USD rounds it values trades with in that database too (`api/_smeth.js`), and never opens Token
+  Chart's: running every minute, it would keep that one from ever sleeping. It runs with the same `CRON_SECRET`.
 - `ALERT_TELEGRAM_CHAT_ID` and `TELEGRAM_BOT_TOKEN` (alerts, `api/_alert.js`): the team chat that hears when the Smart
   Money index starts failing or falls behind, and when it is back, and the bot that sends it. Without both, alerts only
   reach the log.

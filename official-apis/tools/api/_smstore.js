@@ -13,14 +13,17 @@
 //   sm_v4pools       the two currencies of each Uniswap v4 pool seen trading, read once and kept
 //   sm_exemptions    the accounts each launch exempted from its anti-snipe tax (_smlaunch.js), kept for good
 //   sm_stocks        Robinhood's Stock Tokens, with the last trades and the reference that price them (_smstocks.js)
+//   sm_eth           Chainlink's ETH/USD rounds, to value trades against ETH at their own time (_smeth.js), kept for good:
+//                    about 260 a day
 //   sm_state         the cursor, the lock, when indexing started
 //
 // Every function takes a `db` with the shape _chartstore.js describes: { query(text, params), tx([[text, params], ...]) }.
 
 import { neonDb } from "./_chartstore.js";
 
-/** Production's database, or null when SM_DATABASE_URL isn't set (then the index does nothing). */
-export const smDb = () => neonDb(process.env.SM_DATABASE_URL?.trim());
+/** Production's database, or null when SM_DATABASE_URL isn't set (then the index does nothing). The "" matters: without an
+ * address, neonDb takes Token Chart's. */
+export const smDb = () => neonDb(process.env.SM_DATABASE_URL?.trim() ?? "");
 
 export const TRADE_DAYS = 7;
 export const DAILY_DAYS = 35;
@@ -116,6 +119,7 @@ export const SM_SCHEMA = [
     ref_at bigint,
     ref_source text
   )`,
+  `create table if not exists sm_eth (t bigint primary key, usd double precision not null)`,
   `create table if not exists sm_exemptions (
     token text not null,
     account text not null,
@@ -222,6 +226,23 @@ export function writeV4Pools(pools) {
     `insert into sm_v4pools (id, currency0, currency1) select * from unnest($1::text[], $2::text[], $3::text[]) on conflict (id) do nothing`,
     [list.map(([id]) => id), list.map(([, c]) => c[0]), list.map(([, c]) => c[1])],
   ];
+}
+
+// ---------------------------------------------------------------- ETH in dollars
+
+/** Stores rounds: [{ t, usd }]. One already stored is left as it is. */
+export function writeRounds(rounds) {
+  if (!rounds.length) return null;
+  return [`insert into sm_eth (t, usd) select * from unnest($1::bigint[], $2::float8[]) on conflict (t) do nothing`, [rounds.map((r) => r.t), rounds.map((r) => r.usd)]];
+}
+
+/** The rounds from the last one before `from` to `to` (seconds), oldest first. */
+export async function smRounds(db, from, to) {
+  const rows = await db.query(
+    `(select t, usd from sm_eth where t < $1 order by t desc limit 1) union all (select t, usd from sm_eth where t >= $1 and t <= $2) order by t`,
+    [from, to],
+  );
+  return rows.map((r) => ({ t: Number(r.t), usd: Number(r.usd) }));
 }
 
 // ---------------------------------------------------------------- launch exemptions

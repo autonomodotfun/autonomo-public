@@ -72,6 +72,7 @@ const abi = parseAbi([
   "function getLaunchedToken(address token) view returns (Launch)",
   "function memeHook() view returns (address)",
   "function latestRoundData() view returns (uint80, int256, uint256, uint256, uint80)",
+  "function getRoundData(uint80) view returns (uint80, int256, uint256, uint256, uint80)",
   "function phaseId() view returns (uint16)",
   "function phaseAggregators(uint16) view returns (address)",
   "event AnswerUpdated(int256 indexed current, uint256 indexed roundId, uint256 updatedAt)",
@@ -239,13 +240,19 @@ export const meta = (p) => ({ n: p.n, venue: p.venue, tokenIs0: p.tokenIs0, toke
 // ---------------------------------------------------------------- ETH in dollars
 
 let roundCache = null;
-/** Chainlink's newest ETH/USD round on Base: { t, usd }. */
+/** Chainlink's newest ETH/USD round on Base: { id, t, usd }. */
 export async function latestRound() {
   if (roundCache && Date.now() - roundCache.at < 30_000) return roundCache.round;
   const r = await bs.readContract({ address: ETH_USD_FEED, abi, functionName: "latestRoundData" });
-  const round = { t: Number(r[3]), usd: Number(r[1]) / 1e8 };
+  const round = { id: BigInt(r[0]), t: Number(r[3]), usd: Number(r[1]) / 1e8 };
   roundCache = { at: Date.now(), round };
   return round;
+}
+
+/** These rounds of the feed, by id, oldest first: [{ id, t, usd }], without those the feed doesn't have. */
+export async function roundsById(ids, client = bs) {
+  const got = await multicall(ids.map((id) => ({ target: ETH_USD_FEED, fn: "getRoundData", args: [id] })), client);
+  return got.flatMap((r, i) => (r && Number(r[3]) > 0 ? [{ id: ids[i], t: Number(r[3]), usd: Number(r[1]) / 1e8 }] : []));
 }
 
 /** The Base block made at or just before a time, by halving: about 25 reads. */
@@ -310,7 +317,12 @@ export async function ensureEth(db, from) {
 /** ETH's dollar price at any time between `from` and `to` (seconds): the last stored round at or before it, or from
  * `extra` rounds (the newest one, read live). */
 export async function ethPricer(db, from, to, extra = []) {
-  const rounds = [...(await roundsBetween(db, from, to)), ...extra].sort((a, b) => a.t - b.t);
+  return pricerOf([...(await roundsBetween(db, from, to)), ...extra]);
+}
+
+/** ETH's dollar price at a time, from these rounds: the last one at or before it, or the oldest when none is. */
+export function pricerOf(list) {
+  const rounds = [...list].sort((a, b) => a.t - b.t);
   return (time) => {
     let lo = 0;
     let hi = rounds.length - 1;

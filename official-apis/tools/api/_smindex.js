@@ -14,8 +14,9 @@
 
 import { createPublicClient, decodeFunctionResult, defineChain, encodeFunctionData, http, parseAbi, toHex } from "viem";
 import { CURVE_BUY, CURVE_SELL, POOL_MANAGER, V4_INITIALIZE } from "./_chart.js";
-import { ethPricer, initOf, latestRound, multicall, v4Keys } from "./_chartindex.js";
+import { initOf, multicall, v4Keys } from "./_chartindex.js";
 import { addr, CHAINS, FACTORY, kindOfCode, limited, logsBetween, patient, TRANSFER, V4_SWAP } from "./_lib.js";
+import { smPricer, syncRounds } from "./_smeth.js";
 import {
   applyTrade, emptyPosition, ensureSmSchema, getSmState, guardSmCursor, knownKinds, knownPools, knownV4Pools, knownVenues, positionsOf, pruneSm, setSmState,
   smLock, smRaced, smUnlock, writeDaily, writeHourly, writeKinds, writePositions, writeTrades, writeV4Pools, writeVenues,
@@ -340,10 +341,10 @@ export async function pageWrites(db, trades) {
 // ---------------------------------------------------------------- the run
 
 /**
- * One run of the index: pages from the cursor on, until the newest block or the time is up. `chartDb` (Token Chart's
- * database) gives ETH's price at each trade's time; without it, the newest Chainlink round is used. Returns what it did.
+ * One run of the index: pages from the cursor on, until the newest block or the time is up. Each trade gets ETH's price
+ * of its own time, from the rounds the run stores first (_smeth.js). Returns what it did.
  */
-export async function runSmIndex(db, { chartDb = null, budgetMs = 45_000, now = Date.now(), read, stocks: known = null } = {}) {
+export async function runSmIndex(db, { budgetMs = 45_000, now = Date.now(), read, stocks: known = null } = {}) {
   const summary = { pages: 0, trades: 0, withTrader: 0, from: null, to: null, behindSeconds: null };
   await ensureSmSchema(db);
   if (!(await smLock(db, now + budgetMs + 15_000, now))) return { ...summary, skipped: "Another run holds the lock." };
@@ -359,7 +360,7 @@ export async function runSmIndex(db, { chartDb = null, budgetMs = 45_000, now = 
     let at = BigInt(cursor);
     summary.from = Number(at + 1n);
     let span = startSpan(await getSmState(db, "span"), await getSmState(db, "trying"), cursor);
-    const [round, stocks] = await Promise.all([latestRound(), known ?? loadStocks(db)]);
+    const [round, stocks] = await Promise.all([syncRounds(db), known ?? loadStocks(db)]);
     // Since when trades against Stock Tokens are read: the APIs say so, as they do for indexed_since.
     let stocksSince = await getSmState(db, "stocks_since");
     // A page isn't started when one as slow as the slowest so far wouldn't end within the budget: the function is
@@ -374,9 +375,7 @@ export async function runSmIndex(db, { chartDb = null, budgetMs = 45_000, now = 
       const work = async () => {
         const [page, timer] = await Promise.all([readPage(a, b), pageTimer(a, b)]);
         const [ta, tb] = [timer(a), timer(b)];
-        // Token Chart's stored rounds give each trade the price of its own time; without them, the newest round.
-        const now1 = () => round.usd;
-        const ethAt = chartDb ? await ethPricer(chartDb, ta - 60, tb, [round]).catch(() => now1) : now1;
+        const ethAt = await smPricer(db, ta - 60, tb, round);
         const { trades, kinds, venues } = await tradesOfPage(db, page, { now, timer, ethAt, stocks, read });
         const next = nextSpan(span, b - a + 1n, page.transfers);
         const writes = [
