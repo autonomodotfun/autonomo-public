@@ -5,6 +5,9 @@ repo gets a copy of each release.
 
 ## December 23, 2026
 
+- **The site is dressed for the holidays.** Snow falls behind every page, and the logo and the browser tab's icon wear a
+  Santa hat. If your device is set to reduce motion, the snow stays off.
+
 - **The official APIs now know Pons V3 launches.** Pons V3 went live on November 25, beside V2. Its tokens have no
   bonding curve: they open straight in their own Uniswap v4 pool. New Launches now lists both launchpads, Token Lookup
   prices V3 tokens, and Risk Checker runs every launch check on them. Insider Check, Holders & Bundles, Dev Wallet, Tx
