@@ -391,7 +391,7 @@ test("nothing in an answer tells anyone what to do", async () => {
 
 const launch = (over = {}) => ({ token: AAPL, curve: "0x10740330c1b6cd59baf89f011afc6b7594e9f4ad", deployer: ETH, creatorFeeRecipient: ETH, pairToken: ETH, graduationThreshold: 0n, poolFee: 8388608, tickSpacing: 200, creatorTaxBps: 0, buybackEnabled: false, phase: 2, sweptQuote: 0n, sweptTokens: 0n, sweptAt: 0n, exists: true, ...over });
 const reads = {
-  decimals: 18, symbol: "AAPL", name: "Apple • Robinhood Token", getLaunchedToken: launch({ exists: false }),
+  decimals: 18, symbol: "AAPL", name: "Apple • Robinhood Token", getLaunchedToken: launch({ exists: false }), hookOf: ETH,
   getSlot0: [2n ** 96n, 0, 2_048_500, 3000], getLiquidity: 10n ** 18n, poolKeys: [V4_KEY.currency0, V4_KEY.currency1, 3000, 60, ETH],
   factory: UNISWAP.v3Factory, token0: USDG, token1: AAPL, fee: 500, slot0: [2n ** 96n, 0], liquidity: 5n,
 };

@@ -81,7 +81,7 @@ test("the marks: forward with the index, back a few ranges a run, down to 30 day
   const CURSOR = 130_050_000n;
   const asked = [];
   const read = async (x, y) => (asked.push([x, y]), { launches: 1, rows: [{ token: a(Number(x)), account: BUNDLE1, chosen: true, tx: TX, block: Number(x), time: 1 }], from: Number(x), to: Number(y) });
-  const run = (over = {}) => runLaunches(db, { deadline: Date.now() + 60_000, read, backRanges: 2, ...over });
+  const run = (over = {}) => runLaunches(db, { deadline: Date.now() + 60_000, read, readV3: async () => [], backRanges: 2, ...over });
   const marks = async () => [await getSmState(db, "launches_from"), await getSmState(db, "launches_to")].map((v) => v && BigInt(v));
 
   assert.match((await run()).skipped, /hasn't started/);

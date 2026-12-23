@@ -25,10 +25,10 @@
 // that minted the token (otherwise whoever sent that transaction), and the creator's token moves are read from the
 // chain itself, since Base's Blockscout misses many new tokens. Creator fees aren't tracked on Base yet.
 
-import { isAddress, pad } from "viem";
+import { isAddress, pad, parseAbi } from "viem";
 import {
-  addr, addressKinds, authorized, badChain, chainNotReady, chainReady, chainRequest, checkOnChain, baseLaunchesBy, baseOrigin, blockscout, blockscoutList, CHAINS, contractName, erc20, FACTORY, findLaunch,
-  fullHistory, LAUNCHED, LAUNCHPAD_START, logsBetween, rh, sendJson, tokenMeta, TRANSFER, transferRow,
+  addr, addressKinds, authorized, badChain, chainNotReady, chainReady, chainRequest, checkOnChain, baseLaunchesBy, baseOrigin, blockscout, blockscoutList, CHAINS, contractName, erc20, FACTORY, FACTORY_V3, FEE_ESCROWS, findLaunch,
+  fullHistory, HOOK_V3, LAUNCH_RELAY, LAUNCHED, LAUNCHED_V3, LAUNCHPAD_START, LAUNCHPAD_V3_START, logsBetween, PONS_SENDERS, readLaunch, RELAY_START, RELAYED, rh, sendJson, tokenMeta, TRANSFER, transferRow, v3Record,
 } from "./_lib.js";
 import { BRIDGE } from "./_insider.js";
 import { lockFacts, lockFlags, readLocks, timeLockAt } from "./_locks.js";
@@ -36,13 +36,13 @@ import { lockFacts, lockFlags, readLocks, timeLockAt } from "./_locks.js";
 const ZERO = "0x0000000000000000000000000000000000000000";
 const DEAD = "0x000000000000000000000000000000000000dead";
 const LOCKER = "0x267444d099b10fb5ed7c3cc7b7c767adca574952"; // PonsV2LaunchLocker: no way to send tokens out
-const FEE_ESCROW = "0xd3afeb2a57f70ef218aa82451c51b2fb0416ac9e"; // PonsV2FeeEscrow: pays creator fees in ETH
 // A funder that has sent more transactions than this is an exchange or a service, not a person behind the creator.
 const SERVICE_TXS = 5000;
 const RECENT_SPAN = 9_000_000n; // ~13 days: how far launch searches look on the public RPC
 const LIST_MAX = 50; // rows of each list in the answer; totals always cover everything read
 const LOOKUPS = 3; // unknown addresses the creator sent tokens to that get a name lookup
 const TRAIL_STEPS = 4; // how far back the creator's funding is followed
+const RELAYED_READ = 60; // launches made through the relay that are looked up, newest first
 const OUTCOMES = 5; // earlier launches whose outcome is read, newest first
 const SENDERS = 8; // senders of the creator's ETH that are listed
 const SENDER_NAMES = 4; // of those, how many get a name lookup
@@ -54,6 +54,7 @@ const EXTRAS_MS = 9_000; // the further reads share this much time, so a report 
 export const DONE_BY_MS = 17_000;
 const MIN_EXTRAS_MS = 1_000; // with less time than this left, the further reads aren't started at all
 const LOCKS_MS = 4_000; // reading the creator's time locks from the lockers: two or three calls, only when there are any
+const escrowAbi = parseAbi(["function balanceOfToken(address recipient, address token) view returns (uint256)"]);
 const WETH_BASE = "0x4200000000000000000000000000000000000006";
 
 const CACHE_MS = 10 * 60_000;
@@ -64,12 +65,25 @@ const eth = (wei) => Number(wei) / 1e18;
 const low = (a) => String(a ?? "").toLowerCase();
 const list = blockscoutList;
 
-/** Tokens a wallet launched on the launchpad, read from the factory's launch events. */
+/** Where a launch hands its creator their first buy, and takes tokens from the first buyers: the curve, or on Pons V3
+ * the launch hook, which buys for the creator in the launch transaction. Later V3 trades are with the PoolManager. */
+const sourceOf = (launch) => launch.curve ?? launch.hook ?? HOOK_V3;
+
+/** Tokens a wallet launched on either launchpad, oldest first, read from the factories' launch events. */
 async function launchesBy(wallet, latest) {
   const recent = latest > RECENT_SPAN ? latest - RECENT_SPAN : 0n;
   const from = fullHistory() ? LAUNCHPAD_START : recent > LAUNCHPAD_START ? recent : LAUNCHPAD_START;
-  const logs = await logsBetween({ address: FACTORY, topics: [LAUNCHED, null, null, pad(wallet)] }, from, latest);
-  return logs.map((l) => ({ token: addr(l.topics[1]), tx: l.transactionHash, curve: addr(l.topics[2]) }));
+  const lists = await Promise.all([
+    logsBetween({ address: FACTORY, topics: [LAUNCHED, null, null, pad(wallet)] }, from, latest),
+    logsBetween({ address: FACTORY_V3, topics: [LAUNCHED_V3, null, pad(wallet)] }, from > LAUNCHPAD_V3_START ? from : LAUNCHPAD_V3_START, latest),
+  ]);
+  // Launches the relay made for this wallet carry another deployer each: the relay's events lead to them, newest first.
+  const start = from > RELAY_START ? from : RELAY_START;
+  const relayed = await logsBetween({ address: LAUNCH_RELAY, topics: [RELAYED, pad(wallet)] }, start, latest);
+  const made = await Promise.all(
+    relayed.slice(-RELAYED_READ).map((l) => logsBetween({ address: FACTORY_V3, topics: [LAUNCHED_V3, null, `0x${l.data.slice(2, 66)}`] }, BigInt(l.blockNumber), BigInt(l.blockNumber))),
+  );
+  return [...lists, ...made].flat().map(readLaunch).sort((a, b) => Number(a.block - b.block)).map((l) => ({ token: l.token, tx: l.tx, curve: sourceOf(l) }));
 }
 
 /** The earliest ETH that reached a wallet, sent directly or from inside a contract. Null when the lists hold none. */
@@ -273,36 +287,59 @@ async function checkRobinhood(token, extras = true, started = Date.now()) {
     creationTx ? blockscout(`/api/v2/transactions/${creationTx}`) : null,
   ]);
   const dev = launch?.creator ?? low(created?.from?.hash);
+  // Pons's own wallets send other people's launches: when the launch couldn't be read, the answer is that, not them.
+  if (!launch && PONS_SENDERS.has(dev)) throw new Error("the launch's creator couldn't be read");
   if (!isAddress(dev)) {
     return { status: 404, body: { error: "creator_not_found", message: "Couldn't find who created this token." } };
   }
 
-  const [moves, firstTransfer, internal, normal, balance, pendingFees, ownLaunches] = await Promise.all([
+  const waiting = (who) =>
+    // Fees wait in each launchpad's own escrow; a creator can have launched on both. Null when one can't be read.
+    Promise.all(FEE_ESCROWS.map((e) => rh.readContract({ address: e, abi: erc20, functionName: "balanceOf", args: [who] }))).then((all) => all.reduce((s, b) => s + b, 0n)).catch(() => null);
+  // Fees come in what the token trades against: for one against USDG or another token, that is kept apart from the ETH.
+  const quoteFees = async () => {
+    const [amounts, m] = await Promise.all([
+      Promise.all(FEE_ESCROWS.map((e) => rh.readContract({ address: e, abi: escrowAbi, functionName: "balanceOfToken", args: [dev, launch.quote] }))),
+      tokenMeta(launch.quote),
+    ]);
+    return { address: launch.quote, symbol: m.symbol, decimals: m.decimals, pending: amounts.reduce((s, b) => s + b, 0n) };
+  };
+  const inEth = !launch || /^0x0{40}$/.test(launch.quote);
+  const [moves, firstTransfer, internal, normal, balance, pendingFees, ownLaunches, quoteMoves, feesTo, paidIn] = await Promise.all([
     list("tokentx", { contractaddress: token, address: dev }),
     launch ? [] : list("tokentx", { contractaddress: token, page: 1, offset: 1 }),
     list("txlistinternal", { address: dev }),
     list("txlist", { address: dev }),
     rh.readContract({ address: token, abi: erc20, functionName: "balanceOf", args: [dev] }).catch(() => 0n),
-    rh.readContract({ address: FEE_ESCROW, abi: erc20, functionName: "balanceOf", args: [dev] }).catch(() => null),
+    waiting(dev),
     launchesBy(dev, latest).catch(() => null),
+    // Launched against USDG or another token: a sale pays the creator in that, not in ETH.
+    inEth ? [] : list("tokentx", { contractaddress: launch.quote, address: dev }).catch(() => null),
+    launch?.version === 3 ? v3Record(token, { fresh: true }).then((r) => low(r?.creatorFeeRecipient)).catch(() => null) : null,
+    inEth ? null : quoteFees().catch(() => ({ address: launch.quote, symbol: null, decimals: null, pending: null })),
   ]);
+  const elsewhere = feesTo && feesTo !== dev && !/^0x0{40}$/.test(feesTo) ? { address: feesTo, pending: await waiting(feesTo) } : null;
   // Where the supply first went: the bonding curve. Trades with it, or with the v4 pool, are buys and sells.
-  const launchSource = launch?.curve ?? (firstTransfer[0] ? low(firstTransfer[0].to) : null);
+  const mintedTo = firstTransfer[0] ? low(firstTransfer[0].to) : null;
+  const launchSource = launch ? sourceOf(launch) : mintedTo === FACTORY_V3 ? HOOK_V3 : mintedTo;
 
   return report({
     chain, token, meta, supply, dev, launchSource, moves, internal, normal, balance, ownLaunches,
     creator: {
       address: dev,
-      foundFrom: launch ? "launchpad launch event" : "contract creation transaction",
+      foundFrom: launch ? `launchpad launch event${launch.sender ? ", sent by Pons's Launch API for this wallet" : ""}` : "contract creation transaction",
       launchTx: launch?.tx ?? creationTx,
       launchedAt: created?.timestamp ?? null,
+      ...(launch?.through ? { through: launch.through } : {}), // the relay's contract the launch event names instead
     },
-    fees: { from: FEE_ESCROW, pending: pendingFees },
+    quoteMoves,
+    fees: { from: FEE_ESCROWS, pending: pendingFees, elsewhere, quote: paidIn },
     launchesOf: (wallet) => launchesBy(wallet, latest),
     where: "on the launchpad",
     extras,
     started,
-    launchSearch: fullHistory() ? "the launchpad's whole history" : "the last 13 days or so",
+    // Those are sent by Pons's wallets, so searching by the creator's address can't find them.
+    launchSearch: `${fullHistory() ? "the launchpad's whole history" : "the last 13 days or so"}, except launches made through Pons's Launch API`,
   });
 }
 
@@ -359,8 +396,8 @@ async function checkBase(token, extras = true, started = Date.now()) {
 }
 
 /** The report from what was read, the same on both chains. */
-async function report({ chain, token, meta, supply, dev, launchSource, moves, internal, normal, balance, ownLaunches, creator, fees, launchesOf, where, launchSearch, extras = true, started = Date.now() }) {
-  const feeFrom = fees?.from ?? null;
+async function report({ chain, token, meta, supply, dev, launchSource, moves, internal, normal, balance, ownLaunches, creator, quoteMoves = [], fees, launchesOf, where, launchSearch, extras = true, started = Date.now() }) {
+  const feeFrom = new Set(fees?.from ?? []);
 
   const unit = 10 ** meta.decimals;
   const pct = (raw) => Number((raw * 1_000_000n) / supply) / 10_000;
@@ -369,14 +406,17 @@ async function report({ chain, token, meta, supply, dev, launchSource, moves, in
   // more likely added as liquidity, so they are reported apart from sales.
   // Adding liquidity also sends ETH in, and any ETH that comes back is only the unused part, so a transaction the
   // creator paid ETH into is never counted as a sale.
-  const gotEth = new Set(internal.filter((t) => low(t.to) === dev && BigInt(t.value || 0) > 0n).map((t) => low(t.transactionHash ?? t.hash)));
-  const spentEth = new Set(normal.filter((t) => low(t.from) === dev && BigInt(t.value || 0) > 0n).map((t) => low(t.hash)));
+  // A token launched against USDG or another token pays in that: `quoteMoves` are the creator's transfers of it.
+  const gotEth = new Set([...internal, ...(quoteMoves ?? [])].filter((t) => low(t.to) === dev && BigInt(t.value || 0) > 0n).map((t) => low(t.transactionHash ?? t.hash)));
+  const spentEth = new Set([...normal, ...(quoteMoves ?? [])].filter((t) => low(t.from) === dev && BigInt(t.value || 0) > 0n).map((t) => low(t.hash)));
   const paidIn = { has: (hash) => gotEth.has(hash) && !spentEth.has(hash) };
   const rows = moves.map((t) => {
     const incoming = low(t.to) === dev;
     const other = low(incoming ? t.from : t.to);
     const raw = BigInt(t.value);
     const type = classify(incoming, other, launchSource, chain);
+    // On Pons V3 the first buy can pass through a relay's contract on its way: what arrives in the launch itself was bought.
+    if (type === "received" && creator.through && low(t.hash) === low(creator.launchTx)) return { time: iso(t.timeStamp), type: "bought", raw, counterparty: other, tx: t.hash };
     return { time: iso(t.timeStamp), type: type === "sold" && !paidIn.has(low(t.hash)) ? "pooled" : type, raw, counterparty: other, tx: t.hash };
   });
 
@@ -410,8 +450,15 @@ async function report({ chain, token, meta, supply, dev, launchSource, moves, in
 
   // Creator fees: ETH the fee escrow paid out to the creator, and what is still waiting there (Robinhood Chain only).
   const claims = internal
-    .filter((t) => feeFrom && low(t.from) === feeFrom && low(t.to) === dev && BigInt(t.value || 0) > 0n)
+    .filter((t) => feeFrom.has(low(t.from)) && low(t.to) === dev && BigInt(t.value || 0) > 0n)
     .map((t) => ({ time: iso(t.timeStamp), eth: eth(t.value), tx: t.transactionHash ?? t.hash ?? null }));
+  // The same in the launch's own quote, from its transfers: null when that is ETH, and amounts are null when unread.
+  const inQuote = fees?.quote && {
+    address: fees.quote.address,
+    symbol: fees.quote.symbol,
+    claimed: fees.quote.decimals === null || !quoteMoves ? null : Number(quoteMoves.filter((t) => feeFrom.has(low(t.from)) && low(t.to) === dev).reduce((s, t) => s + BigInt(t.value || 0), 0n)) / 10 ** fees.quote.decimals,
+    pending: fees.quote.pending === null ? null : Number(fees.quote.pending) / 10 ** fees.quote.decimals,
+  };
   const claimedEth = claims.reduce((s, c) => s + c.eth, 0);
 
   // Where the creator's ETH went, by who received it.
@@ -430,7 +477,7 @@ async function report({ chain, token, meta, supply, dev, launchSource, moves, in
 
   // Who funded the wallet: the earliest ETH that reached it, sent directly or from inside a contract.
   const firstIn = [...normal.filter((t) => t.isError !== "1"), ...internal]
-    .filter((t) => low(t.to) === dev && BigInt(t.value || 0) > 0n && low(t.from) !== feeFrom)
+    .filter((t) => low(t.to) === dev && BigInt(t.value || 0) > 0n && !feeFrom.has(low(t.from)))
     .sort((a, b) => Number(a.timeStamp) - Number(b.timeStamp))[0];
   let funding = null;
   if (firstIn) {
@@ -472,8 +519,8 @@ async function report({ chain, token, meta, supply, dev, launchSource, moves, in
   if (extras && !recipientNames) incomplete.push("ethSent.names");
   const looksLikeFees = (name) => Boolean(name && /fee|locker|escrow|reward|claim|splitter|vault/i.test(name));
   const senders = income.map((r, i) => {
-    const name = r.address === feeFrom ? "the launchpad's fee escrow" : (senderNames?.[i] ?? null);
-    return { ...r, name, likelyFees: r.address === feeFrom || looksLikeFees(name) };
+    const name = feeFrom.has(r.address) ? "the launchpad's fee escrow" : (senderNames?.[i] ?? null);
+    return { ...r, name, likelyFees: feeFrom.has(r.address) || looksLikeFees(name) };
   });
   const wethSenders = wethIn
     ? incomeBySender(dev, [], wethIn.map((t) => ({ ...t, transactionHash: t.hash }))).slice(0, SENDERS)
@@ -498,6 +545,8 @@ async function report({ chain, token, meta, supply, dev, launchSource, moves, in
   }
   if (totals.sent > 0n) flag("info", `The creator sent ${pct(totals.sent).toFixed(2)}% of the supply to other addresses: check who received it`, "creator_sent_tokens", txsOf("sent"));
   if (holds >= 5) flag("info", `The creator still holds ${holds.toFixed(2)}% of the supply`, "creator_holds");
+  if (fees?.elsewhere) flag("info", `This launch pays its creator fees to another address, ${fees.elsewhere.address}: the fees shown here are the creator's own wallet only`, "creator_fees_elsewhere", [creator.launchTx]);
+  if (inQuote?.claimed > 0) flag("info", `The creator has claimed ${inQuote.claimed.toLocaleString("en-US", { maximumFractionDigits: 4 })} ${inQuote.symbol ?? "tokens"} in creator fees`, "creator_fees_claimed", quoteMoves.filter((t) => feeFrom.has(low(t.from))).map((t) => t.hash));
   if (claimedEth > 0) flag("info", `The creator has claimed ${claimedEth.toFixed(4)} ETH in creator fees`, "creator_fees_claimed", claims.map((c) => c.tx));
   if (otherLaunches?.length) flag("warn", `The creator launched ${otherLaunches.length} other token${otherLaunches.length === 1 ? "" : "s"} ${where}`, "creator_other_launches", otherLaunches.map((l) => l.tx));
   const funderCount = funding?.funderLaunches?.count ?? 0;
@@ -527,7 +576,7 @@ async function report({ chain, token, meta, supply, dev, launchSource, moves, in
       { totalEth: sent.bridgedEth },
     );
   }
-  const paidBy = senders.find((r) => r.likelyFees && r.address !== feeFrom && r.eth > 0);
+  const paidBy = senders.find((r) => r.likelyFees && !feeFrom.has(r.address) && r.eth > 0);
   if (paidBy) flag("info", `The creator received ${paidBy.eth.toFixed(4)} ETH from ${paidBy.name}, which looks like fees`, "likely_fees_received", [paidBy.lastTx]);
   // What ran and what didn't, so a quiet answer can be told from a thin one. "Nothing stands out" only when all of it ran.
   const checks = { ran: ["creatorTokenMoves", ...(fees ? ["creatorFees"] : []), "funding"], notRun: [] };
@@ -578,6 +627,10 @@ async function report({ chain, token, meta, supply, dev, launchSource, moves, in
         claimedEth,
         pendingEth: fees.pending === null ? null : eth(fees.pending),
         claims: claims.slice(-LIST_MAX),
+        // A token against USDG or another token pays its fees in that, not in ETH: { address, symbol, claimed, pending }.
+        quote: inQuote ?? null,
+        // Pons V3: who the launch pays the fees to, when it isn't the creator's wallet. What it already claimed isn't read.
+        recipient: fees.elsewhere ? { address: fees.elsewhere.address, pendingEth: fees.elsewhere.pending === null ? null : eth(fees.elsewhere.pending) } : null,
       },
       // The biggest receivers carry their name when the explorer has one, and `bridge` when that name is a bridge's.
       ethSent: {

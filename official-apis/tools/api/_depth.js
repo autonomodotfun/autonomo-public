@@ -11,7 +11,7 @@
 // simulator to check it with (Tx Preview).
 
 import { decodeFunctionResult, encodeAbiParameters, encodeFunctionData, keccak256, parseAbi } from "viem";
-import { CHAINS, codeClient, erc20, ethUsd, FACTORY, USDG, WETH } from "./_lib.js";
+import { CHAINS, codeClient, erc20, ethUsd, FACTORY, findLaunch, quoteInV3Pool, USDG, v3Record, WETH } from "./_lib.js";
 import { allPools, ETH, fetchPairs, poolsFrom, priceFromSqrt, QUOTE_DECIMALS, quoteName, quoteUsd, UNISWAP, v4Keeps } from "./_pools.js";
 
 export const DEFAULT_SIZES = [100, 500, 1_000, 5_000];
@@ -135,7 +135,8 @@ export function refused(e) {
 /** A read that is null when the contract refuses, and throws when the chain can't be read. */
 const orNull = (promise) => promise.catch((e) => { if (refused(e)) return null; throw e; });
 
-/** The token itself and what the launchpad says of it, at the newest block. Null when there's no token here. */
+/** The token itself and what the launchpad says of it, at the newest block. Null when there's no token here. `launch` is
+ * the factory's record, or for Pons V3 the same with its pool and the pool's key (v3Record in _lib.js). */
 export async function readToken(token, client = codeClient(CHAINS.robinhood), at = null) {
   const blockNumber = at ?? (await client.getBlockNumber());
   const read = (functionName) => orNull(client.readContract({ address: token, abi: erc20, functionName, blockNumber }));
@@ -144,7 +145,8 @@ export async function readToken(token, client = codeClient(CHAINS.robinhood), at
     client.readContract({ address: FACTORY, abi: launchAbi, functionName: "getLaunchedToken", args: [token], blockNumber }),
   ]);
   if (decimals === null || Number(decimals) > 36) return null;
-  return { address: token, decimals: Number(decimals), symbol, name, block: blockNumber, blockTime: Number(block.timestamp), launch: launch.exists ? launch : null };
+  const v3 = launch.exists ? null : await v3Record(token, { client, blockNumber });
+  return { address: token, decimals: Number(decimals), symbol, name, block: blockNumber, blockTime: Number(block.timestamp), launch: launch.exists ? launch : v3 };
 }
 
 /**
@@ -162,15 +164,14 @@ export async function readPools(token, pools, ethPrice, client = codeClient(CHAI
   const launchQuote = low(launch?.pairToken);
   const launchQuoted = launch && QUOTE_DECIMALS[launchQuote] !== undefined;
   if (launchQuoted && launch.phase === PHASE_POOL) {
-    const hooks = await read(FACTORY, "memeHook");
     const [currency0, currency1] = BigInt(launchQuote) < BigInt(token.address) ? [launchQuote, token.address] : [token.address, launchQuote];
-    const key = { currency0, currency1, fee: launch.poolFee, tickSpacing: launch.tickSpacing, hooks: low(hooks) };
+    const key = launch.version === 3 ? launch.key : { currency0, currency1, fee: launch.poolFee, tickSpacing: launch.tickSpacing, hooks: low(await read(FACTORY, "memeHook")) };
     const id = poolId(key);
     const listed = list.find((p) => p.id === id);
     if (listed) Object.assign(listed, { key, launchpad: true });
     else list.push({ id, quote: launchQuote, version: "v4", dex: "uniswap", uniswap: true, key, launchpad: true, listedUsd: null, liquidityUsd: null, exitLiquidityUsd: null, volume24hUsd: null });
   }
-  if (launchQuoted && launch.phase === PHASE_CURVE) list.push({ id: low(launch.curve), quote: launchQuote, version: "curve", dex: "pons", launchpad: true, listedUsd: null, liquidityUsd: null, exitLiquidityUsd: null, volume24hUsd: null });
+  if (launchQuoted && launch.version !== 3 && launch.phase === PHASE_CURVE) list.push({ id: low(launch.curve), quote: launchQuote, version: "curve", dex: "pons", launchpad: true, listedUsd: null, liquidityUsd: null, exitLiquidityUsd: null, volume24hUsd: null });
 
   const one = async (p) => {
     const qd = QUOTE_DECIMALS[p.quote];
@@ -194,11 +195,12 @@ export async function readPools(token, pools, ethPrice, client = codeClient(CHAI
       const [s, liquidity] = await Promise.all([read(UNISWAP.stateView, "getSlot0", [p.id]), read(UNISWAP.stateView, "getLiquidity", [p.id])]);
       if (s[0] === 0n) return null;
       // The launchpad's pool is one full-range position, so its liquidity says what its ETH side holds: used until
-      // DexScreener has a row for it.
+      // DexScreener has a row for it. On Pons V3 that position starts at the launch price instead, holding tokens only.
       const alone = p.launchpad && p.exitLiquidityUsd === null;
       const tokenIs0 = key.currency0 === token.address;
       const sqrt = Number(s[0]) / 2 ** 96;
-      const side = alone ? (amountOf(tokenIs0 ? Number(liquidity) * sqrt : Number(liquidity) / sqrt, qd) * usd) || null : p.exitLiquidityUsd;
+      const opened = alone && launch.version === 3 ? await findLaunch(token.address, token.block).catch(() => null) : null;
+      const side = alone && launch.version === 3 ? (opened ? amountOf(quoteInV3Pool({ sqrtPriceX96: s[0], liquidity, startTick: opened.startTick, tokenIs0 }), qd) * usd : null) : alone ? (amountOf(tokenIs0 ? Number(liquidity) * sqrt : Number(liquidity) / sqrt, qd) * usd) || null : p.exitLiquidityUsd;
       return {
         ...p, key, hook: key.hooks === ETH ? null : key.hooks, exitLiquidityUsd: side, active: liquidity > 0n, feePct: round((1 - v4Keeps(s[2], s[3], tokenIs0).sell) * 100, 4),
         keeps: key.hooks === ETH ? v4Keeps(s[2], s[3], tokenIs0) : null, priceUsd: inUsd(priceFromSqrt(s[0], tokenIs0, token.decimals, qd), p.quote),

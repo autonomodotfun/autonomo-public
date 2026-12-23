@@ -16,11 +16,16 @@
 // only 3 that weren't in one of this factory's launches came from copies of the launchpad). A launch that exempted
 // nobody but its deployer, three in four, needs nothing more; the others' receipts say who sent them and through what.
 //
+// Pons V3 launches differently: no curve, and nobody can be exempted from its opening tax. Only its creator buys before
+// everyone, inside the launch transaction, so the creator is stored as the launch's own (never `chosen`) and their gains
+// on their own token count for nothing, as on the first launchpad. One contract and one event, so these are read apart,
+// in far wider ranges, with a mark of their own (`launches_v3_to`) that starts at the launchpad's first block or LOOKBACK.
+//
 // It runs apart from the index's pages, with its own two marks in sm_state, so a failure here never stops the trades:
 // `launches_to` follows the index's cursor, and `launches_from` walks back to LOOKBACK before the index started, a few
 // ranges a run, newest first.
 
-import { addr, CHAINS, FACTORY, LAUNCHED, LAUNCHPAD_START, logsBetween, patient } from "./_lib.js";
+import { addr, CHAINS, FACTORY, FACTORY_V3, LAUNCHED, LAUNCHED_V3, LAUNCHPAD_START, LAUNCHPAD_V3_START, logsBetween, patient, readLaunch, relayLogs, v3Creator, v3Record, loadPonsSenders } from "./_lib.js";
 import { inTurns, pageTimer, smClient } from "./_smindex.js";
 import { getSmState, setSmState, writeExemptions } from "./_smstore.js";
 
@@ -91,11 +96,29 @@ export async function readLaunches(a, b) {
   return { launches: launches.length, rows, from: timer(a), to: timer(b) };
 }
 
+/** The widest range of Pons V3 launches read at once: one event of one contract, about 350 launches a million blocks. */
+export const V3_SPAN = 2_000_000n;
+
+/** The creators of the Pons V3 launches in a range, as rows of sm_exemptions. */
+export async function readV3Creators(a, b) {
+  const chain = { ...CHAINS.robinhood, client: smClient() };
+  const logs = await patient(() => logsBetween({ address: FACTORY_V3, topics: [LAUNCHED_V3] }, a, b, chain));
+  if (!logs.length) return [];
+  const timer = await pageTimer(a, b);
+  const senders = await loadPonsSenders();
+  const relays = await patient(() => relayLogs(a, b, chain));
+  const launches = await inTurns(logs.map(readLaunch).filter(Boolean), 4, async (l) => {
+    const record = senders.has(l.creator) ? await patient(() => v3Record(l.token, { client: chain.client })) : null;
+    return { ...l, ...(await patient(() => v3Creator(l, record, { client: chain.client, relays }))) };
+  });
+  return launches.map((l) => ({ token: l.token, account: l.creator, chosen: false, tx: l.tx.toLowerCase(), block: Number(l.block), time: timer(l.block) }));
+}
+
 /**
  * One run: the blocks the index has covered since the last one, then a few ranges further back. Never throws: what
  * fails is logged and read again by the next run. Returns what it did, for the logs.
  */
-export async function runLaunches(db, { deadline = Date.now() + 10_000, read = readLaunches, backRanges = BACK_RANGES } = {}) {
+export async function runLaunches(db, { deadline = Date.now() + 10_000, read = readLaunches, readV3 = readV3Creators, backRanges = BACK_RANGES } = {}) {
   const done = { launches: 0, exemptions: 0, ranges: 0 };
   try {
     const [cursor, start] = [await getSmState(db, "cursor"), await getSmState(db, "start_block")];
@@ -123,6 +146,22 @@ export async function runLaunches(db, { deadline = Date.now() + 10_000, read = r
       const [a, b] = [to + 1n, to + LAUNCH_SPAN < last ? to + LAUNCH_SPAN : last];
       await range(a, b, (got) => [setSmState("launches_to", b), setSmState("launches_to_time", got.to)]);
       to = b;
+    }
+    let v3 = BigInt((await getSmState(db, "launches_v3_to")) ?? (floor > LAUNCHPAD_V3_START ? floor : LAUNCHPAD_V3_START) - 1n);
+    try {
+      while (v3 < last && inTime()) {
+        const [a, b] = [v3 + 1n, v3 + V3_SPAN < last ? v3 + V3_SPAN : last];
+        const began = Date.now();
+        const rows = await readV3(a, b);
+        await db.tx([writeExemptions(rows), setSmState("launches_v3_to", b)].filter(Boolean));
+        slowest = Math.max(slowest, Date.now() - began);
+        done.v3 = (done.v3 ?? 0) + rows.length;
+        v3 = b;
+      }
+    } catch (e) {
+      // Read again by the next run: the first launchpad's walk back doesn't wait for it.
+      done.v3Error = e?.shortMessage ?? e?.name ?? "error";
+      console.error("smart money V3 launches failed:", done.v3Error);
     }
     for (let i = 0; i < backRanges && from > floor && inTime(); i++) {
       const [a, b] = [from - LAUNCH_SPAN > floor ? from - LAUNCH_SPAN : floor, from - 1n];

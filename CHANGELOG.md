@@ -5,6 +5,19 @@ repo gets a copy of each release.
 
 ## December 23, 2026
 
+- **The official APIs now know Pons V3 launches.** Pons V3 went live on November 25, beside V2. Its tokens have no
+  bonding curve: they open straight in their own Uniswap v4 pool. New Launches now lists both launchpads, Token Lookup
+  prices V3 tokens, and Risk Checker runs every launch check on them. Insider Check, Holders & Bundles, Dev Wallet, Tx
+  Explainer, Pool Depth, Token Chart, Gas Now and Address Profile know them too. On a V3 token `curve` is null and the
+  new `pool` field says where it trades.
+
+- **Tokens launched against USDG have the right price.** They were read as if they were paired with ETH, on V2 too, so a
+  market cap of thousands of dollars could show as a fraction of a cent. The new `quote` field says what a token was
+  launched against. When that has no price here, amounts are null instead of wrong.
+
+- **The creator of a V3 launch is the wallet behind it.** Some launches go through a contract made for that one launch, and
+  launches through Pons's own API are signed by Pons's wallets. The APIs now look past both.
+
 - **Trader Profile and Buyers & Sellers now read trades paid in Stock Tokens.** Many new tokens on Robinhood Chain are
   paired with one of Robinhood's Stock Tokens, such as SPCX or NVDA, instead of ETH or USDG: about 1 in 5 launchpad
   trades on the day we measured. Those trades now count like any other, priced in dollars at the time of the trade.

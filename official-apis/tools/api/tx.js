@@ -17,7 +17,7 @@ const parseUnitsSafe = (amount, decimals) => {
 };
 import {
   addr, authorized, badChain, baseLaunchFromLogs, blockscout, BUY, chainNotReady, chainReady, chainRequest, CHAINS, checkOnChain, contractName, erc20, ethUsd,
-  FACTORY, hasBlockscout, LAUNCHED, SELL, sendJson, short, tokenMeta, TRANSFER, USDG, WETH, words,
+  EXECUTOR_V3, FACTORY, FACTORY_V3, FEE_ESCROWS, hasBlockscout, HOOK_V3, LOCKER_V3, curveQuote, loadPonsSenders, PLUMBING_V3, PONS_SENDERS, QUOTES, readLaunch, registeredCreator, hooksOf, relayedFor, SELL, sendJson, short, tokenMeta, TRANSFER, USDG, WETH, words,
 } from "./_lib.js";
 import { controlEvents, isBurnAddress, methodOf, mintsAndBurns, v4Trades } from "./_txfacts.js";
 
@@ -25,7 +25,12 @@ const KNOWN = {
   [FACTORY]: "the launchpad",
   "0x267444d099b10fb5ed7c3cc7b7c767adca574952": "the launchpad's liquidity locker",
   "0xe5e702641ea86f4ae6cc3cdaed2b886f976be044": "the launchpad's pool hook",
-  "0xd3afeb2a57f70ef218aa82451c51b2fb0416ac9e": "the launchpad's fee escrow",
+  [FACTORY_V3]: "the launchpad (Pons V3)",
+  [LOCKER_V3]: "the launchpad's liquidity locker (Pons V3)",
+  [HOOK_V3]: "the launchpad's pool hook (Pons V3)",
+  [EXECUTOR_V3]: "the launchpad's pool opener (Pons V3)",
+  [FEE_ESCROWS[0]]: "the launchpad's fee escrow",
+  [FEE_ESCROWS[1]]: "the launchpad's fee escrow (Pons V3)",
   "0x8366a39cc670b4001a1121b8f6a443a643e40951": "the Uniswap v4 PoolManager",
   "0x402085c248eea27d92e8b30b2c58ed07f9e20001": "the x402 Permit2 proxy",
   "0x000000000022d473030f116ddee9f6b43ac78ba3": "Permit2",
@@ -121,8 +126,8 @@ async function explain(tx, receipt, chain = CHAINS.robinhood) {
   const sym = (t) => (meta[t]?.symbol ? `$${meta[t].symbol}` : short(t));
 
   // Curves in this tx: the token whose transfers touch the curve address.
-  const launches = logs.filter((l) => l.address.toLowerCase() === FACTORY && l.topics[0] === LAUNCHED);
-  const curveToken = new Map(launches.map((l) => [addr(l.topics[2]), addr(l.topics[1])]));
+  const launches = onBase ? [] : logs.map(readLaunch).filter(Boolean);
+  const curveToken = new Map(launches.filter((l) => l.curve).map((l) => [l.curve, l.token]));
   for (const l of logs) {
     if (l.topics[0] !== TRANSFER || l.topics.length !== 3) continue;
     for (const side of [addr(l.topics[1]), addr(l.topics[2])]) {
@@ -154,12 +159,18 @@ async function explain(tx, receipt, chain = CHAINS.robinhood) {
   };
 
   const actions = [];
+  if (launches.some((l) => l.version === 3)) await loadPonsSenders();
   for (const l of launches) {
-    const token = addr(l.topics[1]);
+    const token = l.token;
     const m = meta[token] ?? (await tokenMeta(token, chain));
-    const creator = addr(l.topics[3]);
-    const launcher = creator === tx.to?.toLowerCase() ? `${label(tx.from)} (through a launcher contract)` : label(creator);
-    actions.push({ type: "launch", text: `${launcher} launched $${m.symbol ?? "?"}${m.name && m.name !== m.symbol ? ` (${m.name})` : ""} on the Robinhood Chain launchpad.`, token, details: { creator: creator === tx.to?.toLowerCase() ? tx.from.toLowerCase() : creator, launchpad: "Robinhood Chain launchpad" } });
+    // Through Pons's Launch API, Pons's wallet sends it for the creator the launch registers.
+    const viaApi = l.version === 3 && PONS_SENDERS.has(l.creator) ? (logs.filter((x) => hooksOf(logs).has(x.address.toLowerCase())).map((x) => registeredCreator(x, token)).find(Boolean) ?? null) : null;
+    const wallet = l.version === 3 ? relayedFor(logs, l.creator) : null;
+    // Pons's wallet, and who it was for can't be read: said as Pons's, not as a creator's.
+    const byPons = !viaApi && l.version === 3 && PONS_SENDERS.has(l.creator);
+    const creator = viaApi ?? wallet ?? l.creator;
+    const launcher = creator === tx.to?.toLowerCase() ? `${label(tx.from)} (through a launcher contract)` : byPons ? "Pons's Launch API" : label(creator);
+    actions.push({ type: "launch", text: `${launcher} launched $${m.symbol ?? "?"}${m.name && m.name !== m.symbol ? ` (${m.name})` : ""} on the Robinhood Chain launchpad${viaApi ? ", through its Launch API" : wallet ? ", through a launch relay" : ""}.`, token, details: { creator: creator === tx.to?.toLowerCase() ? tx.from.toLowerCase() : creator, launchpad: "Robinhood Chain launchpad" } });
   }
   if (onBase) {
     for (const token of tokens) {
@@ -169,6 +180,19 @@ async function explain(tx, receipt, chain = CHAINS.robinhood) {
       actions.push({ type: "launch", text: `${label(launch.creator)} launched $${m?.symbol ?? "?"}${m?.name && m.name !== m.symbol ? ` (${m.name})` : ""} on ${launch.launchpad}.`, token, details: { creator: launch.creator, launchpad: launch.launchpad } });
     }
   }
+  // What each curve sells for: ETH, USDG or another token, whose amounts aren't in ETH's units.
+  const sold = [...new Set(logs.filter((l) => l.topics[0] === BUY || l.topics[0] === SELL).map((l) => curveToken.get(l.address.toLowerCase())).filter(Boolean))];
+  const paidIn = new Map(
+    await Promise.all(
+      sold.map(async (token) => {
+        const quote = launches.find((l) => l.token === token)?.quote ?? (await curveQuote(token));
+        if (!quote || QUOTES[quote]?.symbol === "ETH") return [token, { asset: "eth", symbol: "ETH", decimals: 18, usd: eth }];
+        const known_ = QUOTES[quote];
+        const m = known_ ?? (await tokenMeta(quote, chain));
+        return [token, { asset: quote, symbol: m.symbol ?? short(quote), decimals: m.decimals, usd: !known_ ? null : known_.dollars ? 1 : eth }];
+      }),
+    ),
+  );
   for (const l of logs) {
     const curve = l.address.toLowerCase();
     if (l.topics[0] !== BUY && l.topics[0] !== SELL) continue;
@@ -176,28 +200,32 @@ async function explain(tx, receipt, chain = CHAINS.robinhood) {
     const d = meta[token]?.decimals ?? 18;
     const w = words(l.data);
     const who = label(addr(l.topics[2]));
+    const q = paidIn.get(token) ?? { asset: "eth", symbol: "ETH", decimals: 18, usd: eth };
+    const paid = formatUnits(l.topics[0] === BUY ? w[0] : w[1], q.decimals);
+    const paidUsd = q.usd === null ? null : Number(paid) * q.usd;
+    const price = `${fmt(paid)} ${q.symbol}${paidUsd === null || q.symbol === "USDG" ? "" : ` (~$${usd(paidUsd)})`}`;
     if (l.topics[0] === BUY) {
       actions.push({
         type: "buy",
-        text: `${who} bought ${fmt(formatUnits(w[1], d))} ${token ? sym(token) : "tokens"} for ${fmt(formatEther(w[0]))} ETH (~$${usd(Number(formatEther(w[0])) * eth)}).`,
+        text: `${who} bought ${fmt(formatUnits(w[1], d))} ${token ? sym(token) : "tokens"} for ${price}.`,
         token,
         details: {
           venue: "curve",
           trader: addr(l.topics[2]),
-          gave: { asset: "eth", symbol: "ETH", amount: Number(formatEther(w[0])), usd: Number(formatEther(w[0])) * eth },
+          gave: { asset: q.asset, symbol: q.symbol, amount: Number(paid), usd: paidUsd },
           got: { asset: token ?? null, symbol: meta[token]?.symbol ?? null, amount: Number(formatUnits(w[1], d)), usd: null },
         },
       });
     } else {
       actions.push({
         type: "sell",
-        text: `${who} sold ${fmt(formatUnits(w[0], d))} ${token ? sym(token) : "tokens"} for ${fmt(formatEther(w[1]))} ETH (~$${usd(Number(formatEther(w[1])) * eth)}).`,
+        text: `${who} sold ${fmt(formatUnits(w[0], d))} ${token ? sym(token) : "tokens"} for ${price}.`,
         token,
         details: {
           venue: "curve",
           trader: addr(l.topics[2]),
           gave: { asset: token ?? null, symbol: meta[token]?.symbol ?? null, amount: Number(formatUnits(w[0], d)), usd: null },
-          got: { asset: "eth", symbol: "ETH", amount: Number(formatEther(w[1])), usd: Number(formatEther(w[1])) * eth },
+          got: { asset: q.asset, symbol: q.symbol, amount: Number(paid), usd: paidUsd },
         },
       });
     }
@@ -302,6 +330,25 @@ async function explain(tx, receipt, chain = CHAINS.robinhood) {
   const sideText = (s) => `${fmt(sideAmount(s))} ${s.asset === "eth" ? "ETH" : s.asset === "unknown" ? "of another asset" : sym(s.asset)}${sideUsd(s) === null ? "" : ` (~$${usd(sideUsd(s))})`}`;
   const sideOut = (s) => ({ asset: s.asset, symbol: s.asset === "eth" ? "ETH" : (meta[s.asset]?.symbol ?? null), amount: sideAmount(s), usd: sideUsd(s) });
   const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
+  // A Pons V3 launch passes the whole supply through the launchpad's contracts into its pool, and buys for the creator there:
+  // said as the pool opening and that first buy, not as the hops (they stay in `transfers`).
+  for (const l of launches.filter((x) => x.version === 3)) {
+    const own = (a) => PLUMBING_V3.has(a) || a === chain.poolManager;
+    for (let i = actions.length - 1; i >= 0; i--) {
+      const a = actions[i];
+      if (a.type === "transfer" && a.token === l.token && (own(a.details.from) || own(a.details.to))) actions.splice(i, 1);
+    }
+    actions.push({ type: "supply", text: `It opened in its own Uniswap v4 pool, with no bonding curve.`, token: l.token });
+    for (const t of v4Trades(logs, chain.poolManager, wrapped, { skip: PLUMBING_V3 })) {
+      if (t.kind === "sell" || t.got.asset !== l.token || !t.trader) continue;
+      actions.push({
+        type: "buy",
+        text: `${cap(label(t.trader))} got ${sideText(t.got)} for ${sideText(t.gave)} in the launch transaction (a first buy).`,
+        token: l.token,
+        details: { venue: "uniswap-v4", pool: t.pool, trader: t.trader, gave: sideOut(t.gave), got: sideOut(t.got) },
+      });
+    }
+  }
   let pooledBuy = false;
   if (!swapped && !actions.some((a) => a.type === "launch")) {
     const tradedTokens = new Set();

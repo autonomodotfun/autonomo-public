@@ -22,7 +22,7 @@
 
 import { parseAbi } from "viem";
 import { multicall } from "./_chartindex.js";
-import { FACTORY, USDG, WETH } from "./_lib.js";
+import { FACTORY, FACTORY_V3, USDG, WETH } from "./_lib.js";
 import { smClient } from "./_smindex.js";
 import { amount, eth, indexState, iso, readsNote, staleAnswer, stocksAmong, unpricedNote, usd } from "./_smprofile.js";
 import { INSIDER_LAUNCHES } from "./_smstore.js";
@@ -96,7 +96,8 @@ export async function tokenFacts(token, wallets = [], block = null) {
  * launchpad doesn't know the token, or when it can't be read. Never throws. */
 export async function otherPair(token) {
   try {
-    const [launch] = await multicall([{ target: FACTORY, fn: "getLaunchedToken", args: [token] }], smClient());
+    const listed = await multicall([FACTORY, FACTORY_V3].map((target) => ({ target, fn: "getLaunchedToken", args: [token] })), smClient());
+    const launch = listed.find((l) => l?.exists);
     const pair = low(launch?.pairToken);
     if (!launch?.exists || /^0x0{40}$/.test(pair) || pair === WETH || pair === USDG) return null;
     const { symbol } = await tokenFacts(pair);

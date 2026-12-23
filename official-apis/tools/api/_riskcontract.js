@@ -36,6 +36,9 @@ const DEAD = "0x000000000000000000000000000000000000dead";
 const LOCKER = "0x267444d099b10fb5ed7c3cc7b7c767adca574952"; // PonsV2LaunchLocker: no way to send tokens out
 // Every token the launchpad makes is this contract. One with no launch found means the launch couldn't be read.
 export const LAUNCHPAD_TOKEN = "PonsV2LauncherToken";
+/** The same for Pons V3, by the name its tokens' contract is verified under (checked on 12 launches, Dec 22, 2026). */
+export const LAUNCHPAD_V3_TOKEN = "InkTideLauncherToken";
+const LAUNCHPAD_TOKENS = new Set([LAUNCHPAD_TOKEN, LAUNCHPAD_V3_TOKEN]);
 // The EIP-1967 admin slot: who can upgrade a transparent proxy (empty for UUPS, where the implementation decides).
 const ADMIN_SLOT = "0xb53127684a568b3173ae13b9f8a6016e243e63b6e8ee1178d6a717850b5d6103";
 // Proxies whose implementation is fixed when they're made: a minimal clone can't be upgraded.
@@ -123,7 +126,7 @@ export async function checkContractRisk(token) {
   ]);
   const unread = { status: 503, body: { error: "explorer_unavailable", message: "This token wasn't launched on the launchpad, so its contract and holders are read from Blockscout, which didn't answer. Try again in a minute." } };
   if (about === failed || page === failed) return unread;
-  if (about?.name === LAUNCHPAD_TOKEN || about?.implementations?.some((i) => i?.name === LAUNCHPAD_TOKEN)) {
+  if (LAUNCHPAD_TOKENS.has(about?.name) || about?.implementations?.some((i) => LAUNCHPAD_TOKENS.has(i?.name))) {
     return { status: 503, body: { error: "launch_unread", message: "This is a launchpad token, but its launch couldn't be read right now. Try again in a minute." } };
   }
   if (!page?.items?.length) {

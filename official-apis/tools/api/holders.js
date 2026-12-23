@@ -27,11 +27,11 @@
 
 import { isAddress } from "viem";
 import {
-  addressKinds, authorized, badChain, chainNotReady, chainReady, chainRequest, checkOnChain, baseOrigin, blockPast, blockscout, blockscoutList, CHAINS, contractName, erc20, findLaunch, firstLog, isPoolOf,
-  hasBlockscout, isWalletKind, logsBetween, rh, sendJson, tokenMeta, TRANSFER, transferRow,
+  addressKinds, authorized, badChain, chainNotReady, chainReady, chainRequest, checkOnChain, baseOrigin, blockPast, blockscout, blockscoutList, CHAINS, contractName, erc20, FACTORY_V3, findLaunch, firstLog, isPoolOf,
+  hasBlockscout, isWalletKind, logsBetween, PLUMBING_V3, PONS_SENDERS, rh, sendJson, tokenMeta, TRANSFER, transferRow,
 } from "./_lib.js";
 import { pad } from "viem";
-import { blockscoutReads, launchFacts } from "./_insider.js";
+import { blockscoutReads, launchFacts, settled } from "./_insider.js";
 
 const ZERO = "0x0000000000000000000000000000000000000000";
 const DEAD = "0x000000000000000000000000000000000000dead";
@@ -59,7 +59,7 @@ const positive = (t) => BigInt(t.value || 0) > 0n;
 export function infraKind(address, name, isContract, launchSource, chain = CHAINS.robinhood) {
   if (address === ZERO || address === DEAD) return "burn";
   if (address === chain.poolManager) return "pool";
-  if (address === LOCKER || (launchSource && address === launchSource)) return "launch";
+  if (address === LOCKER || (chain === CHAINS.robinhood && PLUMBING_V3.has(address)) || (launchSource && address === launchSource)) return "launch";
   if (!isContract) return null;
   const n = (name ?? "").toLowerCase();
   if (/pool|pair/.test(n)) return "pool";
@@ -195,19 +195,25 @@ async function checkRobinhood(token) {
     creationTx ? blockscout(`/api/v2/transactions/${creationTx}`).catch(() => null) : null,
     creationTx ? blockscoutReads(chain).logs(creationTx).catch(() => null) : null,
   ]);
-  const dev = launch?.creator ?? (low(created?.from?.hash) || null);
-  // Where the whole supply went first: the launch contract that buyers then buy from.
-  const launchSource = launch?.curve ?? (early[0] && low(early[0].from) === ZERO ? low(early[0].to) : null);
+  // Without the launch, who sent the transaction: but never one of Pons's own wallets, which send other people's.
+  const sentBy = low(created?.from?.hash) || null;
+  const dev = launch?.creator ?? (PONS_SENDERS.has(sentBy) ? null : sentBy);
+  // Where the whole supply went first: the launch contract that buyers then buy from. Pons V3 has none: its supply goes
+  // to the pool in the launch transaction, and every buy comes from there.
+  // The first transfer says so too, for when the launch couldn't be read.
+  const v3 = launch?.version === 3 || low(early[0]?.to) === FACTORY_V3;
+  const launchSource = v3 ? null : launch?.curve ?? (early[0] && low(early[0].from) === ZERO ? low(early[0].to) : null);
   // What the launch transaction exempted. Null when the token wasn't launched on the launchpad; `notRead` when it was
   // but the transaction's logs couldn't be read.
   const facts = created && createdLogs ? launchFacts(created, createdLogs) : null;
   const exemptions = facts?.token === token ? facts : created && !createdLogs && launch ? { notRead: true } : null;
 
   return report({
-    chain, token, started, meta, supply, dev, launchSource, early, exemptions,
+    chain, token, started, meta, supply, dev, launchSource, exemptions,
+    early: v3 ? settled(early, chain.poolManager) : early,
     holders: await classifyHolders(page.items.map(fromBlockscout), chain),
     holdersCount: Number(info?.holders_count ?? info?.holders ?? 0) || null,
-    buyFrom: launchSource ? new Set([launchSource]) : null,
+    buyFrom: v3 ? new Set([chain.poolManager]) : launchSource ? new Set([launchSource]) : null,
     windowFullyRead: (t0) => early.length < EARLY_ROWS || Number(early.at(-1).timeStamp) > t0 + SNIPE_SECONDS,
   });
 }

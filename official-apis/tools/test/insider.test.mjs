@@ -3,8 +3,8 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { CHAINS, FACTORY } from "../api/_lib.js";
-import { bundlesOf, compareLaunch, earlyBuys, FEE_ESCROW, launchFacts, insiderCheck, sinksOf, syncedWith, twinScore, verdictOf } from "../api/_insider.js";
+import { CHAINS, FACTORY, FEE_ESCROWS } from "../api/_lib.js";
+import { bundlesOf, compareLaunch, earlyBuys, launchFacts, insiderCheck, sinksOf, syncedWith, twinScore, verdictOf } from "../api/_insider.js";
 
 const a = (n) => `0x${n.toString(16).padStart(40, "0")}`;
 const TOKEN = a(0x70), CURVE = a(0xc7), LAUNCHER = a(0x1a), DEV = a(0xd1), POOL = CHAINS.robinhood.poolManager;
@@ -276,6 +276,6 @@ test("end to end: a token with no launch on the launchpad is a 404, and a passed
   assert.equal(late.body.exemptions.wallets.length, 3, "what the launch transaction says is always read");
 });
 
-test("the fee escrow is the launchpad's, as the Dev Wallet Tracker reads it", () => {
-  assert.equal(FEE_ESCROW, "0xd3afeb2a57f70ef218aa82451c51b2fb0416ac9e");
+test("the fee escrows are the launchpads', as the Dev Wallet Tracker reads them", () => {
+  assert.deepEqual(FEE_ESCROWS, ["0xd3afeb2a57f70ef218aa82451c51b2fb0416ac9e", "0xbb7cfc31ce0f041d8c63c6a21d8c1076e29ee95c"]);
 });

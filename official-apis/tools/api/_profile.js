@@ -15,7 +15,7 @@
 
 import { formatEther, formatUnits, keccak256, parseAbi } from "viem";
 import {
-  AUTONOMO, BASE_LAUNCHPADS, blockscout, CHAINS, codeClient, ethUsd, FACTORY, findLaunch, hasBlockscout, kindOfCode, SPLITTER_FACTORIES,
+  AUTONOMO, BASE_LAUNCHPADS, blockscout, CHAINS, codeClient, ethUsd, EXECUTOR_V3, FACTORY, FACTORY_V3, FEE_ESCROWS, findLaunch, HOOK_V3, LAUNCH_RELAY, LOCKER_V3, PONS_SENDERS, hasBlockscout, kindOfCode, SPLITTER_FACTORIES,
   splittersFor, USDG, WETH,
 } from "./_lib.js";
 import { stockTokens } from "./_stocks.js";
@@ -92,7 +92,14 @@ const KNOWN = {
     [FACTORY]: [`${LAUNCHPAD} launchpad factory`, "launchpad"],
     "0x267444d099b10fb5ed7c3cc7b7c767adca574952": [`${LAUNCHPAD} launch locker`, "launchpad"],
     "0xe5e702641ea86f4ae6cc3cdaed2b886f976be044": [`${LAUNCHPAD} launchpad's Uniswap v4 hook`, "launchpad"],
-    "0xd3afeb2a57f70ef218aa82451c51b2fb0416ac9e": [`${LAUNCHPAD} fee escrow`, "launchpad"],
+    [FEE_ESCROWS[0]]: [`${LAUNCHPAD} fee escrow`, "launchpad"],
+    [FACTORY_V3]: [`${LAUNCHPAD} V3 launch factory`, "launchpad"],
+    [LOCKER_V3]: [`${LAUNCHPAD} V3 liquidity locker`, "launchpad"],
+    [HOOK_V3]: [`${LAUNCHPAD} V3 Uniswap v4 hook`, "launchpad"],
+    [EXECUTOR_V3]: [`${LAUNCHPAD} V3 pool opener`, "launchpad"],
+    [LAUNCH_RELAY]: ["Launch relay for Pons V3 (not Pons's own)", "launchpad"],
+    ...Object.fromEntries([...PONS_SENDERS].map((x) => [x, [`${LAUNCHPAD} Launch API wallet`, "launchpad"]])),
+    [FEE_ESCROWS[1]]: [`${LAUNCHPAD} V3 fee escrow`, "launchpad"],
     [USDG]: ["USDG", "token"],
     [WETH]: ["WETH", "token"],
     [AUTONOMO]: ["Autonomo-token", "autonomo"],

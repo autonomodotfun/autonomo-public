@@ -9,7 +9,7 @@
 import { isAddress } from "viem";
 import {
   AUTONOMO, authorized, badChain, chainNotReady, chainReady, chainRequest, CHAINS, checkOnChain, erc20, ethUsd, EXPLORER, findLaunch,
-  findsOldLaunches, launchPrice, rh, sendJson, tokenMeta, USDG, WETH,
+  findsOldLaunches, launchPrice, QUOTES, rh, sendJson, tokenMeta, USDG, WETH,
 } from "./_lib.js";
 import { dexPools } from "./_riskbase.js";
 
@@ -58,7 +58,10 @@ async function price(token) {
     launchPrice(token, launch, latest),
     rh.readContract({ address: token, abi: erc20, functionName: "totalSupply" }),
   ]);
-  if (!last || last.priceEth === null) return { status: 404, body: { error: "no_trades", message: "No trades on this token's curve yet." } };
+  if (last && last.priceEth === null && !QUOTES[launch.quote]) {
+    return { status: 404, body: { error: "no_price", message: `This token trades against another token (${launch.quote}), not ETH, WETH or USDG, so there's no dollar price to read.` } };
+  }
+  if (!last || last.priceEth === null) return { status: 404, body: { error: "no_trades", message: launch.curve ? "No trades on this token's curve yet." : "No trades in this token's pool yet." } };
   const priceEth = last.priceEth * 10 ** (meta.decimals - 18);
   const priceUsd = priceEth * eth;
   return {
@@ -78,7 +81,7 @@ async function price(token) {
       source:
         last.venue === "curve"
           ? "Latest trade on the token's launchpad bonding curve (Robinhood Chain); ETH/USD from Chainlink on Base."
-          : "Latest swap in the token's launchpad Uniswap v4 pool, after graduating from its curve (Robinhood Chain); ETH/USD from Chainlink on Base.",
+          : `Latest swap in the token's launchpad Uniswap v4 pool${launch.version === 3 ? ", where it launched" : ", after graduating from its curve"} (Robinhood Chain); ETH/USD from Chainlink on Base.`,
       updatedAt: new Date().toISOString(),
     },
   };

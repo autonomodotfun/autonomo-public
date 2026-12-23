@@ -14,7 +14,7 @@
 
 import { encodeFunctionData, parseAbi, toHex } from "viem";
 import {
-  authorized, badChain, BASE_LAUNCHPADS, blocksIn, BUY, chainNotReady, chainReady, chainRequest, CHAINS, ethUsd, FACTORY, getLogs, LAUNCHED, logsBetween, rh,
+  authorized, badChain, BASE_LAUNCHPADS, blocksIn, BUY, chainNotReady, chainReady, chainRequest, CHAINS, ethUsd, FACTORY, FACTORY_V3, getLogs, LAUNCHED, LAUNCHED_V3, logsBetween, rh,
   searchBack, sendJson, TRANSFER, USDG,
 } from "./_lib.js";
 
@@ -56,9 +56,11 @@ async function usage(latest) {
   if (usageCache && Date.now() - usageCache.at < USAGE_MS) return usageCache.value;
   const from = toHex(latest - SPAN);
   const to = toHex(latest);
+  const launchesOn = (address, topic) => getLogs({ address, topics: [topic], fromBlock: toHex(latest - SPAN * 20n), toBlock: to }).catch(() => []);
   const [buys, launches, usdgMoves, sendEth] = await Promise.all([
     getLogs({ topics: [BUY], fromBlock: from, toBlock: to }).catch(() => []),
-    getLogs({ address: FACTORY, topics: [LAUNCHED], fromBlock: toHex(latest - SPAN * 20n), toBlock: to }).catch(() => []),
+    // Both launchpads, in the order they happened, so the newest launches are the ones measured.
+    Promise.all([launchesOn(FACTORY, LAUNCHED), launchesOn(FACTORY_V3, LAUNCHED_V3)]).then((l) => l.flat().sort((a, b) => Number(BigInt(a.blockNumber) - BigInt(b.blockNumber)))),
     getLogs({ address: USDG, topics: [TRANSFER], fromBlock: toHex(latest - SPAN * 20n), toBlock: to }).catch(() => []),
     // A plain ETH send between two wallets. On this chain the estimate includes the cost of posting the data.
     rh.estimateGas({ account: DEAD, to: DEAD, value: 0n }).catch(() => null),

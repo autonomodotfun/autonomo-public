@@ -29,10 +29,12 @@ const dollars = (v) => `$${Math.round(v).toLocaleString("en-US")}`;
  * A pool under $1,000 is a heavy sign and one under $10,000 a light one. A token still on its launchpad curve sells
  * into the curve's own ETH, which starts at nothing for every launch, so little there is a light sign only.
  */
-export function liquidityFlag({ exitUsd, quoteSymbol = null, onCurve = false }) {
+export function liquidityFlag({ exitUsd, quoteSymbol = null, onCurve = false, launchPool = false }) {
   if (exitUsd === null || exitUsd === undefined || !Number.isFinite(exitUsd)) return null;
-  if (onCurve) return exitUsd < THIN_USD ? { points: 1, text: `Its bonding curve holds only ${dollars(exitUsd)} in ETH to sell into` } : null;
+  if (onCurve) return exitUsd < THIN_USD ? { points: 1, text: `Its bonding curve holds only ${dollars(exitUsd)} in ${quoteSymbol ?? "ETH"} to sell into` } : null;
   const side = quoteSymbol ? ` in ${quoteSymbol}` : "";
+  // A Pons V3 launch opens in its pool, which starts as empty as a curve does: judged as one.
+  if (launchPool && exitUsd < THIN_USD) return { points: 1, text: `Its launch pool holds only ${dollars(exitUsd)}${side} to sell into` };
   if (exitUsd < THIN_USD) return { points: 3, text: `Its main pool holds only ${dollars(exitUsd)}${side} to sell into` };
   if (exitUsd < SHALLOW_USD) return { points: 1, text: `Its main pool holds ${dollars(exitUsd)}${side} to sell into` };
   return null;

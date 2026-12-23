@@ -195,11 +195,13 @@ async function resolveV4(ids, latest, opts) {
   return ids.map((id) => (found.has(id) ? v4Pool(id, found.get(id).key, found.get(id).created) : { id, venue: "pending" }));
 }
 
-/** A launchpad token's own venues, from its launch as the factory lists it: its curve, and once graduated its v4 pool,
+/** A launchpad token's own venues, from its launch as the factory lists it: its curve, and once graduated its v4 pool
+ * (on Pons V3, which has no curve, the pool it opened in),
  * whose key the launch gives (against the launch's quote, with the launchpad's hook). Empty unless quoted in ETH, WETH or USDG. */
 export async function launchPools(token, launch) {
   const quote = low(launch.pairToken);
   if (!QUOTES[quote]) return [];
+  if (launch.version === 3) return [v4Pool(launch.pool, launch.key)];
   const out = [{ id: low(launch.curve), venue: "curve", token, quote, quoteDecimals: QUOTES[quote].decimals, tokenIs0: false, fee: Number(launch.creatorTaxBps) }];
   if (Number(launch.phase) === PHASE_POOL) {
     const hooks = low(await rh.readContract({ address: FACTORY, abi, functionName: "memeHook" }));

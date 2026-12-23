@@ -83,6 +83,7 @@ function fakeChain({ stamped, maxSpan = Infinity }) {
         return { jsonrpc: "2.0", id, error: { code: -32602, message: `query spans ${to - from + 1n} blocks, but only ${maxSpan} are allowed for this request` } };
       }
       const inRange = (b) => b >= from && b <= to;
+      if (!many && where !== FACTORY) return ok([]);
       if (!many) return ok(LAUNCHES.filter((l) => inRange(l.block)).map((l) => launchLog(l, stamped)));
       const wanted = new Set(where.map((a) => a.toLowerCase()));
       return ok(TRADES.map(tradeLog).filter((t) => wanted.has(t.address) && inRange(BigInt(t.blockNumber))).sort((x, y) => Number(BigInt(x.blockNumber) - BigInt(y.blockNumber))));
@@ -116,7 +117,7 @@ async function call(limit) {
   return res;
 }
 
-test("three launches take one launch search, one trade search a window and one multicall", async (t) => {
+test("three launches take one launch search a launchpad, one trade search a window and one multicall", async (t) => {
   const chain = fakeChain({ stamped: true });
   t.mock.method(globalThis, "fetch", chain.fetch);
   const res = await call(3);
@@ -126,7 +127,8 @@ test("three launches take one launch search, one trade search a window and one m
   assert.deepEqual(
     provider.filter((s) => s.method === "eth_getLogs").map((s) => [s.many, s.span]),
     [
-      [false, 348_001], // the launches: one search over the last ~10 hours
+      [false, 348_001], // the launches: one search over the last ~10 hours on each launchpad
+      [false, 348_001],
       [true, 90_000], // every curve's trades since the oldest launch, three windows
       [true, 90_000],
       [true, 20_001],

@@ -1,12 +1,12 @@
-// Official Autonomo API: the newest token launches on the Robinhood Chain launchpad.
+// Official Autonomo API: the newest token launches on the Robinhood Chain launchpad, Pons: its first launchpad (V2) and V3.
 //
 // GET /v1/launches?limit=10   (header: x-api-key: <TOOLS_API_KEY>)
 //
-// Every launch on the launchpad emits one TokenCreated-style event from its factory, carrying the token, its
-// bonding curve and the creator. For each of the newest launches this reads the token's name and supply, every
-// buy and sell on its curve since launch, and the latest trade price. USD uses Chainlink's ETH/USD feed on Base.
-// The launches come from one search, all their trades from one search across their curves, and their names and
-// supplies from one multicall, so the number of launches doesn't set the number of reads.
+// Every launch emits one event from its factory, carrying the token, the creator and, on V2, its bonding curve. A V3
+// token has no curve: it opens in its own Uniswap v4 pool. For each of the newest launches this reads the token's name
+// and supply, every buy and sell on its curve or in its pool since launch, and the latest trade price. USD uses Chainlink's ETH/USD feed on Base.
+// The launches come from one search a launchpad, all their trades from one search across their curves and two across
+// their pools and tokens, and their names, supplies and pools from one multicall, so the number of launches doesn't set the number of reads.
 // Everything comes straight from public chains, so every number can be checked on the explorer.
 //
 // ?chain=base lists the newest launches on Base's Clanker and Zora instead, from their factories' launch events,
@@ -15,13 +15,13 @@
 
 import { timingSafeEqual } from "node:crypto";
 import { createPublicClient, defineChain, http, parseAbi } from "viem";
-import { addr as lowAddr, badChain, BASE_LAUNCHPADS, chainNotReady, chainReady, chainRequest, CHAINS, erc20 as erc20Full, ethUsd as ethUsdCached, launchedToken, logsBetween, searchBack, tokenMeta } from "./_lib.js";
+import {
+  addr as lowAddr, badChain, BASE_LAUNCHPADS, BUY, chainNotReady, chainReady, chainRequest, CHAINS, erc20 as erc20Full, ethUsd as ethUsdCached, FACTORY, FACTORY_V3, LAUNCHED, LAUNCHED_V3, launchedToken, logsBetween,
+  loadPonsSenders, PLUMBING_V3, poolMoves, quotePerToken, QUOTES, readLaunch, relayLogs, searchBack, SELL, signed, toEth, tokenMeta, TRANSFER, V4_SWAP, v3Creator, v3Record, words,
+} from "./_lib.js";
 import { dexPools } from "./_riskbase.js";
 
-const FACTORY = "0x7ed598bcef8bd9edd8c97a195c6d13f40801ec7e";
-const LAUNCHED = "0x8d4aad4953d0ca700d468f3753aa14432d1b35b43ec6409f051fb6aa43a89607"; // topics: token, curve, creator
-const BUY = "0xec36bf571f136799e8dc0b0b8bea4b04d8bd3d43de838aab0d5fc21d4cbfc455"; // data: ethIn, tokensOut, fee, fee
-const SELL = "0x8113d738abdcb6b38357e9d53a54a7157861a09031b453651f0fe7fe151f59df"; // data: tokensIn, ethOut, fee, fee
+const POOL_MANAGER = CHAINS.robinhood.poolManager;
 const EXPLORER = "https://robinhoodchain.blockscout.com";
 
 // How far back to look for enough launches: about 10 hours of Robinhood Chain's blocks. One search covers it: the RPCs
@@ -53,101 +53,165 @@ function authorized(req) {
   return given.length === want.length && timingSafeEqual(given, want);
 }
 
-const words = (data) => data.slice(2).match(/.{64}/g).map((w) => BigInt(`0x${w}`));
-const addr = (topic) => `0x${topic.slice(26)}`;
-
-/** The newest `limit` launch events, newest first. */
+/** The newest `limit` launches of both launchpads, newest first. One search each: the public RPC allows a search for
+ * "either event" only over 100,000 blocks. */
 async function newestLaunches(limit) {
   const latest = await rh.getBlockNumber();
-  const logs = await logsBetween({ address: FACTORY, topics: [LAUNCHED] }, latest > LOOKBACK ? latest - LOOKBACK : 0n, latest);
-  return { latest, launches: logs.reverse().slice(0, limit) };
+  const from = latest > LOOKBACK ? latest - LOOKBACK : 0n;
+  const lists = await Promise.all([
+    logsBetween({ address: FACTORY, topics: [LAUNCHED] }, from, latest),
+    logsBetween({ address: FACTORY_V3, topics: [LAUNCHED_V3] }, from, latest),
+  ]);
+  const order = (l) => BigInt(l.blockNumber) * 100_000n + BigInt(l.logIndex ?? 0);
+  const newest = lists.flat().filter(readLaunch).sort((a, b) => (order(b) > order(a) ? 1 : -1)).slice(0, limit);
+  // One search tells who the relay launched for, for all of them.
+  const read = newest.map(readLaunch).filter((l) => l.version === 3);
+  const relays = read.length ? await relayLogs(read.at(-1).block, latest) : [];
+  const launches = await Promise.all(
+    newest.map(async (log) => {
+      const l = { ...readLaunch(log), timestamp: Number(log.blockTimestamp ?? 0) };
+      if (l.version !== 3) return l;
+      // Without its record a V3 launch is still listed, with its trades left out rather than shown as none.
+      const record = await v3Record(l.token, { client: rh }).catch(() => null);
+      // Sent by Pons for someone else, and for whom couldn't be read: no creator rather than Pons's own wallet.
+      const who = record ? await v3Creator(l, record, { client: rh, relays }).catch(() => ({ creator: null })) : (await loadPonsSenders()).has(l.creator) ? { creator: null } : {};
+      return { ...l, ...who, pool: record && { id: record.pool, tokenIs0: record.key.currency0 === l.token } };
+    }),
+  );
+  return { latest, launches };
 }
 
-/** Every buy and sell on the launches' curves since the oldest of them launched, oldest first, by lowercased curve. */
-async function curveTrades(launches, latest) {
-  const byCurve = new Map(launches.map((l) => [addr(l.topics[2]).toLowerCase(), []]));
-  if (byCurve.size === 0) return byCurve;
-  const filter = { address: [...byCurve.keys()], topics: [[BUY, SELL]] };
-  let from = launches.reduce((oldest, l) => (BigInt(l.blockNumber) < oldest ? BigInt(l.blockNumber) : oldest), latest);
+/** Every log of `filter` since the oldest of these launches, oldest first, in windows the public RPC allows. */
+async function since(launches, latest, filter) {
+  const logs = [];
+  let from = launches.reduce((oldest, l) => (l.block < oldest ? l.block : oldest), latest);
   for (; from <= latest; from += TRADE_WINDOW) {
     const to = from + TRADE_WINDOW - 1n < latest ? from + TRADE_WINDOW - 1n : latest;
-    for (const t of await logsBetween(filter, from, to)) byCurve.get(t.address.toLowerCase())?.push(t);
+    logs.push(...(await logsBetween(filter, from, to)));
   }
-  return byCurve;
+  return logs;
 }
 
-/** Name, supply and curve trading activity for one launch. `tradesByCurve` is curveTrades() for all the launches. */
-async function describe(log, ethPrice, tradesByCurve) {
-  const token = addr(log.topics[1]);
-  const curve = addr(log.topics[2]);
-  const creator = addr(log.topics[3]);
-  const graduationEth = Number(words(log.data)[2] ?? 0n) / 1e18;
+/** Every trade of the launches since each launched, oldest first, by token: { buy, paid, tokens, wallet } in raw units.
+ * The first launchpad's come from its curves' own events. V3's come from its pools' swaps, which don't name the buyer:
+ * that is read from the tokens' transfers out of the pool, and `wallet` is null when it couldn't be told. */
+async function tradesOf(launches, latest) {
+  const byToken = new Map(launches.map((l) => [l.token, []]));
+  const curves = new Map(launches.filter((l) => l.curve).map((l) => [l.curve, l]));
+  const pools = new Map(launches.filter((l) => l.pool).map((l) => [l.pool.id, l]));
+  const onPools = [...pools.values()];
+  const [curveLogs, swaps, transfers] = await Promise.all([
+    curves.size ? since([...curves.values()], latest, { address: [...curves.keys()], topics: [[BUY, SELL]] }) : [],
+    pools.size ? since(onPools, latest, { address: POOL_MANAGER, topics: [V4_SWAP, [...pools.keys()]] }) : [],
+    pools.size ? since(onPools, latest, { address: onPools.map((l) => l.token), topics: [TRANSFER] }) : [],
+  ]);
+  for (const t of curveLogs) {
+    const l = curves.get(t.address.toLowerCase());
+    const w = words(t.data);
+    const buy = t.topics[0] === BUY;
+    if (l) byToken.get(l.token).push({ buy, paid: buy ? w[0] : w[1], tokens: buy ? w[1] : w[0], wallet: lowAddr(t.topics[2]) });
+  }
+  const buyers = new Map(); // "token|hash" -> who ended up with the most tokens
+  const rows = new Map(); // token -> its transfers
+  for (const t of transfers) {
+    if (t.topics.length !== 3) continue;
+    const token = t.address.toLowerCase();
+    if (!rows.has(token)) rows.set(token, []);
+    rows.get(token).push({ hash: t.transactionHash, from: lowAddr(t.topics[1]), to: lowAddr(t.topics[2]), value: t.data });
+  }
+  for (const [token, list] of rows) {
+    for (const m of poolMoves(list, POOL_MANAGER, PLUMBING_V3)) {
+      const key = `${token}|${m.hash}`;
+      if (m.raw > (buyers.get(key)?.raw ?? 0n)) buyers.set(key, m);
+    }
+  }
+  for (const t of swaps) {
+    const l = pools.get(t.topics[1]);
+    if (!l) continue;
+    const w = words(t.data);
+    const [quote, tokens] = l.pool.tokenIs0 ? [signed(w[1]), signed(w[0])] : [signed(w[0]), signed(w[1])];
+    const buy = quote < 0n; // the swapper paid the quote in
+    byToken.get(l.token).push({
+      buy, paid: buy ? -quote : quote, tokens: tokens < 0n ? -tokens : tokens, wallet: buy ? (buyers.get(`${l.token}|${t.transactionHash}`)?.wallet ?? null) : null,
+      ratio: quotePerToken(w[2], l.pool.tokenIs0), // the pool's price after the swap
+    });
+  }
+  return byToken;
+}
 
-  const [name, symbol, supply, launchedAt, byCurve] = await Promise.all([
+/** Name, supply and trading activity for one launch. `trades` is tradesOf() for all the launches. */
+async function describe(launch, ethPrice, trades) {
+  const { token, curve, creator, quote } = launch;
+  const v3 = launch.version === 3;
+  const eth = toEth(quote, ethPrice) ?? (() => null); // null when it launched against a token with no price here
+
+  const [name, symbol, quoteSymbol, supply, launchedAt, byToken] = await Promise.all([
     rh.readContract({ address: token, abi: erc20, functionName: "name" }).catch(() => null),
     rh.readContract({ address: token, abi: erc20, functionName: "symbol" }).catch(() => null),
+    QUOTES[quote]?.symbol ?? rh.readContract({ address: quote, abi: erc20, functionName: "symbol" }).catch(() => null),
     rh.readContract({ address: token, abi: erc20, functionName: "totalSupply" }).catch(() => null),
     // The provider's logs carry their block's time; the public RPC's say 0, and then the block is read.
-    Number(log.blockTimestamp ?? 0) || rh.getBlock({ blockNumber: BigInt(log.blockNumber) }).then((b) => Number(b.timestamp)),
-    tradesByCurve,
+    launch.timestamp || rh.getBlock({ blockNumber: launch.block }).then((b) => Number(b.timestamp)),
+    trades,
   ]);
-  const trades = byCurve.get(curve.toLowerCase()) ?? [];
-  let buys = 0, sells = 0, ethIn = 0n, ethOut = 0n;
+  const list = byToken.get(token);
+  let buys = 0, sells = 0, paidIn = 0n, paidOut = 0n;
   const buyers = new Set();
-  for (const t of trades) {
-    const w = words(t.data);
-    if (t.topics[0] === BUY) {
+  for (const t of list) {
+    if (t.buy) {
       buys++;
-      ethIn += w[0];
-      buyers.add(t.topics[2]);
+      paidIn += t.paid;
+      if (t.wallet) buyers.add(t.wallet);
     } else {
       sells++;
-      ethOut += w[1];
+      paidOut += t.paid;
     }
   }
 
-  let priceEth = null;
-  const last = trades.at(-1);
-  if (last) {
-    const w = words(last.data);
-    const [eth, tokens] = last.topics[0] === BUY ? [w[0], w[1]] : [w[1], w[0]];
-    if (tokens > 0n) priceEth = Number(eth) / Number(tokens); // both have 18 decimals
-  }
+  const last = list.at(-1);
+  const ratio = !last ? null : (last.ratio ?? (last.tokens > 0n ? Number(last.paid) / Number(last.tokens) : null));
+  const priceEth = ratio === null ? null : eth(ratio * 1e18); // launchpad tokens have 18 decimals
   const supplyTokens = supply === null ? null : Number(supply) / 1e18;
   const priceUsd = priceEth === null ? null : priceEth * ethPrice;
-  const netEth = Number(ethIn - ethOut) / 1e18;
+  const netEth = eth(paidIn - paidOut);
+  const target = curve ? eth(launch.graduation) : null;
 
   return {
     token,
     name,
     symbol,
+    launchpad: v3 ? "Pons V3" : "Pons V2",
     launchedAt: new Date(launchedAt * 1000).toISOString(),
     ageMinutes: Math.max(0, Math.round((Date.now() / 1000 - launchedAt) / 60)),
     creator,
-    curve,
-    trades: { buys, sells, uniqueBuyers: buyers.size, volumeEth: Number(ethIn + ethOut) / 1e18 },
+    curve, // null on V3: it has none, and trades in `pool` from the start
+    pool: launch.pool?.id ?? null,
+    // What it trades against. The amounts below are in ETH whatever that is, and null when it has no price here.
+    quote: { address: quote, symbol: quoteSymbol },
+    trades: v3 && !launch.pool ? null : { buys, sells, uniqueBuyers: buyers.size, volumeEth: eth(paidIn + paidOut) },
     priceEth,
     priceUsd,
     marketCapUsd: priceUsd !== null && supplyTokens !== null ? priceUsd * supplyTokens : null,
     // Net ETH bought into the curve against the launch's graduation target (approximate: fees are ignored).
-    curveProgress: graduationEth > 0 ? { netEth, targetEth: graduationEth, percent: Math.max(0, Math.min(100, (netEth / graduationEth) * 100)) } : null,
+    curveProgress: target > 0 ? { netEth, targetEth: target, percent: Math.max(0, Math.min(100, (netEth / target) * 100)) } : null,
     explorer: `${EXPLORER}/token/${token}`,
-    launchTx: log.transactionHash,
+    launchTx: launch.tx,
   };
 }
 
 async function feed(limit) {
   const [{ latest, launches }, ethPrice] = await Promise.all([newestLaunches(limit), ethUsdCached()]);
   // One search for every launch's trades, read while each launch's own facts are.
-  const trades = curveTrades(launches, latest);
+  const trades = tradesOf(launches, latest);
   const items = await Promise.all(launches.map((l) => describe(l, ethPrice, trades)));
   return {
     chain: "Robinhood Chain",
     launchpad: FACTORY,
+    launchpads: { "Pons V2": FACTORY, "Pons V3": FACTORY_V3 },
     count: items.length,
     launches: items,
     ethUsd: ethPrice,
-    source: "TokenCreated events from the launchpad factory and trades on each bonding curve (Robinhood Chain); ETH/USD from Chainlink on Base.",
+    source: "Launch events from both Pons launch factories, trades on each bonding curve and swaps in each V3 pool (Robinhood Chain); ETH/USD from Chainlink on Base.",
     updatedAt: new Date().toISOString(),
   };
 }

@@ -1,11 +1,25 @@
 // Shared helpers for the Autonomo tools API (files starting with "_" are not deployed as routes on Vercel).
 
 import { timingSafeEqual } from "node:crypto";
-import { createPublicClient, defineChain, http, pad, parseAbi, toEventSelector, toHex } from "viem";
+import { createPublicClient, defineChain, encodeAbiParameters, http, keccak256, pad, parseAbi, toEventSelector, toHex } from "viem";
 import { base } from "viem/chains";
 
 export const FACTORY = "0x7ed598bcef8bd9edd8c97a195c6d13f40801ec7e";
 export const LAUNCHED = "0x8d4aad4953d0ca700d468f3753aa14432d1b35b43ec6409f051fb6aa43a89607"; // topics: token, curve, creator
+// Pons V3, live since Nov 25, 2026 beside the first launchpad, which still launches: another factory and another event. A
+// V3 token has no bonding curve. It opens in its own Uniswap v4 pool, with the whole supply in it, inside the launch
+// transaction. Both factories belong to the same Safe, 0x263ed295dafae1d9aadd6e56c4b6f9f38ee019dd. This one is a proxy its
+// owner can upgrade after 8 hours' notice (pendingUpgrade() on it), so a change of its event would show there first.
+export const FACTORY_V3 = "0x134216de473810945cd63d6c874e7a5c42e64ced";
+export const LAUNCHED_V3 = "0x842c5bda411a0e2bd89d5c6ff6127908991b5ace838b8ffea29341800846f331"; // TokenLaunchedInstant: topics token, deployer, pairToken; data launchConfigId, positionId, startTick
+export const LAUNCHPAD_V3_START = 123_300_000n; // its first launch is at block 123,312,336
+export const HOOK_V3 = "0xb496109611aafb4f4b3792fff19f7bc80e5d65cc"; // PonsV2MemeHook, V3's own: passes the creator's first buy on
+export const LOCKER_V3 = "0xa147624fd91da5586ed01506ddf598888e7a4631"; // holds the pool's position, and rounding dust
+export const EXECUTOR_V3 = "0xf4448c66031f84937c3393a046e003fc96fac03e"; // PonsV2GraduationExecutor: puts the supply in the pool
+/** V3's own contracts: tokens pass through them at the launch, so none of them is a holder or a buyer. */
+export const PLUMBING_V3 = new Set([FACTORY_V3, HOOK_V3, LOCKER_V3, EXECUTOR_V3]);
+/** Where each launchpad keeps creator fees until they're claimed (PonsV2FeeEscrow, one per launchpad). */
+export const FEE_ESCROWS = ["0xd3afeb2a57f70ef218aa82451c51b2fb0416ac9e", "0xbb7cfc31ce0f041d8c63c6a21d8c1076e29ee95c"];
 export const TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 export const BUY = "0xec36bf571f136799e8dc0b0b8bea4b04d8bd3d43de838aab0d5fc21d4cbfc455"; // data: ethIn, tokensOut, fee, fee
 export const SELL = "0x8113d738abdcb6b38357e9d53a54a7157861a09031b453651f0fe7fe151f59df"; // data: tokensIn, ethOut, fee, fee
@@ -399,7 +413,12 @@ export const fullHistory = () => Boolean(process.env.ROBINHOOD_RPC_URL?.trim());
 /** Whether a launch of any age can be found: with an RPC of our own, or by asking Blockscout for the block. */
 export const findsOldLaunches = () => fullHistory() || hasBlockscout();
 
-/** The launchpad factory's launch log for a token, or null if it wasn't launched there (within ~13 days on the
+const LAUNCHPADS = [
+  { version: 2, factory: FACTORY, topic: LAUNCHED, start: LAUNCHPAD_START },
+  { version: 3, factory: FACTORY_V3, topic: LAUNCHED_V3, start: LAUNCHPAD_V3_START },
+];
+
+/** The launch log of a token on either launchpad, or null if it wasn't launched there (within ~13 days on the
  * public RPC when there's no Blockscout key either). With `recentOnly`, always just ~13 days, for callers that look up many tokens in one answer. */
 export async function launchLog(token, latest, { recentOnly = false } = {}) {
   const key = token.toLowerCase();
@@ -409,16 +428,24 @@ export async function launchLog(token, latest, { recentOnly = false } = {}) {
   if (Date.now() - (misses.get(missKey) ?? 0) < MISS_MS) return null;
 
   const recent = latest > SEARCH_SPAN ? latest - SEARCH_SPAN : 0n;
-  const from = whole ? LAUNCHPAD_START : recent > LAUNCHPAD_START ? recent : LAUNCHPAD_START;
-  // Filtered by token, the search returns at most one log, so one request covers any range on a paid RPC.
-  let [hit] = await logsBetween({ address: FACTORY, topics: [LAUNCHED, pad(key)] }, from, latest);
+  // Filtered by token, a search returns at most one log, so one request a launchpad covers any range on a paid RPC. Two
+  // searches, not one for "either event": the public RPC only allows that over 100,000 blocks.
+  const search = async (from, to) => {
+    const found = await Promise.all(
+      LAUNCHPADS.map((p) => {
+        const start = from > p.start ? from : p.start;
+        return start > to ? [] : logsBetween({ address: p.factory, topics: [p.topic, pad(key)] }, start, to);
+      }),
+    );
+    return found.flat()[0];
+  };
+  const from = whole ? 0n : recent;
+  let hit = await search(from, latest);
   // Older than the public RPC can search: Blockscout knows the block the token was created in, and the launch
   // event sits in that same block, so the search shrinks to one block.
   if (!hit && !whole && !recentOnly && hasBlockscout()) {
     const block = await creationBlock(key).catch(() => null);
-    if (block !== null && block < from) {
-      [hit] = await logsBetween({ address: FACTORY, topics: [LAUNCHED, pad(key)] }, block, block);
-    }
+    if (block !== null && block < from) hit = await search(block, block);
   }
 
   if (hit) launchLogs.set(key, hit);
@@ -429,16 +456,226 @@ export async function launchLog(token, latest, { recentOnly = false } = {}) {
   return hit ?? null;
 }
 
-/** The launch of a token on the launchpad (creator, curve, block), or null if it wasn't launched there. */
+/** What a launch event says, from either launchpad; null for any other log, and for a copy of the event from any other
+ * contract. `curve` is null on V3, which has none. `quote` is what the token trades against: the zero address for ETH.
+ * `graduation` is the raw amount of it a curve fills to. */
+export function readLaunch(log) {
+  const pad_ = LAUNCHPADS.find((p) => p.factory === String(log?.address ?? "").toLowerCase() && p.topic === log.topics?.[0]);
+  if (!pad_) return null;
+  const v3 = pad_.version === 3;
+  const w = words(log.data);
+  return {
+    version: pad_.version,
+    token: addr(log.topics[1]),
+    curve: v3 ? null : addr(log.topics[2]),
+    creator: addr(log.topics[v3 ? 2 : 3]),
+    quote: v3 ? addr(log.topics[3]) : `0x${(w[0] ?? 0n).toString(16).padStart(40, "0")}`,
+    graduation: v3 ? null : (w[2] ?? 0n),
+    startTick: v3 ? Number(signed(w[2])) : null,
+    block: BigInt(log.blockNumber),
+    tx: log.transactionHash,
+  };
+}
+
+const factoryAbi = parseAbi([
+  "struct Launch { address token; address curve; address deployer; address creatorFeeRecipient; address pairToken; uint256 graduationThreshold; uint24 poolFee; int24 tickSpacing; uint16 creatorTaxBps; bool buybackEnabled; uint8 phase; uint256 sweptQuote; uint256 sweptTokens; uint64 sweptAt; bool exists; }",
+  "function getLaunchedToken(address token) view returns (Launch)",
+  "function hookOf(address token) view returns (address)",
+]);
+
+/** A Uniswap v4 pool's id, from its key. */
+export const v4PoolId = (k) =>
+  keccak256(encodeAbiParameters([{ type: "address" }, { type: "address" }, { type: "uint24" }, { type: "int24" }, { type: "address" }], [k.currency0, k.currency1, k.fee, k.tickSpacing, k.hooks]));
+
+/** The key of a launchpad token's v4 pool: against its quote, with the launchpad's hook. */
+export function launchKey(token, quote, { poolFee, tickSpacing }, hooks) {
+  const [currency0, currency1] = BigInt(quote) < BigInt(token) ? [quote, token] : [token, quote];
+  return { currency0, currency1, fee: Number(poolFee), tickSpacing: Number(tickSpacing), hooks: hooks.toLowerCase() };
+}
+
+const curveQuotes = new Map();
+/** What a token of the first launchpad launched against, as its factory keeps it: an address, or null for a token it doesn't
+ * know. Throws when the chain can't be read: taking USDG for ETH would be out by a factor of billions. */
+export async function curveQuote(token) {
+  const key = token.toLowerCase();
+  if (curveQuotes.has(key)) return curveQuotes.get(key);
+  const l = await rh.readContract({ address: FACTORY, abi: factoryAbi, functionName: "getLaunchedToken", args: [key] });
+  if (!l.exists) return null;
+  if (curveQuotes.size > 20_000) curveQuotes.clear();
+  curveQuotes.set(key, l.pairToken.toLowerCase());
+  return l.pairToken.toLowerCase();
+}
+
+const v3Records = new Map();
+/** What the V3 factory keeps of a token: its record and its pool's hook. Null when it isn't one of its tokens. The pool
+ * is worked out from these, never from a pool's own events: anyone can open another pool for the same token. */
+export async function v3Record(token, { client = rh, blockNumber, fresh = false } = {}) {
+  const key = token.toLowerCase();
+  if (!fresh && v3Records.has(key)) return v3Records.get(key);
+  const at = blockNumber === undefined ? {} : { blockNumber };
+  const [l, hook] = await Promise.all([
+    client.readContract({ address: FACTORY_V3, abi: factoryAbi, functionName: "getLaunchedToken", args: [token], ...at }),
+    client.readContract({ address: FACTORY_V3, abi: factoryAbi, functionName: "hookOf", args: [token], ...at }),
+  ]);
+  if (!l.exists) return null;
+  const quote = l.pairToken.toLowerCase();
+  const poolKey = launchKey(key, quote, l, hook);
+  const record = { ...l, version: 3, hook: hook.toLowerCase(), key: poolKey, pool: v4PoolId(poolKey) };
+  if (v3Records.size > 20_000) v3Records.clear();
+  v3Records.set(key, record);
+  return record;
+}
+
+// Launches made through Pons's own Launch API are signed by Pons's wallets, so their event names one of those as the deployer.
+// The creator is the wallet that owns the API key: it gets the fees and holds the controls, and the launch registers it with
+// the pool's hook. These are the wallets GET /v1/status listed on Dec 23, 2026; the list is read again every hour.
+export const PONS_SENDERS = new Set(["0xc5ccee2078835f6d1a41147b1f6f589ca90f750a", "0x0d1387b16a8ffba304a7a4d63af3107c7a65ae6c"]);
+export const POOL_REGISTERED = "0x01bf263a1db1652580721573296e1a1fa70b3d4c87f61d02a69c4e1109d2d573"; // topic: poolId; data: memecoin, quoteToken, creator
+let sendersAt = 0;
+/** Adds the wallets Pons's Launch API sends from today to PONS_SENDERS. Never throws: without an answer the list stays. */
+export async function loadPonsSenders() {
+  if (Date.now() - sendersAt < 3_600_000) return PONS_SENDERS;
+  sendersAt = Date.now();
+  try {
+    const res = await fetch("https://launchapi.ponsfamily.com/v1/status", { signal: AbortSignal.timeout(2_000), headers: { accept: "application/json", "user-agent": "autonomo-tools" } });
+    const { deployers } = await res.json();
+    for (const d of Array.isArray(deployers) ? deployers : []) if (/^0x[0-9a-fA-F]{40}$/.test(d)) PONS_SENDERS.add(d.toLowerCase());
+  } catch {
+    sendersAt = Date.now() - 3_000_000; // asked again in ten minutes
+  }
+  return PONS_SENDERS;
+}
+
+const HOOK_SET = "0x85233385d7c2d337976a76494ae7c60c53442ad0843d53bbbcbe028bdc35c851"; // LaunchHook(token, hook), from the V3 factory
+/** The hooks a launch transaction's logs name for V3 pools, V3's usual one always among them: Pons can approve others. */
+export const hooksOf = (logs) => new Set([HOOK_V3, ...logs.filter((l) => String(l.address).toLowerCase() === FACTORY_V3 && l.topics?.[0] === HOOK_SET).map((l) => addr(l.topics[2]))]);
+
+/** The creator a PoolRegistered log names for this token, or null for any other log. */
+export function registeredCreator(log, token) {
+  if (log?.topics?.[0] !== POOL_REGISTERED) return null;
+  const at = words(log.data).map((w) => `0x${w.toString(16).padStart(40, "0")}`);
+  return at[0] === token ? at[2] : null;
+}
+
+// About one V3 launch in five (27 of 150 on Dec 23, 2026) goes through this unverified contract, which makes a new contract for
+// each launch to be the deployer. That one is empty and never used again: following it says nothing, and hides somebody's
+// other launches. The relay's own event names the wallet it launched for, the one that sent the transaction and was left with
+// the first buy in every launch looked at: 235 launches by 57 wallets, 39 of them by one.
+export const LAUNCH_RELAY = "0xa9378eda13df6602d6c637f59f3c0797cd7f01eb";
+export const RELAYED = "0x01937e4cd42e9b7187e05b387d1e47c08cd90a82522fdaa889731e4bf52c462d"; // topic: wallet; data: the deployer it made
+export const RELAY_START = 139_000_000n; // the relay was made on Dec 17, 2026
+
+/** The wallet the relay made this deployer for, from its logs, or null. */
+export function relayedFor(logs, deployer) {
+  const l = logs.find((x) => String(x.address).toLowerCase() === LAUNCH_RELAY && x.topics?.[0] === RELAYED && addr(`0x${x.data.slice(2, 66)}`) === deployer);
+  return l ? addr(l.topics[1]) : null;
+}
+export const relayLogs = (from, to, chain = CHAINS.robinhood) => (to < RELAY_START ? [] : logsBetween({ address: LAUNCH_RELAY, topics: [RELAYED] }, from > RELAY_START ? from : RELAY_START, to, chain));
+
+/** Who created a V3 launch: its deployer, or the wallet it was made for when that is one of Pons's own (its Launch API) or a
+ * contract the launch relay made. { creator, sender, through }: sender is Pons's wallet, through the relay's contract, else null.
+ * `relays` are the relay's logs when the caller has them, for many launches at once. */
+export async function v3Creator(launch, record, { client = rh, relays = null } = {}) {
+  if (!(await loadPonsSenders()).has(launch.creator)) {
+    const wallet = relayedFor(relays ?? (await relayLogs(launch.block, launch.block, { ...CHAINS.robinhood, client })), launch.creator);
+    return { creator: wallet ?? launch.creator, sender: null, through: wallet ? launch.creator : null };
+  }
+  const logs = await getLogs({ address: record.hook, topics: [POOL_REGISTERED, record.pool], fromBlock: toHex(launch.block), toBlock: toHex(launch.block) }, client);
+  const creator = logs.map((l) => registeredCreator(l, launch.token)).find(Boolean);
+  if (!creator) throw new Error("the launch's creator couldn't be read");
+  return { creator, sender: launch.creator, through: null };
+}
+
+/** The launch of a token on either launchpad (readLaunch), or null if it wasn't launched there. A V3 launch comes with
+ * its `pool`, as findPool gives it. */
 export async function findLaunch(token, latest, options) {
   const log = await launchLog(token, latest, options);
-  return log ? { curve: addr(log.topics[2]), creator: addr(log.topics[3]), block: BigInt(log.blockNumber), tx: log.transactionHash } : null;
+  const launch = log && readLaunch(log);
+  if (!launch) return launch;
+  if (launch.version !== 3) {
+    // Pons's Launch API made its first tokens on the first launchpad: there the factory's record says who gets the fees.
+    if (!PONS_SENDERS.has(launch.creator)) return launch;
+    const l = await rh.readContract({ address: FACTORY, abi: factoryAbi, functionName: "getLaunchedToken", args: [launch.token] });
+    return { ...launch, creator: l.creatorFeeRecipient.toLowerCase(), sender: launch.creator };
+  }
+  const record = await v3Record(token);
+  // The event is there and the record isn't: a node behind the others. Better no answer than half of one.
+  if (!record) throw new Error("the launch factory's record couldn't be read");
+  return { ...launch, ...(await v3Creator(launch, record)), hook: record.hook, pool: { id: record.pool, block: launch.block, quote: launch.quote, tokenIs0: record.key.currency0 === launch.token } };
 }
+
+const NO_ADDRESS = `0x${"0".repeat(40)}`;
+/** What launches trade against that has a dollar price here. About one launch in six is against something else: USDG, or
+ * another token, which has none. */
+export const QUOTES = {
+  [NO_ADDRESS]: { symbol: "ETH", decimals: 18, dollars: false },
+  [WETH]: { symbol: "WETH", decimals: 18, dollars: false },
+  [USDG]: { symbol: "USDG", decimals: 6, dollars: true },
+};
+
+/** Turns a raw amount of a quote (wei, millionths of a USDG) into ETH: a function, or null for a quote with no price here. */
+export function toEth(quote, ethPrice) {
+  const q = QUOTES[quote];
+  if (!q || (q.dollars && !(ethPrice > 0))) return null;
+  return (raw) => Number(raw) / 10 ** q.decimals / (q.dollars ? ethPrice : 1);
+}
+
+/** A trade's price in ETH: raw quote per raw token, as if both had 18 decimals (callers correct for the token's own). */
+const inEth = (ratio, quote, ethPrice) => {
+  const eth = toEth(quote, ethPrice);
+  return eth === null || ratio === null ? null : eth(ratio) * 1e18;
+};
+/** ETH's price, only when the quote needs it. */
+const ethPriceFor = (quote) => (QUOTES[quote]?.dollars ? ethUsd() : null);
+
+/** Raw quote per raw token at a v4 pool's sqrtPriceX96. */
+export function quotePerToken(sqrtPriceX96, tokenIs0) {
+  const price = (Number(sqrtPriceX96) / 2 ** 96) ** 2;
+  return tokenIs0 ? price : 1 / price;
+}
+
+/** What a V3 pool holds of its quote, raw: the launch's one position starts at `startTick` with tokens only, so its quote
+ * is what buyers have put in since. That is what sellers can take out. Liquidity anyone else added at the current price
+ * counts too, so it reads a little high then. */
+export function quoteInV3Pool({ sqrtPriceX96, liquidity, startTick, tokenIs0 }) {
+  const now = Number(sqrtPriceX96) / 2 ** 96;
+  const start = 1.0001 ** (startTick / 2);
+  const held = tokenIs0 ? now - start : 1 / now - 1 / start;
+  return Math.max(0, Number(liquidity) * held);
+}
+
+/**
+ * Who bought and sold in the PoolManager, from a token's transfers. Many trades go through a router or two, so the
+ * PoolManager's own transfers name contracts: what counts is what each address is left with at the end of the
+ * transaction. `rows` are { hash, block, time, from, to, value } in order, `skip` addresses that are never a trader. Gives
+ * { hash, block, time, wallet, raw }, raw above zero for a buy and below it for a sale (or for liquidity added).
+ */
+export function poolMoves(rows, poolManager, skip = new Set()) {
+  const txs = new Map();
+  for (const r of rows) {
+    const t = txs.get(r.hash) ?? { row: r, net: new Map(), out: false, in: false };
+    const value = BigInt(r.value || 0);
+    t.net.set(r.from, (t.net.get(r.from) ?? 0n) - value);
+    t.net.set(r.to, (t.net.get(r.to) ?? 0n) + value);
+    if (r.from === poolManager) t.out = true;
+    if (r.to === poolManager) t.in = true;
+    txs.set(r.hash, t);
+  }
+  const moves = [];
+  for (const { row, net, out, in: into } of txs.values()) {
+    for (const [wallet, raw] of net) {
+      if (wallet === poolManager || wallet === NO_ADDRESS || wallet === DEAD_ADDRESS || skip.has(wallet)) continue;
+      if ((raw > 0n && out) || (raw < 0n && into)) moves.push({ hash: row.hash, block: row.block, time: row.time, wallet, raw });
+    }
+  }
+  return moves;
+}
+const DEAD_ADDRESS = "0x000000000000000000000000000000000000dead";
 
 /** Price in ETH from the latest buy or sell on a curve since `fromBlock`.
  * Buys and sells are queried separately: the RPC caps "buy or sell" queries at 100,000 blocks, but allows far
  * larger ranges for a single event type on one contract. */
-export async function curvePrice(curve, latest, fromBlock = 0n) {
+export async function curvePrice(curve, latest, fromBlock = 0n, quote = NO_ADDRESS) {
   const from = fromBlock > 0n ? fromBlock : latest > LOOKBACK ? latest - LOOKBACK : 0n;
   const [buys, sells] = await Promise.all([
     logsBetween({ address: curve, topics: [BUY] }, from, latest),
@@ -449,16 +686,17 @@ export async function curvePrice(curve, latest, fromBlock = 0n) {
   if (!last) return null;
   const w = words(last.data);
   const [eth, tokens] = last.topics[0] === BUY ? [w[0], w[1]] : [w[1], w[0]];
-  const block = await rh.getBlock({ blockNumber: BigInt(last.blockNumber) });
+  const [block, ethPrice] = await Promise.all([rh.getBlock({ blockNumber: BigInt(last.blockNumber) }), ethPriceFor(quote)]);
   return {
-    priceEth: tokens > 0n ? Number(eth) / Number(tokens) : null,
+    priceEth: tokens > 0n ? inEth(Number(eth) / Number(tokens), quote, ethPrice) : null,
     side: last.topics[0] === BUY ? "buy" : "sell",
     time: new Date(Number(block.timestamp) * 1000).toISOString(),
     tx: last.transactionHash,
   };
 }
 
-// Graduated tokens leave their curve for a Uniswap v4 ETH pool whose hook was made by the launchpad factory.
+// Graduated tokens leave their curve for a Uniswap v4 pool, against what they launched against, whose hook was made by
+// the launchpad factory.
 const POOL_MANAGER = "0x8366a39cc670b4001a1121b8f6a443a643e40951";
 const V4_INITIALIZE = "0xdd466e674ea557f56295e2d0218a125ea4b4f0f6f3307b95f85e6110838d6438"; // topics: id, currency0, currency1
 export const V4_SWAP = "0x40e9cecb9f5f1f1c5b9c97dec2917b7ee92e57ba5563708daca94dd84ad7112f"; // topics: id, sender; data: amount0, amount1, sqrtPriceX96, …
@@ -468,32 +706,34 @@ const LAUNCHPAD_HOOK = 0xe5e702641ea86f4ae6cc3cdaed2b886f976be044n;
 export const signed = (w) => (w >= 2n ** 255n ? w - 2n ** 256n : w);
 
 const poolCache = new Map();
-/** The launchpad's ETH/token v4 pool for a graduated token, or null while it's still on its curve.
+/** The launchpad's v4 pool for a graduated token of the first launchpad, or null while it's still on its curve: { id,
+ * block, quote, tokenIs0 }.
  * Look-alike pools for the same token (other hooks, no hook) are ignored, so they can't set the price. */
-export async function findPool(token, latest, fromBlock) {
+export async function findPool(token, latest, fromBlock, quote = NO_ADDRESS) {
   const key = token.toLowerCase();
+  const tokenIs0 = BigInt(key) < BigInt(quote);
   const hit = poolCache.get(key);
   if (hit && (hit.pool || Date.now() - hit.at < 60_000)) return hit.pool;
-  const inits = await logsBetween({ address: POOL_MANAGER, topics: [V4_INITIALIZE, null, pad("0x00"), pad(key)] }, fromBlock, latest);
+  const inits = await logsBetween({ address: POOL_MANAGER, topics: [V4_INITIALIZE, null, ...(tokenIs0 ? [pad(key), pad(quote)] : [pad(quote), pad(key)])] }, fromBlock, latest);
   const init = inits.find((l) => words(l.data)[2] === LAUNCHPAD_HOOK); // data: fee, tickSpacing, hooks, …
-  const pool = init ? { id: init.topics[1], block: BigInt(init.blockNumber) } : null;
+  const pool = init ? { id: init.topics[1], block: BigInt(init.blockNumber), quote, tokenIs0 } : null;
   poolCache.set(key, { at: Date.now(), pool });
   return pool;
 }
 
-/** Price in ETH from the latest swap in a v4 ETH/token pool, searching back from the newest blocks. */
+/** Price in ETH from the latest swap in a launchpad token's v4 pool, searching back from the newest blocks. `priceEth` is
+ * null when the pool's quote has no price here. */
 export async function poolPrice(pool, latest) {
   for (let span = 100_000n; ; span *= 4n) {
     const from = latest - span > pool.block ? latest - span : pool.block;
     const swaps = await logsBetween({ address: POOL_MANAGER, topics: [V4_SWAP, pool.id] }, from, latest);
     const last = swaps.at(-1);
     if (last) {
-      const [amount0, , sqrtPriceX96] = words(last.data);
-      const sqrt = Number(sqrtPriceX96) / 2 ** 96;
-      const block = await rh.getBlock({ blockNumber: BigInt(last.blockNumber) });
+      const [amount0, amount1, sqrtPriceX96] = words(last.data);
+      const [block, ethPrice] = await Promise.all([rh.getBlock({ blockNumber: BigInt(last.blockNumber) }), ethPriceFor(pool.quote)]);
       return {
-        priceEth: 1 / (sqrt * sqrt), // currency0 is ETH, so the pool price is tokens per ETH
-        side: signed(amount0) < 0n ? "buy" : "sell", // the swapper paid ETH in
+        priceEth: inEth(quotePerToken(sqrtPriceX96, pool.tokenIs0), pool.quote, ethPrice),
+        side: signed(pool.tokenIs0 ? amount1 : amount0) < 0n ? "buy" : "sell", // the swapper paid the quote in
         time: new Date(Number(block.timestamp) * 1000).toISOString(),
         tx: last.transactionHash,
         venue: "uniswap-v4",
@@ -503,14 +743,15 @@ export async function poolPrice(pool, latest) {
   }
 }
 
-/** Price in ETH of a launchpad token: its v4 pool once it has graduated, otherwise its curve. */
+/** Price in ETH of a launchpad token: its v4 pool on V3 or once it has graduated, otherwise its curve. */
 export async function launchPrice(token, launch, latest) {
-  const pool = await findPool(token, latest, launch.block);
+  const pool = launch.pool ?? (await findPool(token, latest, launch.block, launch.quote));
   if (pool) {
     const last = await poolPrice(pool, latest);
     if (last) return last;
   }
-  const last = await curvePrice(launch.curve, latest, launch.block);
+  if (!launch.curve) return null; // V3: no swap yet
+  const last = await curvePrice(launch.curve, latest, launch.block, launch.quote);
   return last && { ...last, venue: "curve" };
 }
 

@@ -93,6 +93,19 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
   minutes (0.2 s when it can't). `blockPast` finds where a window after an older block ends by the blocks' own times,
   so Holders reads the whole 15 seconds after a launch from before the change too. New Launches and Gas Now's Clanker
   launches look back an hour, then 6 hours, then a day; Gas Now's USDC transfers and swaps are the newest of 10 seconds.
+- **Pons V3** (live since Nov 25, 2026, beside the first launchpad): another factory (`0x134216de…`), another launch event
+  (`TokenLaunchedInstant`) and another fee escrow. A V3 token has no bonding curve: it opens in its own Uniswap v4 pool, so
+  `curve` is null and `pool` is set. `findLaunch` in `_lib.js` finds a launch on either. The pool's id is worked out from the
+  factory's record, never taken from a pool's own events. Buyers are read from who is left with the tokens at the end of a
+  transaction (`poolMoves`), since routers pass them on. Token Risk adds one flag on V3 only: the creator sent 5% of the
+  supply or more to other wallets (1 point; contracts, like time locks, aren't counted).
+- **Who created a V3 launch** (`v3Creator` in `_lib.js`): the deployer in the launch event, with two exceptions. Pons's Launch API
+  signs with Pons's own wallets (`PONS_SENDERS`, read again each hour from its status page): the creator is then the wallet
+  registered with the pool's hook. A launch relay (`LAUNCH_RELAY`, unverified, not Pons's) makes a throwaway contract per
+  launch: the creator is the wallet its event names, and `through` is that contract. A creator that can't be read is an error
+  or null, never Pons's wallet.
+- A launch on either launchpad can be against USDG or another token instead of ETH. Amounts are given in ETH all the same
+  (`toEth`), and are null when the other side has no price here. `launch.quote` or `quote` says what it is.
 - Token Risk on Base (`api/_riskbase.js`): there's no bonding curve, so holders and trades come from every transfer
   since the mint when there are at most 40,000 of them (read within 9 s), otherwise from the top holders Base's
   Blockscout lists, with 24 hour trades from DexScreener. Pools (the v4 PoolManager, DexScreener's pairs, contracts

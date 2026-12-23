@@ -22,7 +22,7 @@
 // Wallets buying in one block with no exemption, and an exempted wallet that never bought, are only "possible":
 // sniping bots land in one block too.
 
-import { blockscout, CHAINS, contractName, FACTORY, isWalletKind } from "./_lib.js";
+import { blockscout, CHAINS, contractName, FACTORY, FACTORY_V3, FEE_ESCROWS, hooksOf, isWalletKind, loadPonsSenders, PLUMBING_V3, PONS_SENDERS, poolMoves, registeredCreator, relayedFor } from "./_lib.js";
 
 export const BUNDLE_BLOCKS = 300; // blocks after the first transfer looked at for bundles
 export const BUNDLE_MIN = 3; // wallets buying in one block before it is called a bundle
@@ -44,11 +44,10 @@ const CLAIMS_READ = 6; // the creator's latest fee claims compared with others'
 const SWEEPS_READ = 4; // the creator's latest bridge deposits compared with others'
 const TWINS_READ = 6; // candidates whose balance and activity are read
 
-export const FEE_ESCROW = "0xd3afeb2a57f70ef218aa82451c51b2fb0416ac9e"; // PonsV2FeeEscrow: pays creator fees in ETH
 const ZERO = "0x0000000000000000000000000000000000000000";
 const DEAD = new Set([ZERO, "0x000000000000000000000000000000000000dead"]);
 const EXEMPTION = /exempt|whitelist|allowlist|excludefrom/i; // events that set an account apart at launch
-const LAUNCH_EVENT = /^(TokenLaunched|Launched|AgentLaunched)$/;
+const LAUNCH_EVENT = /^(TokenLaunched|TokenLaunchedInstant|Launched|AgentLaunched)$/;
 const PEOPLE = new Set(["deployer", "launcher", "recipient", "owner", "receiver", "creator"]); // who a launch event names
 const VENUE = /curve|pool|router|pair|launch|escrow|locker|splitter|permit|wrapped|weth/i; // not a place to cash out
 export const BRIDGE = /depository|spokepool|bridge|inbox|gateway/i; // a contract by these names takes ETH off the chain
@@ -74,14 +73,31 @@ const params = (log) => Object.fromEntries((log?.decoded?.parameters ?? []).map(
  * `tx` and `logs` are as Blockscout returns them. Null when the transaction launched nothing on the launchpad.
  */
 export function launchFacts(tx, logs, factory = FACTORY) {
-  const launched = logs.find((l) => low(l.address?.hash) === low(factory) && nameOfCall(l) === "TokenLaunched");
+  const launched =
+    logs.find((l) => low(l.address?.hash) === low(factory) && nameOfCall(l) === "TokenLaunched") ??
+    logs.find((l) => low(l.address?.hash) === FACTORY_V3 && nameOfCall(l) === "TokenLaunchedInstant");
   if (!launched) return null;
   const main = params(launched);
+  const v3 = nameOfCall(launched) === "TokenLaunchedInstant"; // no curve, and no way to exempt anyone from its opening tax
   const people = new Set([low(tx.from?.hash)]);
   for (const l of logs) {
     if (!LAUNCH_EVENT.test(nameOfCall(l))) continue;
     for (const [k, v] of Object.entries(params(l))) if (PEOPLE.has(k) && isAddress(v) && !DEAD.has(v)) people.add(v);
   }
+  // Who the launch was made for, when the deployer isn't a person: Pons's own wallet, which launches for everyone through its
+  // Launch API, or a throwaway contract of the launch relay's. Read from the raw logs, so it doesn't rest on the explorer
+  // decoding them. `creator` stays null when Pons's wallet launched it and for whom can't be read.
+  const raw = logs.map((l) => ({ address: low(l.address?.hash), topics: (l.topics ?? []).filter(Boolean), data: l.data ?? "0x" }));
+  const hooks = v3 ? hooksOf(raw) : new Set();
+  const byPons = v3 && PONS_SENDERS.has(main.deployer);
+  const viaApi = byPons ? (raw.filter((l) => hooks.has(l.address)).map((l) => registeredCreator(l, main.token)).find(Boolean) ?? null) : null;
+  const relayed = v3 && !byPons ? relayedFor(raw, main.deployer) : null;
+  if (byPons) for (const x of PONS_SENDERS) people.delete(x);
+  if (relayed) people.delete(main.deployer);
+  if (viaApi ?? relayed) people.add(viaApi ?? relayed);
+  // What the creator paid for the first buy. On V3 its own event says it; the transaction's value also holds the launch fee,
+  // the same for everyone.
+  const bought = v3 ? logs.find((l) => nameOfCall(l) === "DevBuyExecuted" && hooks.has(low(l.address?.hash))) : null;
   const exempted = [];
   let undecoded = 0;
   for (const l of logs) {
@@ -95,19 +111,20 @@ export function launchFacts(tx, logs, factory = FACTORY) {
   }
   const launcher = low(tx.to?.hash);
   // The launch's own plumbing: exempting these says nothing about who buys.
-  const standard = new Set([...people, launcher, main.curve, main.token, low(factory)].filter(Boolean));
+  const standard = new Set([...people, main.deployer, launcher, main.curve, main.token, low(factory), ...(v3 ? PLUMBING_V3 : [])].filter(Boolean));
   return {
     tx: tx.hash,
     block: Number(tx.block_number),
     at: tx.timestamp ?? null,
     sender: low(tx.from?.hash),
-    creator: main.deployer && main.deployer !== launcher ? main.deployer : low(tx.from?.hash),
+    creator: byPons ? viaApi : relayed ? relayed : (main.deployer && main.deployer !== launcher ? main.deployer : low(tx.from?.hash)),
     people: [...people],
     launcher,
     launcherName: tx.to?.name ?? null,
     token: main.token,
-    curve: main.curve,
-    devBuyWei: big(tx.value).toString(),
+    version: v3 ? 3 : 2,
+    curve: main.curve ?? null,
+    devBuyWei: v3 ? big(params(bought).quoteIn).toString() : big(tx.value).toString(),
     exempted,
     standard: [...standard],
     beyond: exempted.filter((e) => !standard.has(e.address)),
@@ -133,6 +150,13 @@ export function earlyBuys(transfers, { curve, poolManager, launchTx, standard = 
     buys.push({ block, wallet: to, raw: big(t.value), tx: low(t.hash), at: Number(t.timeStamp) });
   }
   return { firstBlock, buys };
+}
+
+/** A Pons V3 token's transfers as trades with the pool: one row from the pool to each wallet left with tokens at the end of
+ * a transaction. The first transfer stays in front, since it gives the launch's block. */
+export function settled(transfers, poolManager) {
+  const moves = poolMoves(transfers.map((t) => ({ hash: t.hash, block: t.blockNumber, time: t.timeStamp, from: low(t.from), to: low(t.to), value: t.value })), poolManager, PLUMBING_V3);
+  return [...transfers.slice(0, 1), ...moves.filter((m) => m.raw > 0n).map((m) => ({ hash: m.hash, blockNumber: m.block, timeStamp: m.time, from: poolManager, to: m.wallet, value: String(m.raw) }))];
 }
 
 /**
@@ -362,7 +386,9 @@ export async function insiderCheck(token_, { io, kindsOf, chain = CHAINS.robinho
   const hash = about?.creation_transaction_hash ?? about?.creation_tx_hash;
   if (!hash) return { status: 404, body: { error: "no_launch", message: "No launch found for this token on the Robinhood Chain launchpad." } };
   const [tx, logs, info] = await Promise.all([io.tx(hash), io.logs(hash), io.token(token)]);
+  await loadPonsSenders();
   const launch = tx && launchFacts(tx, logs);
+  if (launch && !launch.creator) throw new Error("the launch's creator couldn't be read");
   if (!launch) return { status: 404, body: { error: "no_launch", message: "This token wasn't launched on the Robinhood Chain launchpad, so there is no launch to read." } };
   const supply = big(info?.total_supply);
   const pct = (raw) => (supply > 0n ? Number((big(raw) * 1_000_000n) / supply) / 10_000 : 0);
@@ -375,7 +401,9 @@ export async function insiderCheck(token_, { io, kindsOf, chain = CHAINS.robinho
   const exemptedSet = new Set(exemptWallets);
 
   // ---- 2. bundles in the first blocks
-  const transfers = await io.transfers(token);
+  const read = await io.transfers(token);
+  // On Pons V3 every buy leaves the pool, often through routers: what counts is who was left with the tokens.
+  const transfers = launch.version === 3 ? settled(read, low(chain.poolManager)) : read;
   const { firstBlock, buys } = earlyBuys(transfers, { curve: launch.curve, poolManager: chain.poolManager, launchTx: launch.tx, standard: launch.standard });
   const boughtBy = new Map();
   for (const b of buys) boughtBy.set(b.wallet, (boughtBy.get(b.wallet) ?? 0n) + b.raw);
@@ -420,7 +448,7 @@ export async function insiderCheck(token_, { io, kindsOf, chain = CHAINS.robinho
       }),
     );
   }
-  const candidates = sinksOf(outflows, { creators, ignore: [launch.curve, launch.launcher, chain.poolManager, token, FACTORY, FEE_ESCROW] });
+  const candidates = sinksOf(outflows, { creators, ignore: [launch.curve, launch.launcher, chain.poolManager, token, FACTORY, ...FEE_ESCROWS, ...PLUMBING_V3].filter(Boolean) });
   // A wallet they pay is a collecting address; a contract they pay is a bridge, or a venue: another token's curve.
   const sinks = [];
   const bridges = [];
@@ -493,14 +521,15 @@ export async function insiderCheck(token_, { io, kindsOf, chain = CHAINS.robinho
     const mine = histories.get(dev) ?? (await ethOut(io, dev).catch(() => null));
     twins = { creator: dev, claims: 0, sweeps: 0, bridge: null, candidates: [] };
     if (mine) {
-      const claims = mine.internal.filter((t) => low(t.from) === FEE_ESCROW && low(t.to) === dev && big(t.value) > 0n).slice(-CLAIMS_READ);
+      const escrow = FEE_ESCROWS[launch.version === 3 ? 1 : 0];
+      const claims = mine.internal.filter((t) => low(t.from) === escrow && low(t.to) === dev && big(t.value) > 0n).slice(-CLAIMS_READ);
       twins.claims = claims.length;
       const span = SYNC_SECONDS * BLOCKS_PER_SECOND;
       const paidAround = [];
       for (const c of claims) {
         const b = Number(c.blockNumber);
-        const rows = await io.internal(FEE_ESCROW, { startblock: b - span, endblock: b + span }, 1000).catch(() => []);
-        paidAround.push(...rows.filter((t) => low(t.from) === FEE_ESCROW && big(t.value) > 0n).map((t) => ({ to: low(t.to), at: Number(t.timeStamp) })));
+        const rows = await io.internal(escrow, { startblock: b - span, endblock: b + span }, 1000).catch(() => []);
+        paidAround.push(...rows.filter((t) => low(t.from) === escrow && big(t.value) > 0n).map((t) => ({ to: low(t.to), at: Number(t.timeStamp) })));
       }
       const claimHits = syncedWith(claims.map((c) => Number(c.timeStamp)), paidAround, SYNC_SECONDS, dev);
 
@@ -573,6 +602,7 @@ export async function insiderCheck(token_, { io, kindsOf, chain = CHAINS.robinho
         creator: launch.creator,
         people: launch.people,
         curve: launch.curve,
+        launchpad: launch.version === 3 ? "Pons V3" : "Pons V2",
         firstBuyEth: eth(big(launch.devBuyWei)),
       },
       exemptions: {
@@ -581,7 +611,7 @@ export async function insiderCheck(token_, { io, kindsOf, chain = CHAINS.robinho
         contracts: exemptContracts,
         undecodedLogs: launch.undecodedLogs,
       },
-      bundles: { blocksRead: BUNDLE_BLOCKS, transfersRead: transfers.length, list: bundles },
+      bundles: { blocksRead: BUNDLE_BLOCKS, transfersRead: read.length, list: bundles },
       cashOut: { watched: watch, sinks, bridges, alsoBoughtTogether: boughtTogether },
       otherLaunches,
       twins,
