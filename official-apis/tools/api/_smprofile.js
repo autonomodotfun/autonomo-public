@@ -68,13 +68,30 @@ export async function tokenFacts(tokens) {
 /** Where the index stands: { since, to } in seconds, with the stretch whose launches have been read (`launches`, null
  * until the first has been), or null before its first run. */
 export async function indexState(db) {
-  const rows = await db.query(`select name, value from sm_state where name in ('indexed_since', 'indexed_to', 'cursor', 'launches_from_time', 'launches_to_time')`);
+  const rows = await db.query(`select name, value from sm_state where name in ('indexed_since', 'indexed_to', 'cursor', 'launches_from_time', 'launches_to_time', 'stocks_since')`);
   const state = Object.fromEntries(rows.map((r) => [r.name, Number(r.value)]));
   if (!state.indexed_since || !state.indexed_to) return null;
   const launches = state.launches_from_time && state.launches_to_time ? { from: state.launches_from_time, to: state.launches_to_time } : null;
   // block: the last block read, the one indexed_to is the time of. Null in a database that never stored it.
-  return { since: state.indexed_since, to: state.indexed_to, block: state.cursor ?? null, launches };
+  // stocks: since when trades against Stock Tokens are read. Null until the index has read its first page with them.
+  return { since: state.indexed_since, to: state.indexed_to, block: state.cursor ?? null, launches, stocks: state.stocks_since ?? null };
 }
+
+/** The Stock Tokens among these addresses, as the index knows them: Map(address -> { symbol, decimals }). `state` is
+ * indexState's: before stocks_since there is no table to read. */
+export async function stocksAmong(db, state, addresses) {
+  if (!state.stocks || !addresses.length) return new Map();
+  const rows = await db.query(`select address, symbol, decimals from sm_stocks where address = any($1::text[])`, [addresses]);
+  return new Map(rows.map((r) => [r.address, { symbol: r.symbol, decimals: Number(r.decimals) }]));
+}
+
+/** What the index reads, for an answer's notes. */
+export const readsNote = (state) =>
+  state.stocks
+    ? `Only trades against ETH, WETH, USDG or one of Robinhood's Stock Tokens are read, those against Stock Tokens since ${iso(state.stocks)}. A pool or curve against any other token isn't in here.`
+    : "Only trades against ETH, WETH or USDG are read: a pool or curve against another token, such as a Stock Token, isn't in here.";
+/** What a trade without a dollar value means, for an answer's notes. `when`: "in the last 7 days". */
+export const unpricedNote = (n, when) => `${n === 1 ? "One trade" : `${n} trades`} ${when} could not be priced in dollars: in the counts, but in no dollar figure and no gain.`;
 
 /** The answer instead of data when the index hasn't run yet or is more than STALE_SECONDS behind at `now` (ms), as
  * { status, body }; null when it is fresh enough. */
@@ -101,7 +118,7 @@ export async function traderProfile(db, wallet, { now = Date.now(), kindOf = kin
   const from = Math.max(state.since, nowSec - WINDOW_DAYS * DAY);
   const fromDay = new Date(from * 1000).toISOString().slice(0, 10);
 
-  const [kindRows, totals, busiest, closedRows, openCount, positionRows, tradeRows, exemptRows] = await Promise.all([
+  const [kindRows, totals, busiest, closedRows, openCount, positionRows, tradeRows, exemptRows, [{ n: unpriced }]] = await Promise.all([
     db.query(`select kind from sm_kinds where address = $1`, [w]),
     db.query(
       `select count(distinct token)::int as tokens, coalesce(sum(buys), 0)::int as buys, coalesce(sum(sells), 0)::int as sells,
@@ -132,8 +149,10 @@ export async function traderProfile(db, wallet, { now = Date.now(), kindOf = kin
        from sm_exemptions x where x.account = $1 order by x.time, x.token`,
       [w, fromDay],
     ),
+    db.query(`select count(*)::int as n from sm_trades where wallet = $1 and usd is null`, [w]),
   ]);
 
+  const stocks = await stocksAmong(db, state, [...new Set(tradeRows.map((r) => r.quote).filter((q) => !QUOTE_DECIMALS[q]))]);
   const kind = kindRows[0]?.kind ?? (await kindOf(w));
   const exempted = new Set(exemptRows.map((x) => x.token));
   const chosen = exemptRows.filter((x) => x.chosen);
@@ -204,8 +223,10 @@ export async function traderProfile(db, wallet, { now = Date.now(), kindOf = kin
       symbol: symbol(r.token),
       side: Number(r.side) === 1 ? "buy" : "sell",
       tokens: amount(r.token_amount, decimals(r.token)),
-      paid_in: r.quote,
-      quote_amount: amount(r.quote_amount, QUOTE_DECIMALS[r.quote] ?? null),
+      // eth, usdg, or a Stock Token by its symbol, with its address beside it.
+      paid_in: QUOTE_DECIMALS[r.quote] ? r.quote : (stocks.get(r.quote)?.symbol ?? r.quote),
+      paid_in_token: QUOTE_DECIMALS[r.quote] ? null : r.quote,
+      quote_amount: amount(r.quote_amount, QUOTE_DECIMALS[r.quote] ?? stocks.get(r.quote)?.decimals ?? null),
       usd: r.usd === null ? null : usd(r.usd),
       eth: r.eth === null ? null : eth(r.eth),
       venue: r.venue,
@@ -225,6 +246,8 @@ export async function traderProfile(db, wallet, { now = Date.now(), kindOf = kin
     notes: [
       `Covers ${iso(from).slice(0, 10)} on: the index starts on the day it was switched on and keeps at most ${WINDOW_DAYS} days of stats. Single trades are kept 7 days.`,
       "Gains count only tokens the index saw this wallet buy. Tokens that arrived another way, or were bought before indexed_since, add nothing (sold_unbought_tokens).",
+      readsNote(state),
+      ...(unpriced ? [unpricedNote(unpriced, "in the last 7 days")] : []),
       ...(tradedExempted
         ? [
             `The launch of ${tradedExempted === 1 ? "one token" : `${tradedExempted} tokens`} it traded exempted this wallet from the anti-snipe tax, so it could buy before everyone without paying it. Gains and closed positions in stats leave ${tradedExempted === 1 ? "that token" : "those tokens"} out (left_out_realized_usd).`,

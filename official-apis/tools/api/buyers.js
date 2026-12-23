@@ -9,7 +9,7 @@
 // sale show. The work is in _smbuyers.js.
 //
 // Charged only when it answers: a bad address, window or chain is a 400, a token the index never saw trade a 404 (one
-// paired with something other than ETH, WETH or USDG says which, `pair_not_read`), and a 503 when the index isn't set up,
+// paired with something the index doesn't read says which, `pair_not_read`), and a 503 when the index isn't set up,
 // hasn't started, or is more than 30 minutes behind the chain (with `indexed_to`).
 
 import { isAddress } from "viem";

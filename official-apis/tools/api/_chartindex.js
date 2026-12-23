@@ -154,12 +154,12 @@ export async function newestLog(filter, from, to, chain = CHAINS.robinhood) {
 export const initOf = (id, latest, chain) => newestLog({ address: POOL_MANAGER, topics: [V4_INITIALIZE, id] }, 0n, latest, chain);
 
 /**
- * v4 pools not known yet, by id: their key from Uniswap's PositionManager (one read for all), or else from their
- * Initialize event, searched for one pool at a time until `deadline` (none without one). A key that doesn't hash to its
- * id isn't taken. A pool not found comes back `pending`.
+ * The keys of v4 pools, by id: from Uniswap's PositionManager (one read for all), or else from their Initialize event,
+ * searched for one pool at a time until `deadline` (none without one). Map(id -> { key, created }), without the pools not
+ * found. A key that doesn't hash to its id isn't taken.
  */
-async function resolveV4(ids, latest, { deadline = 0, chain = CHAINS.robinhood } = {}) {
-  if (!ids.length) return [];
+export async function v4Keys(ids, latest, { deadline = 0, chain = CHAINS.robinhood } = {}) {
+  if (!ids.length) return new Map();
   const keys = await multicall(ids.map((id) => ({ target: UNISWAP.positionManager, fn: "poolKeys", args: [id.slice(0, 52)] })), chain.client);
   const found = new Map();
   ids.forEach((id, i) => {
@@ -185,6 +185,12 @@ async function resolveV4(ids, latest, { deadline = 0, chain = CHAINS.robinhood }
     }
   };
   await Promise.all([search(), search(), search()]);
+  return found;
+}
+
+/** v4 pools not known yet, by id, as v4Keys finds them. A pool not found comes back `pending`. */
+async function resolveV4(ids, latest, opts) {
+  const found = await v4Keys(ids, latest, opts);
   return ids.map((id) => (found.has(id) ? v4Pool(id, found.get(id).key, found.get(id).created) : { id, venue: "pending" }));
 }
 

@@ -9,7 +9,10 @@
 //    (v4Trades), passing over pools and routers on the way.
 // 3. That address must hold at least 90% of what the pool paid out or took in; otherwise the trade has no trader and
 //    counts in the token's volume only.
-// Trades are against ETH, WETH or USDG only. A pool with one of them on both sides isn't a token trade.
+// Trades are against ETH, WETH, USDG or one of Robinhood's Stock Tokens (`stocks`). A pool with ETH, WETH or USDG on both
+// sides isn't a token trade, and neither is one between two Stock Tokens. A Stock Token against ETH or USDG is a trade
+// of the Stock Token. Bought only to pay for something else in the same transaction, it is a step on the way: it counts
+// in the Stock Token's volume, never as the wallet's own trade.
 
 import { CURVE_BUY, CURVE_SELL, POOL_MANAGER } from "./_chart.js";
 import { addr, TRANSFER, USDG, WETH, words } from "./_lib.js";
@@ -26,8 +29,8 @@ export const MIN_SHARE = 0.9;
 
 const low = (a) => String(a ?? "").toLowerCase();
 const PAYING = new Set([USDG]); // with ETH and WETH, which v4Trades already counts
-/** What a trade was paid in: "eth" (ETH or WETH), "usdg", or null for anything else. */
-export const quoteOf = (asset) => (asset === "eth" || asset === WETH ? "eth" : asset === USDG ? "usdg" : null);
+/** What a trade was paid in: "eth" (ETH or WETH), "usdg", a Stock Token's address, or null for anything else. */
+export const quoteOf = (asset, stocks = null) => (asset === "eth" || asset === WETH ? "eth" : asset === USDG ? "usdg" : stocks?.has(asset) ? asset : null);
 
 /** token -> address -> change over the whole transaction, from its Transfer events. */
 function netFlows(logs) {
@@ -61,18 +64,21 @@ const share = (part, whole) => (whole > 0n ? Number((part * 10_000n) / whole) / 
 /**
  * The trades of one transaction. `logs` are its logs that matter here: the PoolManager's Swap events, the curves' Buy and
  * Sell events, Transfer events and UserOperationEvents. `curves` maps a launchpad curve to { token, quote } (only curves
- * the factory lists). `skip` holds addresses known to be pools or routers.
+ * the factory lists). `skip` holds addresses known to be pools or routers. `stocks` (a Map or Set) holds the Stock Tokens,
+ * `pools` the currencies of the v4 pools that are known (v4Trades).
  *
  * Returns { trades, candidates }: one row per pool traded, { tx, block, index, venue, pool, token, side, tokenAmount,
  * quote, quoteAmount, wallet, via }, amounts in base units, `wallet` null when nobody holds 90% of the flow, `via`
  * "userop" or "flow"; and `candidates`, the addresses taken as traders, for the index to check (a pool among them
  * means reading the transaction again with it skipped).
  */
-export function tradesOfTx(logs, { curves = new Map(), skip = new Set() } = {}) {
+export function tradesOfTx(logs, { curves = new Map(), skip = new Set(), stocks = new Map(), pools = null } = {}) {
   if (!logs.length) return { trades: [], candidates: [] };
   const tx = low(logs[0].transactionHash);
   const block = Number(logs[0].blockNumber);
-  const passOver = new Set([...ROUTERS, ...skip]);
+  // A curve traded in this transaction is where a step's Stock Token ends up, never a trader.
+  const curvesHere = logs.filter((l) => l.topics?.[0] === CURVE_BUY || l.topics?.[0] === CURVE_SELL).map((l) => low(l.address));
+  const passOver = new Set([...ROUTERS, ...skip, ...curvesHere.filter((a) => curves.has(a))]);
   const net = netFlows(logs);
   const rows = [];
 
@@ -83,8 +89,20 @@ export function tradesOfTx(logs, { curves = new Map(), skip = new Set() } = {}) 
     const id = low(l.topics[1]);
     if (!firstIndex.has(id)) firstIndex.set(id, Number(l.logIndex));
   }
-  for (const t of v4Trades(logs, POOL_MANAGER, WETH, { quotes: PAYING, skip: passOver })) {
-    if (t.kind === "swap") continue;
+  for (const t of v4Trades(logs, POOL_MANAGER, WETH, { quotes: PAYING, skip: passOver, pools })) {
+    if (t.kind === "swap") {
+      // Neither side is ETH or USDG: a trade when exactly one of them is a Stock Token.
+      const [paid, got] = [stocks.has(t.gave.asset), stocks.has(t.got.asset)];
+      const [tokenSide, quoteSide, side, sign] = paid ? [t.got, t.gave, "buy", 1] : [t.gave, t.got, "sell", -1];
+      if (paid === got || tokenSide.asset === "unknown" || quoteOf(tokenSide.asset)) continue;
+      const top = topHolder(net, tokenSide.asset, sign, passOver);
+      const enough = top && share(top.amount, tokenSide.amount) >= MIN_SHARE;
+      rows.push({
+        tx, block, index: firstIndex.get(low(t.pool)) ?? 0, venue: "v4", pool: low(t.pool), token: tokenSide.asset, side,
+        tokenAmount: tokenSide.amount, quote: quoteSide.asset, quoteAmount: quoteSide.amount, wallet: enough ? top.address : null, via: enough ? "flow" : null,
+      });
+      continue;
+    }
     const [tokenSide, quoteSide] = t.kind === "buy" ? [t.got, t.gave] : [t.gave, t.got];
     const quote = quoteOf(quoteSide.asset);
     if (!quote || tokenSide.asset === "unknown" || quoteOf(tokenSide.asset)) continue;
@@ -100,7 +118,7 @@ export function tradesOfTx(logs, { curves = new Map(), skip = new Set() } = {}) 
     const topic = l.topics?.[0];
     if (topic !== CURVE_BUY && topic !== CURVE_SELL) continue;
     const curve = curves.get(low(l.address));
-    const quote = curve && quoteOf(curve.quote === "0x0000000000000000000000000000000000000000" ? "eth" : curve.quote);
+    const quote = curve && quoteOf(curve.quote === "0x0000000000000000000000000000000000000000" ? "eth" : curve.quote, stocks);
     if (!quote) continue;
     const w = words(l.data);
     const buy = topic === CURVE_BUY;
@@ -135,6 +153,15 @@ export function tradesOfTx(logs, { curves = new Map(), skip = new Set() } = {}) 
       }
       if (account) Object.assign(r, { wallet: account, via: "userop" });
     }
+  }
+
+  // A Stock Token bought only to pay for the next step, or received from the step before and sold on, isn't the account's
+  // own trade: it ends the transaction with none of it. (The flow rule already finds nobody holding it.)
+  const paidIn = new Set(rows.map((r) => r.quote).filter((q) => stocks.has(q)));
+  for (const r of rows) {
+    if (r.via !== "userop" || !paidIn.has(r.token)) continue;
+    const v = net.get(r.token)?.get(r.wallet) ?? 0n;
+    if (share(r.side === "buy" ? v : -v, r.tokenAmount) < 1 - MIN_SHARE) Object.assign(r, { wallet: null, via: null });
   }
 
   rows.sort((a, b) => a.index - b.index);

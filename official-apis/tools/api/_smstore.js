@@ -8,8 +8,11 @@
 //                    once the trades themselves are gone
 //   sm_token_hourly  per token and hour: volume, and how much of it has a wallet, a contract or nobody behind it
 //   sm_kinds         what an address is (wallet, smart_wallet, contract, pool), read once and kept
-//   sm_venues        the launchpad curves seen trading: their token and quote, as the factory lists them
+//   sm_venues        the launchpad curves seen trading: their token and quote, whatever it is, as the factory lists them;
+//                    'none' for a contract the factory doesn't list
+//   sm_v4pools       the two currencies of each Uniswap v4 pool seen trading, read once and kept
 //   sm_exemptions    the accounts each launch exempted from its anti-snipe tax (_smlaunch.js), kept for good
+//   sm_stocks        Robinhood's Stock Tokens, with the last trades and the reference that price them (_smstocks.js)
 //   sm_state         the cursor, the lock, when indexing started
 //
 // Every function takes a `db` with the shape _chartstore.js describes: { query(text, params), tx([[text, params], ...]) }.
@@ -103,6 +106,16 @@ export const SM_SCHEMA = [
   )`,
   `create table if not exists sm_kinds (address text primary key, kind text not null, checked_at bigint not null)`,
   `create table if not exists sm_venues (id text primary key, venue text not null, token text, quote text)`,
+  `create table if not exists sm_v4pools (id text primary key, currency0 text not null, currency1 text not null)`,
+  `create table if not exists sm_stocks (
+    address text primary key,
+    symbol text not null,
+    decimals integer not null,
+    points text not null default '[]',
+    ref_usd double precision,
+    ref_at bigint,
+    ref_source text
+  )`,
   `create table if not exists sm_exemptions (
     token text not null,
     account text not null,
@@ -181,15 +194,33 @@ export function writeKinds(kinds, now) {
   ];
 }
 
+/** The curves already looked up. Rows saying 'other' are from before Dec 23, 2026, when a curve paired with a Stock
+ * Token was stored like a contract that isn't a curve at all: they are left out, to be looked up once more. */
 export async function knownVenues(db) {
-  const rows = await db.query(`select id, venue, token, quote from sm_venues`);
+  const rows = await db.query(`select id, venue, token, quote from sm_venues where venue <> 'other'`);
   return new Map(rows.map((r) => [r.id, r]));
 }
 export function writeVenues(venues) {
   if (!venues.length) return null;
   return [
-    `insert into sm_venues (id, venue, token, quote) select * from unnest($1::text[], $2::text[], $3::text[], $4::text[]) on conflict (id) do nothing`,
+    `insert into sm_venues (id, venue, token, quote) select * from unnest($1::text[], $2::text[], $3::text[], $4::text[])
+     on conflict (id) do update set venue = excluded.venue, token = excluded.token, quote = excluded.quote`,
     [venues.map((v) => v.id), venues.map((v) => v.venue), venues.map((v) => v.token ?? null), venues.map((v) => v.quote ?? null)],
+  ];
+}
+
+/** The currencies of these v4 pools, those that are stored: Map(id -> [currency0, currency1]). */
+export async function knownV4Pools(db, ids) {
+  if (!ids.length) return new Map();
+  const rows = await db.query(`select id, currency0, currency1 from sm_v4pools where id = any($1::text[])`, [ids]);
+  return new Map(rows.map((r) => [r.id, [r.currency0, r.currency1]]));
+}
+export function writeV4Pools(pools) {
+  const list = [...pools];
+  if (!list.length) return null;
+  return [
+    `insert into sm_v4pools (id, currency0, currency1) select * from unnest($1::text[], $2::text[], $3::text[]) on conflict (id) do nothing`,
+    [list.map(([id]) => id), list.map(([, c]) => c[0]), list.map(([, c]) => c[1])],
   ];
 }
 
@@ -274,15 +305,20 @@ const ratio = (part, whole) => (whole > 0n ? Number(part) / Number(whole) : 0);
  * its proceeds minus the average cost of what it sells, counted only on tokens the index saw the wallet buy: anything
  * sold beyond them (tokens that arrived by plain transfer, or were bought before the index started) goes to
  * sold_unbought_tokens and counts for nothing. The position is closed when nothing bought is left.
+ *
+ * A trade without a dollar value (`usd` null) never makes a gain: tokens bought for an unknown price count as not bought,
+ * since a cost of 0 would turn their sale into pure profit, and a sale for an unknown price takes the tokens and their
+ * cost out without realizing anything, nor counting as a closed position.
  */
 export function applyTrade(p, t) {
+  const unpriced = t.usd === null || t.usd === undefined;
   p.lastTradeTime = Math.max(p.lastTradeTime, t.time);
   if (t.side === "buy") {
     p.buys++;
     p.boughtTokens += t.tokenAmount;
     p.boughtUsd += t.usd ?? 0;
     p.boughtEth += t.eth ?? 0;
-    p.openTokens += t.tokenAmount;
+    p.openTokens += unpriced ? 0n : t.tokenAmount;
     p.openCostUsd += t.usd ?? 0;
     p.openCostEth += t.eth ?? 0;
     if (p.firstBuyTime === null) [p.firstBuyTime, p.firstBuyBlock] = [t.time, t.block];
@@ -299,8 +335,8 @@ export function applyTrade(p, t) {
   const ofSale = ratio(matched, t.tokenAmount);
   const ofOpen = ratio(matched, p.openTokens);
   const [costUsd, costEth] = [p.openCostUsd * ofOpen, p.openCostEth * ofOpen];
-  const usd = (t.usd ?? 0) * ofSale - costUsd;
-  const eth = (t.eth ?? 0) * ofSale - costEth;
+  const usd = unpriced ? 0 : t.usd * ofSale - costUsd;
+  const eth = unpriced ? 0 : (t.eth ?? 0) * ofSale - costEth;
   p.realizedUsd += usd;
   p.realizedEth += eth;
   p.openTokens -= matched;
@@ -308,8 +344,8 @@ export function applyTrade(p, t) {
   p.openCostEth -= costEth;
   // Dust left by rounding (under a millionth of what was bought) counts as nothing left.
   const closed = p.openTokens * 1_000_000n <= p.boughtTokens;
-  if (closed) [p.openTokens, p.openCostUsd, p.openCostEth, p.closedTime] = [0n, 0, 0, t.time];
-  return { usd, eth, closed };
+  if (closed) [p.openTokens, p.openCostUsd, p.openCostEth, p.closedTime] = [0n, 0, 0, unpriced ? null : t.time];
+  return { usd, eth, closed: closed && !unpriced };
 }
 
 export function writePositions(positions) {

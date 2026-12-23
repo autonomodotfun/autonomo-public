@@ -861,7 +861,7 @@ export function answerFrom(data: unknown): string {
         row("Biggest seller", d.top_sellers[0]),
         early ? `• First-hour buyers: ${early.sold_all} of ${early.wallets} have sold everything${early.moved_away ? `, ${early.moved_away} more moved tokens away` : ""}` : "",
         letIn?.trading ? `• Wallets its launch let in early: ${letIn.trading} traded, ${letIn.selling} selling` : "",
-        "Trades against ETH, WETH or USDG only. Data, not financial advice.",
+        "Trades against ETH, WETH, USDG and Robinhood's Stock Tokens. Data, not financial advice.",
       ].filter(Boolean).join("\n");
     }
     // Trader Profile: the record in one line, then the positions with the most realized either way.

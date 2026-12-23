@@ -27,12 +27,16 @@ const erc20Transfers = (logs) =>
  * an asset being a token address or "eth". `kept` lists others who ended up with part of what was bought (a pool
  * hook taking its cut).
  *
- * Options, for the Smart Money index (the Tx Explainer uses neither):
+ * Options, for the Smart Money index (the Tx Explainer uses none):
  * - `quotes`: more assets that count as paying, like ETH (USDG). A pool with a paying asset on both sides is a "swap".
  * - `skip`: addresses never taken as the trader: other pools and routers a multi-step route passes through, which end
  *   the transaction holding the token on their way to someone else. The next address in line is taken instead.
+ * - `pools`: the two currencies of the pools that are known, Map(id -> [currency0, currency1]), the zero address for ETH.
+ *   A token that goes from one v4 pool straight into the next never leaves the PoolManager, so it has no Transfer event
+ *   and looks like ETH: on Dec 23, 2026, 175 of 1,649 sides taken for ETH weren't, some of them millions of a token.
+ *   With `pools`, a side is named by its pool; for a pool that isn't in it, a side without a transfer is "unknown".
  */
-export function v4Trades(logs, poolManager, wrappedNative = null, { quotes = null, skip = null } = {}) {
+export function v4Trades(logs, poolManager, wrappedNative = null, { quotes = null, skip = null, pools: currencies = null } = {}) {
   const pm = poolManager.toLowerCase();
   const pools = new Map();
   for (const l of logs) {
@@ -81,11 +85,13 @@ export function v4Trades(logs, poolManager, wrappedNative = null, { quotes = nul
   const out = [];
   for (const p of pools.values()) {
     if (p.a0 === 0n || p.a1 === 0n || p.a0 > 0n === p.a1 > 0n) continue; // not a trade: nothing went one way and came back the other
-    const t0 = tokenOf(p.a0);
-    const t1 = tokenOf(p.a1);
+    const key = currencies?.get(p.pool.toLowerCase());
+    const t0 = key ? (/^0x0{40}$/.test(key[0]) ? null : key[0]) : tokenOf(p.a0);
+    const t1 = key ? key[1] : tokenOf(p.a1);
     if (!t0 && !t1) continue; // neither side can be named from this transaction
+    const maybeEth = Boolean(key) || !currencies;
     // ETH is address zero in a v4 pool, so it is always the first of the two.
-    const side = (amount, token, first) => ({ asset: token ?? (first ? "eth" : "unknown"), amount: amount < 0n ? -amount : amount });
+    const side = (amount, token, first) => ({ asset: token ?? (first && maybeEth ? "eth" : "unknown"), amount: amount < 0n ? -amount : amount });
     const [s0, s1] = [side(p.a0, t0, true), side(p.a1, t1, false)];
     const gave = p.a0 < 0n ? s0 : s1;
     const got = p.a0 < 0n ? s1 : s0;

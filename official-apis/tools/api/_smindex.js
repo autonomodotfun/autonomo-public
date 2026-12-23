@@ -2,8 +2,8 @@
 // written to its own database (_smstore.js). Run every minute by Vercel's cron (sm-index.js). It starts from the
 // minute before its first run and never reads further back: every answer built on it says since when it indexes.
 //
-// Each page of blocks: the PoolManager's Swap events, the launchpad curves' Buy and Sell events, every Transfer event
-// (kept only for transactions holding a trade) and the ERC-4337 EntryPoints' UserOperationEvents. The addresses taken
+// Each page of blocks: the PoolManager's Swap events (and Initialize, which names a new pool's two currencies), the
+// launchpad curves' Buy and Sell events, every Transfer event (kept only for transactions holding a trade) and the ERC-4337 EntryPoints' UserOperationEvents. The addresses taken
 // as traders are checked once: what kind of address each is, and whether a contract is in fact a pool (it answers
 // token0 and token1), which is never a trader. A page and the cursor move are written in one guarded transaction, so a
 // page is never counted twice, even when two runs overlap.
@@ -13,13 +13,14 @@
 // the newest blocks every few seconds with these three searches drew no refusals from the public RPC.
 
 import { createPublicClient, decodeFunctionResult, defineChain, encodeFunctionData, http, parseAbi, toHex } from "viem";
-import { CURVE_BUY, CURVE_SELL, POOL_MANAGER } from "./_chart.js";
-import { ethPricer, latestRound, multicall } from "./_chartindex.js";
-import { CHAINS, FACTORY, kindOfCode, limited, logsBetween, patient, TRANSFER, USDG, V4_SWAP, WETH } from "./_lib.js";
+import { CURVE_BUY, CURVE_SELL, POOL_MANAGER, V4_INITIALIZE } from "./_chart.js";
+import { ethPricer, initOf, latestRound, multicall, v4Keys } from "./_chartindex.js";
+import { addr, CHAINS, FACTORY, kindOfCode, limited, logsBetween, patient, TRANSFER, V4_SWAP } from "./_lib.js";
 import {
-  applyTrade, emptyPosition, ensureSmSchema, getSmState, guardSmCursor, knownKinds, knownPools, knownVenues, positionsOf, pruneSm, setSmState,
-  smLock, smRaced, smUnlock, writeDaily, writeHourly, writeKinds, writePositions, writeTrades, writeVenues,
+  applyTrade, emptyPosition, ensureSmSchema, getSmState, guardSmCursor, knownKinds, knownPools, knownV4Pools, knownVenues, positionsOf, pruneSm, setSmState,
+  smLock, smRaced, smUnlock, writeDaily, writeHourly, writeKinds, writePositions, writeTrades, writeV4Pools, writeVenues,
 } from "./_smstore.js";
+import { loadStocks, refreshReferences, valueTrades, writeStocks } from "./_smstocks.js";
 import { byTx, ENTRY_POINTS, tradesOfTx, USER_OP } from "./_smtrades.js";
 
 const PUBLIC_RPC = "https://rpc.mainnet.chain.robinhood.com";
@@ -73,6 +74,9 @@ export function startSpan(stored, trying, cursor) {
   const span = stored ? BigInt(stored) : PAGE;
   return trying === `${cursor}:${span}` && span > 1n ? span / 2n : span;
 }
+/** How long a page may search for the pools the PositionManager doesn't know, by their Initialize event: one to several
+ * seconds each. A pool is searched once, so only the first pages after a start need all of it. */
+const NAMING_MS = 5_000;
 const SAFE_BEHIND = 2n;
 const FIRST_RUN_BACK = 540n; // about a minute
 const BLOCK_SECONDS = 0.112; // measured Dec 6, 2026, for how far behind the index is
@@ -90,15 +94,38 @@ const ZERO = "0x0000000000000000000000000000000000000000";
 export async function readPage(a, b, between = logsBetween) {
   const c = chain();
   const read = (filter) => patient(() => between(filter, a, b, c, { minSpan: 1n }));
-  const [swaps, curves, transfers, userOps] = await Promise.all([
-    read({ address: POOL_MANAGER, topics: [V4_SWAP] }),
+  const [pools, curves, transfers, userOps] = await Promise.all([
+    read({ address: POOL_MANAGER, topics: [[V4_SWAP, V4_INITIALIZE]] }),
     read({ topics: [[CURVE_BUY, CURVE_SELL]] }),
     read({ topics: [TRANSFER] }),
     read({ address: ENTRY_POINTS, topics: [USER_OP] }),
   ]);
+  const swaps = pools.filter((l) => l.topics[0] === V4_SWAP);
+  const made = new Map(pools.filter((l) => l.topics[0] === V4_INITIALIZE).map((l) => [low(l.topics[1]), [addr(l.topics[2]), addr(l.topics[3])]]));
   const traded = new Set([...swaps, ...curves].map((l) => low(l.transactionHash)));
   const logs = [...swaps, ...curves, ...transfers, ...userOps].filter((l) => traded.has(low(l.transactionHash)));
-  return { logs, curves: [...new Set(curves.map((l) => low(l.address)))], transfers: transfers.length };
+  return { logs, curves: [...new Set(curves.map((l) => low(l.address)))], transfers: transfers.length, made, to: b };
+}
+
+/** The two currencies of v4 pools, by id: Map(id -> [currency0, currency1]), without those not found. One read asks
+ * Uniswap's PositionManager for all of them, then the others' Initialize events are searched for, up to block `to`, three
+ * at a time. After NAMING_MS it answers with what it has: a search still under way is left, and its pool is asked for
+ * again by the next page it trades in. */
+export async function currenciesOf(ids, to, { keys = v4Keys, init = initOf, ms = NAMING_MS } = {}) {
+  const on = chain();
+  const out = new Map([...(await patient(() => keys(ids, to, { chain: on })))].map(([id, { key }]) => [id, [key.currency0, key.currency1]]));
+  const rest = ids.filter((id) => !out.has(id));
+  if (!rest.length) return out;
+  const until = Date.now() + ms;
+  let over;
+  const searches = inTurns(rest, 3, async (id) => {
+    if (Date.now() >= until) return;
+    const l = await init(id, to, on).catch(() => null);
+    if (l) out.set(id, [addr(l.topics[2]), addr(l.topics[3])]);
+  });
+  await Promise.race([searches, new Promise((done) => (over = setTimeout(done, ms)))]);
+  clearTimeout(over);
+  return new Map(out);
 }
 
 /** Block times across a page, from its first and last block: the chain keeps a steady pace, so the blocks between are
@@ -186,8 +213,8 @@ export async function classify(addresses) {
   return kinds;
 }
 
-/** Launchpad curves not known yet: a curve counts when the factory lists it for the token it says it sells, with a
- * quote of ETH, WETH or USDG. As Token Chart's index checks them, through the index's own connection. */
+/** Launchpad curves not known yet: a curve counts when the factory lists it for the token it says it sells. Its quote is
+ * kept whatever it is; _smtrades.js decides which ones it reads. Checked through the index's own connection. */
 export async function resolveCurves(curves) {
   if (!curves.length) return [];
   const c = smClient();
@@ -196,8 +223,8 @@ export async function resolveCurves(curves) {
   return curves.map((id, i) => {
     const l = launches[i];
     const quote = low(l?.pairToken);
-    const ok = tokens[i] && l?.exists && low(l.curve) === id && low(l.token) === low(tokens[i]) && [ZERO, WETH, USDG].includes(quote);
-    return ok ? { id, venue: "curve", token: low(l.token), quote } : { id, venue: "other" };
+    const ok = tokens[i] && l?.exists && low(l.curve) === id && low(l.token) === low(tokens[i]);
+    return ok ? { id, venue: "curve", token: low(l.token), quote } : { id, venue: "none" };
   });
 }
 
@@ -207,14 +234,24 @@ const dayOf = (sec) => new Date(sec * 1000).toISOString().slice(0, 10);
 
 /**
  * The trades of a page, with their trader's kind, time and value, worked out with what the database already knows
- * (pools, kinds, curves) and what had to be read. Returns { trades, kinds, venues }: the trades (with a wallet or not)
- * and the kinds and curves to store.
+ * (pools, kinds, curves) and what had to be read. Returns { trades, kinds, venues }: the trades (with a wallet or not) and
+ * the kinds and curves to store. A trade in a pool whose currencies aren't found is left out: guessing
+ * them made millions of a token pass for ETH (v4Trades). `stocks` (loadStocks) is updated in place with the prices the page gave.
  */
-export async function tradesOfPage(db, page, { now, timer, ethAt, read = { classify, resolveCurves } }) {
+export async function tradesOfPage(db, page, { now, timer, ethAt, stocks = new Map(), read = { classify, resolveCurves, currenciesOf } }) {
   const venues = await knownVenues(db);
   const freshVenues = await read.resolveCurves(page.curves.filter((c) => !venues.has(c)));
   for (const v of freshVenues) venues.set(v.id, v);
   const curves = new Map([...venues.values()].filter((v) => v.venue === "curve").map((v) => [v.id, { token: v.token, quote: v.quote }]));
+
+  const ids = [...new Set(page.logs.filter((l) => l.topics?.[0] === V4_SWAP).map((l) => low(l.topics[1])))];
+  const currencies = await knownV4Pools(db, ids);
+  const freshPools = new Map([...(page.made ?? [])]);
+  const unread = ids.filter((id) => !currencies.has(id) && !freshPools.has(id));
+  if (unread.length && read.currenciesOf) for (const [id, c] of await read.currenciesOf(unread, page.to)) freshPools.set(id, c);
+  for (const [id, c] of freshPools) currencies.set(id, c);
+  // Kept at once, not with the page: they never change, and a page that fails needn't look for them again.
+  if (freshPools.size) await db.tx([writeV4Pools(freshPools)]);
 
   const skip = await knownPools(db);
   const txs = byTx(page.logs);
@@ -224,7 +261,7 @@ export async function tradesOfPage(db, page, { now, timer, ethAt, read = { class
   // A trader that turns out to be a pool means reading its transaction again with it passed over; three rounds are
   // more than a route has hops in practice.
   for (let round = 0; round < 3 && todo.length; round++) {
-    for (const h of todo) results.set(h, tradesOfTx(txs.get(h), { curves, skip }));
+    for (const h of todo) results.set(h, tradesOfTx(txs.get(h), { curves, skip, stocks, pools: currencies }));
     const candidates = [...new Set(todo.flatMap((h) => results.get(h).candidates))];
     const stored = await knownKinds(db, candidates, now);
     const unknown = candidates.filter((a) => !stored.has(a) && !learned.has(a));
@@ -244,18 +281,13 @@ export async function tradesOfPage(db, page, { now, timer, ethAt, read = { class
     learned.set(a, k);
   }
 
-  const trades = rows.map((r) => {
-    const time = timer(r.block);
-    const ethUsd = ethAt(time);
-    const [usd, eth] =
-      r.quote === "eth"
-        ? [ethUsd ? (Number(r.quoteAmount) / 1e18) * ethUsd : null, Number(r.quoteAmount) / 1e18]
-        : [Number(r.quoteAmount) / 1e6, ethUsd ? Number(r.quoteAmount) / 1e6 / ethUsd : null];
+  await refreshReferences(stocks, rows.map((r) => r.quote).filter((q) => stocks.has(q)), { read: read.readReferences });
+  const trades = valueTrades(rows, { stocks, timer, ethAt }).map((r) => {
     // An ERC-4337 account is a contract on the chain but a person's wallet: it trades as one ("account"). Any other
     // contract is a bot or a vault, and a pool still taken as a trader after three rounds is no person either.
     const raw = r.wallet ? kinds.get(r.wallet) : null;
     const kind = r.via === "userop" && raw === "contract" ? "account" : raw === "pool" ? "contract" : raw;
-    return { ...r, time, usd, eth, kind };
+    return { ...r, kind };
   });
   return { trades, kinds: learned, venues: freshVenues };
 }
@@ -311,7 +343,7 @@ export async function pageWrites(db, trades) {
  * One run of the index: pages from the cursor on, until the newest block or the time is up. `chartDb` (Token Chart's
  * database) gives ETH's price at each trade's time; without it, the newest Chainlink round is used. Returns what it did.
  */
-export async function runSmIndex(db, { chartDb = null, budgetMs = 45_000, now = Date.now(), read } = {}) {
+export async function runSmIndex(db, { chartDb = null, budgetMs = 45_000, now = Date.now(), read, stocks: known = null } = {}) {
   const summary = { pages: 0, trades: 0, withTrader: 0, from: null, to: null, behindSeconds: null };
   await ensureSmSchema(db);
   if (!(await smLock(db, now + budgetMs + 15_000, now))) return { ...summary, skipped: "Another run holds the lock." };
@@ -327,7 +359,9 @@ export async function runSmIndex(db, { chartDb = null, budgetMs = 45_000, now = 
     let at = BigInt(cursor);
     summary.from = Number(at + 1n);
     let span = startSpan(await getSmState(db, "span"), await getSmState(db, "trying"), cursor);
-    const round = await latestRound();
+    const [round, stocks] = await Promise.all([latestRound(), known ?? loadStocks(db)]);
+    // Since when trades against Stock Tokens are read: the APIs say so, as they do for indexed_since.
+    let stocksSince = await getSmState(db, "stocks_since");
     // A page isn't started when one as slow as the slowest so far wouldn't end within the budget: the function is
     // stopped at 60 s (vercel.json), and a page cut off there is lost work.
     let slowest = 0;
@@ -343,20 +377,21 @@ export async function runSmIndex(db, { chartDb = null, budgetMs = 45_000, now = 
         // Token Chart's stored rounds give each trade the price of its own time; without them, the newest round.
         const now1 = () => round.usd;
         const ethAt = chartDb ? await ethPricer(chartDb, ta - 60, tb, [round]).catch(() => now1) : now1;
-        const { trades, kinds, venues } = await tradesOfPage(db, page, { now, timer, ethAt, read });
+        const { trades, kinds, venues } = await tradesOfPage(db, page, { now, timer, ethAt, stocks, read });
         const next = nextSpan(span, b - a + 1n, page.transfers);
         const writes = [
           ...guardSmCursor(at),
-          ...[writeKinds(kinds, now), writeVenues(venues)].filter(Boolean),
+          ...[writeKinds(kinds, now), writeVenues(venues), writeStocks(stocks)].filter(Boolean),
           ...(await pageWrites(db, trades)),
           setSmState("span", next),
           setSmState("cursor", b),
           setSmState("indexed_to", tb),
+          ...(stocksSince === null && stocks.size ? [setSmState("stocks_since", ta)] : []),
         ];
-        return { trades, writes, next };
+        return { trades, writes, next, ta };
       };
       // The failing page goes with the error, for the logs.
-      const { trades, writes, next } = await work().catch((e) => {
+      const { trades, writes, next, ta } = await work().catch((e) => {
         throw Object.assign(e, { smPage: `${a}-${b}` });
       });
       try {
@@ -365,6 +400,8 @@ export async function runSmIndex(db, { chartDb = null, budgetMs = 45_000, now = 
         if (smRaced(e)) return { ...summary, skipped: "Another run moved the cursor." };
         throw e;
       }
+      if (stocks.size) stocksSince ??= String(ta);
+      for (const s of stocks.values()) s.changed = false;
       at = b;
       span = next;
       slowest = Math.max(slowest, Date.now() - pageStart);

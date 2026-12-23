@@ -3,6 +3,20 @@
 What shipped on [autonomo.fun](https://autonomo.fun), newest first. Development happens in a private repo; this
 repo gets a copy of each release.
 
+## December 23, 2026
+
+- **Trader Profile and Buyers & Sellers now read trades paid in Stock Tokens.** Many new tokens on Robinhood Chain are
+  paired with one of Robinhood's Stock Tokens, such as SPCX or NVDA, instead of ETH or USDG: about 1 in 5 launchpad
+  trades on the day we measured. Those trades now count like any other, priced in dollars at the time of the trade.
+  Trader Profile names what each one was paid in (`paid_in`, with the address in the new `paid_in_token`), and Buyers &
+  Sellers answers for tokens it used to refuse. They are read from the day this went live, and each answer says since
+  when. A trade that can't be priced keeps no dollar value and counts for no gain.
+
+- **Trades through two pools at once have the right amount.** When a trade went through two Uniswap v4 pools in one
+  transaction, the token in between could be taken for ETH, which made some amounts in Trader Profile and Buyers &
+  Sellers wrong, a few of them by a lot. The index now reads which two currencies each pool holds instead of working
+  it out from the transfers.
+
 ## December 22, 2026
 
 - **The dashboard, calmer and at full width.** The page opens with who you are and your APIs, and what they all earned

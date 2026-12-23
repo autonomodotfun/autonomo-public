@@ -7,9 +7,10 @@
 // (_smlaunch.js) is marked instead, since its selling is what a buyer wants to see. Contracts (bots, vaults) are added
 // up apart and never listed as buyers or sellers.
 //
-// The index reads trades against ETH, WETH and USDG only. A launchpad token paired with anything else (a Stock Token:
-// 11 of 35 launches checked on Dec 19, 2026) has trades it never sees, so such a token gets a refusal that names its
-// pair, never "no trades".
+// The index reads trades against ETH, WETH, USDG and Robinhood's Stock Tokens. A launchpad token paired with anything
+// else has trades it never sees, so such a token gets a refusal that names its pair, never "no trades". Trades against
+// Stock Tokens are read since a later day than the others (stocks_since): for a token paired with one, that day is where
+// the answer starts, so nothing claims to know who bought it first when that wasn't read.
 //
 // Trades are not the whole story: on Dec 19, 2026, 17 of the 18 wallets "buying" one new token had sent everything to
 // one wallet, which sold it 17 minutes after the launch. So the answer also reads, in the same eth_call as the token's
@@ -23,7 +24,7 @@ import { parseAbi } from "viem";
 import { multicall } from "./_chartindex.js";
 import { FACTORY, USDG, WETH } from "./_lib.js";
 import { smClient } from "./_smindex.js";
-import { amount, eth, indexState, iso, staleAnswer, usd } from "./_smprofile.js";
+import { amount, eth, indexState, iso, readsNote, staleAnswer, stocksAmong, unpricedNote, usd } from "./_smprofile.js";
 import { INSIDER_LAUNCHES } from "./_smstore.js";
 
 export const WINDOWS = { "1h": 3_600, "24h": 86_400, "7d": 7 * 86_400 };
@@ -91,9 +92,9 @@ export async function tokenFacts(token, wallets = [], block = null) {
   };
 }
 
-/** What a launchpad token trades against when the index doesn't read it: { address, symbol }. Null when it does, when the
+/** What a launchpad token trades against when it isn't ETH, WETH or USDG: { address, symbol }. Null when it is, when the
  * launchpad doesn't know the token, or when it can't be read. Never throws. */
-export async function unreadPair(token) {
+export async function otherPair(token) {
   try {
     const [launch] = await multicall([{ target: FACTORY, fn: "getLaunchedToken", args: [token] }], smClient());
     const pair = low(launch?.pairToken);
@@ -103,6 +104,16 @@ export async function unreadPair(token) {
   } catch {
     return null;
   }
+}
+
+/** The Stock Token a token is paired with, { symbol }, or null: its launchpad curve says so, or, for a token whose curve
+ * the index never saw trading, having traded against Stock Tokens and nothing else. */
+async function stockPaired(db, state, token) {
+  if (!state.stocks) return null;
+  const quotes = (await db.query(`select quote from sm_venues where token = $1 and venue = 'curve'`, [token])).map((r) => r.quote);
+  if (!quotes.length) quotes.push(...(await db.query(`select distinct quote from sm_trades where token = $1`, [token])).map((r) => r.quote));
+  const stocks = await stocksAmong(db, state, quotes);
+  return quotes.length && quotes.every((q) => stocks.has(q)) ? stocks.get(quotes[0]) : null;
 }
 
 const SUMS = (where) => `count(*) filter (where ${where})::int as trading,
@@ -158,19 +169,21 @@ const WINDOW_SQL = `
 /**
  * Who bought and sold `token` (its address) in `window` (a key of WINDOWS) at `now` (ms). Returns { status, body }: 200
  * with the answer, 404 when the index has never seen the token trade (saying so when its pair is one the index doesn't
- * read), 503 when the index hasn't run yet or is too far behind. `facts` and `pairOf` read the chain (stood in for by
+ * read, or reads only since a later day), 503 when the index hasn't run yet or is too far behind. `facts` and `pairOf` read the chain (stood in for by
  * tests).
  */
-export async function buyersAndSellers(db, token, { window = DEFAULT_WINDOW, now = Date.now(), facts = tokenFacts, pairOf = unreadPair } = {}) {
+export async function buyersAndSellers(db, token, { window = DEFAULT_WINDOW, now = Date.now(), facts = tokenFacts, pairOf = otherPair } = {}) {
   const t = low(token);
   const state = await indexState(db);
   const stale = staleAnswer(state, now);
   if (stale) return stale;
+  const paired = await stockPaired(db, state, t);
+  const since = paired ? Math.max(state.since, state.stocks) : state.since;
   // The window ends at the last block the index has read, not now, so an hour is always a full hour.
-  const from = Math.max(state.since, state.to - WINDOWS[window]);
+  const from = Math.max(since, state.to - WINDOWS[window]);
   const fromHour = from - (from % 3600);
 
-  const [[seen], [got], [hours], [launch]] = await Promise.all([
+  const [[seen], [got], [hours], [launch], [{ n: unpriced }]] = await Promise.all([
     db.query(`select exists (select 1 from sm_token_hourly where token = $1) or exists (select 1 from sm_positions where token = $1) as yes`, [t]),
     db.query(WINDOW_SQL, [t, from, MAX_LISTED, INSIDER_LAUNCHES, MAX_CHECKED]),
     db.query(
@@ -180,15 +193,27 @@ export async function buyersAndSellers(db, token, { window = DEFAULT_WINDOW, now
       [t, fromHour],
     ),
     db.query(`select min(time) as time, min(tx) as tx, count(*) filter (where chosen)::int as chosen, count(*) filter (where not chosen)::int as own from sm_exemptions where token = $1`, [t]),
+    db.query(`select count(*)::int as n from sm_trades where token = $1 and time >= $2 and usd is null`, [t, from]),
   ]);
   if (!seen.yes) {
     const pair = await pairOf(t);
+    const stock = pair && (await stocksAmong(db, state, [pair.address])).get(pair.address);
+    if (stock) {
+      return {
+        status: 404,
+        body: {
+          error: "no_trades",
+          message: `This token trades against ${stock.symbol}, a Stock Token. The Smart Money index reads such trades since ${iso(state.stocks)} and hasn't seen this token trade since then.`,
+          indexed_since: iso(state.stocks),
+        },
+      };
+    }
     if (pair) {
       return {
         status: 404,
         body: {
           error: "pair_not_read",
-          message: `This token trades against ${pair.symbol ?? pair.address}. The Smart Money index reads trades against ETH, WETH and USDG only, so it can't say who buys or sells it.`,
+          message: `This token trades against ${pair.symbol ?? pair.address}. The Smart Money index reads trades against ETH, WETH, USDG${state.stocks ? " and Robinhood's Stock Tokens" : ""} only, so it can't say who buys or sells it.`,
           pair: pair.address,
         },
       };
@@ -199,7 +224,7 @@ export async function buyersAndSellers(db, token, { window = DEFAULT_WINDOW, now
   // Who bought in the first hour, and what they did since. Only when the index was already running at the launch.
   const launchedAt = launch.time === null ? null : Number(launch.time);
   const early =
-    launchedAt !== null && launchedAt >= state.since
+    launchedAt !== null && launchedAt >= since
       ? (
           await db.query(
             `select count(*)::int as wallets, count(*) filter (where open_tokens > 0)::int as still_open, count(*) filter (where open_tokens = 0)::int as sold_all,
@@ -275,7 +300,7 @@ export async function buyersAndSellers(db, token, { window = DEFAULT_WINDOW, now
     symbol,
     chain: "robinhood",
     window: { asked: window, from: iso(from), to: iso(state.to) },
-    indexed_since: iso(state.since),
+    indexed_since: iso(since),
     wallets: { ...sums(wallets), buys: wallets.buys, sells: wallets.sells, new_buyers: wallets.new_buyers },
     // Which block the balances below are from: the window's last one, or the chain's newest when that one couldn't be read.
     balances_at: held ? (latest ? "latest" : "window_to") : null,
@@ -321,7 +346,9 @@ export async function buyersAndSellers(db, token, { window = DEFAULT_WINDOW, now
     },
     notes: [
       "A wallet is buying when its trades in the window left it with more of the token, selling when they left it with less, and in_and_out when both sides are within 1%. Lists are ranked by net tokens.",
-      "Only trades against ETH, WETH or USDG are read: a pool or curve against another token, such as a Stock Token, isn't in here.",
+      readsNote(state),
+      ...(paired ? [`This token is paired with ${paired.symbol}, a Stock Token, so indexed_since here is the day such trades began to be read.`] : []),
+      ...(unpriced ? [unpricedNote(unpriced, "in this window")] : []),
       "Trades are read, transfers aren't followed. new_buyer means the first buy the index saw by that wallet, since indexed_since.",
       held
         ? `holds_now is a wallet's balance ${latest ? "at the chain's newest block (balances_at is latest: the one at window.to couldn't be read, so a trade made since then shows as a difference)" : "at window.to"}. moved_away is what its trades left it with and it no longer holds, beyond 1%: sent to another wallet, put in a contract, or sold against a pair that isn't read. Where it went isn't followed. buyers_now counts this for the ${buying.length < wallets.buying ? `${buying.length} biggest of the ${wallets.buying} wallets buying` : "wallets buying"}.`

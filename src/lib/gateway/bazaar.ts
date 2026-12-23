@@ -221,7 +221,7 @@ export const BAZAAR_LISTINGS: Record<keyof typeof EXAMPLES, Listing> = {
   "buyers-sellers": {
     routeTemplate: "/x/buyers-sellers/buyers/:token",
     description:
-      "Who is buying and who is selling a token on Robinhood Chain over the last hour, 24 hours or 7 days, from Autonomo's index of trades: wallets on each side, the net in dollars, ETH and tokens, the 10 biggest buyers and sellers, whether buyers still hold what they bought or moved it away, what wallets its launch let in early are doing, how many first-hour buyers sold out, and how much volume has no wallet behind it. Trades against ETH, WETH or USDG.",
+      "Who is buying and who is selling a token on Robinhood Chain over the last hour, 24 hours or 7 days, from Autonomo's index of trades: wallets on each side, the net in dollars, ETH and tokens, the 10 biggest buyers and sellers, whether buyers still hold what they bought or moved it away, what wallets its launch let in early are doing, how many first-hour buyers sold out, and how much volume has no wallet behind it. Trades against ETH, WETH, USDG or a Stock Token.",
     tags: ["buyers", "sellers", "flows", "trading", "robinhood-chain"],
     ...token("The"),
     pathParams: { token: "0x7bc72c2e5619ead572ac8284775cfc48c557ccaa" },

@@ -229,7 +229,8 @@ test("a page: a trader found to be a pool is passed over; contracts and ERC-4337
     classify: async (list) => (asked.push(...list), new Map(list.map((a) => [a, kinds[a]]))),
     resolveCurves: async () => [],
   };
-  const page = { logs: [...viaPool, ...bot, ...aa], curves: [] };
+  const made = new Map([[POOL, ["0x0000000000000000000000000000000000000000", TOKEN]], ["0x" + "22".repeat(32), [USDG, TOKEN]]]);
+  const page = { logs: [...viaPool, ...bot, ...aa], curves: [], made };
   const { trades, kinds: learned } = await tradesOfPage(db, page, { now: Date.now(), timer: () => DAY, ethAt: () => 1300, read });
   const byWallet = Object.fromEntries(trades.map((t) => [t.wallet, t]));
   const routed = trades.find((t) => t.tx === TX);
