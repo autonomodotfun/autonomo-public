@@ -6,7 +6,8 @@ repo gets a copy of each release.
 ## December 23, 2026
 
 - **The site is dressed for the holidays.** Snow falls behind every page, and the logo and the browser tab's icon wear a
-  Santa hat. If your device is set to reduce motion, the snow stays off.
+  Santa hat. On the homepage, Autonomo's agent walks around a Christmas tree. If your device is set to reduce motion, the
+  snow stays off and the tree stands still.
 
 - **The official APIs now know Pons V3 launches.** Pons V3 went live on November 25, beside V2. Its tokens have no
   bonding curve: they open straight in their own Uniswap v4 pool. New Launches now lists both launchpads, Token Lookup

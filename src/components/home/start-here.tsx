@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { CopyButton } from "@/components/copy-button";
+import { HolidayTree } from "@/components/home/holiday-tree";
 import { LaunchField } from "@/components/home/launch-field";
 import { ALLOWANCE_PAGE, CLAUDE_CODE_ADD, MCP_URL } from "@/lib/mcp/hosted-info";
 
@@ -40,13 +41,17 @@ export function StartHere({ burn, payIn, allowance }: Props) {
   const keep = 100 - (burn ?? 0);
   return (
     <div className="pt-10 pb-16 sm:pt-14 sm:pb-24 lg:pt-16 lg:pb-28">
-      <p className="font-mono text-xs tracking-wide text-accent uppercase">The agentic x402 marketplace</p>
-      <h1 className="heading mt-4 text-[clamp(2.5rem,1.3rem+3.6vw,4rem)] leading-[1.04] tracking-[-0.045em] text-balance">
-        Paid APIs for <span className="underline decoration-brand decoration-[0.13em] underline-offset-[0.09em]">AI agents</span>.
-      </h1>
-      <p className="mt-5 max-w-2xl text-lg leading-relaxed text-pretty text-muted">
-        List your API and set a price per call, or connect your agent and it pays as it goes.
-      </p>
+      {/* The tree stands on the cards below. From lg it is beside the headline, in room that was empty, so nothing moves. */}
+      <div className="relative lg:pr-[304px]">
+        <p className="font-mono text-xs tracking-wide text-accent uppercase">The agentic x402 marketplace</p>
+        <h1 className="heading mt-4 text-[clamp(2.5rem,1.3rem+3.6vw,4rem)] leading-[1.04] tracking-[-0.045em] text-balance">
+          Paid APIs for <span className="underline decoration-brand decoration-[0.13em] underline-offset-[0.09em]">AI agents</span>.
+        </h1>
+        <p className="mt-5 max-w-2xl text-lg leading-relaxed text-pretty text-muted">
+          List your API and set a price per call, or connect your agent and it pays as it goes.
+        </p>
+        <HolidayTree className="mx-auto mt-6 -mb-7 w-[200px] sm:-mb-9 lg:absolute lg:right-0 lg:-bottom-9 lg:m-0 lg:w-[300px]" />
+      </div>
 
       <div className="mt-10 grid gap-5 sm:mt-12 lg:grid-cols-2">
         <Card id="list" kicker="For API creators" title="List your API" foot={<FootLink href="/docs/launch">Read the listing guide</FootLink>}>

@@ -15,11 +15,11 @@ function flake(w: number, h: number): Flake {
   return {
     x: Math.random() * w,
     y: Math.random() * h,
-    r: 1.1 + near * 2,
+    r: 1.2 + near * 2.2,
     fall: 22 + near * 38 + between(0, 8),
     sway: between(6, 18),
     phase: between(0, Math.PI * 2),
-    alpha: 0.08 + near * 0.09,
+    alpha: 0.11 + near * 0.12,
   };
 }
 
