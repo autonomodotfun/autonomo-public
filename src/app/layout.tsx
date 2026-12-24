@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { Barlow, Geist, Geist_Mono } from "next/font/google";
 import Link from "next/link";
+import { HolidayRobot } from "@/components/holiday/robot";
 import { Logo } from "@/components/logo";
 import { RevealFallback } from "@/components/reveal-fallback";
 import { SiteFooter } from "@/components/site-footer";
@@ -78,6 +79,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <SiteFooter />
         <RevealFallback />
         <Snowfall />
+        <HolidayRobot />
       </body>
     </html>
   );

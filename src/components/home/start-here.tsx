@@ -1,7 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import { CopyButton } from "@/components/copy-button";
-import { HolidayTree } from "@/components/home/holiday-tree";
+import { HolidayTree } from "@/components/holiday/tree";
 import { LaunchField } from "@/components/home/launch-field";
 import { ALLOWANCE_PAGE, CLAUDE_CODE_ADD, MCP_URL } from "@/lib/mcp/hosted-info";
 
@@ -50,7 +50,7 @@ export function StartHere({ burn, payIn, allowance }: Props) {
         <p className="mt-5 max-w-2xl text-lg leading-relaxed text-pretty text-muted">
           List your API and set a price per call, or connect your agent and it pays as it goes.
         </p>
-        <HolidayTree className="mx-auto mt-6 -mb-7 w-[200px] sm:-mb-9 lg:absolute lg:right-0 lg:-bottom-9 lg:m-0 lg:w-[300px]" />
+        <HolidayTree className="mx-auto mt-10 -mb-7 w-[300px] max-w-full sm:-mb-9 lg:absolute! lg:right-0 lg:-bottom-9 lg:m-0" />
       </div>
 
       <div className="mt-10 grid gap-5 sm:mt-12 lg:grid-cols-2">

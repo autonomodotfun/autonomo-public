@@ -3,6 +3,15 @@
 What shipped on [autonomo.fun](https://autonomo.fun), newest first. Development happens in a private repo; this
 repo gets a copy of each release.
 
+## December 24, 2026
+
+- **Gifts under the tree.** One opens on the homepage each day from December 24 to 28, at 3 pm UTC, and each holds a new
+  API your agent can call right away. On December 30 a gold gift lands for $AUTONOMO holders; it opens on January 1.
+
+- **Autonomo's agent lives on the site.** It walks around on every page except the dashboard, opens the gifts for you,
+  builds snowmen, and says so when someone has just paid for an API call. It never says who paid. If your device is set to
+  reduce motion, it stands still.
+
 ## December 23, 2026
 
 - **The site is dressed for the holidays.** Snow falls behind every page, and the logo and the browser tab's icon wear a

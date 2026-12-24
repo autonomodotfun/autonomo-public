@@ -6,6 +6,7 @@ import { getStats, getTopServices, getTrackRecords, listAutonomoGateways } from 
 import { thanksBannerOn } from "@/lib/directory/thanks";
 import { OFFICIAL_OWNER, TRACK_RECORD_DAYS } from "@/lib/directory/track-record";
 import { baseCoverage } from "@/lib/gateway/gateway";
+import { openGiftSlugs } from "@/lib/gifts";
 import { allowanceEnv } from "@/lib/mcp/allowance-rules";
 import { burnPercent } from "@/lib/payments/burn";
 import { formatUsd } from "@/lib/payments/networks";
@@ -181,6 +182,7 @@ function failed<T>(what: string, fallback: T) {
 /** The APIs by job, as the shop window shows them. */
 function shop(apis: AutonomoApi[], records: Records | null): ShopJob[] {
   const newSince = Date.now() - NEW_DAYS * 24 * 3600 * 1000;
+  const unwrapped = openGiftSlugs();
   return byJob(apis).map(({ job, apis }) => ({
     id: job.id,
     title: job.title,
@@ -202,6 +204,7 @@ function shop(apis: AutonomoApi[], records: Records | null): ShopJob[] {
         page: `/projects/${g.projectSlug}`,
         example: example ? JSON.stringify(example, null, 2) : null,
         isNew: liveSince ? Date.parse(liveSince) > newSince : false,
+        isGift: unwrapped.has(g.slug),
         official: g.owner.toLowerCase() === OFFICIAL_OWNER,
       };
     }),

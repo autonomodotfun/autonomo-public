@@ -22,6 +22,8 @@ export type ShopApi = {
   /** Pretty-printed JSON, cut to a few fields. Null when the API has no example answer. */
   example: string | null;
   isNew: boolean;
+  /** It came out of one of the homepage's Christmas gifts (src/lib/gifts.ts). */
+  isGift: boolean;
   official: boolean;
 };
 export type ShopJob = { id: string; title: string; about: string; apis: ShopApi[] };
@@ -149,7 +151,8 @@ export function ApiShop({ jobs, host }: { jobs: ShopJob[]; host: string }) {
                       <span className="col-start-2 row-start-1 min-w-0 sm:col-span-3 sm:col-start-1 sm:row-start-2">
                         <span className="block text-[17px] leading-tight font-semibold">
                           {a.name}
-                          {a.isNew && <span className="ml-2 inline-block rounded-sm border border-accent px-1.5 py-0.5 align-[2px] font-mono text-[10px] leading-none font-medium text-accent uppercase">New</span>}
+                          {a.isGift && <span className="ml-2 inline-block rounded-sm bg-brand px-1.5 py-[3px] align-[2px] font-mono text-[10px] leading-none font-semibold text-on-brand uppercase">Gift</span>}
+                          {a.isNew && !a.isGift && <span className="ml-2 inline-block rounded-sm border border-accent px-1.5 py-0.5 align-[2px] font-mono text-[10px] leading-none font-medium text-accent uppercase">New</span>}
                         </span>
                         <span className="mt-1 block text-sm leading-snug text-muted">{a.line}</span>
                       </span>

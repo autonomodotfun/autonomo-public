@@ -2,40 +2,26 @@
 
 import { useEffect, useRef } from "react";
 
-// Holiday snow over the whole site. It falls behind the page's content, so text, cards and buttons stay clear of it, and
-// starts below the header, whose blur would otherwise be redrawn on every frame. It is only a decoration: nothing is
-// drawn when the visitor has motion turned off, and a browser tab in the background stops drawing by itself.
-type Flake = { x: number; y: number; r: number; fall: number; sway: number; phase: number; alpha: number };
+// Holiday snow over the whole site, in square pixels like the tree and the robot (components/holiday). It falls behind
+// the content of the page, so text, cards and buttons stay clear of it, and starts below the header, whose blur would
+// otherwise be redrawn on every frame. It is only a decoration: nothing is drawn when the visitor has motion turned off,
+// and a browser tab in the background stops drawing by itself.
+type Flake = { x: number; y: number; size: number; fall: number; sway: number; phase: number; alpha: number };
 
 const between = (min: number, max: number) => min + Math.random() * (max - min);
 
 // Near flakes are bigger, brighter and faster than far ones. Speeds are in pixels a second.
 function flake(w: number, h: number): Flake {
-  const near = Math.random() ** 2;
+  const near = Math.random() ** 1.6;
   return {
     x: Math.random() * w,
     y: Math.random() * h,
-    r: 1.2 + near * 2.2,
-    fall: 22 + near * 38 + between(0, 8),
-    sway: between(6, 18),
+    size: near > 0.8 ? 6 : near > 0.35 ? 4 : 3,
+    fall: 34 + near * 62 + between(0, 12),
+    sway: between(8, 24),
     phase: between(0, Math.PI * 2),
-    alpha: 0.11 + near * 0.12,
+    alpha: 0.14 + near * 0.22,
   };
-}
-
-// One soft-edged flake, drawn once and then copied at every size: hard round dots look like stars.
-function softFlake() {
-  const c = document.createElement("canvas");
-  c.width = c.height = 32;
-  const g = c.getContext("2d");
-  if (!g) return c;
-  const fade = g.createRadialGradient(16, 16, 0, 16, 16, 16);
-  fade.addColorStop(0, "#fff");
-  fade.addColorStop(0.45, "rgb(255 255 255 / 0.85)");
-  fade.addColorStop(1, "rgb(255 255 255 / 0)");
-  g.fillStyle = fade;
-  g.fillRect(0, 0, 32, 32);
-  return c;
 }
 
 export function Snowfall() {
@@ -46,7 +32,6 @@ export function Snowfall() {
     const ctx = canvas?.getContext("2d");
     if (!canvas || !ctx) return;
     const still = matchMedia("(prefers-reduced-motion: reduce)");
-    const dot = softFlake();
     let w = 0;
     let h = 0;
     let flakes: Flake[] = [];
@@ -62,7 +47,7 @@ export function Snowfall() {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       // A phone's address bar changes the height as the page scrolls: keep the flakes there are, and only add or drop
       // what the new size needs.
-      const count = Math.min(220, Math.round((width * height) / 6500));
+      const count = Math.min(220, Math.round((width * height) / 7000));
       flakes = flakes.slice(0, count).map((f) => ({ ...f, x: w ? (f.x / w) * width : f.x }));
       while (flakes.length < count) flakes.push(flake(width, height));
       w = width;
@@ -71,9 +56,10 @@ export function Snowfall() {
 
     const paint = (now: number) => {
       ctx.clearRect(0, 0, w, h);
+      ctx.fillStyle = "#fff";
       for (const f of flakes) {
         ctx.globalAlpha = f.alpha;
-        ctx.drawImage(dot, f.x + Math.sin(now / 1600 + f.phase) * f.sway - f.r, f.y - f.r, f.r * 2, f.r * 2);
+        ctx.fillRect(f.x + Math.sin(now / 1600 + f.phase) * f.sway, f.y, f.size, f.size);
       }
     };
 
