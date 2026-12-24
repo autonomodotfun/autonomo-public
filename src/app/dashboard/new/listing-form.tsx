@@ -3,8 +3,8 @@
 import { startTransition, useActionState, useEffect, useRef, useState } from "react";
 import { autonomoAmountFor, DESCRIPTION_MAX, headerNameValid, slugError } from "@/lib/gateway/gateway-rules";
 import { SUGGESTED_PRICE_MIN, type Example, type ListingEvent } from "@/lib/gateway/listing-events";
-import { clearDraft, dollars, readAddress, readDraft, readPrice } from "@/lib/launch-draft";
-import { checkLaunchStep, saveGateway, type GatewayFormState } from "../actions";
+import { clearDraft, dollars, paidAddressFor, readAddress, readDraft, readPrice } from "@/lib/launch-draft";
+import { checkLaunchStep, freePaidAddress, saveGateway, type GatewayFormState } from "../actions";
 import { boxClass, Field, Note, oneLineBox, Panel, Problem, Quiet, Tick } from "./parts";
 import { useReader } from "./use-reader";
 
@@ -62,6 +62,11 @@ export function ListingForm({
   const [what, setWhat] = useState("");
   // Typed by the creator, so the AI doesn't replace them.
   const own = useRef({ name: false, slug: false, what: false });
+  // The paid address the name makes, when somebody else has it already and the next free one is used.
+  const [taken, setTaken] = useState("");
+  // The name its address suggests, and the last paid address that was looked up.
+  const guessed = useRef("");
+  const lookedUp = useRef("");
   const [price, setPrice] = useState("");
   const [suggested, setSuggested] = useState("");
   const [usdg, setUsdg] = useState(true);
@@ -90,6 +95,28 @@ export function ListingForm({
       el?.scrollIntoView({ block: "center", behavior: "smooth" });
     });
 
+  /** The paid address is the API's name, until the creator types another. `look`: also see whether somebody has it. */
+  function addressFrom(called: string, look: boolean) {
+    if (own.current.slug) return;
+    // A name without Latin letters has nothing to make an address from, so the API's own address is used.
+    const wanted = called.trim() ? paidAddressFor(called) || paidAddressFor(guessed.current) : "";
+    if (look && wanted === lookedUp.current) return;
+    lookedUp.current = look ? wanted : "";
+    setSlug(wanted);
+    setTaken("");
+    clear("slug");
+    if (!look || !wanted) return;
+    freePaidAddress(wanted)
+      .then((free) => {
+        // The name can have changed since.
+        if (free === wanted || own.current.slug || lookedUp.current !== wanted) return;
+        if (!free) return setErrors((e) => ({ ...e, slug: "That paid address is taken." }));
+        setSlug(free);
+        setTaken(wanted);
+      })
+      .catch(() => {});
+  }
+
   /** Reads an API from the start: the address box and "Fill it in". */
   function readApi(address: string, from = path) {
     const at = readAddress(address);
@@ -110,7 +137,7 @@ export function ListingForm({
           setProblem(e.text);
           setAskPath(Boolean(e.path));
         } else if (e.type === "answered") {
-          guess = e.name;
+          guess = guessed.current = e.name;
           setUrl(e.url);
           setRaw(e.url);
           setAskPath(false);
@@ -121,13 +148,16 @@ export function ListingForm({
           setKeyProblem(e.refused && key.secret ? e.text : "");
           setErrors({});
           setHeld(false);
-          if (!own.current.slug) setSlug(e.slug);
-          if (!own.current.name) setName("");
+          if (!own.current.name) {
+            setName("");
+            addressFrom("", false);
+          }
           if (!own.current.what) setWhat("");
         } else if (e.type === "draft") {
           if (e.name && !own.current.name) {
             named = true;
             setName(e.name);
+            addressFrom(e.name, true);
           }
           if (e.description && !own.current.what) setWhat(e.description);
           setSuggested(e.priceUsd);
@@ -136,7 +166,10 @@ export function ListingForm({
           if (matchMedia("(min-width: 80rem)").matches && document.activeElement === document.body) priceBox.current?.focus({ preventScroll: true });
         } else if (e.type === "tried") setTried({ question: e.question, answer: e.answer });
         else if (e.type === "note") setNote(e.text);
-        else if (e.type === "done" && guess && !named && !own.current.name) setName(guess);
+        else if (e.type === "done" && guess && !named && !own.current.name) {
+          setName(guess);
+          addressFrom(guess, true);
+        }
       },
       setProblem,
     );
@@ -194,6 +227,11 @@ export function ListingForm({
     if (!state.errors) return;
     setHeld(true);
     setErrors(state.errors);
+    // Somebody took it a moment ago, or it was listed before the look-up came back: move to the next free one.
+    if (state.errors.slug && !own.current.slug) {
+      lookedUp.current = "";
+      addressFrom(name, true);
+    }
     showFirst();
   }, [state]);
 
@@ -215,7 +253,8 @@ export function ListingForm({
       authHeader: refused ? "Your API refused the call, so add its key first." : undefined,
       priceUsd: priceNow ? undefined : price.trim() ? "A price between $0.000001 and $100, up to 6 decimals." : "Type your price per call.",
       acceptUsdg: usdg || autonomo ? undefined : payNeeded,
-      slug: slugError(slug, new Set()) ?? errors.slug,
+      // It's made from the name, so without a name that's what to fix.
+      slug: name.trim() || slug ? (slugError(slug, new Set()) ?? errors.slug) : undefined,
     };
     const wrong = Object.values(found).some(Boolean);
     setErrors(found);
@@ -308,7 +347,9 @@ export function ListingForm({
                   setName(e.target.value);
                   own.current.name = true;
                   clear("name");
+                  addressFrom(e.target.value, false);
                 }}
+                onBlur={() => addressFrom(name, true)}
                 aria-invalid={errors.name ? true : undefined}
                 placeholder={writing ? "…" : ""}
                 className={`${boxClass()} ${oneLineBox}`}
@@ -482,16 +523,19 @@ export function ListingForm({
                   onChange={(e) => {
                     setSlug(e.target.value.toLowerCase());
                     own.current.slug = true;
+                    setTaken("");
                     clear("slug");
                   }}
-                  onBlur={() => void checkSlug()}
+                  onBlur={() => own.current.slug && void checkSlug()}
                   aria-invalid={errors.slug ? true : undefined}
+                  placeholder="your-api"
                   {...typing}
-                  className="max-w-full min-w-16 bg-transparent outline-none! [field-sizing:content]"
+                  className="max-w-full min-w-16 bg-transparent outline-none! [field-sizing:content] placeholder:text-muted"
                 />
               </>
             )}
           </div>
+          {live && taken && <Note className="mt-2 break-words">{taken} is taken, so this is the next one.</Note>}
         </Field>
         <Field label="You get paid at" aside={live ? (paysSafe ? "Your Safe" : "Your wallet") : undefined}>
           <p title={live ? payTo : undefined} className={`${boxClass(live)} ${oneLineBox} flex items-center font-mono xl:px-4! xl:text-lg!`}>{live ? short(payTo) : ""}</p>

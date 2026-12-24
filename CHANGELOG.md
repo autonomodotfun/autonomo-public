@@ -13,7 +13,8 @@ repo gets a copy of each release.
 
 - **An AI fills in your listing.** Paste your API's address, or a link to its docs. The AI reads them, writes the name and
   the description, then asks your API one real question the way an agent would and shows you the answer. You type the
-  price, check the rest and list it, all on one page. If your API needs a key, the page asks for it; the AI never sees it.
+  price, check the rest and list it, all on one page. Your paid address is your API's name: Macro Brief is `macro-brief`.
+  If your API needs a key, the page asks for it; the AI never sees it.
   Descriptions can now be 1,000 characters, and one tick asks for a place in the directory.
 
 - **The Playground is one box and a wall of APIs.** Ask a question, or paste a token address in the same box for a full

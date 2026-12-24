@@ -1,12 +1,10 @@
 import "server-only";
 import Anthropic from "@anthropic-ai/sdk";
 import type { BetaMessageStreamParams } from "@anthropic-ai/sdk/resources/beta/messages/messages";
-import { inArray } from "drizzle-orm";
-import { getDb, schema } from "@/db";
 import type { AgentUsage } from "@/lib/agent/agent-events";
 import { recordQuestion, reserveListingRead, type Allowance } from "@/lib/agent/agent-limits";
 import { searchProjects } from "@/lib/directory/queries";
-import { RESERVED_SLUGS, testUpstream, type UpstreamTest } from "@/lib/gateway/gateway";
+import { testUpstream, type UpstreamTest } from "@/lib/gateway/gateway";
 import { ANSWER_CHARS, checkRead, checkWritten, messageText, readRequest, writeRequest } from "@/lib/gateway/listing-ai";
 import { afterTest } from "@/lib/gateway/listing-check";
 import { findDocs } from "@/lib/gateway/listing-docs";
@@ -31,19 +29,10 @@ export type ReaderDeps = {
   send: ((request: BetaMessageStreamParams) => Promise<Anthropic.Beta.BetaMessage>) | null;
   reserve: (owner: string) => Promise<Allowance>;
   record: typeof recordQuestion;
-  /** The first of these paid addresses that nobody has, or the first of them when all are taken. */
-  freeSlug: (slugs: string[]) => Promise<string>;
   /** What APIs about a topic charge per call, in dollars. */
   prices: (topic: string) => Promise<number[]>;
   now: () => Date;
 };
-
-async function freeSlug(slugs: string[]) {
-  const db = await getDb();
-  const t = schema.gateways;
-  const taken = new Set((await db.select({ slug: t.slug }).from(t).where(inArray(t.slug, slugs))).map((r) => r.slug));
-  return slugs.find((s) => !taken.has(s) && !RESERVED_SLUGS.has(s)) ?? slugs[0];
-}
 
 async function prices(topic: string) {
   const { rows } = await searchProjects({ q: topic, category: "service", page: 1, limit: 50 });
@@ -58,7 +47,6 @@ function defaultDeps(): ReaderDeps {
     send: client && ((request) => client.beta.messages.create({ ...request, stream: false })),
     reserve: reserveListingRead,
     record: recordQuestion,
-    freeSlug,
     prices,
     now: () => new Date(),
   };
@@ -121,8 +109,7 @@ export async function readListing(owner: string, ask: ListingRequest, send: (e: 
       send({ type: "fix", text: after.text, path: true });
       return false;
     }
-    const slug = await deps.freeSlug([at.slug, `${at.slug.slice(0, 36)}-api`, `${at.slug.slice(0, 38)}-2`, `${at.slug.slice(0, 38)}-3`]).catch(() => at.slug);
-    send({ type: "answered", url: at.url, name: at.name, slug, ms: t.ms, status: t.status, unsure: Boolean(after.unsure), refused: after.next === "key", text: after.text });
+    send({ type: "answered", url: at.url, name: at.name, ms: t.ms, status: t.status, unsure: Boolean(after.unsure), refused: after.next === "key", text: after.text });
     return true;
   };
 

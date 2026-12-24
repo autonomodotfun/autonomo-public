@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { RESERVED_SLUGS } from "@/lib/gateway/gateway";
 import { slugError } from "@/lib/gateway/gateway-rules";
-import { dollars, DRAFT_MS, parseDraft, readAddress, readPrice } from "./launch-draft";
+import { dollars, DRAFT_MS, paidAddressFor, parseDraft, readAddress, readPrice } from "./launch-draft";
 
 const ok = (raw: string) => {
   const r = readAddress(raw);
@@ -51,11 +51,27 @@ test("the paid address always passes the form's rule and is never a reserved one
     "https://api.api.com/v1",
     "https://1.1.1.1/dns-query",
     "https://bücher.example/preise",
+    "https://_.com",
+    "https://_.com/weather",
   ];
   for (const raw of tries) {
     const r = ok(raw);
     assert.equal(slugError(r.slug, RESERVED_SLUGS), null, `${raw} → ${r.slug}`);
     assert.ok(r.name.length > 0 && r.name.length <= 80);
+  }
+});
+
+test("an API's paid address is its name", () => {
+  assert.equal(paidAddressFor("Macro Brief"), "macro-brief");
+  assert.equal(paidAddressFor("  Open-Meteo: Weather & Wind "), "open-meteo-weather-wind");
+  assert.equal(paidAddressFor("Météo d'Alice"), "meteo-dalice");
+  assert.equal(paidAddressFor("AI"), "ai-api");
+  assert.equal(paidAddressFor("Current and historical exchange rates for every currency"), "current-and-historical-exchange-rates");
+  // Nothing to make one from: the form uses the API's own address.
+  for (const name of ["", "天気", "API", "x402"]) assert.equal(paidAddressFor(name), "", name);
+  for (const name of [...RESERVED_SLUGS, "a", "1", "-".repeat(80), "word".repeat(20), `${"ab ".repeat(26)}ab`]) {
+    const slug = paidAddressFor(name);
+    if (slug) assert.equal(slugError(slug, RESERVED_SLUGS), null, `${name} → ${slug}`);
   }
 });
 

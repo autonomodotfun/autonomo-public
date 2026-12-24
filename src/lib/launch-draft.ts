@@ -19,6 +19,20 @@ const toSlug = (s: string) =>
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
 
+/** A paid address is 3 to 40 characters. A longer one is cut between two words. */
+function fits(slug: string): string {
+  const cut = slug.slice(0, SLUG_MAX);
+  const whole = slug.length > SLUG_MAX && slug[SLUG_MAX] !== "-" ? cut.replace(/-[^-]*$/, "") : cut;
+  const s = whole.replace(/-+$/, "");
+  return s.length < 3 ? `${s || "my"}-api` : s;
+}
+
+/** An API's name as its paid address: Macro Brief is macro-brief. Empty when the name has nothing to make one from. */
+export function paidAddressFor(name: string): string {
+  const slug = toSlug(name.normalize("NFKD").replace(/[\u0300-\u036f'’]/g, ""));
+  return !slug || GENERIC.test(slug) ? "" : fits(slug);
+}
+
 /** The name in a host: open-meteo in api.open-meteo.com, my-app in my-app.vercel.app. */
 function hostWord(host: string): string {
   const labels = host.toLowerCase().split(".");
@@ -52,10 +66,9 @@ export function readAddress(raw: string): ReadAddress {
     .filter((p) => /^[a-z][\w.-]{1,30}$/i.test(p) && !GENERIC.test(p.toLowerCase()))
     .pop();
   const path = toSlug(last?.replace(/\.(json|php|aspx?)$/i, "") ?? "");
-  let slug = path && path !== host ? `${host}-${path}` : host;
-  // A paid address is 3 to 40 characters, and a generic word may be reserved.
-  slug = slug.slice(0, SLUG_MAX).replace(/-+$/, "");
-  if (slug.length < 3 || GENERIC.test(slug)) slug = `${slug}-api`.replace(/^-/, "");
+  let slug = path && path !== host ? toSlug(`${host}-${path}`) : host;
+  // A generic word may be reserved.
+  slug = GENERIC.test(slug) ? `${slug}-api` : fits(slug);
   const name = slug
     .split("-")
     .map((w) => w[0].toUpperCase() + w.slice(1))

@@ -34,7 +34,6 @@ async function run(ask: Parameters<typeof readListing>[1], answers: Awaited<Retu
     },
     reserve: async () => ({ ok: true, subject: "s", left: 1 }),
     record: async (q) => void recorded.push(q.outcome),
-    freeSlug: async (slugs) => slugs[0],
     prices: async () => [0.001, 0.02, 0.05, 0.06],
     now: () => new Date("2026-12-24T12:00:00Z"),
     ...over,

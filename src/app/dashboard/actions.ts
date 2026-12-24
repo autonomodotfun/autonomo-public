@@ -1,6 +1,6 @@
 "use server";
 
-import { and, eq, ne, sql } from "drizzle-orm";
+import { and, eq, inArray, ne, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { isAddress, isHex, verifyMessage, type Hex } from "viem";
@@ -38,6 +38,16 @@ async function requireOwner() {
 
 function str(form: FormData, k: string, max = 500) {
   return String(form.get(k) ?? "").trim().slice(0, max);
+}
+
+/** The paid address made from an API's name, or the next free one when somebody has it: macro-brief, then macro-brief-2. Empty when all of those are taken. */
+export async function freePaidAddress(wanted: string): Promise<string> {
+  await requireOwner();
+  const first = String(wanted).trim().toLowerCase().slice(0, 40);
+  const tries = [first, ...[2, 3, 4, 5, 6, 7, 8, 9].map((n) => `${first.slice(0, 38).replace(/-+$/, "")}-${n}`)];
+  const db = await getDb();
+  const taken = new Set((await db.select({ slug: gateways.slug }).from(gateways).where(inArray(gateways.slug, tries))).map((r) => r.slug));
+  return tries.find((s) => !taken.has(s) && !RESERVED_SLUGS.has(s)) ?? "";
 }
 
 /**

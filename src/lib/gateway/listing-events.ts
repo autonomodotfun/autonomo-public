@@ -26,7 +26,7 @@ export type ListingEvent =
   /** The address can't be used as it is. Ends the reading. `path`: another path of the API may still work. */
   | { type: "fix"; text: string; path?: boolean }
   /** The API answered. `unsure`: with a 4xx, which is fine when the address alone isn't one of its paths. */
-  | { type: "answered"; url: string; name: string; slug: string; ms: number; status: number; unsure: boolean; refused: boolean; text: string }
+  | { type: "answered"; url: string; name: string; ms: number; status: number; unsure: boolean; refused: boolean; text: string }
   | { type: "draft"; name: string; description: string; priceUsd: string; example: Example | null }
   /** An agent asked the API a question, and this is what came back. */
   | { type: "tried"; question: string; answer: string }

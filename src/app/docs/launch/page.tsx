@@ -117,7 +117,8 @@ export default function LaunchGuidePage() {
                 {base ? ", and USDC on Base on top" : ""}. More ways to pay let more agents pay you.
               </li>
               <li>
-                <b>Your paid address:</b> 3 to 40 lowercase letters, numbers or dashes that aren&apos;t taken yet. Agents call{" "}
+                <b>Your paid address:</b> made from the name, so <i>Weather Forecasts</i> is <code>weather-forecasts</code>. You
+                can type another: 3 to 40 lowercase letters, numbers or dashes that aren&apos;t taken yet. Agents call{" "}
                 <code>{HOST}/x/your-api/…</code>
               </li>
               <li><b>You get paid at:</b> the wallet your payments go to.</li>
