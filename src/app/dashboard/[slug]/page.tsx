@@ -67,8 +67,10 @@ export default async function GatewayDashboard({
           <p className="font-mono text-xs tracking-wide text-accent uppercase">Done</p>
           <h2 className="heading mt-1 text-3xl">Your API is live</h2>
           <p className="mt-2 text-sm text-muted">
-            Agents can pay for it right now at your paid address. It&apos;s hidden for now, so only people you give the
-            address to can find it.
+            Agents can pay for it right now at your paid address.{" "}
+            {g.listing === "pending"
+              ? "It goes into the directory once we've checked it by hand. Until then, only people you give the address to can find it."
+              : "It's hidden for now, so only people you give the address to can find it."}
           </p>
 
           <div className="mt-4 flex items-center gap-3 rounded-lg border border-line bg-surface px-4 py-3">

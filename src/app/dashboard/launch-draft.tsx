@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { clearDraft, dollars, readDraft, type LaunchDraft } from "@/lib/launch-draft";
+import { clearDraft, readDraft, type LaunchDraft } from "@/lib/launch-draft";
 
 /** Signed out, with a launch started on the homepage: says it's kept, and lets the visitor drop it. */
 export function DraftWaiting() {
@@ -13,7 +13,7 @@ export function DraftWaiting() {
     <div className="mt-6 rounded-lg border border-accent bg-accent-soft p-4 text-sm" role="status">
       <p className="font-medium">Sign in and this is filled in for you.</p>
       <p className="mt-1 font-mono text-xs break-all text-muted">
-        {draft.url} · {dollars(Number(draft.priceUsd))} a call
+        {draft.url}
       </p>
       <button
         type="button"

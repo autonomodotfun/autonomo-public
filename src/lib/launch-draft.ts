@@ -3,7 +3,7 @@
 
 import { usdPriceValid } from "@/lib/gateway/gateway-rules";
 
-export type LaunchDraft = { url: string; name: string; slug: string; priceUsd: string };
+export type LaunchDraft = { url: string; name: string; slug: string };
 
 export type ReadAddress = { ok: true; url: string; name: string; slug: string } | { ok: false; empty?: true; error: string };
 
@@ -11,6 +11,7 @@ export type ReadAddress = { ok: true; url: string; name: string; slug: string } 
 const GENERIC = /^(v\d+(\.\d+)*|api|apis|rest|graphql|rpc|docs|new|pro|admin|dashboard|www|index|x|x402|public|latest|autonomo)$/;
 const PRIVATE = /^(localhost|127\.|10\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.|\[)/;
 const SLUG_MAX = 40;
+const NOT_AN_ADDRESS = "That isn't an address yet. It looks like https://api.example.com/weather";
 
 const toSlug = (s: string) =>
   s
@@ -33,12 +34,13 @@ function hostWord(host: string): string {
 export function readAddress(raw: string): ReadAddress {
   let text = raw.trim();
   if (!text) return { ok: false, empty: true, error: "Paste your API's address first." };
+  if (/\s/.test(text)) return { ok: false, error: NOT_AN_ADDRESS };
   if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(text)) text = `https://${text}`;
   let url: URL;
   try {
     url = new URL(text);
   } catch {
-    return { ok: false, error: "That isn't an address yet. It looks like https://api.example.com/weather" };
+    return { ok: false, error: NOT_AN_ADDRESS };
   }
   if (url.protocol !== "https:") return { ok: false, error: "Your API's address has to start with https." };
   if (url.username || url.password) return { ok: false, error: "Leave the key out of the address. The form has a place for it." };
@@ -94,8 +96,7 @@ export function parseDraft(stored: string | null, now: number): LaunchDraft | nu
     const d = JSON.parse(stored) as Partial<LaunchDraft> & { at?: number };
     if (typeof d.at !== "number" || now - d.at > DRAFT_MS || now < d.at) return null;
     const read = readAddress(String(d.url ?? ""));
-    const priceUsd = readPrice(String(d.priceUsd ?? ""));
-    return read.ok && priceUsd ? { url: read.url, name: read.name, slug: read.slug, priceUsd } : null;
+    return read.ok ? { url: read.url, name: read.name, slug: read.slug } : null;
   } catch {
     return null;
   }

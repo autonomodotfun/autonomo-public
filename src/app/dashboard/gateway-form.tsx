@@ -2,7 +2,7 @@
 
 import { useActionState, useEffect, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { AUTONOMO_DISCOUNT_LABEL, AUTONOMO_PRICE_NOTE, autonomoAmountFor, autonomoUsdHint, usdPriceValid } from "@/lib/gateway/gateway-rules";
+import { AUTONOMO_DISCOUNT_LABEL, AUTONOMO_PRICE_NOTE, autonomoAmountFor, autonomoUsdHint, DESCRIPTION_MAX, usdPriceValid } from "@/lib/gateway/gateway-rules";
 import { saveGateway, type GatewayFormState } from "./actions";
 
 export type GatewayDefaults = {
@@ -82,7 +82,7 @@ export function GatewayForm({
         </Field>
 
         <Field label="What does it do?" name="description" error={err.description} optional hint="Agents read this before they pay.">
-          <textarea id="description" name="description" defaultValue={v?.description ?? defaults.description} rows={2} maxLength={300} className="field" />
+          <textarea id="description" name="description" defaultValue={v?.description ?? defaults.description} rows={5} maxLength={DESCRIPTION_MAX} className="field" />
         </Field>
 
         <Field

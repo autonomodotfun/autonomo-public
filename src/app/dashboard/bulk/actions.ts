@@ -4,7 +4,7 @@ import { inArray } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
 import { getDb, schema } from "@/db";
 import { checkUpstream, encryptSecret, ownerPayTo, RESERVED_SLUGS, secretsEnabled, testUpstream } from "@/lib/gateway/gateway";
-import { autonomoAmountFor, headerNameValid, slugError, testVerdict, usdPriceValid } from "@/lib/gateway/gateway-rules";
+import { autonomoAmountFor, DESCRIPTION_MAX, headerNameValid, slugError, testVerdict, usdPriceValid } from "@/lib/gateway/gateway-rules";
 import { dayPriceUsd } from "@/lib/payments/pool-price";
 import { revalidateCatalog } from "@/lib/directory/queries";
 import { currentOwner } from "@/lib/auth/session";
@@ -45,7 +45,7 @@ function clean(shared: BulkShared, apis: BulkApi[]) {
     apis: (Array.isArray(apis) ? apis : []).slice(0, MAX_APIS + 1).map((a) => ({
       name: text(a?.name, 80),
       slug: text(a?.slug, 40).toLowerCase(),
-      description: text(a?.description, 300),
+      description: text(a?.description, DESCRIPTION_MAX),
       priceUsd: text(a?.priceUsd, 20),
       acceptUsdg: a?.acceptUsdg === true,
       acceptAutonomo: a?.acceptAutonomo === true,

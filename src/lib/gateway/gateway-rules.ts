@@ -5,6 +5,9 @@ import type { UpstreamTest } from "@/lib/gateway/gateway";
 
 export const FORBIDDEN_HEADERS = new Set(["host", "content-length", "cookie", "connection", "transfer-encoding", "payment-signature"]);
 
+/** How long an API's description can be, everywhere it can be written. The directory takes the same. */
+export const DESCRIPTION_MAX = 1000;
+
 /** What's wrong with a paid address, or null. Whether it is already taken is checked against the database. */
 export function slugError(slug: string, reserved: Set<string>): string | null {
   if (!/^[a-z0-9](?:[a-z0-9-]{1,38}[a-z0-9])$/.test(slug)) return "3–40 lowercase letters, numbers or dashes.";

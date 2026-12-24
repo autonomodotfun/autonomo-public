@@ -38,7 +38,7 @@ export default function LaunchGuidePage() {
           request to your API. You don&apos;t change your code, and listing is free.
         </p>
         <div className="grid gap-px overflow-hidden rounded-lg border border-line bg-line sm:grid-cols-3">
-          <Card title="List" body="Sign in, paste your API's URL and set a price. Takes a few minutes." />
+          <Card title="List" body="Sign in, paste your API's address or its docs, and type a price." />
           <Card title="Test" body="Check the gateway answers 402 with your price, then watch paid calls arrive." />
           <Card title="Get found" body="Ask to show it in the directory, so agents find your API in searches." />
         </div>
@@ -56,7 +56,7 @@ export default function LaunchGuidePage() {
                 : `A wallet that works on ${TOKEN.chainName}. You sign in with it and it gets paid.`}
               {base && " The same wallet address is paid on Base too, so there's nothing extra to set up for Base."}
             </li>
-            <li>A price in mind. The official Autonomo APIs charge from 0.01 to 0.10 USDG per call, for comparison.</li>
+            <li>A price in mind, or take the one the page suggests.</li>
           </ul>
         </Section>
 
@@ -69,61 +69,69 @@ export default function LaunchGuidePage() {
             </p>
             <Shot src="/docs/launch/1-sign-in.png" width={1100} height={496} alt="The dashboard sign-in screen with a Sign in button" caption="The dashboard before you sign in." />
           </Step>
-          <Step n={2} title="Paste your API's address">
+          <Step n={2} title="Paste its address or its docs">
             <p>
               Paste your API&apos;s address in the field and choose <b>List it</b>. If you already have an API here, choose{" "}
-              <b>List another API</b> at the top instead. Autonomo makes one test call to your API, the way a paid call
-              would reach it, and fills in the rest from the address.
+              <b>List another API</b> at the top instead. On the listing page you can also paste a link to your API&apos;s
+              docs.
             </p>
+            <p>
+              An AI then reads your docs, writes the name and the description, and asks your API one real question the way an
+              agent would. It takes about ten seconds. If it can&apos;t read your API, the page says so and you fill in the
+              boxes yourself.
+            </p>
+            <Shot src="/docs/launch/2-dashboard.png" width={768} height={570} alt="The dashboard before your first API: how it works in three steps, and a field for your API's address with a List it button" caption="Your dashboard before the first API. The account you're signed in with is at the top." />
             <p>
               The address is where paid calls go: a call to <code>/x/your-api/forecast?city=Lisbon</code> is passed on to{" "}
               <code>&lt;your API&apos;s address&gt;/forecast?city=Lisbon</code>, with the same method and body. If your API
-              can&apos;t be reached or fails, the page says why. If it only answers on certain paths, add one to test.
+              can&apos;t be reached or fails, the page says why, and you can give it a path that does answer.
             </p>
-            <Shot src="/docs/launch/2-dashboard.png" width={768} height={570} alt="The dashboard before your first API: how it works in three steps, and a field for your API's address with a List it button" caption="Your dashboard before the first API. The account you're signed in with is at the top." />
           </Step>
           <Step n={3} title="Add its key, if it needs one">
             <p>
-              If your API refuses the test call, the page asks for its key: the name of the header your API reads it from,
-              such as <code>X-API-Key</code>, and the key. With <code>Authorization</code>, most APIs want{" "}
-              <code>Bearer</code> in front of the key. The key is encrypted, added to every paid call and never shown again,
-              so agents never see it.
+              If your API refuses the call, the page asks for its key: the name of the header your API reads it from, such as{" "}
+              <code>X-API-Key</code>, and the key. With <code>Authorization</code>, most APIs want <code>Bearer</code> in front
+              of the key. The key is encrypted, added to every paid call and never shown again. Agents never see it, and
+              neither does the AI.
             </p>
             <p>
-              Some APIs answer at their bare address without a key but want one on their real paths. Test one of those
-              paths under <b>See the answer</b>, or choose <b>Add a key</b> in the list. A call your API refuses isn&apos;t
-              paid, so an API that&apos;s missing its key earns nothing.
+              Some APIs answer at their bare address without a key but want one on their real paths. If no question was tried
+              for you, type one of those paths under <b>Try a call</b> to find out. A call your API refuses isn&apos;t paid, so
+              an API that&apos;s missing its key earns nothing.
             </p>
           </Step>
-          <Step n={4} title="Read through the list">
-            <p>Everything is filled in, and you can change each line:</p>
+          <Step n={4} title="Type your price and check the rest">
+            <p>The price is the one box left for you. The others are filled in, and you can change them:</p>
             <ul className="list-disc space-y-1 pl-5">
-              <li><b>Name:</b> what people and agents see, for example <i>Weather Forecasts</i>.</li>
               <li>
-                <b>What it does:</b> one or two plain sentences, and the only line left for you to write. Agents read it in
-                the payment answer to decide whether to pay, so say what comes back, such as &ldquo;7-day forecast for any
-                city, as JSON.&rdquo;
-              </li>
-              <li>
-                <b>Price:</b> one price in dollars, from $0.000001 to $100 per call.
+                <b>Price per call:</b> one price in dollars, from $0.000001 to $100. The page suggests one, from $0.02 up.
                 {burn ? ` ${burn}% of each payment is burned and you get the other ${100 - burn}%. Autonomo keeps none of it.` : " Payments go straight to your wallet, and Autonomo takes no cut."}
               </li>
+              <li><b>Name:</b> what people and agents see, for example <i>Weather Forecasts</i>.</li>
               <li>
-                <b>Agents pay with:</b> USDG, {TOKEN.symbol} or both on {TOKEN.chainName}
+                <b>What it does:</b> up to 1,000 characters. Agents read it in the payment answer to decide whether to pay, so
+                check that it&apos;s right and says what comes back.
+              </li>
+              <li>
+                <b>Agents can pay with:</b> USDG, {TOKEN.symbol} or both on {TOKEN.chainName}
                 {base ? ", and USDC on Base on top" : ""}. More ways to pay let more agents pay you.
               </li>
               <li>
-                <b>Paid address:</b> 3 to 40 lowercase letters, numbers or dashes that aren&apos;t taken yet. Agents call{" "}
+                <b>Your paid address:</b> 3 to 40 lowercase letters, numbers or dashes that aren&apos;t taken yet. Agents call{" "}
                 <code>{HOST}/x/your-api/…</code>
               </li>
-              <li><b>Your API</b> and <b>API key:</b> where paid calls go, and the key sent with them.</li>
+              <li><b>You get paid at:</b> the wallet your payments go to.</li>
+              <li>
+                <b>Show it in the directory:</b> tick it to ask for that now, or ask later from your API&apos;s page. We check
+                each API by hand first.
+              </li>
             </ul>
             <Shot
               src="/docs/launch/3-ready.png"
-              width={1568}
-              height={1730}
-              alt="The list under Ready to list: name, what it does, a price of $0.005 a call, USDG, USDC on Base and $AUTONOMO ticked, the paid address, the API's own address and its key, then the List it button"
-              caption="The list for an example API, ready to go."
+              width={1216}
+              height={840}
+              alt="The listing page with three panels. Your API: its name, address and description. Your price: $0.02 per call, with USDG and USDC on Base ticked. List it: the paid address, the wallet that gets paid, a question an agent already asked the API with its answer, a tick for the directory, and the List it button"
+              caption="The three panels for an example API, ready to go."
             />
             <p>
               <b>USDG</b> is a dollar stablecoin, and a payment is one signature for the agent. With <b>{TOKEN.symbol}</b>,
@@ -145,7 +153,7 @@ export default function LaunchGuidePage() {
               It takes a few seconds while the address is checked again. Then you land on your API&apos;s page with
               &ldquo;Your API is live&rdquo;, your paid address ready to copy, what you earn from each call, and the three
               things to do next: see what an agent sees, show it in the directory, and choose where you get paid. If
-              something needs fixing, the line it&apos;s about opens and says what.
+              something needs fixing, the page marks the box and says what.
             </p>
             <Shot src="/docs/launch/4-live.png" width={1008} height={447} alt="The API page right after listing, showing Your API is live, the gateway URL and earnings" caption="Right after listing: the gateway URL to share, and your earnings so far." />
           </Step>
@@ -187,8 +195,8 @@ export default function LaunchGuidePage() {
         <Section title="Get found">
           <Step n={8} title="Ask for the directory">
             <p>
-              Your gateway works straight away, but only people you give the URL to can find it. To be found, choose{" "}
-              <b>Ask to show it</b> under <b>Directory</b> on your API&apos;s page. Once approved, it
+              Your gateway works straight away, but only people you give the URL to can find it. To be found, tick{" "}
+              <b>Show it in the directory</b> when you list, or choose <b>Ask to show it</b> under <b>Directory</b> on your API&apos;s page. Once approved, it
               gets a project page in the <Link href="/projects">directory</Link> and appears in{" "}
               <Link href="/api-docs">/api/v1/gateways</Link>, which agents and the Autonomo MCP server search.
             </p>

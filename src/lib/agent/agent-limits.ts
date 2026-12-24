@@ -19,6 +19,8 @@ import { freeDaily } from "@/lib/agent/telegram";
 //   RESEARCH_SITE_DAILY  Optional: free reports and holder checks per day for everyone together (default 300).
 //   DOCS_FREE_DAILY      Optional: questions per visitor per day to the docs agent on /docs/search (default 20).
 //   DOCS_SITE_DAILY      Optional: docs agent questions per day for everyone together (default 300).
+//   LISTING_FREE_DAILY   Optional: how many APIs a day the AI on "List your API" reads for one account (default 20).
+//   LISTING_SITE_DAILY   Optional: the same for everyone together (default 200).
 //   AGENT_COSTLY_DAILY   Optional: how many times a day, for everyone together, the agent may pay for an API priced above
 //                        its ordinary payment limit, such as Insider Check (default 3).
 //   ORBIO_PLAYGROUND_DAILY  Optional: questions and reports a day for one Orbio account once its free ones are used,
@@ -27,7 +29,7 @@ import { freeDaily } from "@/lib/agent/telegram";
 //   ORBIO_MIN_BALANCE    Optional: the least Orbio balance, in dollars, a question or report needs to start (default 0.20).
 
 export type AgentSurface = "web" | "telegram";
-type CountedSurface = AgentSurface | "research" | "research-holder" | "docs" | "orbio";
+type CountedSurface = AgentSurface | "research" | "research-holder" | "docs" | "listing" | "orbio";
 
 /** What a visitor spends on full reports: a report, or a check of one of its top holders. */
 export type ResearchKind = "report" | "holder";
@@ -208,13 +210,29 @@ export async function reserveDocsQuestion(visitorId: string): Promise<Allowance>
   return { ok: true, subject, left: limit - used };
 }
 
+/** Counts one API read by the AI on "List your API" against the account's limit and the site-wide one. */
+export async function reserveListingRead(owner: string): Promise<Allowance> {
+  const subject = subjectFor("listing", owner);
+  const day = utcDay();
+  const limit = envLimit("LISTING_FREE_DAILY", 20);
+
+  const used = await take(`listing:${subject}:${day}`, day, limit);
+  if (used === null) return { ok: false, detail: `The AI has read ${limit} APIs for you today, so fill in the boxes yourself.` };
+  const siteCount = await take(`listing-site:${day}`, day, envLimit("LISTING_SITE_DAILY", 200));
+  if (siteCount === null) {
+    await giveBack(`listing:${subject}:${day}`);
+    return { ok: false, detail: "The AI has read all it can for today, so fill in the boxes yourself." };
+  }
+  return { ok: true, subject, left: limit - used };
+}
+
 async function giveBack(key: string) {
   const db = await getDb();
   const t = schema.agentLimits;
   await db.update(t).set({ count: sql`${t.count} - 1` }).where(and(eq(t.key, key), gt(t.count, 0)));
 }
 
-export async function recordQuestion(q: { surface: AgentSurface | "docs" | "web-orbio"; subject: string; outcome: "answer" | "fail"; usage: AgentUsage | null; receipts: AgentReceipt[] }) {
+export async function recordQuestion(q: { surface: AgentSurface | "docs" | "listing" | "web-orbio"; subject: string; outcome: "answer" | "fail"; usage: AgentUsage | null; receipts: AgentReceipt[] }) {
   const db = await getDb();
   await db.insert(schema.agentQuestions).values({
     surface: q.surface,

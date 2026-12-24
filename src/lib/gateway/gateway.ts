@@ -111,7 +111,8 @@ const FORWARD_REQUEST_HEADERS = ["accept", "accept-language", "content-type", "u
 // retry-after: an API's "not ready yet, come back in N seconds", which the router reads (src/lib/router/router.ts).
 const FORWARD_RESPONSE_HEADERS = ["content-type", "content-language", "etag", "last-modified", "retry-after"];
 
-async function readCapped(body: ReadableStream<Uint8Array> | null, limit: number) {
+/** A body's bytes, or null when it's larger than the limit. */
+export async function readCapped(body: ReadableStream<Uint8Array> | null, limit: number) {
   if (!body) return new Uint8Array();
   const reader = body.getReader();
   const chunks: Uint8Array[] = [];
@@ -197,13 +198,14 @@ const TEST_PREVIEW_CHARS = 600;
 
 export type UpstreamTest =
   | { ok: true; status: number; ms: number; contentType: string | null; preview: string }
-  | { ok: false; error: string };
+  /** `redirect`: it answered with one, which a paid call doesn't follow. */
+  | { ok: false; error: string; redirect?: true };
 
 /**
  * One GET to a creator's API before it is launched, sent the way forward() would send a paid call: same address
- * rules, same path containment, no redirects. Returns the status and the start of the answer.
+ * rules, same path containment, no redirects. Returns the status and the start of the answer, `chars` long at most.
  */
-export async function testUpstream(baseUrl: string, path: string, auth?: { header: string; secret: string }): Promise<UpstreamTest> {
+export async function testUpstream(baseUrl: string, path: string, auth?: { header: string; secret: string }, chars = TEST_PREVIEW_CHARS): Promise<UpstreamTest> {
   const check = await checkUpstream(baseUrl);
   if (!check.ok) return { ok: false, error: check.error };
 
@@ -233,14 +235,14 @@ export async function testUpstream(baseUrl: string, path: string, auth?: { heade
   }
   const ms = Date.now() - started;
   if (res.status >= 300 && res.status < 400) {
-    return { ok: false, error: `Your API answered with a redirect (${res.status}). Paid calls don't follow redirects, so use the address it redirects to.` };
+    return { ok: false, redirect: true, error: `Your API answered with a redirect (${res.status}). Paid calls don't follow redirects, so use the address it redirects to.` };
   }
   const contentType = res.headers.get("content-type");
   const data = await readCapped(res.body, 64_000).catch(() => null);
   let preview = "";
   if (!data) preview = "(The answer is larger than this preview can show.)";
   else if (contentType && !/json|text|xml|javascript/i.test(contentType)) preview = `(${data.length} bytes of ${contentType.split(";")[0]})`;
-  else preview = new TextDecoder().decode(data).slice(0, TEST_PREVIEW_CHARS);
+  else preview = new TextDecoder().decode(data).slice(0, chars);
   return { ok: true, status: res.status, ms, contentType, preview };
 }
 

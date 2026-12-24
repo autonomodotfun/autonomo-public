@@ -94,9 +94,9 @@ export function draftRequest(model: string, input: DraftInput): BetaMessageStrea
 const Answer = z.object({ description: z.string(), category: z.enum(CATEGORIES), notes: z.array(z.string()) });
 
 // Links, wallet addresses (EVM, then Solana's 32 to 44 letters and digits with at least one digit) and markdown marks.
-const NOT_IN_TEXT = [/https?:\/\//i, /\bwww\./i, /0x[0-9a-f]{40}/i, /\b(?=[1-9A-HJ-NP-Za-km-z]*\d)[1-9A-HJ-NP-Za-km-z]{32,44}\b/, /[*_`#]{2,}|\]\(/];
+export const NOT_IN_TEXT = [/https?:\/\//i, /\bwww\./i, /0x[0-9a-f]{40}/i, /\b(?=[1-9A-HJ-NP-Za-km-z]*\d)[1-9A-HJ-NP-Za-km-z]{32,44}\b/, /[*_`#]{2,}|\]\(/];
 
-const oneLine = (text: string) => text.replace(/[\p{Cc}\p{Cf}]+/gu, " ").replace(/\s+/g, " ").trim();
+export const oneLine = (text: string) => text.replace(/[\p{Cc}\p{Cf}]+/gu, " ").replace(/\s+/g, " ").trim();
 
 /** The model's answer, if it's one that could be published. Otherwise null, and the submitted text is used. */
 export function checkDraft(raw: string, input: DraftInput): Draft | null {

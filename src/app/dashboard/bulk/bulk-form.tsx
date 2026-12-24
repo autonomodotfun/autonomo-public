@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState, useTransition } from "react";
-import { AUTONOMO_DISCOUNT_LABEL, AUTONOMO_PRICE_NOTE, autonomoAmountFor, usdPriceValid } from "@/lib/gateway/gateway-rules";
+import { AUTONOMO_DISCOUNT_LABEL, AUTONOMO_PRICE_NOTE, autonomoAmountFor, DESCRIPTION_MAX, usdPriceValid } from "@/lib/gateway/gateway-rules";
 import { checkMany, launchMany, type BulkApi, type BulkResult } from "./actions";
 
 const BLANK: BulkApi = { name: "", slug: "", description: "", priceUsd: "0.01", acceptUsdg: true, acceptAutonomo: true, path: "" };
@@ -255,7 +255,7 @@ export function BulkForm({ site, secretsEnabled, tokenUsd }: { site: string; sec
                     <span className="mb-1.5 block font-medium">
                       Description <span className="font-normal text-faint">how agents find it</span>
                     </span>
-                    <textarea value={a.description} onChange={(e) => setApi(i, { description: e.target.value })} rows={2} maxLength={300} className="field" />
+                    <textarea value={a.description} onChange={(e) => setApi(i, { description: e.target.value })} rows={3} maxLength={DESCRIPTION_MAX} className="field" />
                   </label>
                 </div>
                 {r && (

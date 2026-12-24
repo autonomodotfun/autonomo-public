@@ -76,12 +76,11 @@ test("dollars are plain digits", () => {
 
 test("a stored draft is checked again, and forgotten after an hour", () => {
   const now = 1_000_000_000;
-  const stored = (over: object) => JSON.stringify({ url: "https://api.example.com/weather", name: "x", slug: "x", priceUsd: "0.05", at: now, ...over });
-  assert.deepEqual(parseDraft(stored({}), now), { url: "https://api.example.com/weather", name: "Example Weather", slug: "example-weather", priceUsd: "0.05" });
+  const stored = (over: object) => JSON.stringify({ url: "https://api.example.com/weather", name: "x", slug: "x", at: now, ...over });
+  assert.deepEqual(parseDraft(stored({}), now), { url: "https://api.example.com/weather", name: "Example Weather", slug: "example-weather" });
   assert.equal(parseDraft(stored({}), now + DRAFT_MS + 1), null);
   assert.equal(parseDraft(stored({ at: now + 5 }), now), null);
   assert.equal(parseDraft(stored({ url: "http://localhost" }), now), null);
-  assert.equal(parseDraft(stored({ priceUsd: "free" }), now), null);
   assert.equal(parseDraft("{", now), null);
   assert.equal(parseDraft(null, now), null);
 });

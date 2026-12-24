@@ -348,7 +348,7 @@ export const agentQuestions = pgTable(
   "agent_questions",
   {
     id: serial("id").primaryKey(),
-    // "web", "telegram", "docs", or "web-orbio" for a web question whose model ran on the visitor's Orbio balance.
+    // "web", "telegram", "docs", "listing" for an API read on "List your API", or "web-orbio" for a web question whose model ran on the visitor's Orbio balance.
     surface: text("surface").notNull(),
     // Keyed hash of the visitor's IP or Telegram id, never the id itself. See src/lib/agent/agent-limits.ts.
     subject: text("subject").notNull(),

@@ -4,13 +4,12 @@ import { useRouter } from "next/navigation";
 import { useId, useState } from "react";
 import { readAddress, saveDraft } from "@/lib/launch-draft";
 
-// The homepage's listing field. The address someone types is kept in this tab (src/lib/launch-draft.ts), with the
-// default price, and both are filled in on the listing form, after sign-in when that's needed.
+// The homepage's listing field. The address someone types is kept in this tab (src/lib/launch-draft.ts), and the
+// listing page starts with it, after sign-in when that's needed.
 
 const PLACEHOLDER = "https://api.example.com/weather";
-const DEFAULT_PRICE = "0.01";
 
-function useLaunch(priceUsd: string) {
+function useLaunch() {
   const router = useRouter();
   const [raw, setRaw] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -28,7 +27,7 @@ function useLaunch(priceUsd: string) {
         setError(read.error);
         return false;
       }
-      saveDraft({ url: read.url, name: read.name, slug: read.slug, priceUsd });
+      saveDraft({ url: read.url, name: read.name, slug: read.slug });
       // Without a session, this goes to the sign-in page and comes back after (ResumeLaunch).
       router.push("/dashboard/new");
       return true;
@@ -78,5 +77,5 @@ function Field({ launch }: FieldProps) {
 
 /** The field: in the homepage's listing card, and again at the bottom of the page. */
 export function LaunchField() {
-  return <Field launch={useLaunch(DEFAULT_PRICE)} />;
+  return <Field launch={useLaunch()} />;
 }

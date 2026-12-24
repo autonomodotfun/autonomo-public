@@ -11,9 +11,10 @@ repo gets a copy of each release.
   your wallet and go back to your answer. The money stays in your wallet until an answer arrives, the app never gets your
   key, and you can disconnect it whenever you like.
 
-- **Listing your API starts with one box.** Paste your API's address and we make one test call to it. The name, the price,
-  the ways to pay and the paid address are filled in for you, so what's left is a list to read through and one line to
-  write. If your API needs a key, the page asks for it and tests the key before you list.
+- **An AI fills in your listing.** Paste your API's address, or a link to its docs. The AI reads them, writes the name and
+  the description, then asks your API one real question the way an agent would and shows you the answer. You type the
+  price, check the rest and list it, all on one page. If your API needs a key, the page asks for it; the AI never sees it.
+  Descriptions can now be 1,000 characters, and one tick asks for a place in the directory.
 
 - **The Playground is one box and a wall of APIs.** Ask a question, or paste a token address in the same box for a full
   report. Point at an API to see something you could ask it and what the call costs. While the agent works, each API it

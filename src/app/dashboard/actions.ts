@@ -5,8 +5,8 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { isAddress, isHex, verifyMessage, type Hex } from "viem";
 import { getDb, schema } from "@/db";
-import { checkUpstream, encryptSecret, RESERVED_SLUGS, secretsEnabled, ownerPayTo, syncGatewayNetworks, testUpstream, type UpstreamTest } from "@/lib/gateway/gateway";
-import { autonomoAmountFor, headerNameValid, slugError, usdPriceValid } from "@/lib/gateway/gateway-rules";
+import { checkUpstream, encryptSecret, RESERVED_SLUGS, secretsEnabled, ownerPayTo, syncGatewayNetworks } from "@/lib/gateway/gateway";
+import { autonomoAmountFor, DESCRIPTION_MAX, headerNameValid, slugError, usdPriceValid } from "@/lib/gateway/gateway-rules";
 import { dayPriceUsd } from "@/lib/payments/pool-price";
 import { deleteGatewayKeepingBaseTotal, hasBasePayments } from "@/lib/payments/burn-state";
 import { applyPayTo, firstSafeMessage, safeChangeMessage } from "@/lib/payments/pay-to";
@@ -60,30 +60,6 @@ export async function checkLaunchStep(slug: string, upstreamUrl: string): Promis
   return errors;
 }
 
-// Test calls per signed-in owner. Kept in memory: it only has to stop one browser hammering the button.
-const TESTS_PER_MINUTE = 10;
-const recentTests = new Map<string, number[]>();
-
-/** The test call on "List your API": one GET to the creator's API, with their key if they typed one. */
-export async function testApi(input: { upstreamUrl: string; path: string; authHeader: string; authSecret: string }): Promise<UpstreamTest> {
-  const owner = await requireOwner();
-  const now = Date.now();
-  const recent = (recentTests.get(owner) ?? []).filter((t) => now - t < 60_000);
-  if (recent.length >= TESTS_PER_MINUTE) return { ok: false, error: "That's a lot of tests. Wait a minute and try again." };
-  recentTests.set(owner, [...recent, now]);
-
-  const header = String(input.authHeader ?? "").trim().slice(0, 64);
-  const secret = String(input.authSecret ?? "").slice(0, 2000);
-  if (header && !headerNameValid(header)) {
-    return { ok: false, error: "Use a plain header name for your key, like Authorization or X-API-Key." };
-  }
-  return testUpstream(
-    String(input.upstreamUrl ?? "").trim().slice(0, 500),
-    String(input.path ?? "").slice(0, 500),
-    header && secret ? { header, secret } : undefined,
-  );
-}
-
 /** Creates a gateway, or updates one when the form carries an id. */
 export async function saveGateway(_prev: GatewayFormState, form: FormData): Promise<GatewayFormState> {
   const owner = await requireOwner();
@@ -91,7 +67,7 @@ export async function saveGateway(_prev: GatewayFormState, form: FormData): Prom
   const values = {
     name: str(form, "name", 80),
     slug: str(form, "slug", 40).toLowerCase(),
-    description: str(form, "description", 300),
+    description: str(form, "description", DESCRIPTION_MAX),
     upstreamUrl: str(form, "upstreamUrl", 500),
     authHeader: str(form, "authHeader", 64),
     priceUsd: str(form, "priceUsd", 20),
@@ -171,7 +147,9 @@ export async function saveGateway(_prev: GatewayFormState, form: FormData): Prom
     // A listed API's directory entry follows its Base setting, so Explore's chain filter stays right.
     if (existing.projectId && existing.acceptBase !== fields.acceptBase) await syncGatewayNetworks({ ...existing, ...fields });
   } else {
-    await db.insert(gateways).values({ ...fields, owner, payTo: await ownerPayTo(owner) });
+    // "Show it in the directory" on the listing page: the same request as the button on the API's own page.
+    const listing = form.get("directory") === "on" ? "pending" : "unlisted";
+    await db.insert(gateways).values({ ...fields, listing, owner, payTo: await ownerPayTo(owner) });
   }
   revalidatePath("/dashboard");
   revalidateCatalog();
