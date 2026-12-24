@@ -5,8 +5,9 @@ repo gets a copy of each release.
 
 ## December 24, 2026
 
-- **Connect Claude, ChatGPT, Grok or Cursor without pasting a key.** Add `autonomo.fun/mcp/app` as a custom connector and
-  the free tools work at once. At your first paid question the app shows a Connect button: you pick a budget, confirm it in
+- **Connect Claude, ChatGPT, Grok or Cursor without pasting a key.** Start at `autonomo.fun/connect`: one button adds
+  Autonomo to Claude or Cursor, and for ChatGPT and Grok it copies our address and opens the right screen. The free tools
+  work at once. At your first paid question the app shows a Connect button: you pick a budget, confirm it in
   your wallet and go back to your answer. The money stays in your wallet until an answer arrives, the app never gets your
   key, and you can disconnect it whenever you like.
 

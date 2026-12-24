@@ -12,7 +12,7 @@ import { schema, type DB } from "@/db";
 import { allowanceId, type Allowance } from "@/lib/mcp/allowance-rules";
 import { approve, disconnect, type ApproveDeps } from "./approve";
 import { approveMessage, disconnectMessage } from "./connect-messages";
-import { ACCESS_TTL_MS, appOf, bearerOf, checkRequest, clientRedirects, CODE_TTL_MS, connectSwitch, freshProof, isResource, PROOF_TTL_MS, REFRESH_GRACE_MS, register, sameRedirect } from "./connect-rules";
+import { ACCESS_TTL_MS, appOf, bearerOf, checkRequest, clientRedirects, CODE_TTL_MS, connectSwitch, freshProof, fromAnApp, isResource, PROOF_TTL_MS, REFRESH_GRACE_MS, register, sameRedirect } from "./connect-rules";
 import { disconnectAll, grantOf, revokeToken, useCode, useRefresh } from "./connect-store";
 
 process.env.CONNECT = "on";
@@ -63,6 +63,14 @@ async function tokens(w = world()) {
   assert.ok(r.ok);
   return { ...c, tokens: r.tokens };
 }
+
+test("the start page is only for someone no app sent", () => {
+  assert.equal(fromAnApp({}), false);
+  assert.equal(fromAnApp({ utm_source: "x" }), false);
+  assert.equal(fromAnApp(ask().params), true);
+  // A broken request is refused as before.
+  for (const k of ["client_id", "redirect_uri", "response_type", "state"]) assert.equal(fromAnApp({ [k]: "" }), true, k);
+});
 
 test("off unless CONNECT=on and the secret is long enough", () => {
   const keep = { ...process.env };

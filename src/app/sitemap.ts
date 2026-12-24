@@ -1,4 +1,5 @@
 import type { MetadataRoute } from "next";
+import { connectOn } from "@/lib/connect/http";
 import { bondEnabled } from "@/lib/trust/bond";
 import { burnEnabled } from "@/lib/payments/burn";
 import { rewardsEnabled } from "@/lib/rewards/rewards";
@@ -45,6 +46,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${base}/token`, changeFrequency: "daily", priority: 0.7 },
     { url: `${base}/thanks`, changeFrequency: "daily", priority: 0.4 },
     { url: `${base}/api-docs`, changeFrequency: "monthly", priority: 0.6 },
+    ...(connectOn() ? [{ url: `${base}/connect`, changeFrequency: "monthly" as const, priority: 0.7 }] : []),
     ...(burnEnabled() ? [{ url: `${base}/burn`, changeFrequency: "daily" as const, priority: 0.7 }] : []),
     ...(bondEnabled() ? [{ url: `${base}/bond`, changeFrequency: "daily" as const, priority: 0.6 }] : []),
     ...(rewardsEnabled() ? [{ url: `${base}/rewards`, changeFrequency: "weekly" as const, priority: 0.6 }] : []),

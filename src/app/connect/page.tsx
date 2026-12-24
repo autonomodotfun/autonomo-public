@@ -2,25 +2,38 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Providers } from "@/app/dashboard/privy";
 import { privyAppId } from "@/lib/auth/privy-config";
-import { checkRequest, issuer } from "@/lib/connect/connect-rules";
+import { checkRequest, fromAnApp, issuer } from "@/lib/connect/connect-rules";
 import { connectOn } from "@/lib/connect/http";
 import { getOfficialPayees } from "@/lib/directory/queries";
 import { hasPayeeRule } from "@/lib/mcp/allowance-rules";
 import { Shell } from "./shell";
+import { StartPage } from "./start";
 import { ConnectBrowser, ConnectPrivy, type ConnectProps } from "./connect";
 
 // Where an AI app sends its user to connect Autonomo (OAuth's authorization endpoint; src/lib/connect). The user sees
 // which app asks, picks a budget, opens it from their wallet, and goes back to the app. Shown in no search and no frame
-// (next.config.ts).
+// (next.config.ts). Someone who opens it by themselves gets the start page instead: a button for each app.
 
 export const dynamic = "force-dynamic";
-/** While Connect is off the page is a 404, and its title doesn't say otherwise. */
-export const generateMetadata = (): Metadata => (connectOn() ? { title: "Connect Autonomo", robots: { index: false, follow: false }, referrer: "no-referrer" } : {});
 
-export default async function ConnectPage({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
+type Props = { searchParams: Promise<Record<string, string | string[] | undefined>> };
+
+/** While Connect is off the page is a 404, and its title doesn't say otherwise. */
+export async function generateMetadata({ searchParams }: Props): Promise<Metadata> {
+  if (!connectOn()) return {};
+  if (fromAnApp(await searchParams)) return { title: "Connect Autonomo", robots: { index: false, follow: false }, referrer: "no-referrer" };
+  return {
+    title: "Use Autonomo in Claude, Cursor, ChatGPT or Grok",
+    description: "Add Autonomo to your AI app and ask about tokens, wallets and markets. Answers cost a few cents, paid from a budget you set in your own wallet.",
+    alternates: { canonical: "/connect" },
+  };
+}
+
+export default async function ConnectPage({ searchParams }: Props) {
   const contract = connectOn();
   if (!contract) notFound();
   const params = await searchParams;
+  if (!fromAnApp(params)) return <StartPage />;
   const check = checkRequest(params, issuer());
 
   if (!check.ok) {

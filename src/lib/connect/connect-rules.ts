@@ -130,6 +130,10 @@ export type AuthRequest = { clientId: string; redirectUri: string; state: string
  */
 export type AuthCheck = { ok: true; request: AuthRequest } | { ok: false; message: string; redirect?: string };
 
+/** Whether an app sent the user here. Anything of its request counts, so a broken one is still refused, not welcomed. */
+export const fromAnApp = (params: Record<string, unknown>) =>
+  ["client_id", "redirect_uri", "response_type", "code_challenge", "state", "resource"].some((k) => params[k] !== undefined);
+
 /** Checks what an app opened /connect with (RFC 6749 4.1.1, RFC 7636, RFC 8707). */
 export function checkRequest(params: Record<string, unknown>, issuer: string): AuthCheck {
   const one = (k: string) => (typeof params[k] === "string" ? (params[k] as string) : null);
