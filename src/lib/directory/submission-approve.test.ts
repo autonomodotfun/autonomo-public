@@ -3,16 +3,15 @@
 // Run: npx tsx --conditions=react-server --test src/lib/directory/submission-approve.test.ts
 
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
 import { afterEach, before, test } from "node:test";
 import { eq } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { getDb, schema } from "@/db";
 import { readEndpoint } from "./attach-endpoint";
 import { mergeSubmission, publishSubmission } from "./publish-submission";
 import { checkSubmission, checkWebsite, findDuplicates, pricesIn, readSubmitted, wrongPrices, type CheckDeps } from "./submission-check";
+import { blankPg } from "../../../scripts/test-pg.mjs";
 
 const USDC_BASE = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";
 const PAYEE = "0xaf48a5ab32ef96ee7a72ed6ed4534be1bc928c73";
@@ -83,9 +82,9 @@ const listing = async (slug: string) => {
 };
 
 before(async () => {
-  const migrations = resolve("drizzle");
-  process.chdir(mkdtempSync(join(tmpdir(), "submission-approve-test-")));
-  await migrate((await getDb()) as never, { migrationsFolder: migrations });
+  // getDb() hands out whatever sits here: an in-memory database for this file, never ./.pglite or DATABASE_URL.
+  (globalThis as unknown as { __db?: unknown }).__db = Promise.resolve(drizzle(blankPg(), { schema }));
+  await migrate((await getDb()) as never, { migrationsFolder: "drizzle" });
 });
 
 test("approving publishes the listing with the paid address's own price, chain and wallet", async () => {

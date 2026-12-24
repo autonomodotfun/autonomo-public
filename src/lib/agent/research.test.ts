@@ -295,7 +295,10 @@ test("the summary's facts carry every check and no receipts", () => {
   assert.ok(!JSON.stringify(facts).includes("0xfeed"));
 });
 
-test("sample mode: each address story gives the report it promises, with no real receipts", async () => {
+test("sample mode: each address story gives the report it promises, with no real receipts", async (t) => {
+  // The sample's pauses are there for people to watch: about 19 seconds over the four stories. Here a hundredth of that.
+  const real = globalThis.setTimeout;
+  t.mock.method(globalThis, "setTimeout", ((fn: () => void, ms = 0) => real(fn, ms / 100)) as typeof setTimeout);
   const { sampleDeps } = await import("@/lib/agent/research-sample");
   const story = async (token: string) => {
     const events: ResearchEvent[] = [];

@@ -6,7 +6,6 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { PGlite } from "@electric-sql/pglite";
 import { pad, ResponseBodyTooLargeError, toHex } from "viem";
 import { CURVE_BUY, CURVE_SELL } from "../api/_chart.js";
 import { kindOfCode, logsBetween } from "../api/_lib.js";
@@ -15,6 +14,7 @@ import {
   applyTrade, emptyPosition, ensureSmSchema, getSmState, guardSmCursor, positionsOf, pruneSm, resetSmSchemaFlag, setSmState, smLock, smRaced,
 } from "../api/_smstore.js";
 import { tradesOfTx, USER_OP } from "../api/_smtrades.js";
+import { emptyDb } from "./pg.mjs";
 
 const PM = "0x8366a39cc670b4001a1121b8f6a443a643e40951";
 const USDG = "0x5fc5360d0400a0fd4f2af552add042d716f1d168";
@@ -145,16 +145,8 @@ test("tokens the index never saw bought realize nothing when sold", () => {
 // ---------------------------------------------------------------- the database
 
 async function memoryDb() {
-  const pg = new PGlite();
   resetSmSchemaFlag();
-  const db = {
-    query: async (text, params = []) => (await pg.query(text, params)).rows,
-    tx: (list) => pg.transaction(async (tx) => {
-      const out = [];
-      for (const [text, params] of list) out.push((await tx.query(text, params ?? [])).rows);
-      return out;
-    }),
-  };
+  const db = await emptyDb();
   await ensureSmSchema(db);
   return db;
 }

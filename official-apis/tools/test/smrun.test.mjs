@@ -6,7 +6,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { PGlite } from "@electric-sql/pglite";
+import { blankPg } from "../../../scripts/test-pg.mjs";
 import { decodeFunctionData, encodeFunctionResult, pad, parseAbi, toHex } from "viem";
 
 process.env.SM_DATABASE_URL = "postgresql://user:made-up@sm.smart-money.example/db";
@@ -78,7 +78,8 @@ function feed(data) {
 
 test("a run prices a trade at its own time, and opens no database but its own", async () => {
   // Neon answers every value as text, and the driver reads it: so does this.
-  const pg = await PGlite.create();
+  const pg = blankPg();
+  await pg.waitReady;
   for (const k of Object.keys(pg.parsers)) pg.parsers[k] = (v) => v;
   for (const k of Object.keys(pg.serializers)) pg.serializers[k] = (v) => String(v);
   const ask = async (on, { query, params }) => {

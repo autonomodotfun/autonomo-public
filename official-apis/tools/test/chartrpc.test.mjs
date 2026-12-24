@@ -4,8 +4,8 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { PGlite } from "@electric-sql/pglite";
 import { decodeFunctionData, encodeFunctionResult, parseAbi, toHex } from "viem";
+import { emptyDb } from "./pg.mjs";
 
 process.env.ROBINHOOD_RPC_URL = "https://provider.example/robinhood";
 process.env.CHART_RPC_URL = "https://index.example/robinhood";
@@ -46,16 +46,8 @@ test("the indexer reads Robinhood Chain through its own RPC, never the APIs' pro
     return new Response(JSON.stringify(Array.isArray(body) ? body.map(one) : one(body)), { status: 200, headers: { "content-type": "application/json" } });
   };
 
-  const pg = new PGlite();
   resetSchemaFlag();
-  const db = {
-    query: async (text, params = []) => (await pg.query(text, params)).rows,
-    tx: (list) => pg.transaction(async (tx) => {
-      const out = [];
-      for (const [text, params] of list) out.push((await tx.query(text, params ?? [])).rows);
-      return out;
-    }),
-  };
+  const db = await emptyDb();
   await ensureSchema(db);
   // ETH's rounds already stored up to Base's newest block, so the run reads nothing older there.
   await db.tx([setState("eth_block", BASE_HEAD), setState("eth_from", Math.floor(Date.now() / 1000) - 4 * 3_600)]);

@@ -2,21 +2,20 @@
 // Run: npx tsx --conditions=react-server --test src/lib/directory/submission-limit.test.ts
 
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
 import { before, test } from "node:test";
 import { sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { getDb, schema } from "@/db";
 import { submissionsOpen, takeVisitorSubmission } from "@/lib/directory/submission-limit";
+import { blankPg } from "../../../scripts/test-pg.mjs";
 
 const row = (i: number) => ({ name: `Project ${i}`, description: "A project that takes x402 payments.", category: "service" as const, website: "https://example.com" });
 
 before(async () => {
-  const migrations = resolve("drizzle");
-  process.chdir(mkdtempSync(join(tmpdir(), "submission-limit-test-")));
-  await migrate((await getDb()) as never, { migrationsFolder: migrations });
+  // getDb() hands out whatever sits here: an in-memory database for this file, never ./.pglite or DATABASE_URL.
+  (globalThis as unknown as { __db?: unknown }).__db = Promise.resolve(drizzle(blankPg(), { schema }));
+  await migrate((await getDb()) as never, { migrationsFolder: "drizzle" });
   process.env.SUBMISSIONS_DAILY = "3";
 });
 

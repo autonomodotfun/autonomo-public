@@ -4,13 +4,13 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { schema, type DB } from "@/db";
 import { addUp, apiLine, byNeed, NO_EARNINGS, type ApiEarnings, type Sum } from "@/lib/gateway/earnings";
 import { ownerEarnings } from "@/lib/gateway/gateway";
 import { fmtDollars, fmtTokens } from "@/lib/gateway/gateway-format";
+import { blankPg } from "../../../scripts/test-pg.mjs";
 
 const sum = (over: Partial<Sum> = {}): Sum => ({ usd: "0", tokens: "0", paid: 0, ...over });
 const earned = (over: Partial<ApiEarnings> = {}): ApiEarnings => ({ ...NO_EARNINGS, ...over });
@@ -80,7 +80,7 @@ test("failing first, then the most dollars, then the most calls, then the quiet,
 });
 
 test("today and the week are UTC days, counted the same way for the money, the calls and the failures", async () => {
-  const db = drizzle(new PGlite(), { schema }) as unknown as DB;
+  const db = drizzle(blankPg(), { schema }) as unknown as DB;
   await migrate(db as never, { migrationsFolder: "drizzle" });
   const owner = `0x${"a".repeat(40)}`;
   const own = (slug: string, by: string) =>

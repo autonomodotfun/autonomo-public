@@ -3,11 +3,11 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { schema, type DB } from "@/db";
 import { everPaid, FLUSH_LOOKBACK_DAYS, flushTargets } from "./burn-targets";
+import { blankPg } from "../../../scripts/test-pg.mjs";
 
 const DAY = 86_400_000;
 const wallet = (n: number) => `0x${n.toString(16).padStart(40, "0")}`;
@@ -24,7 +24,7 @@ const SOCK_SAFE = wallet(0x50d);
 let database: Promise<DB> | undefined;
 function testDb() {
   database ??= (async () => {
-    const db = drizzle(new PGlite(), { schema }) as unknown as DB;
+    const db = drizzle(blankPg(), { schema }) as unknown as DB;
     await migrate(db as never, { migrationsFolder: "drizzle" });
     const { gateways, gatewayCalls, walletSwitches } = schema;
     const api = async (slug: string, owner: string, payTo: string | null = null) => {

@@ -2,27 +2,28 @@
 // Run: npx tsx --conditions=react-server --test src/app/admin/check/route.test.ts
 
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { after, before, test } from "node:test";
+import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { NextRequest } from "next/server";
 import { getDb, schema } from "@/db";
 import type { BatchLine } from "@/lib/admin/review";
 import { POST } from "./route";
+import { blankPg } from "../../../../scripts/test-pg.mjs";
 
 const realFetch = globalThis.fetch;
 const password = process.env.ADMIN_PASSWORD;
 before(async () => {
-  const migrations = resolve("drizzle");
-  process.chdir(mkdtempSync(join(tmpdir(), "admin-check-test-")));
+  // getDb() hands out whatever sits here: an in-memory database for this file, never ./.pglite or DATABASE_URL.
+  (globalThis as unknown as { __db?: unknown }).__db = Promise.resolve(drizzle(blankPg(), { schema }));
   process.env.ADMIN_PASSWORD = "for-this-test";
   // No network: nothing answers.
   globalThis.fetch = async () => {
     throw new Error("no network in this test");
   };
-  await migrate((await getDb()) as never, { migrationsFolder: migrations });
+  await migrate((await getDb()) as never, { migrationsFolder: "drizzle" });
 });
 after(() => {
   globalThis.fetch = realFetch;

@@ -5,7 +5,6 @@ import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, afterEach, before, beforeEach, test } from "node:test";
-import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { decodeFunctionData, encodeErrorResult, encodeFunctionResult, keccak256, pad, parseTransaction, toHex, type Hex } from "viem";
@@ -14,9 +13,10 @@ import { schema, type DB } from "@/db";
 import { allowanceDeps } from "./allowance-chain";
 import { allowancePayer, CHARGE_META, settlePending, type AllowanceDeps, type GatewayLike } from "./allowance-mode";
 import { ALLOWANCE_ABI, FIRST_VERSION, FIRST_VERSION_ABI, heldPrefixOf, listedLater, parseAgentKey, parsePending, pendingName, USDG_ADDRESS } from "./allowance-rules";
+import { blankPg } from "../../../scripts/test-pg.mjs";
 
 // getDb() hands out whatever sits here: an in-memory database for this file, never ./.pglite or DATABASE_URL.
-const db = drizzle(new PGlite(), { schema }) as unknown as DB;
+const db = drizzle(blankPg(), { schema }) as unknown as DB;
 (globalThis as unknown as { __db?: Promise<DB> }).__db = migrate(db as never, { migrationsFolder: "drizzle" }).then(() => db);
 
 const OWNER = "0x00000000000000000000000000000000000000aa";

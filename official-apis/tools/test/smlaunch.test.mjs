@@ -5,13 +5,13 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { PGlite } from "@electric-sql/pglite";
 import { keccak256, pad, toHex } from "viem";
 import { FACTORY, LAUNCHED } from "../api/_lib.js";
 import { pageWrites } from "../api/_smindex.js";
 import { exemptionRows, LAUNCH_SPAN, launchesIn, LOOKBACK, needsReceipt, runLaunches, SNIPE_TAX_EXEMPTED } from "../api/_smlaunch.js";
 import { STALE_SECONDS, traderProfile } from "../api/_smprofile.js";
 import { ensureSmSchema, getSmState, resetSmSchemaFlag, setSmState, writeExemptions, writeKinds } from "../api/_smstore.js";
+import { emptyDb } from "./pg.mjs";
 
 const a = (n) => `0x${n.toString(16).padStart(40, "0")}`;
 const [TOKEN, TOKEN2, TOKEN3, CURVE, LAUNCHER, DEV, RECIPIENT, BUNDLE1, BUNDLE2, SOMEONE] = [0xc1, 0xc2, 0xc3, 0xd7, 0x1a, 0xd1, 0x4e, 0xb1, 0xb2, 0xee].map(a);
@@ -61,16 +61,8 @@ test("only accounts beyond the launch's own people were chosen", () => {
 // ---------------------------------------------------------------- the two marks
 
 async function memoryDb() {
-  const pg = new PGlite();
   resetSmSchemaFlag();
-  const db = {
-    query: async (text, params = []) => (await pg.query(text, params)).rows,
-    tx: (list) => pg.transaction(async (tx) => {
-      const out = [];
-      for (const [text, params] of list) out.push((await tx.query(text, params ?? [])).rows);
-      return out;
-    }),
-  };
+  const db = await emptyDb();
   await ensureSmSchema(db);
   return db;
 }

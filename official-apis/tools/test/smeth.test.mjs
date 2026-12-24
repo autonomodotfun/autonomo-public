@@ -5,23 +5,15 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { PGlite } from "@electric-sql/pglite";
 import { decodeFunctionData, encodeFunctionResult, parseAbi } from "viem";
 import { roundsById } from "../api/_chartindex.js";
 import { FIRST_ROUNDS, MOST_ROUNDS, roundsMissing, smPricer, syncRounds } from "../api/_smeth.js";
 import { ensureSmSchema, getSmState, resetSmSchemaFlag, smDb } from "../api/_smstore.js";
+import { emptyDb } from "./pg.mjs";
 
 async function memoryDb() {
-  const pg = new PGlite();
   resetSmSchemaFlag();
-  const db = {
-    query: async (text, params = []) => (await pg.query(text, params)).rows,
-    tx: (list) => pg.transaction(async (tx) => {
-      const out = [];
-      for (const [text, params] of list) out.push((await tx.query(text, params ?? [])).rows);
-      return out;
-    }),
-  };
+  const db = await emptyDb();
   await ensureSmSchema(db);
   return db;
 }

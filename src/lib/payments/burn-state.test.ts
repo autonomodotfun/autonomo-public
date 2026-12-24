@@ -2,22 +2,21 @@
 // Run: npx tsx --conditions=react-server --test src/lib/payments/burn-state.test.ts
 
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
 import { before, test } from "node:test";
 import { eq } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { getDb, schema } from "@/db";
 import { burnStateOf, deleteGatewayKeepingBaseTotal, hasBasePayments, paidOnBase, setBurnState } from "@/lib/payments/burn-state";
+import { blankPg } from "../../../scripts/test-pg.mjs";
 
 const { gateways, gatewayCalls } = schema;
 let n = 0;
 
 before(async () => {
-  const migrations = resolve("drizzle");
-  process.chdir(mkdtempSync(join(tmpdir(), "burn-state-test-")));
-  await migrate((await getDb()) as never, { migrationsFolder: migrations });
+  // getDb() hands out whatever sits here: an in-memory database for this file, never ./.pglite or DATABASE_URL.
+  (globalThis as unknown as { __db?: unknown }).__db = Promise.resolve(drizzle(blankPg(), { schema }));
+  await migrate((await getDb()) as never, { migrationsFolder: "drizzle" });
 });
 
 /** An API with some paid calls. Each call is [rail, amount in the token's smallest unit, settled]. */

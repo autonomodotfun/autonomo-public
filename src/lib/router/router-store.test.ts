@@ -4,7 +4,6 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { schema, type DB } from "@/db";
@@ -13,6 +12,7 @@ import {
   type MeasuredCall, type RoutableApi, type RouteHooks, type RouterStore, type Stats,
 } from "@/lib/router/router";
 import { pruneRouterRecord, routerStore } from "@/lib/router/router-store";
+import { blankPg } from "../../../scripts/test-pg.mjs";
 
 const NOW = 1_800_000_000_000;
 const SECOND = 1000;
@@ -23,7 +23,7 @@ let database: Promise<DB> | undefined;
 /** One in-memory Postgres for the whole file, migrated the way `npm run db:migrate` does it. */
 function testDb() {
   database ??= (async () => {
-    const db = drizzle(new PGlite(), { schema });
+    const db = drizzle(blankPg(), { schema });
     await migrate(db, { migrationsFolder: "drizzle" });
     return db as unknown as DB;
   })();

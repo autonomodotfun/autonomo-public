@@ -8,12 +8,12 @@ import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import { test } from "node:test";
 import { decodeFunctionData, encodeAbiParameters, encodeFunctionResult, parseAbi } from "viem";
-import { PGlite } from "@electric-sql/pglite";
 import handler from "../api/buyers.js";
 import { buyersAndSellers, MAX_CHECKED, MAX_LISTED, tokenFacts } from "../api/_smbuyers.js";
 import { pageWrites } from "../api/_smindex.js";
 import { STALE_SECONDS } from "../api/_smprofile.js";
 import { ensureSmSchema, resetSmSchemaFlag, setSmState, writeExemptions } from "../api/_smstore.js";
+import { emptyDb } from "./pg.mjs";
 
 const E18 = 10n ** 18n;
 const who = (n) => `0x${n.toString(16).padStart(40, "0")}`;
@@ -24,16 +24,8 @@ const TO = DAY + 3 * 86_400; // the last block the index has read
 const NOW = (TO + 30) * 1000;
 
 async function memoryDb() {
-  const pg = new PGlite();
   resetSmSchemaFlag();
-  const db = {
-    query: async (text, params = []) => (await pg.query(text, params)).rows,
-    tx: (list) => pg.transaction(async (tx) => {
-      const out = [];
-      for (const [text, params] of list) out.push((await tx.query(text, params ?? [])).rows);
-      return out;
-    }),
-  };
+  const db = await emptyDb();
   await ensureSmSchema(db);
   return db;
 }

@@ -2,15 +2,15 @@
 // every migration applied. No network.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { schema, type DB } from "@/db";
 import { allowanceDeps } from "./allowance-chain";
 import { MCP_KEYED_PER_ADDRESS, MCP_PER_MINUTE, mcpOverLimit, noteKnownKey } from "./limit";
+import { blankPg } from "../../../scripts/test-pg.mjs";
 
 // getDb() hands out whatever sits here: an in-memory database for this file, never ./.pglite or DATABASE_URL.
-const db = drizzle(new PGlite(), { schema }) as unknown as DB;
+const db = drizzle(blankPg(), { schema }) as unknown as DB;
 (globalThis as unknown as { __db?: Promise<DB> }).__db = migrate(db as never, { migrationsFolder: "drizzle" }).then(() => db);
 
 const from = (ip: string) => new Headers({ "x-forwarded-for": ip });

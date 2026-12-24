@@ -5,8 +5,8 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { PGlite } from "@electric-sql/pglite";
 import { decodeFunctionData, encodeFunctionResult, erc20Abi, keccak256, multicall3Abi, pad, parseAbi, toHex } from "viem";
+import { blankPg } from "../../../scripts/test-pg.mjs";
 
 process.env.ROBINHOOD_RPC_URL = "https://provider.example/robinhood";
 process.env.BASE_RPC_URL = "https://base.example/";
@@ -536,7 +536,7 @@ test("a token Pons's Launch API made on the first launchpad belongs to who gets 
 // ---------------------------------------------------------------- Smart Money
 
 test("V3 creators are stored as their launch's own, in ranges with a mark of their own; a failure moves nothing", async () => {
-  const pg = new PGlite();
+  const pg = blankPg();
   const db = { query: async (q, p) => (await pg.query(q, p)).rows, tx: (list) => pg.transaction(async (x) => { for (const [q, p] of list) await x.query(q, p); }) };
   await ensureSmSchema(db);
   await db.tx([setSmState("start_block", 143_000_000n), setSmState("cursor", 144_000_000n), setSmState("launches_from", 1n), setSmState("launches_to", 144_000_000n)]);

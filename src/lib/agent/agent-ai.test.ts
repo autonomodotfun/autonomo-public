@@ -1,22 +1,21 @@
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
 import { afterEach, before, beforeEach, test } from "node:test";
 import Anthropic from "@anthropic-ai/sdk";
+import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
-import { getDb } from "@/db";
+import { getDb, schema } from "@/db";
 import type { BetaMessageStreamParams } from "@anthropic-ai/sdk/resources/beta/messages/messages";
 import { generatePrivateKey } from "viem/accounts";
 import { askAgentWithLimits, orbioFailure, runAiAgent, type AiAgentDeps, type AiAgentOptions } from "./agent-ai";
 import type { AgentEvent } from "./agent-events";
 import type { Allowance } from "./agent-limits";
+import { blankPg } from "../../../scripts/test-pg.mjs";
 
 // Answered questions are saved and counted, so they go to a database of their own.
 before(async () => {
-  const migrations = resolve("drizzle");
-  process.chdir(mkdtempSync(join(tmpdir(), "agent-ai-test-")));
-  await migrate((await getDb()) as never, { migrationsFolder: migrations });
+  // getDb() hands out whatever sits here: an in-memory database for this file, never ./.pglite or DATABASE_URL.
+  (globalThis as unknown as { __db?: unknown }).__db = Promise.resolve(drizzle(blankPg(), { schema }));
+  await migrate((await getDb()) as never, { migrationsFolder: "drizzle" });
 });
 
 const env = { ...process.env };

@@ -6,7 +6,6 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { test } from "node:test";
-import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { schema, type DB } from "@/db";
@@ -34,6 +33,7 @@ import {
 import { agentsOf, holdersOf, linkAgent, quotaSummary, quotaUsed, returnQuotaCall, takeQuotaCall, unlinkAgent } from "@/lib/quota/quota-store";
 import { quotaCovers, tryQuotaCall } from "@/lib/quota/quota-gateway";
 import { lastSettleDay, settleQuota, type QuotaChain } from "@/lib/quota/quota-settle";
+import { blankPg } from "../../../scripts/test-pg.mjs";
 
 const KEY = "k".repeat(40);
 process.env.SESSION_SECRET = KEY;
@@ -44,7 +44,7 @@ let database: Promise<DB> | undefined;
 /** One in-memory Postgres for the whole file, migrated the way `npm run db:migrate` does it. */
 function testDb() {
   database ??= (async () => {
-    const db = drizzle(new PGlite(), { schema });
+    const db = drizzle(blankPg(), { schema });
     await migrate(db, { migrationsFolder: "drizzle" });
     return db as unknown as DB;
   })();
@@ -586,7 +586,7 @@ test("a float that can't be read stops quota calls, and nothing is served on cre
 
 /** A database of its own: a settlement run pays for every holder's calls in it. */
 async function ownDb() {
-  const db = drizzle(new PGlite(), { schema });
+  const db = drizzle(blankPg(), { schema });
   await migrate(db, { migrationsFolder: "drizzle" });
   return db as unknown as DB;
 }

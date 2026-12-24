@@ -5,15 +5,15 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { PGlite } from "@electric-sql/pglite";
 import { asc } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { schema } from "@/db";
 import { hasAutonomoGateway } from "@/lib/directory/queries";
+import { blankPg } from "../../../scripts/test-pg.mjs";
 
 test("only projects with a listed, active gateway priced in $AUTONOMO are tagged Autonomo", async () => {
-  const db = drizzle(new PGlite(), { schema });
+  const db = drizzle(blankPg(), { schema });
   await migrate(db, { migrationsFolder: "drizzle" });
   const { projects, gateways } = schema;
 

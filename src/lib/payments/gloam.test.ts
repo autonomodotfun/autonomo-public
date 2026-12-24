@@ -3,11 +3,9 @@
 // Run: npx tsx --conditions=react-server --test src/lib/payments/gloam.test.ts
 
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
 import { before, test } from "node:test";
 import { eq, sql } from "drizzle-orm";
+import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { encodeAbiParameters, keccak256, padHex, toHex, type Hex } from "viem";
 import { getDb, schema } from "@/db";
@@ -15,6 +13,7 @@ import type { Gateway } from "@/db/schema";
 import { OFFICIAL_OWNER } from "@/lib/directory/track-record";
 import { GLOAM_USDG, GLOAM_VAULT } from "@/lib/payments/gloam-check";
 import * as gloam from "@/lib/payments/gloam";
+import { blankPg } from "../../../scripts/test-pg.mjs";
 
 const SPLITTER = "0x5b1170005b1170005b1170005b1170005b117000"; // the API's splitter
 const TRANSFER = keccak256(toHex("Transfer(address,address,uint256)"));
@@ -89,10 +88,10 @@ before(async () => {
     const one = (r: { id: number; method: string; params: unknown[] }) => ({ jsonrpc: "2.0", id: r.id, result: rpc(r.method, r.params) });
     return Response.json(Array.isArray(body) ? body.map(one) : one(body));
   }) as typeof fetch;
-  const migrations = resolve("drizzle");
-  process.chdir(mkdtempSync(join(tmpdir(), "gloam-test-")));
+  // getDb() hands out whatever sits here: an in-memory database for this file, never ./.pglite or DATABASE_URL.
+  (globalThis as unknown as { __db?: unknown }).__db = Promise.resolve(drizzle(blankPg(), { schema }));
   const db = await getDb();
-  await migrate(db as never, { migrationsFolder: migrations });
+  await migrate(db as never, { migrationsFolder: "drizzle" });
   [api] = await db.insert(schema.gateways).values({ slug: "api", owner: OFFICIAL_OWNER, name: "API", upstreamUrl: "https://api.example", priceUsd: "0.01" }).returning();
 });
 

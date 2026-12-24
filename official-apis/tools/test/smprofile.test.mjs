@@ -5,11 +5,11 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { PGlite } from "@electric-sql/pglite";
 import { pageWrites } from "../api/_smindex.js";
 import { STALE_SECONDS, traderProfile } from "../api/_smprofile.js";
 import { ensureSmSchema, resetSmSchemaFlag, setSmState, writeKinds } from "../api/_smstore.js";
 import handler from "../api/trader.js";
+import { emptyDb } from "./pg.mjs";
 
 const E18 = 10n ** 18n;
 const ALICE = "0x00000000000000000000000000000000000000a1";
@@ -22,16 +22,8 @@ const DAY = 1_796_515_200; // 2026-12-06 00:00 UTC
 const NOW = (DAY + 2 * 86_400) * 1000;
 
 async function memoryDb() {
-  const pg = new PGlite();
   resetSmSchemaFlag();
-  const db = {
-    query: async (text, params = []) => (await pg.query(text, params)).rows,
-    tx: (list) => pg.transaction(async (tx) => {
-      const out = [];
-      for (const [text, params] of list) out.push((await tx.query(text, params ?? [])).rows);
-      return out;
-    }),
-  };
+  const db = await emptyDb();
   await ensureSmSchema(db);
   return db;
 }

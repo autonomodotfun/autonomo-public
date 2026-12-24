@@ -4,7 +4,6 @@ import assert from "node:assert/strict";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { after, afterEach, before, beforeEach, test } from "node:test";
-import { PGlite } from "@electric-sql/pglite";
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
@@ -13,9 +12,10 @@ import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { schema, type DB } from "@/db";
 import { ALLOWANCE_ABI, FIRST_VERSION, watchBlockName } from "./allowance-rules";
 import { watchAllowance } from "./allowance-watch";
+import { blankPg } from "../../../scripts/test-pg.mjs";
 
 // getDb() hands out whatever sits here: an in-memory database for this file, never ./.pglite or DATABASE_URL.
-const db = drizzle(new PGlite(), { schema }) as unknown as DB;
+const db = drizzle(blankPg(), { schema }) as unknown as DB;
 (globalThis as unknown as { __db?: Promise<DB> }).__db = migrate(db as never, { migrationsFolder: "drizzle" }).then(() => db);
 
 const FIRST = FIRST_VERSION.toLowerCase();

@@ -7,7 +7,6 @@
 
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { PGlite } from "@electric-sql/pglite";
 import { decodeFunctionData, encodeAbiParameters, encodeFunctionResult, pad, parseAbi, parseAbiParameters, toHex } from "viem";
 import handler, { chartFor, keepFor } from "../api/chart.js";
 import indexHandler from "../api/chart-index.js";
@@ -23,20 +22,13 @@ import {
 import { poolId } from "../api/_depth.js";
 import { USDG } from "../api/_lib.js";
 import { ETH } from "../api/_pools.js";
+import { emptyDb } from "./pg.mjs";
 
 const near = (a, b, share, what) => assert.ok(Math.abs(a / b - 1) <= share, `${what ?? ""} ${a} is not within ${share * 100}% of ${b}`);
 
 async function memoryDb() {
-  const pg = new PGlite();
   resetSchemaFlag();
-  const db = {
-    query: async (text, params = []) => (await pg.query(text, params)).rows,
-    tx: (list) => pg.transaction(async (tx) => {
-      const out = [];
-      for (const [text, params] of list) out.push((await tx.query(text, params ?? [])).rows);
-      return out;
-    }),
-  };
+  const db = await emptyDb();
   await ensureSchema(db);
   return db;
 }

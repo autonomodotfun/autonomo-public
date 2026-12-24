@@ -3,13 +3,13 @@
 // no network: only tools/list.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { PGlite } from "@electric-sql/pglite";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { schema, type DB } from "@/db";
 import { GET, POST } from "./route";
+import { blankPg } from "../../../scripts/test-pg.mjs";
 
-const db = drizzle(new PGlite(), { schema }) as unknown as DB;
+const db = drizzle(blankPg(), { schema }) as unknown as DB;
 (globalThis as unknown as { __db?: Promise<DB> }).__db = migrate(db as never, { migrationsFolder: "drizzle" }).then(() => db);
 
 const list = (id: number) => ({ jsonrpc: "2.0", id, method: "tools/list" });
