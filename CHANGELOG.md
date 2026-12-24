@@ -5,6 +5,11 @@ repo gets a copy of each release.
 
 ## December 24, 2026
 
+- **Connect Claude, ChatGPT, Grok or Cursor without pasting a key.** Add `autonomo.fun/mcp/app` as a custom connector and
+  the free tools work at once. At your first paid question the app shows a Connect button: you pick a budget, confirm it in
+  your wallet and go back to your answer. The money stays in your wallet until an answer arrives, the app never gets your
+  key, and you can disconnect it whenever you like.
+
 - **Listing your API starts with one box.** Paste your API's address and we make one test call to it. The name, the price,
   the ways to pay and the paid address are filled in for you, so what's left is a list to read through and one line to
   write. If your API needs a key, the page asks for it and tests the key before you list.

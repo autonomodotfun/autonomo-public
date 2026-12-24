@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { PageHead } from "@/components/page-head";
 import { ALLOWANCE_AUDIT_REPORT, TOKEN } from "@/lib/constants";
+import { connectOn } from "@/lib/connect/http";
 import { getOfficialPayees, listAutonomoGateways } from "@/lib/directory/queries";
 import { allowanceEnv, hasPayeeRule } from "@/lib/mcp/allowance-rules";
 import { MCP_URL } from "@/lib/mcp/hosted-info";
@@ -88,6 +89,7 @@ export default async function AllowancePage() {
         mcpUrl={MCP_URL}
         guide={GUIDE}
         maxTotal={MAX_TOTAL}
+        apps={connectOn() !== null}
         prices={prices}
         auditNote={
           <>

@@ -154,14 +154,14 @@ export type AllowanceDeps = {
 
 export const CHARGE_META = "autonomo/allowance-charge";
 
-const NO_ALLOWANCE = "No open allowance for this agent key.";
+export const NO_ALLOWANCE = "No open allowance for this agent key.";
 
 const TOKENS: Record<string, { symbol: string; decimals: number }> = {
   "0x5fc5360d0400a0fd4f2af552add042d716f1d168": { symbol: "USDG", decimals: 6 },
   "0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96": { symbol: "AUTONOMO", decimals: 18 },
 };
 const tokenOf = (address: string) => TOKENS[address.toLowerCase()] ?? { symbol: address, decimals: 18 };
-const amountText = (amount: bigint, token: string) => `${formatUnits(amount, tokenOf(token).decimals)} ${tokenOf(token).symbol}`;
+export const amountText = (amount: bigint, token: string) => `${formatUnits(amount, tokenOf(token).decimals)} ${tokenOf(token).symbol}`;
 
 /** Whether the allowance read for a key is the wallet's own: the key's proof (see allowancePayer). */
 const ownedBy = (a: Allowance, wallet: string) => a.owner.toLowerCase() === wallet.toLowerCase() && a.owner !== "0x0000000000000000000000000000000000000000";

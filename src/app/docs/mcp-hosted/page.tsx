@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ALLOWANCE_AUDIT_REPORT, TOKEN } from "@/lib/constants";
 import { allowanceEnv, hasPayeeRule } from "@/lib/mcp/allowance-rules";
+import { connectOn } from "@/lib/connect/http";
 import { ALLOWANCE_PAGE, CLAUDE_CODE_ADD, claudeCodeAddWithKey, HOSTED_TOOLS, MCP_JSON, MCP_URL } from "@/lib/mcp/hosted-info";
 import { Code, Page, Section, Step, Table } from "../ui";
 
@@ -135,6 +136,24 @@ export default function HostedMcpPage() {
           code, as below.
         </p>
       </Section>
+
+      {connectOn() && (
+        <Section id="connect-app" title="Claude, ChatGPT, Grok or Cursor: connect, nothing to paste">
+          <p>
+            Add this address as a custom connector: <code>{MCP_URL}/app</code>. The free tools work at once. At your first paid
+            question the app shows a Connect button: you pick a budget, confirm it in your wallet, and come back to your answer.
+          </p>
+          <p>
+            The app can only buy data within that budget. It never gets your key and can&apos;t send, swap or withdraw anything, and
+            the money stays in your wallet until an answer arrives. Each paid answer says what it cost and what is left. To
+            stop, disconnect your apps or close the budget on <Link href="/connect/apps">Connected apps</Link>.
+          </p>
+          <p>
+            The page that asks is always <code>{new URL(MCP_URL).host}/connect</code>, and it names the app. If you didn&apos;t press Connect
+            yourself, close it.
+          </p>
+        </Section>
+      )}
 
       <Section id="x402" title="Pay per call with x402">
         <p>

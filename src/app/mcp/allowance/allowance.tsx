@@ -5,6 +5,7 @@ import Link from "next/link";
 import { createPublicClient, defineChain, encodeFunctionData, erc20Abi, formatUnits, http, keccak256, parseAbi, parseUnits, toHex, type Hex } from "viem";
 import { onRobinhood } from "@/app/dashboard/bond-steps";
 import { TOKEN } from "@/lib/constants";
+import { disconnectMessage } from "@/lib/connect/connect-messages";
 import { claudeCodeAddWithKey } from "@/lib/mcp/hosted-info";
 
 // Agent keys: each is an agent allowance (src/lib/mcp/allowance-rules.ts), opened from the developer's own browser
@@ -32,7 +33,7 @@ import { claudeCodeAddWithKey } from "@/lib/mcp/hosted-info";
 // when a moment was signed, and one still to come would accept whatever becomes payable by then. The first version
 // pays any payable payee, so there the page shows neither.
 
-type Eip1193 = {
+export type Eip1193 = {
   request(args: { method: string; params?: unknown[] }): Promise<unknown>;
   on?(event: string, listener: (...args: unknown[]) => void): void;
   removeListener?(event: string, listener: (...args: unknown[]) => void): void;
@@ -44,9 +45,9 @@ const robinhood = defineChain({
   nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
   rpcUrls: { default: { http: [TOKEN.rpcUrl] } },
 });
-const reader = createPublicClient({ chain: robinhood, transport: http(TOKEN.rpcUrl) });
+export const reader = createPublicClient({ chain: robinhood, transport: http(TOKEN.rpcUrl) });
 
-const ABI = parseAbi([
+export const ABI = parseAbi([
   "function open(bytes32 keyHash, address token, uint128 totalCap, uint128 perCallCap, uint128 dailyCap, uint64 expiry, uint64 asOf) returns (bytes32)",
   "function close(bytes32 id)",
   "function acceptPayees(bytes32 id, uint64 asOf)",
@@ -56,12 +57,12 @@ const ABI = parseAbi([
   "event PayeeSet(address indexed recipient, uint64 payableFrom)",
 ]);
 /** The first version's own: open takes no moment, and an allowance is one field shorter, with no payeesAsOf. */
-const FIRST_ABI = parseAbi([
+export const FIRST_ABI = parseAbi([
   "function open(bytes32 keyHash, address token, uint128 totalCap, uint128 perCallCap, uint128 dailyCap, uint64 expiry) returns (bytes32)",
   "function allowanceOf(bytes32 id) view returns ((address owner, uint64 expiry, bool closed, address token, uint64 day, uint128 totalCap, uint128 spent, uint128 perCallCap, uint128 dailyCap, uint128 daySpent))",
 ]);
 
-const TOKENS = {
+export const TOKENS = {
   usdg: { symbol: "USDG", address: "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168" as Hex, decimals: 6 },
   autonomo: { symbol: TOKEN.symbol, address: TOKEN.address as Hex, decimals: TOKEN.decimals },
 } as const;
@@ -77,10 +78,10 @@ export type Prices = {
 };
 
 /** A size to pick, in the token's whole units. */
-type Pick = { name: string; about: string; total: string; perCall: string; daily: string; days: string };
+export type Pick = { name: string; about: string; total: string; perCall: string; daily: string; days: string };
 
 /** The sizes in USDG. The middle one is what the dialog starts with. */
-const USDG_PICKS: Pick[] = [
+export const USDG_PICKS: Pick[] = [
   { name: "Try it", about: "A first test", total: "1", perCall: "0.2", daily: "1", days: "7" },
   { name: "Small", about: "Light use", total: "5", perCall: "0.5", daily: "2", days: "30" },
   { name: "Busy agent", about: "Steady use", total: "20", perCall: "0.5", daily: "5", days: "30" },
@@ -107,7 +108,7 @@ function picksFor(token: TokenKey, prices: Prices, max: number): Pick[] {
   });
 }
 
-type Open = {
+export type Open = {
   id: Hex;
   /** The hash of the key's secret; its last four characters name the key in the list. */
   keyHash: Hex;
@@ -125,12 +126,12 @@ type Open = {
 };
 
 /** A payee listed on the contract, and when it can first be paid (unix time). */
-type Payee = { address: Hex; from: bigint };
+export type Payee = { address: Hex; from: bigint };
 /**
  * The contract's listed payees as of one block, with the moment a new key, or an include, is signed for: that block's
  * time less MOMENT_MARGIN. The payees payable by that moment are the ones the page names as paid.
  */
-type Payees = { list: Payee[]; now: bigint };
+export type Payees = { list: Payee[]; now: bigint };
 /**
  * How far before the block it read the page sets the moment it signs for, in seconds. The contract refuses a moment
  * later than the block a transaction runs in, and a wallet first tries a transaction on its own node, which can be a
@@ -156,7 +157,7 @@ async function inPieces<T>(fromBlock: bigint, read: (from: bigint, to: bigint) =
 }
 
 /** The wallet's allowances that are still open, from its Opened events. */
-async function openAllowances(contract: Hex, owner: Hex, fromBlock: bigint, payeeRule: boolean): Promise<Open[]> {
+export async function openAllowances(contract: Hex, owner: Hex, fromBlock: bigint, payeeRule: boolean): Promise<Open[]> {
   const logs = await inPieces(fromBlock, (from, to) => reader.getContractEvents({ address: contract, abi: ABI, eventName: "Opened", args: { owner }, fromBlock: from, toBlock: to }));
   const now = Date.now() / 1000;
   const rows = await Promise.all(
@@ -190,7 +191,7 @@ async function openAllowances(contract: Hex, owner: Hex, fromBlock: bigint, paye
  * order they happened: a payee's latest event counts, and one that is payable from 0 took it off the list. With the
  * moment the page signs for (that block's time less MOMENT_MARGIN), which the contract compares a payee's start with.
  */
-async function listedPayees(contract: Hex, fromBlock: bigint): Promise<Payees> {
+export async function listedPayees(contract: Hex, fromBlock: bigint): Promise<Payees> {
   const block = await reader.getBlock({ blockTag: "latest" });
   const logs = await inPieces(fromBlock, (from, to) => reader.getContractEvents({ address: contract, abi: ABI, eventName: "PayeeSet", fromBlock: from, toBlock: to }), block.number);
   const listed = new Map<string, Payee>();
@@ -224,7 +225,7 @@ async function connect(): Promise<{ provider: Eip1193; account: Hex }> {
  * of the token) or can't be made (no ETH for the two transactions). A wallet with code can have its gas paid by
  * someone else, so its ETH isn't judged. Only a zero the chain gave stops anything: a read that failed (null) doesn't.
  */
-async function fundsOf(account: Hex, t: (typeof TOKENS)[TokenKey]): Promise<bigint | null> {
+export async function fundsOf(account: Hex, t: (typeof TOKENS)[TokenKey]): Promise<bigint | null> {
   const [held, eth, code] = await Promise.all([
     reader.readContract({ address: t.address, abi: erc20Abi, functionName: "balanceOf", args: [account] }).catch(() => null),
     reader.getBalance({ address: account }).catch(() => null),
@@ -235,7 +236,7 @@ async function fundsOf(account: Hex, t: (typeof TOKENS)[TokenKey]): Promise<bigi
   return held;
 }
 
-async function send(provider: Eip1193, from: Hex, to: Hex, data: Hex) {
+export async function send(provider: Eip1193, from: Hex, to: Hex, data: Hex) {
   const hash = (await provider.request({ method: "eth_sendTransaction", params: [{ from, to, data, value: "0x0" }] })) as Hex;
   const receipt = await reader.waitForTransactionReceipt({ hash, timeout: 120_000 });
   if (receipt.status !== "success") throw new Error("The transaction failed on-chain.");
@@ -254,7 +255,7 @@ function amount(value: string, decimals: number): bigint | null {
 }
 
 /** A whole-token figure with thousands separators and at most `places` decimals. */
-function show(v: bigint, decimals: number, places = 4) {
+export function show(v: bigint, decimals: number, places = 4) {
   const [whole, frac = ""] = formatUnits(v, decimals).split(".");
   const f = frac.slice(0, places).replace(/0+$/, "");
   return BigInt(whole).toLocaleString("en-US") + (f ? `.${f}` : "");
@@ -263,7 +264,7 @@ function show(v: bigint, decimals: number, places = 4) {
 /** A picked amount, shown with thousands separators. */
 const plain = (v: string) => (Number.isFinite(Number(v)) ? Number(v).toLocaleString("en-US", { maximumFractionDigits: 4 }) : v);
 
-function utcDate(d: Date) {
+export function utcDate(d: Date) {
   return d.toLocaleDateString("en-US", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 }
 
@@ -272,12 +273,12 @@ function utcMinute(d: Date) {
   return `${d.toLocaleString("en-US", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "UTC" })} UTC`;
 }
 
-const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
+export const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 
 /** How the list names a key: the end of its hash, which is on chain, so it's the same wherever it's read. */
-const keyName = (keyHash: string) => `…${keyHash.slice(-4)}`;
+export const keyName = (keyHash: string) => `…${keyHash.slice(-4)}`;
 
-function walletError(e: unknown) {
+export function walletError(e: unknown) {
   const code = (e as { code?: number }).code;
   return code === 4001 ? "Rejected in your wallet." : e instanceof Error ? e.message : "That didn't work.";
 }
@@ -298,6 +299,7 @@ export function AgentKeys({
   maxTotal,
   prices,
   auditNote,
+  apps,
 }: {
   contract: Hex;
   /** Whether the contract is AgentKeys: a key then pays only the payees its owner accepted, when making it or since. */
@@ -312,6 +314,8 @@ export function AgentKeys({
   prices: Prices;
   /** The audit note, under the list. */
   auditNote: ReactNode;
+  /** Whether apps can be connected (src/lib/connect): then the page can disconnect them. */
+  apps: boolean;
 }) {
   const [token, setToken] = useState<TokenKey>("usdg");
   const [choice, setChoice] = useState<string>(USDG_PICKS[1].name);
@@ -335,6 +339,8 @@ export function AgentKeys({
   const [accepting, setAccepting] = useState<Hex | null>(null);
   const [payees, setPayees] = useState<Payees | null>(null);
   const [listError, setListError] = useState<string | null>(null);
+  const [appsNote, setAppsNote] = useState<string | null>(null);
+  const [disconnecting, setDisconnecting] = useState(false);
   const dialog = useRef<HTMLDialogElement>(null);
   const keyHeading = useRef<HTMLHeadingElement>(null);
   /** The developer said yes to letting an uncopied key go, so closing the dialog clears it. */
@@ -570,6 +576,29 @@ export function AgentKeys({
     }
   }
 
+  /** Ends every app's connection to this wallet's keys. The keys themselves stay open. One signature, no transaction. */
+  async function disconnectApps() {
+    setListError(null);
+    setAppsNote(null);
+    setDisconnecting(true);
+    try {
+      const eth = wallet();
+      if (!eth) throw new Error("No browser wallet found. Open this page in a browser with a wallet.");
+      const [owner] = (await eth.request({ method: "eth_requestAccounts" })) as Hex[];
+      if (!owner) throw new Error("The wallet gave no account.");
+      const issued = new Date().toISOString();
+      const signature = await eth.request({ method: "personal_sign", params: [toHex(disconnectMessage({ owner, issued })), owner] });
+      const res = await fetch("/oauth/disconnect", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ owner, issued, signature }) });
+      const body = (await res.json().catch(() => ({}))) as { disconnected?: number; message?: string };
+      if (!res.ok) throw new Error(body.message ?? "That didn't work just now. Please try again.");
+      setAppsNote(body.disconnected ? `Disconnected ${body.disconnected} ${body.disconnected === 1 ? "app" : "apps"}.` : "No app was connected.");
+    } catch (e) {
+      setListError(walletError(e));
+    } finally {
+      setDisconnecting(false);
+    }
+  }
+
   /**
    * Lets a key pay the payees its row names as not paid yet (acceptPayees): its limits, its end date and the key itself
    * stay. Signed for the time of the reading that row was drawn from, so it accepts those payees and no later one.
@@ -768,6 +797,15 @@ export function AgentKeys({
               {mine && <p className="text-sm text-faint">Closed and ended keys aren&apos;t listed.</p>}
             </div>
           </div>
+        )}
+        {apps && (
+          <p className="mt-4 text-sm leading-relaxed text-muted" aria-live="polite">
+            Connected Claude, ChatGPT or another app?{" "}
+            <button type="button" onClick={disconnectApps} disabled={disconnecting} className="cursor-pointer text-ink underline underline-offset-2">
+              {disconnecting ? "Sign in your wallet…" : "Disconnect every app"}
+            </button>
+            {appsNote ? <span className="text-ink"> {appsNote}</span> : " with one free signature. Your keys stay open."}
+          </p>
         )}
         {listError && (
           <p role="alert" className="mt-3 text-sm text-warn">

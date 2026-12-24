@@ -34,6 +34,7 @@ import {
   type PayeeState,
   type Sent,
 } from "./allowance-rules";
+import { appPayer } from "@/lib/connect/app-payer";
 import { MAX_ANSWER_CHARS } from "./x402-pass";
 
 const OWNER = "0x00000000000000000000000000000000000000aa" as Hex;
@@ -1104,4 +1105,43 @@ test("which contract has the payee rule, and where the watch keeps its place on 
   assert.equal(watchBlockName(FIRST_VERSION), "mcp_allowance_watch_block");
   assert.equal(watchBlockName(FIRST_VERSION.toUpperCase().replace("0X", "0x")), "mcp_allowance_watch_block");
   assert.equal(watchBlockName("0xABCDEFabcdefABCDEFabcdefABCDEFabcdefABCD"), "mcp_allowance_watch_block:0xabcdefabcdefabcdefabcdefabcdefabcdefabcd");
+});
+
+test("from a connected app (/mcp/app), a paid answer ends with its cost and what is left", async () => {
+  const f = fakes();
+  const payer = appPayer({ key, origin: ORIGIN, deps: f.deps });
+  const paid = await payer.call("token-risk", "/risk/0xabc");
+  assert.equal(paid.isError, undefined);
+  assert.equal(paid.content.at(-1)!.text, "Cost: 0.03 USDG. Left in your budget: 5 USDG, until 2026-12-21.", "read from the chain, which these stand-ins don't move");
+  assert.equal(await payer.finished(), null);
+
+  const failed = await appPayer({ key, origin: ORIGIN, deps: fakes({ upstream: 502 }).deps }).call("token-risk", "/risk/0xabc");
+  assert.equal(failed.isError, true);
+  assert.equal(failed.content.some((c) => c.text.startsWith("Cost")), false, "nothing charged, nothing said");
+
+  const low = appPayer({ key, origin: ORIGIN, deps: fakes({ allowance: open({ spent: 4_990_000n }) }).deps });
+  assert.match((await low.call("token-risk", "/risk/0xabc")).content.at(-1)!.text, /Only 0\.01 USDG is left in this budget.*connect it again/);
+  assert.equal(await low.finished(), null, "something is left: not finished");
+});
+
+test("a budget that can never pay again is finished; a chain that can't be read isn't", async () => {
+  const finished = (allowance: Allowance) => appPayer({ key, origin: ORIGIN, deps: fakes({ allowance }).deps }).finished();
+  assert.match((await finished(open({ closed: true })))!, /closed or has ended/);
+  assert.match((await finished(open({ expiry: 1n })))!, /closed or has ended/);
+  assert.match((await finished(open({ spent: 5_000_000n })))!, /used up/);
+  const f = fakes();
+  f.deps.chain.allowanceOf = async () => Promise.reject(new Error("rpc"));
+  assert.equal(await appPayer({ key, origin: ORIGIN, deps: f.deps }).finished(), null);
+  assert.equal(await finished(open({ owner: `0x${"0".repeat(40)}`, expiry: 0n, totalCap: 0n })), null, "a node that doesn't know the key yet");
+});
+
+test("while a chain node doesn't know a connected key yet, the app is told to try again, not that the key opens nothing", async () => {
+  const f = fakes({ allowance: open({ owner: `0x${"0".repeat(40)}`, expiry: 0n, totalCap: 0n, perCallCap: 0n, dailyCap: 0n }) });
+  const payer = appPayer({ key, origin: ORIGIN, deps: f.deps });
+  const early = await payer.call("token-risk", "/risk/0xabc");
+  assert.equal(early.isError, true);
+  assert.deepEqual(early.content.map((c) => c.text), ["Your budget is connected, but the chain doesn't show it yet. Nothing was charged. Try again in a few seconds."]);
+  assert.deepEqual(await payer.status(), { note: early.content[0].text });
+  // A pasted key can be a made-up one, so at /mcp the answer stays as it was.
+  assert.equal((await allowancePayer({ key, origin: ORIGIN, deps: f.deps }).call("token-risk", "/risk/0xabc")).content[0].text, "No open allowance for this agent key.");
 });

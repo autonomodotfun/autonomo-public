@@ -22,6 +22,16 @@ const nextConfig: NextConfig = {
       { key: "Access-Control-Allow-Methods", value: "GET, OPTIONS" },
     ];
     return [
+      // The page where a user lets an AI app pay from their key (src/app/connect): never inside another site's frame, and
+      // its address, which carries the app's request, isn't passed on.
+      {
+        source: "/connect/:path*",
+        headers: [
+          { key: "X-Frame-Options", value: "DENY" },
+          { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+          { key: "Referrer-Policy", value: "no-referrer" },
+        ],
+      },
       { source: "/.well-known/:path*", headers: [{ key: "Access-Control-Allow-Origin", value: "*" }] },
       ...["/api/v1/stats", "/api/v1/gateways", "/api/v1/projects", "/api/v1/projects-first", "/openapi.json"].map((source) => ({ source, headers: cors })),
     ];

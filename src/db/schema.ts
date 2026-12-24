@@ -882,3 +882,44 @@ export const quotaSettlements = pgTable(
   },
   (t) => [uniqueIndex("quota_settlements_day_gateway_idx").on(t.day, t.gatewayId), index("quota_settlements_status_idx").on(t.status)],
 );
+
+// Apps connected to an agent key with "Connect" (src/lib/connect): one row per approval. Codes and tokens are random and
+// only their SHA-256 is here, and the key's secret isn't: key_hash is the hash that is public on chain.
+export const connectGrants = pgTable(
+  "connect_grants",
+  {
+    id: serial("id").primaryKey(),
+    contract: text("contract").notNull(),
+    allowanceId: text("allowance_id").notNull(),
+    owner: text("owner").notNull(),
+    keyHash: text("key_hash").notNull(),
+    // The app's name as Autonomo knows it, never the one it gave itself.
+    app: text("app").notNull(),
+    clientHash: text("client_hash").notNull(),
+    redirectUri: text("redirect_uri").notNull(),
+    challenge: text("challenge").notNull(),
+    codeHash: text("code_hash").notNull(),
+    codeExpiresAt: timestamp("code_expires_at", { withTimezone: true }).notNull(),
+    // When the code was swapped for tokens. Null: approved, not connected yet.
+    connectedAt: timestamp("connected_at", { withTimezone: true }),
+    accessHash: text("access_hash"),
+    accessExpiresAt: timestamp("access_expires_at", { withTimezone: true }),
+    oldAccessHash: text("old_access_hash"),
+    oldAccessExpiresAt: timestamp("old_access_expires_at", { withTimezone: true }),
+    refreshHash: text("refresh_hash"),
+    oldRefreshHash: text("old_refresh_hash"),
+    refreshedAt: timestamp("refreshed_at", { withTimezone: true }),
+    // The key's own end date: nothing here outlives it.
+    endsAt: timestamp("ends_at", { withTimezone: true }).notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("connect_grants_code_idx").on(t.codeHash),
+    uniqueIndex("connect_grants_access_idx").on(t.accessHash),
+    index("connect_grants_old_access_idx").on(t.oldAccessHash),
+    uniqueIndex("connect_grants_refresh_idx").on(t.refreshHash),
+    index("connect_grants_old_refresh_idx").on(t.oldRefreshHash),
+    index("connect_grants_owner_idx").on(t.owner),
+  ],
+);
