@@ -72,82 +72,80 @@ export default function LaunchGuidePage() {
           <Step n={2} title="Paste your API's address">
             <p>
               Paste your API&apos;s address in the field and choose <b>List it</b>. If you already have an API here, choose{" "}
-              <b>List another API</b> at the top instead. The form that opens has three short steps: your API, your
-              price, then a review before you list it.
+              <b>List another API</b> at the top instead. Autonomo makes one test call to your API, the way a paid call
+              would reach it, and fills in the rest from the address.
+            </p>
+            <p>
+              The address is where paid calls go: a call to <code>/x/your-api/forecast?city=Lisbon</code> is passed on to{" "}
+              <code>&lt;your API&apos;s address&gt;/forecast?city=Lisbon</code>, with the same method and body. If your API
+              can&apos;t be reached or fails, the page says why. If it only answers on certain paths, add one to test.
             </p>
             <Shot src="/docs/launch/2-dashboard.png" width={768} height={570} alt="The dashboard before your first API: how it works in three steps, and a field for your API's address with a List it button" caption="Your dashboard before the first API. The account you're signed in with is at the top." />
           </Step>
-          <Step n={3} title="Step 1: name it and pick its paid address">
-            <ul className="list-disc space-y-1 pl-5">
-              <li><b>API name:</b> what people and agents see, for example <i>Weather Forecasts</i>.</li>
-              <li>
-                <b>Your paid address:</b> filled in from the name, and you can change it: 3 to 40 lowercase letters, numbers or
-                dashes. Agents call <code>{HOST}/x/your-api/…</code>, and it can&apos;t be one that&apos;s already taken.
-              </li>
-              <li>
-                <b>What does it do?</b> One or two plain sentences. Agents read this in the payment answer to decide whether
-                to pay, so say what comes back, such as &ldquo;7-day forecast for any city, as JSON.&rdquo;
-              </li>
-            </ul>
-          </Step>
-          <Step n={4} title="Still step 1: connect your API">
-            <ul className="list-disc space-y-1 pl-5">
-              <li>
-                <b>Your API&apos;s address:</b> where your API lives today, and where paid requests go. A call to <code>/x/your-api/forecast?city=Lisbon</code>{" "}
-                is forwarded to <code>&lt;your API&apos;s address&gt;/forecast?city=Lisbon</code>, with the same method and body.
-              </li>
-              <li>
-                <b>Your API key, if it needs one</b> (optional): enter the header name your API reads the key from, and
-                the key. The key is encrypted, added to every forwarded call and never shown again, so agents never see it.
-              </li>
-            </ul>
+          <Step n={3} title="Add its key, if it needs one">
             <p>
-              Then choose <b>Test my API</b>. Autonomo makes one free call to your API, the way a paid call would reach it,
-              and shows you what came back. Add a path your API serves, such as <code>/forecast?city=Lisbon</code>, to see
-              a real answer. Your API has to answer before you can move on: if it refuses the call, check the key, and
-              if it doesn&apos;t answer at all, check that it&apos;s running and that the address starts with https.
+              If your API refuses the test call, the page asks for its key: the name of the header your API reads it from,
+              such as <code>X-API-Key</code>, and the key. With <code>Authorization</code>, most APIs want{" "}
+              <code>Bearer</code> in front of the key. The key is encrypted, added to every paid call and never shown again,
+              so agents never see it.
+            </p>
+            <p>
+              Some APIs answer at their bare address without a key but want one on their real paths. Test one of those
+              paths under <b>See the answer</b>, or choose <b>Add a key</b> in the list. A call your API refuses isn&apos;t
+              paid, so an API that&apos;s missing its key earns nothing.
             </p>
           </Step>
-          <Step n={5} title="Step 2: set the price per call">
+          <Step n={4} title="Read through the list">
+            <p>Everything is filled in, and you can change each line:</p>
             <ul className="list-disc space-y-1 pl-5">
-              <li><b>Your price:</b> one price in dollars, from $0.000001 to $100 per call.</li>
-              <li><b>USDG:</b> agents pay that price. USDG payments are one signature for the agent.</li>
+              <li><b>Name:</b> what people and agents see, for example <i>Weather Forecasts</i>.</li>
               <li>
-                <b>{TOKEN.symbol}:</b> agents pay your dollar price 20% lower, in tokens at the 24-hour average price.
-                The form shows the amount as you type, and it&apos;s worked out again every day, so it never drifts from
-                your dollar price. Agents approve Permit2 once before their first {TOKEN.symbol} payment.
+                <b>What it does:</b> one or two plain sentences, and the only line left for you to write. Agents read it in
+                the payment answer to decide whether to pay, so say what comes back, such as &ldquo;7-day forecast for any
+                city, as JSON.&rdquo;
               </li>
-              {base && (
-                <li>
-                  <b>USDC on Base:</b> agents on Base pay the same dollar price in USDC. It&apos;s ticked for you. You get{" "}
-                  {100 - BASE_RESERVE_PERCENT}% in USDC on Base, at the same wallet address, and {BASE_RESERVE_PERCENT}% goes to
-                  the burn, which happens on {TOKEN.chainName}. If your wallet is a Safe, it needs to exist on Base with the
-                  same signers, or Base is left off. See <a href="#base">how Base payments work</a>.
-                </li>
-              )}
+              <li>
+                <b>Price:</b> one price in dollars, from $0.000001 to $100 per call.
+                {burn ? ` ${burn}% of each payment is burned and you get the other ${100 - burn}%. Autonomo keeps none of it.` : " Payments go straight to your wallet, and Autonomo takes no cut."}
+              </li>
+              <li>
+                <b>Agents pay with:</b> USDG, {TOKEN.symbol} or both on {TOKEN.chainName}
+                {base ? ", and USDC on Base on top" : ""}. More ways to pay let more agents pay you.
+              </li>
+              <li>
+                <b>Paid address:</b> 3 to 40 lowercase letters, numbers or dashes that aren&apos;t taken yet. Agents call{" "}
+                <code>{HOST}/x/your-api/…</code>
+              </li>
+              <li><b>Your API</b> and <b>API key:</b> where paid calls go, and the key sent with them.</li>
             </ul>
-            <p>
-              Accept USDG, {TOKEN.symbol} or both on {TOKEN.chainName}. Accepting both lets more agents pay you.
-              {base ? " USDC on Base comes on top, for agents that hold USDC on Base." : ""} The 20% off on $AUTONOMO
-              comes out of what you earn on those calls.
-              {burn
-                ? ` ${burn}% of each payment is burned and you get the other ${100 - burn}%. Autonomo keeps none of it.`
-                : " Payments go straight to your wallet, and Autonomo takes no cut."}
-            </p>
             <Shot
-              src="/docs/launch/3-price-step.png"
-              width={704}
-              height={577}
-              narrow
-              alt="The price step of the form: $0.005 per call, with USDG and $AUTONOMO ticked under Robinhood Chain and USDC ticked under Base"
-              caption="The price step, filled in for an example API at $0.005 a call."
+              src="/docs/launch/3-ready.png"
+              width={1568}
+              height={1730}
+              alt="The list under Ready to list: name, what it does, a price of $0.005 a call, USDG, USDC on Base and $AUTONOMO ticked, the paid address, the API's own address and its key, then the List it button"
+              caption="The list for an example API, ready to go."
             />
-          </Step>
-          <Step n={6} title="Step 3: review and choose List API">
             <p>
-              It takes a few seconds while the URL is checked. Then you land on your API&apos;s page with &ldquo;Your API is
-              live&rdquo;, your paid address ready to copy, what you earn from each call, and the three things to do next:
-              see what an agent sees, show it in the directory, and choose where you get paid. If something needs fixing, the form says what next to the field.
+              <b>USDG</b> is a dollar stablecoin, and a payment is one signature for the agent. With <b>{TOKEN.symbol}</b>,
+              agents pay your dollar price 20% lower, in tokens at the 24-hour average price. The amount is worked out again
+              every day, so it never drifts from your dollar price, and the 20% off comes out of what you earn on those
+              calls. Agents approve Permit2 once before their first {TOKEN.symbol} payment.
+            </p>
+            {base && (
+              <p>
+                With <b>USDC on Base</b>, agents on Base pay the same dollar price. You get {100 - BASE_RESERVE_PERCENT}% in
+                USDC on Base, at the same wallet address, and {BASE_RESERVE_PERCENT}% goes to the burn, which happens on{" "}
+                {TOKEN.chainName}. If your wallet is a Safe, it needs to exist on Base with the same signers, or Base is left
+                off. See <a href="#base">how Base payments work</a>.
+              </p>
+            )}
+          </Step>
+          <Step n={5} title="Choose List it">
+            <p>
+              It takes a few seconds while the address is checked again. Then you land on your API&apos;s page with
+              &ldquo;Your API is live&rdquo;, your paid address ready to copy, what you earn from each call, and the three
+              things to do next: see what an agent sees, show it in the directory, and choose where you get paid. If
+              something needs fixing, the line it&apos;s about opens and says what.
             </p>
             <Shot src="/docs/launch/4-live.png" width={1008} height={447} alt="The API page right after listing, showing Your API is live, the gateway URL and earnings" caption="Right after listing: the gateway URL to share, and your earnings so far." />
           </Step>
@@ -162,7 +160,7 @@ export default function LaunchGuidePage() {
         </Section>
 
         <Section title="Check that it works">
-          <Step n={7} title="See the price">
+          <Step n={6} title="See the price">
             <p>Call your gateway without paying. It should answer <code>402 Payment Required</code> with your price:</p>
             <pre className="overflow-x-auto rounded-lg border border-line bg-surface p-4 font-mono text-[13px]">
               curl -i {SITE}/x/your-api/
@@ -173,7 +171,7 @@ export default function LaunchGuidePage() {
             </p>
             <Shot src="/docs/launch/5-try-it.png" width={1008} height={153} alt="The Try it box with a curl command for the gateway" caption="The Try it box on your API's page." />
           </Step>
-          <Step n={8} title="Make a paid call">
+          <Step n={7} title="Make a paid call">
             <p>
               Pay for one call with any x402 client, such as the example in <Link href="/docs/agents#code">Pay from your own code</Link>{" "}
               or the <Link href="/docs/agents#mcp">MCP server</Link>. It appears under <b>Recent payments</b> on your API&apos;s page
@@ -187,7 +185,7 @@ export default function LaunchGuidePage() {
         </Section>
 
         <Section title="Get found">
-          <Step n={9} title="Ask for the directory">
+          <Step n={8} title="Ask for the directory">
             <p>
               Your gateway works straight away, but only people you give the URL to can find it. To be found, choose{" "}
               <b>Ask to show it</b> under <b>Directory</b> on your API&apos;s page. Once approved, it
@@ -196,7 +194,7 @@ export default function LaunchGuidePage() {
             </p>
             <Shot src="/docs/launch/6-listing.png" width={288} height={143} narrow alt="The Directory box with an Ask to show it button" caption="The Directory box, on the right of your API's page." />
           </Step>
-          <Step n={10} title="Wait for review">
+          <Step n={9} title="Wait for review">
             <p>Requests are reviewed by hand. The box on your API&apos;s page shows where it&apos;s at:</p>
             <ul className="list-disc space-y-1 pl-5">
               <li><b>Waiting for review:</b> your request is in the queue.</li>

@@ -29,7 +29,7 @@ const ROADMAP: Stage[] = [
         items: [
           { title: "x402 API directory", note: "5,400+ projects, with live prices, usage, logos and paid endpoints" },
           { title: "Free discovery API", note: "No key needed" },
-          { title: "Listing flow for paid APIs", note: "Three short steps, a test call before listing, and several APIs at once" },
+          { title: "Listing flow for paid APIs", note: "Paste one address, a test call before listing, and several APIs at once" },
           { title: "Pay in USDG or $AUTONOMO", note: "On Robinhood Chain, settled by Autonomo's own facilitator" },
           { title: "Pay in USDC on Base", note: "Every API can take it, at the same dollar price, when its creator turns it on" },
           { title: "One price in dollars", note: "Paying in $AUTONOMO costs 20% less" },

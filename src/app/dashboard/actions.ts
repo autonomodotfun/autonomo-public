@@ -41,8 +41,8 @@ function str(form: FormData, k: string, max = 500) {
 }
 
 /**
- * Step 1 of the launch form, checked before the creator moves on: the paid address is free and the API's address can
- * be reached. saveGateway checks both again on launch.
+ * "List your API", checked before the test call: the paid address is free and the API's address can be reached.
+ * saveGateway checks both again when it's listed.
  */
 export async function checkLaunchStep(slug: string, upstreamUrl: string): Promise<{ slug?: string; upstreamUrl?: string }> {
   await requireOwner();
@@ -64,7 +64,7 @@ export async function checkLaunchStep(slug: string, upstreamUrl: string): Promis
 const TESTS_PER_MINUTE = 10;
 const recentTests = new Map<string, number[]>();
 
-/** "Test my API" on the launch form: one free GET to the creator's API, with their key if they typed one. */
+/** The test call on "List your API": one GET to the creator's API, with their key if they typed one. */
 export async function testApi(input: { upstreamUrl: string; path: string; authHeader: string; authSecret: string }): Promise<UpstreamTest> {
   const owner = await requireOwner();
   const now = Date.now();

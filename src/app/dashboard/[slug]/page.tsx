@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { BondedBadge } from "@/components/bonded";
-import { VerifiedBadge } from "@/components/verified";
+import { VerifiedBadge, VerifiedPanel } from "@/components/verified";
 import { readWalletBonds } from "@/lib/trust/bond";
 import { verifiedStatus } from "@/lib/trust/verified";
 import { lastRejectionNote } from "@/lib/admin/admin-log";
@@ -121,6 +121,8 @@ export default async function GatewayDashboard({
               <Link href="/docs/safe" className="mt-3 inline-block text-sm underline hover:text-ink">How to get paid at a Safe</Link>
             </li>
           </ol>
+          {/* Optional, so it comes after the three things: an API is listed and paid without it. */}
+          {!verified && <VerifiedPanel owner={payeeOf(g)} className="mt-3" />}
         </section>
       )}
       <div className="mt-3 flex flex-wrap items-start justify-between gap-4">

@@ -13,7 +13,7 @@ export function VerifiedBadge() {
   );
 }
 
-/** On the dashboard: whether this wallet's APIs show as Verified, and how to get there. */
+/** Right after an API is listed: whether this wallet's APIs show as Verified, and how to get there. */
 export async function VerifiedPanel({ owner, className = "" }: { owner: string; className?: string }) {
   if (!verifiedEnabled()) return null;
   const { balance, required, verified, locked } = await verifiedStatus(owner);
@@ -25,7 +25,7 @@ export async function VerifiedPanel({ owner, className = "" }: { owner: string; 
             Your APIs show as <VerifiedBadge />
           </>
         ) : (
-          `Listing is free. Hold about ${verifiedAmount()} of ${TOKEN.symbol} to show as Verified`
+          `Optional: hold about ${verifiedAmount()} of ${TOKEN.symbol} to show as Verified`
         )}
       </p>
       <p className="mt-1 text-muted">

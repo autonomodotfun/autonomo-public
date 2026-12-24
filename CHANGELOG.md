@@ -5,6 +5,10 @@ repo gets a copy of each release.
 
 ## December 24, 2026
 
+- **Listing your API starts with one box.** Paste your API's address and we make one test call to it. The name, the price,
+  the ways to pay and the paid address are filled in for you, so what's left is a list to read through and one line to
+  write. If your API needs a key, the page asks for it and tests the key before you list.
+
 - **The Playground is one box and a wall of APIs.** Ask a question, or paste a token address in the same box for a full
   report. Point at an API to see something you could ask it and what the call costs. While the agent works, each API it
   pays lights up, and under the answer every one of them links to its payment on-chain.

@@ -3,37 +3,27 @@ import Link from "next/link";
 import { redirect } from "next/navigation";
 import { baseCoverage, ownerPayTo, secretsEnabled } from "@/lib/gateway/gateway";
 import { currentOwner } from "@/lib/auth/session";
-import { VerifiedPanel } from "@/components/verified";
 import { burnPercent } from "@/lib/payments/burn";
 import { dayPriceOrNull } from "@/lib/payments/pool-price";
-import { NewGatewayForm } from "./new-gateway-form";
+import { ListingForm } from "./listing-form";
 
 export const metadata: Metadata = { title: "List your API", robots: { index: false } };
 
 export default async function NewGatewayPage() {
   const owner = await currentOwner();
   if (!owner) redirect("/dashboard");
+  const [payTo, tokenUsd] = await Promise.all([ownerPayTo(owner), dayPriceOrNull()]);
   return (
-    <div className="mx-auto max-w-2xl px-4 pt-10 sm:px-6">
-      <Link href="/dashboard" className="text-sm text-muted hover:text-ink">← Your APIs</Link>
-      <h1 className="heading page-title mt-3">List your API</h1>
-      <p className="mt-2 text-muted">
-        Three short steps. We give your API a paid address: an agent pays for a call there, and we pass the call on to
-        your API. Nothing changes on your side.{" "}
-        <Link href="/docs/launch" className="underline hover:text-ink">Read the guide</Link>.
-      </p>
-      <div className="mt-8">
-        <NewGatewayForm
-          site={process.env.NEXT_PUBLIC_SITE_URL ?? ""}
-          secretsEnabled={secretsEnabled()}
-          burnPercent={burnPercent()}
-          tokenUsd={await dayPriceOrNull()}
-          baseOffered={baseCoverage() === "all"}
-        />
-      </div>
-      {/* Optional, so it sits after the form: nobody needs it to launch. */}
-      <VerifiedPanel owner={(await ownerPayTo(owner)) ?? owner} className="mt-12" />
-
+    <div className="mx-auto max-w-6xl px-4 pt-8 sm:px-6 lg:pt-12">
+      <Link href="/dashboard" className="inline-flex min-h-11 items-center text-base text-muted hover:text-ink">← Your APIs</Link>
+      <ListingForm
+        site={process.env.NEXT_PUBLIC_SITE_URL ?? ""}
+        secretsEnabled={secretsEnabled()}
+        burnPercent={burnPercent()}
+        tokenUsd={tokenUsd}
+        baseOffered={baseCoverage() === "all"}
+        paysSafe={payTo !== null && payTo.toLowerCase() !== owner}
+      />
     </div>
   );
 }

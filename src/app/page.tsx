@@ -153,7 +153,7 @@ export default async function Home() {
         <div className="reveal-each mx-auto grid max-w-6xl items-center gap-x-16 gap-y-8 px-4 py-16 sm:px-6 sm:py-24 lg:grid-cols-2">
           <div>
             <h2 className="heading section-title">Already have an API? It can earn by the call.</h2>
-            <p className="mt-4 text-[17px] text-muted">Paste the address. The rest is three short steps.</p>
+            <p className="mt-4 text-[17px] text-muted">Paste its address. We make one test call and fill in most of the rest.</p>
           </div>
           <div>
             <LaunchField />
