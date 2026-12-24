@@ -515,9 +515,12 @@ export async function v3Record(token, { client = rh, blockNumber, fresh = false 
   const at = blockNumber === undefined ? {} : { blockNumber };
   const [l, hook] = await Promise.all([
     client.readContract({ address: FACTORY_V3, abi: factoryAbi, functionName: "getLaunchedToken", args: [token], ...at }),
-    client.readContract({ address: FACTORY_V3, abi: factoryAbi, functionName: "hookOf", args: [token], ...at }),
+    // The factory refuses (reverts) this one for a token it didn't launch, which getLaunchedToken answers with `exists`
+    // false: every token from elsewhere, from CASHCAT to the Stock Tokens. That isn't a failed read.
+    client.readContract({ address: FACTORY_V3, abi: factoryAbi, functionName: "hookOf", args: [token], ...at }).catch((e) => ({ failed: e })),
   ]);
   if (!l.exists) return null;
+  if (hook?.failed) throw hook.failed;
   const quote = l.pairToken.toLowerCase();
   const poolKey = launchKey(key, quote, l, hook);
   const record = { ...l, version: 3, hook: hook.toLowerCase(), key: poolKey, pool: v4PoolId(poolKey) };

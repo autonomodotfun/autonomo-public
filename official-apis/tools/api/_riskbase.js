@@ -14,6 +14,7 @@
 // The flags and score use the same thresholds as Robinhood Chain, plus one for thin liquidity.
 
 import { addressKinds, blockscout, CHAINS, contractName, erc20, ethUsd, isPoolOf, logsCapped, baseOrigin, tokenMeta, TRANSFER, transferRow } from "./_lib.js";
+import { dayOf, fetchPairs } from "./_pools.js";
 import { liquidityFlag, meaningOf, NOTHING_FOUND } from "./_riskscore.js";
 
 const ZERO = "0x0000000000000000000000000000000000000000";
@@ -30,14 +31,16 @@ const pct = (part, whole) => (whole > 0n ? Number((part * 1_000_000n) / whole) /
 const low = (a) => String(a ?? "").toLowerCase();
 const isAddr = (a) => /^0x[0-9a-f]{40}$/.test(a);
 
-/** The token's pools on DexScreener, deepest first, with what each can pay out. Null when DexScreener can't answer. */
-export async function dexPools(token, ethPrice) {
+/** The token's pools on DexScreener, deepest first, with what each can pay out, and `day`, the last 24 hours over all of
+ * them (_pools.js dayOf), when `withDay` asks for it: one more request. Null when DexScreener can't answer. */
+export async function dexPools(token, ethPrice, { withDay = false } = {}) {
   try {
+    const every = withDay ? fetchPairs(token, fetch, "base") : null; // never throws
     const res = await fetch(`https://api.dexscreener.com/tokens/v1/base/${token}`, { signal: AbortSignal.timeout(6_000), headers: { accept: "application/json" } });
     if (!res.ok) return null;
     const pairs = await res.json();
     if (!Array.isArray(pairs)) return null;
-    return pairs
+    const pools = pairs
       .filter((p) => low(p.baseToken?.address) === token)
       .map((p) => {
         const quote = low(p.quoteToken?.address);
@@ -60,6 +63,7 @@ export async function dexPools(token, ethPrice) {
         };
       })
       .sort((a, b) => (b.liquidityUsd ?? 0) - (a.liquidityUsd ?? 0));
+    return withDay ? Object.assign(pools, { day: dayOf(await every, pairs, token) }) : pools;
   } catch {
     return null;
   }
@@ -116,7 +120,7 @@ export async function checkBaseRisk(token) {
   const big = Number(counters?.transfers_count ?? 0) > MAX_TRANSFERS;
   const listed = big ? blockscout(`/api/v2/tokens/${token}/holders`, {}, chain).catch(() => null) : null;
   const creator = origin.launch?.creator ?? origin.sender;
-  const pools = (await dexPools(token, ethPrice)) ?? [];
+  const pools = (await dexPools(token, ethPrice, { withDay: true })) ?? [];
   const main = pools[0] ?? null;
 
   // Addresses that aren't holders: burns, pools, and the contracts the launch handed supply to.
@@ -279,11 +283,12 @@ export async function checkBaseRisk(token) {
         launchBlockBuyersPercent: transfers ? bundleShare : null,
       },
       trading: {
-        ...(trading ?? { buys: null, sells: null, buys24h: main?.buys24h ?? null, sells24h: main?.sells24h ?? null, uniqueBuyers: null, stillHolding: null }),
-        volume24hUsd: main?.volume24hUsd ?? null,
+        ...(trading ?? { buys: null, sells: null, buys24h: pools?.day?.buys ?? null, sells24h: pools?.day?.sells ?? null, uniqueBuyers: null, stillHolding: null }),
+        volume24hUsd: pools?.day?.volumeUsd ?? null,
+        volumeFrom: pools?.day?.from ?? null,
         volumeEth: null,
         curve: null,
-        pool: main && { dex: main.dex, pair: main.pair, quote: main.quoteSymbol, liquidityUsd: main.liquidityUsd, exitUsd: main.exitUsd, url: main.url },
+        pool: main && { dex: main.dex, pair: main.pair, quote: main.quoteSymbol, liquidityUsd: main.liquidityUsd, exitUsd: main.exitUsd, volume24hUsd: main.volume24hUsd, url: main.url },
       },
       market: {
         priceEth: main?.priceUsd != null && ethPrice ? main.priceUsd / ethPrice : null,

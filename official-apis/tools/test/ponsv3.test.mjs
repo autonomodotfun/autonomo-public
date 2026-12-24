@@ -558,3 +558,18 @@ test("V3 creators are stored as their launch's own, in ranges with a mark of the
   const rows = await db.query("select account, chosen from sm_exemptions");
   assert.ok(rows.length === n && rows.every((r) => r.account === DEV && r.chosen === false));
 });
+
+test("a token Pons didn't launch has no V3 record: the factory refusing its hook isn't a failed read", async () => {
+  // As the factory answers for CASHCAT and every Stock Token: `exists` is false, and hookOf reverts.
+  const factory = (exists, hook) => ({
+    readContract: async ({ functionName }) => {
+      if (functionName === "getLaunchedToken") return { exists, pairToken: `0x${"0".repeat(40)}`, poolFee: 10_000, tickSpacing: 200 };
+      if (hook instanceof Error) throw hook;
+      return hook;
+    },
+  });
+  const other = "0x00000000000000000000000000000000000c0de1";
+  assert.equal(await lib.v3Record(other, { client: factory(false, new Error("reverted 0xcbdb7b30")), fresh: true }), null);
+  // One it did launch needs its hook: without it there is no pool to name, so the read fails.
+  await assert.rejects(lib.v3Record(other, { client: factory(true, new Error("reverted")), fresh: true }), /reverted/);
+});

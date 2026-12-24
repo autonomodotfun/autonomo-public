@@ -8,7 +8,8 @@
 // 2. Linked wallets: top holders whose first ETH came from the same wallet. Exchanges and other services are ignored,
 //    since thousands of strangers share them.
 // 3. Snipers: wallets that bought from the launch contract in the first 15 seconds, how much they took and still hold,
-//    and which of them bought in the same block.
+//    and which of them bought in the same block. For a Robinhood Chain token the launchpad didn't launch, buys are what
+//    left its pools or its curve (sellersOf, boughtFrom): the launch handing the whole supply to a pool isn't one.
 // 4. Repeat snipers: whether the biggest early buyers also bought other tokens in those tokens' first 15 seconds.
 // 5. Launch exemptions (Robinhood Chain's launchpad): the wallets the launch transaction exempted from the anti-snipe
 //    tax beyond its own plumbing, what each bought and holds now. Whoever launched chose them, so a flag about them is
@@ -45,6 +46,7 @@ const REPEAT_TOKENS = 5; // other tokens looked at for each of them, newest firs
 const SERVICE_TXS = 5000; // a funder busier than this (busyCount) is an exchange or a service
 const REPEAT_DEADLINE_MS = 14_000; // past this, the repeat-sniper step is skipped so the answer stays in time
 const REPEAT_END_MS = 20_000; // and past this it's given up (the gateway waits 25 seconds)
+const SELLERS_CHECKED = 12; // biggest early recipients checked for being a pool or a curve
 const EXEMPT_BALANCES = 40; // exempted wallets whose current balance is read
 
 const CACHE_MS = 10 * 60_000;
@@ -174,6 +176,65 @@ async function otherSnipes(wallet, token, chain) {
   return hits.filter(Boolean);
 }
 
+/**
+ * Where a token the launchpad didn't launch was sold in its first seconds: its pools, and a launch contract named as a
+ * curve. `rows` are its transfers in that window. The first recipient alone isn't it: many launchers mint to themselves
+ * and pass everything on to a pool, which is where people buy (CASHCAT, PONS).
+ */
+export async function sellersOf(rows, { poolManager, isPool, nameOf }) {
+  const got = new Map();
+  for (const e of rows) {
+    const to = low(e.to);
+    if (to !== ZERO && to !== DEAD) got.set(to, (got.get(to) ?? 0n) + BigInt(e.value || 0));
+  }
+  const sellers = new Set(got.has(poolManager) ? [poolManager] : []);
+  const biggest = [...got].filter(([a]) => a !== poolManager).sort((x, y) => (y[1] > x[1] ? 1 : y[1] < x[1] ? -1 : 0)).slice(0, SELLERS_CHECKED);
+  // A curve gets most of the supply, so only an address handed half of it or more is worth a look at its name.
+  const whole = BigInt(rows[0]?.value || 0);
+  const found = await Promise.all(biggest.map(async ([a, value]) => (await isPool(a)) || (value * 2n >= whole && /curve/i.test((await nameOf(a)) ?? ""))));
+  biggest.forEach(([a], i) => { if (found[i]) sellers.add(a); });
+  return sellers;
+}
+
+/**
+ * Transfers as buys: one row from a seller to each address that ends a transaction holding tokens that came out of one.
+ * Routers passing tokens on aren't buyers, arbitrage from one pool to another buys nothing, and what the launch hands to a
+ * vault or a pool never came out of a pool. The first transfer stays in front, since it gives the launch's time.
+ */
+export function boughtFrom(transfers, sellers) {
+  const txs = new Map();
+  for (const t of transfers) txs.set(t.hash, [...(txs.get(t.hash) ?? []), t]);
+  const buys = [];
+  for (const rows of txs.values()) {
+    const net = new Map();
+    let out = 0n;
+    for (const t of rows) {
+      const [from, to, value] = [low(t.from), low(t.to), BigInt(t.value || 0)];
+      net.set(from, (net.get(from) ?? 0n) - value);
+      net.set(to, (net.get(to) ?? 0n) + value);
+      if (sellers.has(from) && !sellers.has(to)) out += value;
+    }
+    if (out === 0n) continue;
+    // Who the pools' tokens reached, directly or passed on.
+    const source = new Map();
+    for (let grew = true; grew; ) {
+      grew = false;
+      for (const t of rows) {
+        const [from, to] = [low(t.from), low(t.to)];
+        if (sellers.has(to) || source.has(to) || BigInt(t.value || 0) === 0n) continue;
+        const seller = sellers.has(from) ? from : source.get(from);
+        if (seller) { source.set(to, seller); grew = true; }
+      }
+    }
+    for (const [to, seller] of source) {
+      if (to === ZERO || to === DEAD || net.get(to) <= 0n) continue;
+      const raw = net.get(to) < out ? net.get(to) : out;
+      buys.push({ hash: rows[0].hash, blockNumber: rows[0].blockNumber, timeStamp: rows[0].timeStamp, from: seller, to, value: String(raw) });
+    }
+  }
+  return [...transfers.slice(0, 1), ...buys];
+}
+
 async function checkRobinhood(token) {
   const chain = CHAINS.robinhood;
   const started = Date.now();
@@ -206,15 +267,29 @@ async function checkRobinhood(token) {
   // to the pool in the launch transaction, and every buy comes from there.
   // The first transfer says so too, for when the launch couldn't be read.
   const v3 = launch?.version === 3 || low(early[0]?.to) === FACTORY_V3;
-  const launchSource = v3 ? null : launch?.curve ?? (early[0] && low(early[0].from) === ZERO ? low(early[0].to) : null);
+  const mintedTo = early[0] && low(early[0].from) === ZERO ? low(early[0].to) : null;
+  const elsewhere = !launch && !v3; // not the launchpad's, or its launch couldn't be read
+  let launchSource = v3 ? null : launch?.curve ?? mintedTo;
+  let sellers = v3 ? new Set([chain.poolManager]) : launchSource ? new Set([launchSource]) : null;
+  if (elsewhere && early.length) {
+    const t0 = Number(early[0].timeStamp);
+    const [found, kinds] = await Promise.all([
+      sellersOf(early.filter((e) => Number(e.timeStamp) <= t0 + SNIPE_SECONDS), { poolManager: chain.poolManager, isPool: (a) => isPoolOf(a, token, rh), nameOf: (a) => contractName(a) }),
+      mintedTo ? addressKinds([mintedTo], chain) : new Map(),
+    ]);
+    sellers = found;
+    // A wallet that minted its own token is a holder like any other, never a launch contract.
+    if (kinds.get(mintedTo)?.kind !== "contract") launchSource = null;
+  }
   const exemptions = facts?.token === token ? facts : created && !createdLogs && launch ? { notRead: true } : null;
 
   return report({
     chain, token, started, meta, supply, dev, launchSource, exemptions,
-    early: v3 ? settled(early, chain.poolManager) : early,
-    holders: await classifyHolders(page.items.map(fromBlockscout), chain),
+    early: v3 ? settled(early, chain.poolManager) : elsewhere ? boughtFrom(early, sellers ?? new Set()) : early,
+    holders: (await classifyHolders(page.items.map(fromBlockscout), chain)).map((h) => (elsewhere && sellers?.has(h.address) && h.address !== launchSource ? { ...h, pool: true } : h)),
     holdersCount: Number(info?.holders_count ?? info?.holders ?? 0) || null,
-    buyFrom: v3 ? new Set([chain.poolManager]) : launchSource ? new Set([launchSource]) : null,
+    buyFrom: sellers,
+    noSeller: elsewhere && !sellers?.size,
     windowFullyRead: (t0) => early.length < EARLY_ROWS || Number(early.at(-1).timeStamp) > t0 + SNIPE_SECONDS,
   });
 }
@@ -329,7 +404,7 @@ export function exemptionsOf(facts, kinds, early, { venues, balances = new Map()
 }
 
 /** The report from what was read, the same on both chains. */
-async function report({ chain, token, started, meta, supply, dev, launchSource, early, exemptions = null, holders, holdersCount, buyFrom, notBuys, windowFullyRead, holdersFrom }) {
+async function report({ chain, token, started, meta, supply, dev, launchSource, early, exemptions = null, holders, holdersCount, buyFrom, notBuys, noSeller = false, windowFullyRead, holdersFrom }) {
   const client = chain.client;
   const unit = 10 ** meta.decimals;
   const pct = (raw) => Number((BigInt(raw) * 1_000_000n) / supply) / 10_000;
@@ -489,6 +564,7 @@ async function report({ chain, token, started, meta, supply, dev, launchSource, 
   else if (summary.largestWalletPercent >= 5) flag("info", "largest_wallet", `The largest wallet holds ${summary.largestWalletPercent.toFixed(1)}% of the supply`);
   // "Nothing stands out" only when every step ran in full: otherwise say what wasn't checked.
   const notChecked = [
+    ...(noSeller ? [`snipers (no trading pool or curve found in the token's first ${SNIPE_SECONDS} seconds)`] : []),
     ...(snipers.windowFullyRead === false ? ["the end of the sniper window (too many early transfers)"] : []),
     ...(snipers.buyers.length && !repeatChecked ? ["whether early buyers sniped other launches (out of time)"] : []),
     ...(exemptions?.notRead || exempt?.failed ? ["which wallets the launch exempted from the anti-snipe tax (its transaction couldn't be read)"] : []),

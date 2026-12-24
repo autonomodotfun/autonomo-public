@@ -15,8 +15,8 @@
 //   escrow included): a token that has been around is held mostly by lending markets, vaults and bridges, which
 //   aren't one owner. Other contracts are counted apart, as Holders & Bundles counts them, and unnamed ones holding a
 //   lot raise a flag of their own.
-// - Market: price, 24-hour trades and what a seller could get out of the deepest pool against USDG, WETH or ETH,
-//   from DexScreener.
+// - Market, from DexScreener: price and what a seller could get out of the deepest pool against USDG, WETH or ETH, and
+//   the last 24 hours' trades and volume over every pool it lists.
 // The flags use the launchpad check's thresholds for concentration, the creator's holding, the holder count, 24-hour
 // sells and liquidity, plus unnamed contracts (2 points from 40% of circulating supply, 1 from 20%) and the contract's
 // own (contractFlags): paused or marked as a scam weigh 3 points, source code that isn't verified 2, an upgradeable
@@ -27,7 +27,7 @@
 
 import { parseAbi } from "viem";
 import { addressKinds, blockscout, CHAINS, erc20, ethUsd, tokenMeta } from "./_lib.js";
-import { allPools, fetchPairs, poolsFrom } from "./_pools.js";
+import { allPools, dayTotals, fetchPairs, poolsFrom } from "./_pools.js";
 import { kindOf, sortListed } from "./_riskbase.js";
 import { liquidityFlag, meaningOf, NOTHING_FOUND } from "./_riskscore.js";
 
@@ -185,8 +185,9 @@ export async function checkContractRisk(token) {
   const main = poolsFrom(pairs, token, ethPrice)[0] ?? null;
   const raw = main ? (pairs ?? []).find((p) => low(p.pairAddress) === main.id) ?? null : null;
   const num = (v) => (v === null || v === undefined || !Number.isFinite(Number(v)) ? null : Number(v));
-  const buys24h = num(raw?.txns?.h24?.buys);
-  const sells24h = num(raw?.txns?.h24?.sells);
+  // A day's trades and volume are every pool's, added up: the deepest pool often isn't the busiest.
+  const day = dayTotals(pairs, token);
+  const { buys: buys24h, sells: sells24h } = day;
 
   // ---- Flags and score: the launchpad check's thresholds, shares of circulating supply, then the contract's own.
   const flags = [];
@@ -275,10 +276,12 @@ export async function checkContractRisk(token) {
         sells24h,
         uniqueBuyers: null,
         stillHolding: null,
-        volume24hUsd: main?.volume24hUsd ?? null,
+        volume24hUsd: day.volumeUsd,
+        volumeFrom: day.from,
         volumeEth: null,
         curve: null,
-        pool: main && { dex: main.dex, version: main.version, pair: main.id, quote: main.quoteSymbol, liquidityUsd: main.liquidityUsd, exitUsd: main.exitLiquidityUsd, url: raw?.url ?? null },
+        // The deepest pool, with its own share of the day's volume.
+        pool: main && { dex: main.dex, version: main.version, pair: main.id, quote: main.quoteSymbol, liquidityUsd: main.liquidityUsd, exitUsd: main.exitLiquidityUsd, volume24hUsd: main.volume24hUsd, url: raw?.url ?? null },
       },
       history: { transfers: null, launchpad: false, note: NOT_LAUNCHPAD_NOTE },
       market: {

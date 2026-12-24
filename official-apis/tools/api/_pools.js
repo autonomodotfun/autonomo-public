@@ -25,10 +25,11 @@ const POOLS_MS = 5_000;
 const low = (a) => String(a ?? "").toLowerCase();
 const num = (v) => (v === null || v === undefined || v === "" || !Number.isFinite(Number(v)) ? null : Number(v));
 
-/** A token's pools on DexScreener (up to 30), or null when it doesn't answer (which isn't the same as having none). */
-export async function fetchPairs(token, fetcher = fetch) {
+/** A token's pools on DexScreener (up to 30), or null when it doesn't answer (which isn't the same as having none). Its
+ * other address, tokens/v1, gives one pool a token: enough for a price, never for a day's volume. */
+export async function fetchPairs(token, fetcher = fetch, chainKey = "robinhood") {
   try {
-    const res = await fetcher(`https://api.dexscreener.com/token-pairs/v1/robinhood/${token}`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(POOLS_MS) });
+    const res = await fetcher(`https://api.dexscreener.com/token-pairs/v1/${chainKey}/${token}`, { headers: { accept: "application/json" }, signal: AbortSignal.timeout(POOLS_MS) });
     const pairs = res.ok ? await res.json() : null;
     return Array.isArray(pairs) ? pairs : null;
   } catch {
@@ -58,6 +59,39 @@ export function allPools(pairs, token, ethPrice) {
     });
   }
   return out.sort((a, b) => (b.exitLiquidityUsd ?? 0) - (a.exitLiquidityUsd ?? 0));
+}
+
+const DEX_LISTS = 30; // the most pools DexScreener gives for a token
+
+/**
+ * A token's last 24 hours over every pool DexScreener lists, not the deepest one alone: on Dec 24, 2026 CASHCAT's deepest
+ * pool had $22,000 of volume and its pools together over $1 million. Pools where the token is the quote are left out, since
+ * their buys and sells are the other token's. Null where no pool gives the number. `from` says how many pools were added up,
+ * and that there may be more when the list is full.
+ */
+export function dayTotals(pairs, token) {
+  const own = (pairs ?? []).filter((p) => low(p.baseToken?.address) === token);
+  const sum = (pick) => {
+    const known = own.map(pick).map(num).filter((v) => v !== null);
+    return known.length ? known.reduce((s, v) => s + v, 0) : null;
+  };
+  const n = own.length;
+  return {
+    volumeUsd: sum((p) => p.volume?.h24),
+    buys: sum((p) => p.txns?.h24?.buys),
+    sells: sum((p) => p.txns?.h24?.sells),
+    pools: n,
+    from: !n ? null : (pairs ?? []).length >= DEX_LISTS
+      ? `${n} pools on DexScreener, whose list stops at ${DEX_LISTS}: read it as at least this much`
+      : `${n} pool${n === 1 ? "" : "s"} on DexScreener`,
+  };
+}
+
+/** The day over every pool in `all`, or over the main one that was read another way when `all` couldn't be. */
+export function dayOf(all, main, token) {
+  if (all?.length) return dayTotals(all, token);
+  const day = dayTotals(main, token);
+  return { ...day, from: day.pools ? "the main pool alone: the others couldn't be read" : null };
 }
 
 /** The pools against USDG, WETH or ETH that hold any, deepest first. */

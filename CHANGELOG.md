@@ -12,6 +12,20 @@ repo gets a copy of each release.
   builds snowmen, and says so when someone has just paid for an API call. It never says who paid. If your device is set to
   reduce motion, it stands still.
 
+- **Pool Depth and Token Chart answer again for tokens that weren't launched on Pons.** Since the Pons V3 update on
+  December 23, both returned an error for any token from elsewhere, like CASHCAT or a Stock Token. Pons's V3 contract
+  refuses one of our questions about a token it didn't launch, and that was taken for a failed read.
+
+- **Token Lookup prices any Robinhood Chain token.** A token that wasn't launched on Pons used to get a 404. It is now
+  priced from its deepest pool on DexScreener, with what that pool holds and a warning when it's thin.
+
+- **A day's volume and trades count every pool.** Risk Checker, Token Report and Token Lookup took them from the
+  deepest pool alone: about $21,000 for CASHCAT, whose listed pools add up to over $1 million. The new `volumeFrom`
+  field, or `from` in Token Lookup, says how many pools were added up. DexScreener lists 30 at most.
+
+- **Holders & Bundles no longer takes a launch for a sniper.** For tokens from other launchers, the whole supply moving
+  into its first pool could show as "1 wallet bought 100% of the supply". Only what leaves a pool or a curve counts now.
+
 ## December 23, 2026
 
 - **The site is dressed for the holidays.** Snow falls behind every page, and the logo and the browser tab's icon wear a

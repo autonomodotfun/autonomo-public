@@ -1,16 +1,18 @@
 // GET /v1/price/<token address>  (header: x-api-key)
-// Live price of any Robinhood Chain launchpad token, from the latest trade on its bonding curve.
-// USDG is always $1 and WETH tracks ETH; other tokens must come from the launchpad.
+// Live price of a Robinhood Chain token. A launchpad token's is read on chain, from the latest trade on its bonding curve
+// or in its Uniswap v4 pool. USDG is always $1 and WETH tracks ETH. Any other token (CASHCAT, PONS, a Stock Token) is priced
+// from its deepest pool against USDG, WETH or ETH on DexScreener, with the same fields as a Base token.
 //
 // ?chain=base prices a Base token from its deepest pool on DexScreener, with its market cap and what the pool holds
 // in ETH or USDC; USDC is $1 and WETH tracks ETH. Left out, the chain is Robinhood Chain, or Base when the token
-// isn't a Robinhood Chain launchpad token but is a token on Base (_lib.js checkOnChain).
+// has no price on Robinhood Chain but is a token on Base (_lib.js checkOnChain).
 
 import { isAddress } from "viem";
 import {
   AUTONOMO, authorized, badChain, chainNotReady, chainReady, chainRequest, CHAINS, checkOnChain, erc20, ethUsd, EXPLORER, findLaunch,
-  findsOldLaunches, launchPrice, QUOTES, rh, sendJson, tokenMeta, USDG, WETH,
+  launchPrice, QUOTES, rh, sendJson, tokenMeta, USDG, WETH,
 } from "./_lib.js";
+import { dayTotals, fetchPairs, poolsFrom } from "./_pools.js";
 import { dexPools } from "./_riskbase.js";
 
 const USDC_BASE = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";
@@ -51,9 +53,7 @@ async function price(token) {
   }
   const latest = await rh.getBlockNumber();
   const launch = await findLaunch(token, latest);
-  if (!launch) {
-    return { status: 404, body: { error: "not_found", message: findsOldLaunches() ? "This token wasn't launched on the Robinhood Chain launchpad, so there's no curve price." : "This token wasn't launched on the Robinhood Chain launchpad in the last ~13 days, so there's no curve price." } };
-  }
+  if (!launch) return poolPrice(token, meta, eth);
   const [last, supply] = await Promise.all([
     launchPrice(token, launch, latest),
     rh.readContract({ address: token, abi: erc20, functionName: "totalSupply" }),
@@ -87,6 +87,48 @@ async function price(token) {
   };
 }
 
+const THIN_USD = 1_000; // a pool with less ETH or dollars in it than this can show a price nobody could sell at
+
+/**
+ * The price of a Robinhood Chain token the launchpad didn't launch, from its deepest pool. Deepest is what a seller could
+ * take out: a pool of a worthless token against itself says nothing. Its own "not found" keeps the look on Base going.
+ */
+async function poolPrice(token, meta, eth) {
+  const [supply, pairs] = await Promise.all([
+    rh.readContract({ address: token, abi: erc20, functionName: "totalSupply" }).catch(() => null),
+    fetchPairs(token),
+  ]);
+  if (meta.symbol === null || supply === null) return { status: 404, body: { error: "not_found", message: "No token found at this address on Robinhood Chain." } };
+  if (pairs === null) return { status: 503, body: { error: "source_unavailable", message: "This token wasn't launched on the launchpad, so its price comes from DexScreener, which didn't answer. Try again in a moment." } };
+  const main = poolsFrom(pairs, token, eth).find((p) => p.listedUsd > 0) ?? null;
+  if (!main) return { status: 404, body: { error: "not_found", message: "This token wasn't launched on the Robinhood Chain launchpad, and no pool against USDG, WETH or ETH gives it a price." } };
+  const raw = pairs.find((p) => String(p.pairAddress ?? "").toLowerCase() === main.id);
+  const day = dayTotals(pairs, token);
+  return {
+    status: 200,
+    body: {
+      token,
+      name: meta.name,
+      symbol: meta.symbol,
+      chain: "Robinhood Chain",
+      priceUsd: main.listedUsd,
+      priceEth: main.listedUsd / eth,
+      marketCapUsd: (main.listedUsd * Number(supply)) / 10 ** meta.decimals,
+      ethUsd: eth,
+      pool: {
+        dex: [main.dex, main.version].filter(Boolean).join(" "), pair: main.id, quote: main.quoteSymbol, liquidityUsd: main.liquidityUsd, exitUsd: main.exitLiquidityUsd,
+        createdAt: raw?.pairCreatedAt ? new Date(raw.pairCreatedAt).toISOString() : null, url: raw?.url ?? null,
+      },
+      trades24h: { buys: day.buys, sells: day.sells, volumeUsd: day.volumeUsd, from: day.from },
+      thinPool: main.exitLiquidityUsd < THIN_USD,
+      explorer: `${EXPLORER}/token/${token}`,
+      venue: "dexscreener",
+      source: "Not a launchpad token: the price of its deepest pool against USDG, WETH or ETH on Robinhood Chain, as DexScreener reports it; ETH/USD from Chainlink on Base.",
+      updatedAt: new Date().toISOString(),
+    },
+  };
+}
+
 /** A Base token's price from its deepest DexScreener pool; USDC and WETH from their pegs. */
 async function basePrice(token) {
   const chain = CHAINS.base;
@@ -100,7 +142,7 @@ async function basePrice(token) {
     const usd = token === USDC_BASE ? 1 : eth;
     return { status: 200, body: { token, ...meta, chain: "Base", priceUsd: usd, priceEth: usd / eth, source: token === USDC_BASE ? "USDC is a dollar stablecoin" : "Wrapped ETH, priced by Chainlink ETH/USD", updatedAt: new Date().toISOString() } };
   }
-  const pools = await dexPools(token, eth);
+  const pools = await dexPools(token, eth, { withDay: true });
   const main = pools?.find((p) => p.priceUsd != null) ?? null;
   if (!main) {
     return { status: 404, body: { error: "no_trades", message: pools === null ? "DexScreener didn't answer just now. Try again." : "No pool with a price for this token on Base yet." } };
@@ -117,9 +159,8 @@ async function basePrice(token) {
       marketCapUsd: main.marketCapUsd ?? (main.priceUsd * Number(supply)) / 10 ** meta.decimals,
       ethUsd: eth,
       pool: { dex: main.dex, pair: main.pair, quote: main.quoteSymbol, liquidityUsd: main.liquidityUsd, exitUsd: main.exitUsd, createdAt: main.createdAt, url: main.url },
-      trades24h: { buys: main.buys24h, sells: main.sells24h, volumeUsd: main.volume24hUsd },
-      // A pool with little ETH or USDC in it can show a price nobody could sell at.
-      thinPool: main.exitUsd != null ? main.exitUsd < 1_000 : null,
+      trades24h: { buys: pools.day.buys, sells: pools.day.sells, volumeUsd: pools.day.volumeUsd, from: pools.day.from },
+      thinPool: main.exitUsd != null ? main.exitUsd < THIN_USD : null,
       explorer: `${chain.explorer}/token/${token}`,
       venue: "dexscreener",
       source: "The token's deepest pool on Base, as DexScreener reports it; ETH/USD from Chainlink on Base.",

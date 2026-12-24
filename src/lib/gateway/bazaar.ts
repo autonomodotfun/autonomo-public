@@ -62,7 +62,7 @@ export const BAZAAR_LISTINGS: Record<keyof typeof EXAMPLES, Listing> = {
   "token-lookup": {
     routeTemplate: "/x/token-lookup/price/:token",
     description:
-      "Price and market cap of a token in USD and ETH: a Robinhood Chain launchpad token from its bonding curve or Uniswap v4 pool, with the latest trade, or a Base token from its deepest pool, with what that pool holds in ETH or USDC and its 24 hour trades.",
+      "Price and market cap of a token in USD and ETH: a Robinhood Chain launchpad token from its bonding curve or Uniswap v4 pool, with the latest trade, or any other Robinhood Chain or Base token from its deepest pool, with what that pool holds in ETH or dollars and the 24 hour trades of all its pools.",
     tags: ["price", "token", "market-cap", "base", "robinhood-chain"],
     ...bothChains,
   },

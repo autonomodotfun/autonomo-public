@@ -262,6 +262,17 @@ test("the deepest pool is the one read, and only the token's own pools count", (
   const p = priceBlock({ pairs: [pair({ pairAddress: "0xSMALL", liquidity: { usd: 500, quote: 0.1 } }), pair()], risk: risk(), ethPrice: ETH });
   assert.equal(p.pool, "0xpool");
   assert.equal(p.pools, 2);
+
+  // The day's volume and trades are all its pools', from the list that has them all; the price stays the main pool's.
+  const every = [pair(), pair({ pairAddress: "0xb", priceUsd: "9", volume: { h24: 370_000 }, txns: { h24: { buys: 885, sells: 852 } } }), pair({ pairAddress: "0xc" })];
+  const day = priceBlock({ pairs: [pair()], every, risk: risk(), ethPrice: ETH });
+  assert.deepEqual([day.usd, day.pool, day.pools, day.volume24hUsd, day.trades24h, day.volumeFrom], [0.00019, "0xpool", 3, 430_000, { buys: 1_125, sells: 1_032 }, "3 pools on DexScreener"]);
+  assert.equal(report({ every }).body.price.volume24hUsd, 430_000);
+  // Without that list, the main pool's own day, said to be so.
+  for (const missing of [null, []]) {
+    const alone = priceBlock({ pairs: [pair()], every: missing, risk: risk(), ethPrice: ETH });
+    assert.deepEqual([alone.volume24hUsd, alone.volumeFrom], [30_000, "the main pool alone: the others couldn't be read"]);
+  }
 });
 
 test("since: the creator's moves after that time, and whether the list reaches back that far", () => {

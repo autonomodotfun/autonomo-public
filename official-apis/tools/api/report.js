@@ -34,6 +34,7 @@ import { isAddress } from "viem";
 import { authorized, badChain, CHAINS, chainNotReady, chainReady, chainRequest, ethUsd, sendJson, USDG, WETH } from "./_lib.js";
 import devHandler from "./dev.js";
 import holdersHandler from "./holders.js";
+import { dayOf, fetchPairs } from "./_pools.js";
 import pageHandler from "./page.js";
 import riskHandler from "./risk.js";
 import siteHandler from "./site.js";
@@ -153,12 +154,13 @@ export function showsTokenOf(page) {
   return false;
 }
 
-/** Price, liquidity and change from the deepest pool; for a token still on its curve, the ETH the curve holds. */
-export function priceBlock({ pairs, risk, ethPrice }) {
+/** Price, liquidity and change from the deepest pool, and the day's volume and trades from all of them (`every`); for a token still on its curve, the ETH the curve holds. */
+export function priceBlock({ pairs, every = null, risk, ethPrice }) {
   const market = risk?.status === 200 ? risk.body.market ?? {} : {};
   const sorted = [...(pairs ?? [])].sort((a, b) => (num(b.liquidity?.usd) ?? 0) - (num(a.liquidity?.usd) ?? 0));
   const main = sorted[0];
   if (main) {
+    const day = dayOf(every, pairs, low(main.baseToken?.address));
     const quote = low(main.quoteToken?.address);
     const quoteAmount = num(main.liquidity?.quote);
     const exit =
@@ -170,11 +172,13 @@ export function priceBlock({ pairs, risk, ethPrice }) {
       exitLiquidityUsd: exit,
       change1hPercent: num(main.priceChange?.h1),
       change24hPercent: num(main.priceChange?.h24),
-      volume24hUsd: num(main.volume?.h24),
-      trades24h: main.txns?.h24 ? { buys: num(main.txns.h24.buys), sells: num(main.txns.h24.sells) } : null,
+      // Every listed pool's, added up; the price, the change and the liquidity are the deepest pool's.
+      volume24hUsd: day.volumeUsd,
+      trades24h: day.buys === null && day.sells === null ? null : { buys: day.buys, sells: day.sells },
+      volumeFrom: day.from,
       venue: `${main.dexId ?? "dex"}${main.labels?.length ? ` ${main.labels.join(" ")}` : ""}`,
       pool: low(main.pairAddress) || null,
-      pools: sorted.length,
+      pools: Math.max(day.pools, sorted.length),
       from: "DexScreener",
       url: main.url ?? null,
     };
@@ -434,7 +438,7 @@ export function costOf(cost, price = null) {
  * ETH price, the measured round trip (null when it couldn't be measured) and HEY Research Lab's card (heyCard's answer). Returns { status, body }, or
  * { status: 503, retry } when a check couldn't run.
  */
-export function buildReport({ token, risk, holders, dev, site, siteUrl, page = null, pairs, ethPrice, cost = null, hey = null, since = null, now = Date.now() }) {
+export function buildReport({ token, risk, holders, dev, site, siteUrl, page = null, pairs, every = null, ethPrice, cost = null, hey = null, since = null, now = Date.now() }) {
   const assessed = assessToken({ holders, dev, risk }, now);
   if (assessed.notFound) return { status: 404, body: { error: "not_found", message: holders.body?.message ?? "No token found at this address." } };
   if (assessed.failed) {
@@ -454,7 +458,7 @@ export function buildReport({ token, risk, holders, dev, site, siteUrl, page = n
   const launched = Date.parse(launchedAt ?? "");
   const ageHours = Number.isFinite(launched) ? Math.max(0, (now - launched) / 3_600_000) : null;
 
-  const price = priceBlock({ pairs, risk, ethPrice });
+  const price = priceBlock({ pairs, every, risk, ethPrice });
   const exempted = h.launchExemptions ?? null;
   const holdersBlock = {
     count: num(h.token?.holders),
@@ -630,6 +634,7 @@ export default async function handler(req, res) {
   const query = chain ? { token, chain } : { token };
   // The site check needs the website DexScreener lists, so pools and site run as one step, beside the three checks.
   const market = async (chainKey) => {
+    const all = fetchPairs(token, fetch, chainKey); // every pool, for the day's volume; never throws
     const pairs = await dexPairs(chainKey, token);
     const siteUrl = websiteOf(pairs);
     const [site, page] = siteUrl
@@ -638,7 +643,7 @@ export default async function handler(req, res) {
           Promise.race([run(pageHandler, { url: siteUrl, expect: token }).catch(() => null), late(PAGE_TIMEOUT_MS)]),
         ])
       : [null, null];
-    return { pairs, siteUrl, site, page };
+    return { pairs, every: await all, siteUrl, site, page };
   };
   const started = Date.now();
   // How long each check took, in ms, filled in as they answer: a check missing from it was still running.
@@ -680,7 +685,7 @@ export default async function handler(req, res) {
       Promise.race([same ? firstHey : heyCard(chainKey, token), late(left)]),
     ]);
     const m = found ?? { pairs: null, siteUrl: null, site: null, page: null };
-    const result = buildReport({ token, risk, holders, dev, site: m.site, siteUrl: m.siteUrl, page: m.page, pairs: m.pairs, ethPrice, cost, hey, since: since.since });
+    const result = buildReport({ token, risk, holders, dev, site: m.site, siteUrl: m.siteUrl, page: m.page, pairs: m.pairs, every: m.every, ethPrice, cost, hey, since: since.since });
     if (result.retry) {
       const failed = { risk, holders, dev }[result.failed];
       logFailure({ outcome: "failed", token, chain: chainKey, check: result.failed, status: failed?.status ?? null, error: failed?.body?.error ?? null, took });

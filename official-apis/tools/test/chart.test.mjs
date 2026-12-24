@@ -7,8 +7,8 @@
 
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { decodeFunctionData, encodeAbiParameters, encodeFunctionResult, pad, parseAbi, parseAbiParameters, toHex } from "viem";
-import handler, { chartFor, keepFor } from "../api/chart.js";
+import { decodeFunctionData, encodeAbiParameters, encodeFunctionResult, pad, parseAbi, parseAbiParameters, toFunctionSelector, toHex } from "viem";
+import handler, { chartFor, discoverPools, keepFor } from "../api/chart.js";
 import indexHandler from "../api/chart-index.js";
 import {
   addLater, bucket, candlesOf, CURVE_BUY, CURVE_SELL, ema, indicatorsOf, intervalOf, limitOf, macd, markDust, mergePools, POOL_MANAGER, rollUp, rsi,
@@ -20,7 +20,7 @@ import {
   retryPending, setState, settle, writeCandles,
 } from "../api/_chartstore.js";
 import { poolId } from "../api/_depth.js";
-import { USDG } from "../api/_lib.js";
+import { FACTORY, FACTORY_V3, USDG } from "../api/_lib.js";
 import { ETH } from "../api/_pools.js";
 import { emptyDb } from "./pg.mjs";
 
@@ -300,6 +300,11 @@ const fakeAbi = parseAbi([
   "function phaseAggregators(uint16) view returns (address)",
 ]);
 function answerCall(to, data) {
+  // Pons launched nothing here: both factories answer a record of zeros, and the V3 one reverts on every other question.
+  if ([FACTORY, FACTORY_V3].includes(to.toLowerCase())) {
+    if (data.startsWith(toFunctionSelector("getLaunchedToken(address)"))) return `0x${"0".repeat(64 * 32)}`;
+    throw new Error("execution reverted");
+  }
   const { functionName, args } = decodeFunctionData({ abi: fakeAbi, data });
   if (functionName === "aggregate3") {
     const results = args[0].map((c) => {
@@ -414,6 +419,18 @@ test("index, pending pool, backfill and chart, end to end on a fake chain", asyn
   const [after] = await poolsOfToken(db, TOKEN);
   assert.equal(after.createdBlock, 5_000_000);
   assert.ok(after.historyFrom < start);
+});
+
+test("a token Pons didn't launch gets its chart: its pools are found though the V3 factory refuses its hook", async () => {
+  globalThis.fetch = async (url, init) =>
+    String(url).includes("dexscreener") ? Response.json([{ baseToken: { address: TOKEN }, labels: ["v4"], pairAddress: P1 }]) : fakeChain(url, init);
+  const db = await memoryDb();
+  await db.tx([setState("start_block", L - 36_000n), setState("cursor", L - 36_001n)]);
+  const pools = await discoverPools(db, TOKEN, L);
+  assert.deepEqual(pools.map?.((p) => p.id), [P1], JSON.stringify(pools));
+  const r = await chartFor(db, { token: TOKEN, interval: "1h", limit: 1, names: [], now: NOW * 1000 });
+  assert.equal(r.status, 200);
+  assert.equal(r.body.candles.at(-1).close, 0.031);
 });
 
 // ---------------------------------------------------------------- the routes
