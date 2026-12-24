@@ -2,22 +2,16 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { MAX_PAID_CALLS, plainAnswer, type AgentEvent, type AgentReceipt } from "@/lib/agent/agent-events";
+import { plainAnswer, type AgentEvent, type AgentReceipt } from "@/lib/agent/agent-events";
 import { OrbioBox, useOrbio } from "./orbio";
-import { ResearchPanel, type ResearchPrice } from "./research";
+import { ResearchReport, SAMPLES, useResearch, type ResearchPrice } from "./research";
+import { PaidTiles, Wall, WorkingWall, type Lights, type WallApi } from "./wall";
 
-/** A listed Autonomo gateway the agent can pay in $AUTONOMO, with a question that uses it. */
-export type AvailableApi = {
-  slug: string;
-  projectSlug: string;
-  name: string;
-  description: string;
-  autonomo: string;
-  usdg: string | null;
-  question: string;
-};
+// The Playground: one box over a wall of every API the agent can pay (wall.tsx). A question starts a conversation, and
+// a pasted token address starts a full report (research.tsx).
 
 const MAX_QUESTION_CHARS = 500;
+const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 
 type Call = { id: string; api: string; state: "quoting" | "paying" | "fail" | "done"; detail: string; receipt: AgentReceipt | null };
 
@@ -57,14 +51,43 @@ const stopCalls = (turn: Turn): Turn => ({
 });
 
 const amountOf = (r: AgentReceipt) => Number(r.amount.replace(/,/g, ""));
+/** A question as its answer's title: whole addresses and transaction hashes would fill the screen. */
+const titleOf = (question: string) => question.replace(/0x[0-9a-fA-F]{40,}/g, (a) => `${a.slice(0, 6)}…${a.slice(-4)}`);
 const paidIn = (t: Turn) => (t.state === "working" ? t.calls.flatMap((c) => (c.receipt ? [c.receipt] : [])) : t.receipts);
-const shortTx = (tx: string) => `tx ${tx.slice(0, 6)}…${tx.slice(-4)}`;
 
+/** What each API on the wall is doing for this question. */
+function lightsOf(turn: Turn): Lights {
+  const lights: Lights = {};
+  for (const c of turn.calls) {
+    const paid = [...(lights[c.api]?.paid ?? []), ...(c.receipt ? [c.receipt] : [])];
+    const state = c.state === "quoting" ? "asking" : c.state === "paying" ? "paying" : paid.length ? "paid" : c.state === "done" ? "paid" : "stopped";
+    lights[c.api] = { state, paid };
+  }
+  return lights;
+}
+
+/** The line above the wall: what the agent is doing right now. */
+function progressOf(turn: Turn, label: (api: string) => string) {
+  const last = turn.calls[turn.calls.length - 1];
+  if (!last) return "Picking the right APIs…";
+  const now = turn.calls.filter((c) => c.state === "quoting" || c.state === "paying");
+  const back = turn.calls.filter((c) => c.state === "done");
+  const before = back.length ? `${label(back[back.length - 1].api)} is back. ` : "";
+  if (now.length) {
+    const names = [...new Set(now.map((c) => label(c.api)))].join(" and ");
+    if (now.every((c) => c.state === "quoting")) return `${before}${before ? "Now asking" : "Asking"} ${names} for the price…`;
+    return `${before}${before ? "Now paying" : "Paying"} ${names}…`;
+  }
+  if (last.state === "fail") return `${label(last.api)} stopped: ${last.detail}`;
+  return `${before}Writing the answer…`;
+}
+
+/** "ask" is the conversation, "research" the report. Either one shows the wall until it has something of its own. */
 export type PlaygroundMode = "ask" | "research";
 
 /**
- * Research mode's setup: free reports a day, whether reports can run, and what each one pays. `sample` is set only in
- * local development: sample reports are on `always`, or when the address has ?sample=1.
+ * The full reports' setup: free reports a day, whether reports can run, and what each one pays. `sample` is set only in
+ * local development: sample answers and reports are on `always`, or when the address has ?sample=1.
  */
 export type ResearchSetup = {
   freeDaily: number;
@@ -73,20 +96,15 @@ export type ResearchSetup = {
   sample: { always: boolean; prices: ResearchPrice[] } | null;
 };
 
-/** A shelf of APIs for the start screen's price list, grouped as on the Explore page. */
-export type ApiShelf = { id: string; title: string; onchain: boolean; apis: AvailableApi[] };
-
 export function Playground({
-  shelves,
-  examples,
+  apis,
   freeDaily,
   paymentsOn,
   orbioOn,
-  research,
+  research: setup,
 }: {
-  shelves: ApiShelf[];
-  /** One example question per shelf. */
-  examples: string[];
+  /** Every API the agent can pay, in the order the wall shows them. */
+  apis: WallApi[];
   freeDaily: number;
   paymentsOn: boolean;
   /** Sign in with Orbio is set up, so questions and reports can go on past the free ones (see orbio.tsx). */
@@ -95,9 +113,11 @@ export function Playground({
 }) {
   const [mode, setMode] = useState<PlaygroundMode>("ask");
   const [sampleAsked, setSampleAsked] = useState(false);
-  const sample = research.sample !== null && (research.sample.always || sampleAsked);
+  const sample = setup.sample !== null && (setup.sample.always || sampleAsked);
+  const reportsOn = sample || setup.live;
+  const prices = sample && setup.sample ? setup.sample.prices : setup.prices;
 
-  // The page is the same for every visitor, so the tab and sample mode come from the address once it's in the browser.
+  // The page is the same for every visitor, so the view and sample mode come from the address once it's in the browser.
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     if (params.get("mode") === "research") setMode("research");
@@ -105,35 +125,40 @@ export function Playground({
   }, []);
   const [draft, setDraft] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
-  const [busy, setBusy] = useState(false);
+  const [asking, setAsking] = useState(false);
   const [freeLeft, setFreeLeft] = useState<number | null>(null);
   const orbio = useOrbio(orbioOn);
   /** Today's free questions are used, so the page offers Sign in with Orbio in full. */
   const [needOrbio, setNeedOrbio] = useState(false);
   const [orbioLeft, setOrbioLeft] = useState<number | null>(null);
+  const research = useResearch({ orbio, sample });
   const conversationId = useRef<string | null>(null);
-  const threadEnd = useRef<HTMLDivElement>(null);
+  const lastTurn = useRef<HTMLHeadingElement>(null);
 
-  // Keep the turn that was just asked in view.
+  // Bring the question that was just asked to the top, and move the focus there: what was clicked is gone.
   useEffect(() => {
-    if (turns.length) threadEnd.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    if (!turns.length) return;
+    lastTurn.current?.focus({ preventScroll: true });
+    if (turns.length === 1) window.scrollTo({ top: 0 });
+    else lastTurn.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   }, [turns.length]);
 
-  const updateLast = (change: (t: Turn) => Turn) => setTurns((all) => [...all.slice(0, -1), change(all[all.length - 1])]);
+  const updateLast = (change: (t: Turn) => Turn) => setTurns((all) => (all.length ? [...all.slice(0, -1), change(all[all.length - 1])] : all));
   const stop = (failure: string) => updateLast((t) => (t.state === "working" ? { ...stopCalls(t), state: "fail", failure } : t));
 
   async function ask(q: string) {
     const question = q.trim();
-    if (question.length < 3 || busy) return;
+    if (question.length < 3 || asking) return;
+    show("ask");
     setDraft("");
     setTurns((all) => [...all, blankTurn(question)]);
-    setBusy(true);
+    setAsking(true);
     let connected = false;
     try {
       const res = await fetch("/api/playground", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ question, conversationId: conversationId.current }),
+        body: JSON.stringify({ question, conversationId: conversationId.current, ...(sample ? { sample: true } : {}) }),
       });
       if (!res.ok || !res.body) {
         const body = await res.json().catch(() => null);
@@ -173,14 +198,14 @@ export function Playground({
     } catch {
       stop(connected ? "The connection dropped before the agent finished. Any payment it made is still on-chain." : "Couldn't reach the agent. Try again.");
     } finally {
-      setBusy(false);
+      setAsking(false);
       // The balance changed, or the connection ended.
       if (orbio.status?.connected) orbio.refresh();
     }
   }
 
-  // Both modes stay mounted, so switching keeps the conversation and the report.
-  function switchMode(next: PlaygroundMode) {
+  /** Moves between the conversation and the report. Both are kept, so nothing is lost on the way. */
+  function show(next: PlaygroundMode) {
     setMode(next);
     try {
       const url = new URL(window.location.href);
@@ -192,326 +217,298 @@ export function Playground({
     }
   }
 
-  function askAbout(question: string) {
-    switchMode("ask");
-    if (!busy) setDraft(question.slice(0, MAX_QUESTION_CHARS));
-    window.scrollTo({ top: 0, behavior: "smooth" });
+  function report(token: string) {
+    if (research.busy) return;
+    show("research");
+    setDraft("");
+    research.start(token);
+    window.scrollTo({ top: 0 });
   }
 
   function startOver() {
     conversationId.current = null;
     setTurns([]);
+    setDraft("");
+    window.scrollTo({ top: 0 });
   }
 
-  const started = turns.length > 0;
-  const paid = turns.flatMap(paidIn);
+  const view = mode === "research" ? (research.run ? "report" : "start") : turns.length ? "talk" : "start";
+  const pasted = draft.trim();
+  const token = reportsOn && ADDRESS.test(pasted) ? pasted : null;
+  const boxBusy = view === "report" ? research.busy : view === "talk" ? asking : token ? research.busy : asking;
+
+  function submit() {
+    if (token) return report(token);
+    // The conversation hasn't seen the report, so a question asked under it says which token it's about.
+    const about = view === "report" ? research.run?.report : null;
+    if (about && !/0x[0-9a-f]{40}/i.test(pasted)) {
+      return ask(`About ${about.symbol ? `$${about.symbol} (${about.token})` : about.token}: ${pasted}`);
+    }
+    ask(pasted);
+  }
+
+  const paid = view === "report" ? research.paid : turns.flatMap(paidIn);
   const spent = paid.reduce((sum, r) => sum + amountOf(r), 0);
-  const current = turns[turns.length - 1];
-  const callsNow = busy && current ? current.calls.filter((c) => c.state !== "fail").length : null;
-  const freeLabel = freeLeft === null ? `${freeDaily} a day` : `${freeLeft} of ${freeDaily}`;
+  const left = view === "report" ? research.orbioLeft : orbioLeft;
+  const free = view === "report" ? research.freeLeft : freeLeft;
+  const what = view === "report" ? "reports" : "questions";
+  const label = (name: string) => apis.find((a) => a.name === name)?.label ?? name;
+  // What the empty box says, on a wide screen and on a phone.
+  const [full, brief] =
+    view === "talk"
+      ? ["Ask a follow-up, or paste a token", "Ask a follow-up"]
+      : view === "report" && (research.busy || research.run?.report)
+        ? ["Ask about this token, or paste another one", "Ask about this token"]
+        : mode === "research"
+          ? ["Paste a token address for a full report, or ask a question", "Paste 0x…, or ask"]
+          : ["Ask a question, or paste a token address for a full report", "Ask, or paste 0x…"];
 
-  const notes = (
-    <div className="mt-6 space-y-2 text-sm text-muted">
-      {!paymentsOn && <p>In this preview the agent reads live prices but doesn&apos;t pay yet, so it can&apos;t answer with a receipt.</p>}
-      <p>
-        Questions and answers are kept for about 24 hours for follow-ups and go to our AI provider
-        {orbioOn ? ", or to Orbio once you sign in with it" : ""}, so don&apos;t include anything private. Answers can be wrong and
-        aren&apos;t financial advice.
-      </p>
+  const box = (
+    <form
+      className={`flex gap-2 rounded-lg border bg-surface p-2 has-[input:focus]:ring-1 has-[input:focus]:ring-brand ${boxBusy ? "border-line" : "border-brand"}`}
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!boxBusy) submit();
+      }}
+    >
+      <div className="relative min-w-0 flex-1">
+        <input
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          // Under a report the token's symbol and address go in front of the question.
+          maxLength={view === "report" ? MAX_QUESTION_CHARS - 90 : MAX_QUESTION_CHARS}
+          disabled={boxBusy}
+          placeholder=" "
+          aria-label={reportsOn ? "Your question, or a token address for a full report" : "Your question"}
+          autoComplete="off"
+          className="peer min-h-12 w-full bg-transparent px-3 text-lg outline-none!"
+        />
+        <span aria-hidden className="pointer-events-none absolute inset-0 hidden items-center truncate px-3 text-lg text-muted peer-placeholder-shown:flex">
+          {boxBusy ? (
+            "The agent is working…"
+          ) : reportsOn ? (
+            <>
+              <span className="sm:hidden">{brief}</span>
+              <span className="hidden sm:inline">{full}</span>
+            </>
+          ) : view === "talk" ? (
+            "Ask a follow-up"
+          ) : (
+            "Ask a question"
+          )}
+        </span>
+      </div>
+      <button className="btn-brand min-h-12 px-5 whitespace-nowrap sm:px-8" disabled={boxBusy || pasted.length < 3}>
+        {boxBusy ? "Working" : token ? "Full report" : "Ask"}
+      </button>
+    </form>
+  );
+
+  // Under a pasted address: what the report is, and shorter things to ask about the same address.
+  const pastedHelp = token && !boxBusy && (
+    <div className="mt-4">
+      <p className="text-lg text-muted">The full report covers its risk, its creator, who holds it and how it launched. Or ask just one thing:</p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        {(
+          [
+            ["Is it safe?", `Is ${token} safe?`],
+            ["Who holds it?", `Who holds ${token}?`],
+            ["Who is buying it?", `Who is buying ${token}?`],
+            ["What is this address?", `What is ${token}?`],
+          ] as const
+        ).map(([text, question]) => (
+          <button
+            key={text}
+            type="button"
+            onClick={() => ask(question)}
+            disabled={asking}
+            className="min-h-11 rounded-md border border-line bg-surface px-4 text-base font-medium hover:border-brand hover:text-accent disabled:opacity-50"
+          >
+            {text}
+          </button>
+        ))}
+      </div>
     </div>
   );
 
-  const tabs = (
-    <div role="tablist" aria-label="Playground mode" className="mb-6 inline-flex rounded-lg border border-line bg-surface p-1">
-      {(
-        [
-          ["ask", "Ask the agent"],
-          ["research", "Research a token"],
-        ] as const
-      ).map(([m, label]) => (
-        <button
-          key={m}
-          type="button"
-          role="tab"
-          aria-selected={mode === m}
-          onClick={() => switchMode(m)}
-          className={`min-h-10 rounded-md px-4 text-sm font-medium ${mode === m ? "bg-brand text-on-brand" : "text-muted hover:text-ink"}`}
-        >
-          {label}
-        </button>
-      ))}
-    </div>
+  const back = "min-h-11 text-base text-muted underline decoration-faint underline-offset-4 hover:text-ink disabled:opacity-50";
+  const orbioBox = orbioOn && (
+    <OrbioBox
+      orbio={orbio}
+      need={view === "report" ? research.needOrbio : needOrbio}
+      left={left}
+      back={mode === "research" ? "/playground?mode=research" : "/playground"}
+      what={mode === "research" ? "reports" : "questions"}
+    />
   );
+  const usedSome = freeLeft !== null || research.freeLeft !== null;
+  const allowance = usedSome
+    ? `You have ${freeLeft ?? freeDaily} free questions${reportsOn ? ` and ${research.freeLeft ?? setup.freeDaily} full reports` : ""} left today.`
+    : `${freeDaily} free questions${reportsOn ? ` and ${setup.freeDaily} full reports` : ""} a day.`;
 
   return (
-    <div className={`mx-auto max-w-7xl px-4 sm:px-8 ${started && mode === "ask" ? "pt-6 lg:pt-8" : "pt-10 lg:pt-14"}`}>
-      {!started && <p className="mb-3 font-mono text-xs tracking-[0.14em] text-accent uppercase">Agent Playground</p>}
-      {tabs}
-      <div hidden={mode !== "research"}>
-        <ResearchPanel
-          orbio={orbio}
-          freeDaily={research.freeDaily}
-          live={sample || research.live}
-          sample={sample}
-          prices={sample && research.sample ? research.sample.prices : research.prices}
-          onAsk={askAbout}
-        />
-        {notes}
-      </div>
-      <div hidden={mode !== "ask"}>
-      {started && (
-        <div className="-mx-4 mb-5 flex items-center justify-between gap-3 border-y border-line bg-surface px-4 py-2.5 font-mono text-xs sm:-mx-8 sm:px-8 lg:hidden">
-          <span>
-            <span className="font-medium text-accent">{spent.toLocaleString("en-US")}</span> $AUTONOMO spent
-          </span>
-          <span className="text-muted">
-            {orbioLeft !== null ? `${orbioLeft} left on Orbio` : freeLeft === null ? `${freeDaily} free a day` : `${freeLeft} of ${freeDaily} free left`}
-          </span>
-        </div>
-      )}
-
-      <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-12">
-        <section className="min-w-0">
-          {!started && (
-            <>
-              <h1 className="heading page-title">
-                You ask.
-                <br />
-                The agent pays.
-              </h1>
-              <p className="mt-5 max-w-2xl text-lg text-muted">
-                Ask about tokens, creators, holders, wallets, payments and gas on Robinhood Chain, or check a website or an x402
-                endpoint. The agent picks the APIs it needs and pays in $AUTONOMO, and
-                every paid answer comes with an on-chain receipt. No wallet, no signup.
-              </p>
-            </>
+    <div className={`mx-auto max-w-6xl px-4 sm:px-6 ${view === "start" ? "pt-8 lg:pt-12" : "pt-4 lg:pt-6"}`}>
+      {view === "start" ? (
+        <>
+          {(turns.length > 0 || research.run) && (
+            <p className="mb-4">
+              <button type="button" className={back} onClick={() => show(mode === "research" ? "ask" : "research")}>
+                ← {mode === "research" ? "Back to your questions" : `Back to the report on ${research.name}`}
+              </button>
+            </p>
           )}
+          <h1 className="heading page-title">
+            {mode === "research" ? "Paste a token." : "You ask."} <br className="sm:hidden" />
+            {mode === "research" ? "The agent digs." : "The agent pays."}
+          </h1>
+          <div className="mt-6 lg:mt-7">{box}</div>
+          {orbio.notice || needOrbio || research.needOrbio ? orbioBox : null}
+          {pastedHelp || (
+            <p className="mt-4 text-lg text-muted">
+              The agent picks from these {apis.length} APIs and pays them for you. {allowance}
+            </p>
+          )}
+          <div className="mt-6">
+            <Wall apis={apis} onAsk={ask} />
+          </div>
+          {sample && <SampleHelp onAsk={ask} onReport={report} />}
+        </>
+      ) : (
+        <>
+          <h1 className="sr-only">Agent Playground</h1>
+          <div className="mb-6 flex flex-wrap items-center justify-between gap-x-6 border-b border-line pb-2 text-base text-muted">
+            <span className="flex flex-wrap gap-x-6">
+              {view === "report" ? (
+                <button type="button" className={back} onClick={() => show("ask")}>
+                  ← {turns.length ? "Back to your questions" : `All ${apis.length} APIs`}
+                </button>
+              ) : (
+                <>
+                  <button type="button" className={back} onClick={startOver} disabled={asking}>
+                    ← All {apis.length} APIs
+                  </button>
+                  {research.run && (
+                    <button type="button" className={back} onClick={() => show("research")}>
+                      The report on {research.name}
+                    </button>
+                  )}
+                </>
+              )}
+            </span>
+            <span className="flex flex-wrap gap-x-6 py-2">
+              {spent > 0 && (
+                // On a phone the total under the answer is enough.
+                <span className="max-sm:hidden">
+                  Spent <b className="font-semibold text-accent">{spent.toLocaleString("en-US")} $AUTONOMO</b>
+                </span>
+              )}
+              {left !== null ? <span>{left} left on Orbio today</span> : free !== null && <span>{`${free} free ${free === 1 ? what.slice(0, -1) : what} left today`}</span>}
+            </span>
+          </div>
 
-          {started && (
-            <ol className="space-y-7 divide-y divide-line" aria-live="polite">
+          {view === "report" ? (
+            <ResearchReport research={research} apis={apis} prices={prices} live={reportsOn} sample={sample} />
+          ) : (
+            <ol className="space-y-10">
               {turns.map((turn, i) => (
-                <TurnView key={i} turn={turn} />
+                <TurnView key={i} turn={turn} apis={apis} label={label} titleRef={i === turns.length - 1 ? lastTurn : undefined} />
               ))}
             </ol>
           )}
-          <div ref={threadEnd} />
+          <div className="sticky bottom-2 z-10 mt-8">{box}</div>
+          {pastedHelp}
+          {orbioBox}
+        </>
+      )}
 
-          <form
-            className={`flex gap-2 rounded-lg border bg-surface p-2 ${started ? "sticky bottom-2 mt-7" : "mt-8"} ${busy ? "border-line" : "border-accent"}`}
-            onSubmit={(e) => {
-              e.preventDefault();
-              ask(draft);
-            }}
-          >
-            <input
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              maxLength={MAX_QUESTION_CHARS}
-              disabled={busy}
-              placeholder={busy ? "The agent is working…" : started ? "Ask a follow-up…" : "Is 0x… safe, and who holds it?"}
-              className="min-h-12 min-w-0 flex-1 bg-transparent px-3 text-base outline-none placeholder:text-muted sm:text-lg"
-              aria-label="Your question"
-            />
-            <button className="btn-brand inline-flex min-h-12 items-center justify-center gap-2 px-5 sm:px-7" disabled={busy || draft.trim().length < 3}>
-              {busy && <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-on-brand border-t-transparent" />}
-              {busy ? "Working" : "Ask"}
-            </button>
-          </form>
-          {started && orbioOn && <OrbioBox orbio={orbio} need={needOrbio} left={orbioLeft} back="/playground" what="questions" />}
-
-          {!started && (
-            <>
-              <p className="mt-2.5 font-mono text-xs text-muted">{freeDaily} free questions a day, paid for by the agent&apos;s wallet</p>
-              {orbioOn && <OrbioBox orbio={orbio} need={false} left={null} back="/playground" what="questions" />}
-              {examples.length > 0 && (
-                <>
-                  <p className="mt-9 font-mono text-xs tracking-[0.14em] text-muted uppercase">Try one</p>
-                  <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                    {examples.map((question) => (
-                      <button
-                        key={question}
-                        type="button"
-                        onClick={() => ask(question)}
-                        className="min-h-14 rounded-md border border-line bg-surface px-3.5 py-2.5 text-left text-sm [overflow-wrap:anywhere] hover:border-accent hover:text-accent"
-                      >
-                        {question}
-                      </button>
-                    ))}
-                  </div>
-                </>
-              )}
-            </>
-          )}
-
-          {started && !busy && (
-            <button type="button" onClick={startOver} className="mt-4 min-h-11 text-sm text-muted underline hover:text-accent lg:hidden">
-              Start a new conversation
-            </button>
-          )}
-          {notes}
-        </section>
-
-        {!started ? (
-          shelves.length > 0 && (
-            <aside className="min-w-0 rounded-lg border border-line bg-surface">
-              <div className="border-b border-line px-4 py-4">
-                <h2 className="heading text-2xl">What it can pay for</h2>
-                <p className="mt-1 text-sm text-muted">Each call is one x402 payment on Robinhood Chain.</p>
-              </div>
-              {shelves.map((shelf) => (
-                <div key={shelf.id} className="border-b border-line last:border-b-0">
-                  <h3 className="flex items-center gap-2 px-4 pt-3 font-mono text-xs tracking-wide text-muted uppercase">
-                    {shelf.title}
-                    {shelf.onchain && <span className="rounded-full border border-accent px-2 py-px text-[10px] text-accent normal-case">On-chain</span>}
-                  </h3>
-                  <ul className="divide-y divide-line">
-                    {shelf.apis.map((a) => (
-                      <li key={a.slug} className="flex justify-between gap-3 px-4 py-3">
-                        <div className="min-w-0">
-                          <Link href={`/projects/${a.projectSlug}`} className="font-semibold hover:text-accent">
-                            {a.name}
-                          </Link>
-                          {a.description && <p className="line-clamp-2 text-sm text-muted">{a.description}</p>}
-                        </div>
-                        <span className="font-mono text-xs whitespace-nowrap text-accent">{a.autonomo}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              ))}
-              <p className="border-t border-line px-4 py-3 font-mono text-xs text-muted">Prices in $AUTONOMO, per call</p>
-            </aside>
-          )
-        ) : (
-          <aside className="sticky top-24 hidden min-w-0 rounded-lg border border-line bg-surface lg:block">
-            <h2 className="heading border-b border-line px-4 py-4 text-2xl">This conversation</h2>
-            <div className="px-4 py-4">
-              <p className="font-mono text-xs tracking-[0.1em] text-muted uppercase">Spent so far</p>
-              <p className="mt-0.5 font-display text-6xl leading-none font-bold text-accent">{spent.toLocaleString("en-US")}</p>
-              <p className="mt-1 font-mono text-xs text-muted">
-                $AUTONOMO · {paid.length} {paid.length === 1 ? "call" : "calls"} settled
-              </p>
-            </div>
-            {callsNow !== null && (
-              <div className="flex justify-between gap-3 border-t border-line px-4 py-3.5">
-                <span className="text-sm text-muted">Calls for this question</span>
-                <span className="font-mono text-xs">
-                  {callsNow} of {MAX_PAID_CALLS} max
-                </span>
-              </div>
-            )}
-            <div className="flex justify-between gap-3 border-t border-line px-4 py-3.5">
-              <span className="text-sm text-muted">Free questions left today</span>
-              <span className="font-mono text-xs">{freeLabel}</span>
-            </div>
-            {orbioLeft !== null && (
-              <div className="flex justify-between gap-3 border-t border-line px-4 py-3.5">
-                <span className="text-sm text-muted">Left today on your Orbio balance</span>
-                <span className="font-mono text-xs">{orbioLeft}</span>
-              </div>
-            )}
-            <div className="border-t border-line px-4 py-3.5">
-              <button
-                type="button"
-                onClick={startOver}
-                disabled={busy}
-                className="min-h-11 w-full rounded-md border border-line text-sm hover:border-accent hover:text-accent disabled:opacity-50"
-              >
-                Start a new conversation
-              </button>
-            </div>
-            <div className="border-t border-line px-4 py-4">
-              <p className="font-semibold">Want the agent to pick your API?</p>
-              <p className="mt-1 text-sm text-muted">List it on Autonomo and accept $AUTONOMO.</p>
-              <Link href="/dashboard" className="mt-2 inline-block text-sm text-accent underline">
-                List your API
-              </Link>
-            </div>
-          </aside>
+      <div className="mt-8 space-y-2 text-base text-muted">
+        {!paymentsOn && !sample && <p>In this preview the agent reads live prices but doesn&apos;t pay yet, so it can&apos;t answer with a receipt.</p>}
+        <p>
+          Questions and answers are kept for about 24 hours for follow-ups and go to our AI provider
+          {orbioOn ? ", or to Orbio once you sign in with it" : ""}, so don&apos;t include anything private. Answers can be wrong and
+          aren&apos;t financial advice.
+        </p>
+        {view === "start" && (
+          <p>
+            Want your API on this wall?{" "}
+            <Link href="/dashboard" className="text-ink underline decoration-faint underline-offset-4 hover:decoration-ink">
+              List it on Autonomo
+            </Link>
+          </p>
         )}
-      </div>
+        {view === "start" && !orbio.notice && !needOrbio && !research.needOrbio && orbioBox}
       </div>
     </div>
   );
 }
 
-function TurnView({ turn }: { turn: Turn }) {
-  const working = turn.state === "working";
-  const waiting = working && !turn.calls.length && !turn.text;
-  // Once finished, the receipt covers what was paid, so only calls that stopped stay listed.
-  const calls = working ? turn.calls : turn.calls.filter((c) => c.state === "fail");
+/** Local development only: one button for each state of the page. Nothing is paid (src/lib/agent/ask-sample.ts). */
+function SampleHelp({ onAsk, onReport }: { onAsk: (question: string) => void; onReport: (token: string) => void }) {
+  const asks = ["Is $SFROG safe, and who holds it?", "Make the second API fail", "Say hello without paying"];
+  const chip = "min-h-9 rounded-md border border-line px-3 text-sm hover:border-accent hover:text-accent";
   return (
-    <li className="space-y-4 pt-7 first:pt-0">
-      <div>
-        <p className="font-mono text-xs tracking-[0.14em] text-muted uppercase">You</p>
-        <p className="mt-1.5 text-xl font-semibold [overflow-wrap:anywhere]">{turn.question}</p>
-      </div>
-
-      <div>
-        <p className="font-mono text-xs tracking-[0.14em] text-accent uppercase">Agent</p>
-        {waiting && <p className="mt-2 text-muted">Thinking…</p>}
-
-        {calls.length > 0 && (
-          <ol className="mt-3 divide-y divide-line rounded-lg border border-line bg-surface">
-            {calls.map((c) => (
-              <li key={c.id} className={`flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3.5 ${c.state === "quoting" || c.state === "paying" ? "bg-accent-soft" : ""}`}>
-                <CallMark state={c.state} />
-                <div className="min-w-48 flex-1">
-                  <p className="font-semibold">{c.api}</p>
-                  <p className="text-sm text-muted">{c.detail}</p>
-                </div>
-                {c.receipt && <span className="font-mono text-xs text-accent">{c.receipt.amount} $AUTONOMO</span>}
-                {c.receipt?.explorer && c.receipt.tx && (
-                  <a href={c.receipt.explorer} target="_blank" rel="noopener noreferrer" className="font-mono text-xs text-accent underline">
-                    {shortTx(c.receipt.tx)}
-                  </a>
-                )}
-              </li>
-            ))}
-          </ol>
-        )}
-
-        {turn.text && <p className="mt-2 text-lg [overflow-wrap:anywhere] whitespace-pre-line">{plainAnswer(turn.text)}</p>}
-        {turn.state === "fail" && <p className="mt-2 text-warn">{turn.failure}</p>}
-      </div>
-
-      {!working && turn.receipts.length > 0 && <Receipt receipts={turn.receipts} />}
-      {turn.state === "answer" && !turn.receipts.length && <p className="font-mono text-xs text-muted">No payment needed for this one</p>}
-    </li>
-  );
-}
-
-function CallMark({ state }: { state: Call["state"] }) {
-  if (state === "done") return <span className="w-5 text-center text-lg text-green-600 dark:text-green-400" aria-label="Paid">✓</span>;
-  if (state === "fail") return <span className="w-5 text-center text-lg text-warn" aria-label="Stopped">✗</span>;
-  return <span className="h-5 w-5 flex-none animate-spin rounded-full border-2 border-accent border-t-transparent" aria-label="Working" />;
-}
-
-function Receipt({ receipts }: { receipts: AgentReceipt[] }) {
-  const total = receipts.reduce((sum, r) => sum + amountOf(r), 0);
-  return (
-    <div className="rounded-lg border border-line bg-surface">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-dashed border-faint px-4 py-3">
-        <span className="rounded-sm bg-brand px-2 py-0.5 font-mono text-xs font-medium tracking-[0.1em] text-on-brand uppercase">Receipt</span>
-        <span className="font-mono text-xs text-muted">Robinhood Chain</span>
-      </div>
-      <ul className="space-y-1.5 px-4 py-3">
-        {receipts.map((r, i) => (
-          <li key={i} className="flex flex-wrap items-baseline gap-x-3 gap-y-0.5">
-            <span className="min-w-36 flex-1 font-semibold">{r.api}</span>
-            {r.explorer && r.tx && (
-              <a href={r.explorer} target="_blank" rel="noopener noreferrer" className="font-mono text-xs text-accent underline">
-                {shortTx(r.tx)}
-              </a>
-            )}
-            <span className="min-w-10 text-right font-mono text-xs">{r.amount}</span>
-          </li>
+    <div className="mt-8 rounded-lg border border-dashed border-faint p-4">
+      <p className="text-base">
+        <b className="font-semibold">Local preview.</b> <span className="text-muted">Answers and reports are made up, and nothing is paid. Try each state:</span>
+      </p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        {asks.map((q) => (
+          <button key={q} type="button" className={chip} onClick={() => onAsk(q)}>
+            {q}
+          </button>
         ))}
-      </ul>
-      <div className="flex justify-between gap-3 border-t border-dashed border-faint px-4 py-3 font-mono text-xs">
-        <span className="text-muted uppercase">Total</span>
-        <span className="font-medium text-accent">{total.toLocaleString("en-US")} $AUTONOMO</span>
+        {SAMPLES.map(([text, token]) => (
+          <button key={text} type="button" className={chip} onClick={() => onReport(token)}>
+            Report: {text}
+          </button>
+        ))}
       </div>
     </div>
+  );
+}
+
+function TurnView({
+  turn,
+  apis,
+  label,
+  titleRef,
+}: {
+  turn: Turn;
+  apis: WallApi[];
+  label: (api: string) => string;
+  titleRef?: React.Ref<HTMLHeadingElement>;
+}) {
+  const working = turn.state === "working";
+  const stopped = turn.calls.filter((c) => c.state === "fail");
+  return (
+    <li className="border-t border-line pt-8 first:border-t-0 first:pt-0">
+      <h2 ref={titleRef} tabIndex={-1} className="heading section-title scroll-mt-28 outline-none! [overflow-wrap:anywhere]">
+        {titleOf(turn.question)}
+      </h2>
+      {working && !turn.text && (
+        <p role="status" className="mt-3 text-lg text-muted">
+          {progressOf(turn, label)}
+        </p>
+      )}
+      <div aria-live="polite" aria-busy={working}>
+        {turn.text && <p className="mt-4 max-w-4xl text-xl leading-relaxed [overflow-wrap:anywhere] whitespace-pre-line">{plainAnswer(turn.text)}</p>}
+        {turn.state === "fail" && <p className="mt-4 max-w-4xl text-xl leading-relaxed text-warn">{turn.failure}</p>}
+      </div>
+      {working ? (
+        <div className="mt-6">
+          <WorkingWall apis={apis} lights={lightsOf(turn)} />
+        </div>
+      ) : (
+        <div className="mt-6 space-y-3">
+          <PaidTiles apis={apis} receipts={turn.receipts} title="Paid for this answer:" />
+          {stopped.map((c) => (
+            <p key={c.id} className="text-base text-muted">
+              <b className="font-semibold text-warn">{label(c.api)} stopped.</b> {c.detail}
+            </p>
+          ))}
+          {turn.state === "answer" && !turn.receipts.length && <p className="text-base text-muted">This answer needed no payment.</p>}
+        </div>
+      )}
+    </li>
   );
 }

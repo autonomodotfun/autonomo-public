@@ -311,3 +311,57 @@ textarea:focus-visible {
     animation-delay: 0.24s;
   }
 }
+
+/*
+ * The Playground's wall (src/app/playground/wall.tsx). A tile turns over to show its question, the tiles the agent
+ * didn't pick dim, and a paid one lights up.
+ */
+.wall-tile {
+  perspective: 600px;
+  border-radius: 6px;
+}
+.wall-turn {
+  position: relative;
+  display: block;
+  height: 100%;
+  transform-style: preserve-3d;
+}
+.wall-face {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+}
+.wall-back,
+.wall-tile:is(:focus-visible, [data-turned="true"]) .wall-turn {
+  transform: rotateX(180deg);
+}
+@media (hover: hover) {
+  .wall-tile:hover .wall-turn {
+    transform: rotateX(180deg);
+  }
+}
+.wall-dim {
+  opacity: 0.32;
+}
+@media screen and (prefers-reduced-motion: no-preference) {
+  .wall-turn {
+    transition: transform 0.32s cubic-bezier(0.3, 0.7, 0.3, 1);
+  }
+  .wall-dim {
+    animation: wall-dim 0.5s ease-out backwards;
+  }
+  .wall-lit {
+    animation: wall-lit 0.35s ease-out backwards;
+  }
+}
+@keyframes wall-dim {
+  from {
+    opacity: 1;
+  }
+}
+@keyframes wall-lit {
+  from {
+    transform: scale(0.94);
+    filter: brightness(1.5);
+  }
+}

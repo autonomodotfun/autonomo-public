@@ -3,7 +3,8 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { AGENT_TOOLS, UNTRUSTED_TEXT_TOOLS } from "@/lib/agent/agent-tools";
+import { chartForModel, gpuSizeForModel, newsForModel, shorten, swapForModel } from "@/lib/agent/agent-answers";
+import { AGENT_SLUGS, AGENT_TOOLS, ToolInputError, toolDefinitions, UNTRUSTED_TEXT_TOOLS } from "@/lib/agent/agent-tools";
 import { answerFrom, exampleQuestion, gatewayPath, intentKeywords } from "@/lib/agent/playground";
 import EXAMPLES from "@/lib/gateway/bazaar-examples.json";
 
@@ -41,7 +42,7 @@ function bigHoldersAnswer() {
 test("a full Holders & Bundles answer is shortened to fit, keeping the flags, the summary and the largest holders", () => {
   const full = bigHoldersAnswer();
   assert.ok(JSON.stringify(full).length > 8_000, "the sample is big enough to have been cut before");
-  const short = AGENT_TOOLS.holders_bundles.forModel!(full) as ReturnType<typeof bigHoldersAnswer> & Record<string, unknown>;
+  const short = AGENT_TOOLS.holders_bundles.forModel!(full, {}) as ReturnType<typeof bigHoldersAnswer> & Record<string, unknown>;
   assert.ok(JSON.stringify(short).length < 8_000, `fits under the cut: ${JSON.stringify(short).length} characters`);
   assert.deepEqual(short.flags, full.flags);
   assert.deepEqual(short.summary, full.summary);
@@ -56,8 +57,8 @@ test("a full Holders & Bundles answer is shortened to fit, keeping the flags, th
 
 test("anything that isn't a Holders & Bundles answer passes through the trim unchanged", () => {
   const error = { error: "not_found", message: "No token found at this address on Robinhood Chain." };
-  assert.equal(AGENT_TOOLS.holders_bundles.forModel!(error), error);
-  assert.equal(AGENT_TOOLS.holders_bundles.forModel!("text"), "text");
+  assert.equal(AGENT_TOOLS.holders_bundles.forModel!(error, {}), error);
+  assert.equal(AGENT_TOOLS.holders_bundles.forModel!("text", {}), "text");
 });
 
 test("a page's long lists are cut for the model, with a count of what was left out, and its text is whole", () => {
@@ -68,7 +69,7 @@ test("a page's long lists are cut for the model, with a count of what was left o
     addresses: { count: 30, list: Array.from({ length: 30 }, (_, i) => ({ address: `0x${String(i).padStart(40, "0")}`, in: ["link"] })) },
     flags: [{ code: "several_addresses", severity: "info", text: "…" }],
   };
-  const short = AGENT_TOOLS.page_reader.forModel!(page) as typeof page & { links: { listNotShown: number }; addresses: { listNotShown: number } };
+  const short = AGENT_TOOLS.page_reader.forModel!(page, {}) as typeof page & { links: { listNotShown: number }; addresses: { listNotShown: number } };
   assert.equal(short.text, page.text);
   assert.equal(short.links.list.length, 20);
   assert.equal(short.links.listNotShown, 60);
@@ -79,15 +80,185 @@ test("a page's long lists are cut for the model, with a count of what was left o
   assert.equal(short.headings.length, 15);
   assert.deepEqual(short.flags, page.flags);
   const error = { error: "page_error", message: "The page answered 404." };
-  assert.equal(AGENT_TOOLS.page_reader.forModel!(error), error);
+  assert.equal(AGENT_TOOLS.page_reader.forModel!(error, {}), error);
   // An answer from before these lists existed passes through with empty ones.
-  const old = AGENT_TOOLS.page_reader.forModel!({ url: "https://a.b/", text: "hello" }) as { links: { list: unknown[] } };
+  const old = AGENT_TOOLS.page_reader.forModel!({ url: "https://a.b/", text: "hello" }, {}) as { links: { list: unknown[] } };
   assert.deepEqual(old.links.list, []);
 });
 
-test("only the two long answers are trimmed, and the two outside checks are treated as untrusted text", () => {
-  assert.deepEqual(Object.entries(AGENT_TOOLS).filter(([, t]) => t.forModel).map(([n]) => n), ["holders_bundles", "page_reader"]);
-  assert.ok(UNTRUSTED_TEXT_TOOLS.has("endpoint_health") && UNTRUSTED_TEXT_TOOLS.has("website_check"));
+// The gateways listed with a $AUTONOMO price on Dec 24, 2026.
+const LISTED = [
+  "new-launches", "token-lookup", "token-risk", "holders-bundles", "buyers-sellers", "token-report", "insider-check", "safe-swap", "pool-depth", "token-chart",
+  "stock-token-gap", "stock-company", "address-profile", "wallet-check", "wallet-portfolio", "trader-profile", "dev-wallet", "tx-preview", "tx-explainer",
+  "payment-check", "gas-now", "endpoint-health", "website-check", "page-reader", "tokyo-futuro-job-finder", "stoa-safety", "stoa-quote", "paparazzi", "latens-size", "kestrel",
+];
+
+test("the agent has a tool for all 30 listed APIs, and the model is only offered the ones that are live", () => {
+  assert.equal(LISTED.length, 30);
+  assert.deepEqual(LISTED.filter((slug) => !AGENT_SLUGS.has(slug)), []);
+  assert.equal(toolDefinitions(new Set(LISTED)).length, 30);
+  assert.deepEqual(toolDefinitions(new Set(["kestrel", "gas-now"])).map((t) => t.name), ["gas_now", "kestrel"]);
+  for (const name of Object.keys(AGENT_TOOLS)) assert.match(name, /^[a-z_]{1,64}$/);
+});
+
+const A = "0x92a99FBD386F87277b6009BFF4C56728Ec5f7354";
+const B = "0x68aa21699247a5f0b90661c50004e426507fe9f8";
+const a = A.toLowerCase();
+const USDG = "0x5fc5360d0400a0fd4f2af552add042d716f1d168";
+const AUTONOMO = "0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96";
+
+/** The path a tool builds, after checking the input the way the agent does. */
+async function pathOf(tool: string, input: Record<string, unknown>) {
+  const parsed = AGENT_TOOLS[tool].input.safeParse(input);
+  assert.ok(parsed.success, `${tool} takes ${JSON.stringify(input)}: ${parsed.success ? "" : parsed.error.message}`);
+  return AGENT_TOOLS[tool].path(parsed.data);
+}
+
+test("each new tool builds the address its API documents", async () => {
+  const cases: [string, Record<string, unknown>, string][] = [
+    ["token_report", { address: A }, `/report/${a}`],
+    ["insider_check", { address: A }, `/insider/${a}`],
+    ["insider_check", { address: A, twins: true }, `/insider/${a}?depth=full`],
+    ["buyers_sellers", { address: A }, `/buyers/${a}`],
+    ["buyers_sellers", { address: A, window: "7d" }, `/buyers/${a}?window=7d`],
+    ["pool_depth", { address: A }, `/depth/${a}`],
+    ["pool_depth", { address: A, sizes: [100, 2500] }, `/depth/${a}?sizes=100,2500`],
+    ["token_chart", { address: A }, `/chart/${a}?interval=1h&limit=48`],
+    ["token_chart", { address: A, interval: "4h", limit: 30, indicators: ["rsi", "ema20"] }, `/chart/${a}?interval=4h&limit=30&indicators=rsi,ema20`],
+    ["stoa_safety", { address: A }, `/${a}`],
+    ["stoa_quote", { token_in: "ETH", token_out: AUTONOMO, amount: "0.5" }, `/quote?chain=robinhood&sellToken=native&buyToken=${AUTONOMO}&amount=500000000000000000`],
+    ["safe_swap", { token_in: USDG, token_out: AUTONOMO, amount: "10", wallet: A }, `/swap/quote?token_in=${USDG}&token_out=${AUTONOMO}&amount_in=10000000&taker=${a}`],
+    ["stock_token_gap", { stock: "aapl" }, "/gap?symbol=AAPL"],
+    ["stock_token_gap", { stock: A }, `/gap/${a}`],
+    ["stock_company", { stock: "TSLA" }, "/company?symbol=TSLA"],
+    ["address_profile", { address: A, chain: "base" }, `/address/${a}?chain=base`],
+    ["address_profile", { address: A }, `/address/${a}`],
+    ["wallet_check", { address: A }, `/wallet-check/${a}`],
+    ["trader_profile", { address: A }, `/trader/${a}`],
+    ["kestrel", { address: A }, `/${a}`],
+    ["paparazzi_news", {}, ""],
+    ["paparazzi_news", { about: "stock tokens" }, "?q=stock%20tokens"],
+    ["gpu_sizer", { model: "llama-3.3-70b" }, "?model=llama-3.3-70b&quant=q4_k_m&mode=inference&ctx=32768&hours=4"],
+  ];
+  for (const [tool, input, path] of cases) assert.equal(await pathOf(tool, input), path, tool);
+});
+
+test("inputs that could reach another address, spend on a wrong amount or carry a written transaction are refused", async () => {
+  const refused: [string, Record<string, unknown>][] = [
+    ["kestrel", { address: `${A}/../../pay` }],
+    ["token_report", { address: A, chain: "base" }],
+    ["pool_depth", { address: A, sizes: [1] }],
+    ["token_chart", { address: A, indicators: ["ema1"] }],
+    ["token_chart", { address: A, indicators: ["rsi&limit=500"] }],
+    ["stock_company", { stock: "AAPL&x=1" }],
+    ["stoa_quote", { token_in: "ETH", token_out: A, amount: "0" }],
+    ["stoa_quote", { token_in: "ETH", token_out: A, amount: "-1" }],
+    ["safe_swap", { token_in: "ETH", token_out: A, amount: "1" }],
+    ["gpu_sizer", { model: "llama&hours=1" }],
+    ["tx_preview", { from: A, calls: [{ to: B, data: "0x123", value: "0" }] }],
+  ];
+  for (const [tool, input] of refused) assert.equal(AGENT_TOOLS[tool].input.safeParse(input).success, false, `${tool} ${JSON.stringify(input)}`);
+  await assert.rejects(pathOf("stoa_quote", { token_in: "ETH", token_out: "ETH", amount: "1" }), ToolInputError);
+  await assert.rejects(pathOf("safe_swap", { token_in: USDG, token_out: A, amount: "1.0000001", wallet: A }), /more decimals/);
+});
+
+test("Tx Preview encodes a transfer itself, or passes on the call the reader gave, never both", async () => {
+  const sent = async (input: Record<string, unknown>) => JSON.parse(Buffer.from((await pathOf("tx_preview", input)).slice("/preview?request=".length), "base64url").toString());
+  // The same request the question "0x… sends 0.01 USDG to 0x…" makes.
+  assert.equal(await pathOf("tx_preview", { from: A, transfers: [{ token: "USDG", to: B, amount: "0.01" }] }), gatewayPath("tx-preview", exampleQuestion("tx-preview", "")));
+  assert.deepEqual(await sent({ from: A, transfers: [{ token: "ETH", to: B, amount: "0.5" }] }), { chain: "robinhood", from: a, calls: [{ to: B, data: "0x", value: "500000000000000000" }] });
+  const usdc = await sent({ from: A, chain: "base", transfers: [{ token: "USDC", to: B, amount: "2.5" }] });
+  assert.equal(usdc.chain, "base");
+  assert.equal(usdc.calls[0].to, "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913");
+  assert.ok(usdc.calls[0].data.endsWith((2_500_000).toString(16)));
+  const own = [{ to: B, data: "0x12345678", value: "7" }];
+  assert.deepEqual((await sent({ from: A, calls: own })).calls, own);
+  await assert.rejects(pathOf("tx_preview", { from: A }), /one of the two/);
+  await assert.rejects(pathOf("tx_preview", { from: A, calls: own, transfers: [{ token: "ETH", to: B, amount: "1" }] }), /one of the two/);
+  await assert.rejects(pathOf("tx_preview", { from: A, transfers: [{ token: "USDC", to: B, amount: "1" }] }), /USDC is on Base/);
+  await assert.rejects(pathOf("tx_preview", { from: A, chain: "base", transfers: [{ token: "USDG", to: B, amount: "1" }] }), /On Base only/);
+});
+
+/** An example answer with each of its lists grown to `n` rows, as a busy token or wallet would give. */
+function grown(v: unknown, n: number): unknown {
+  if (Array.isArray(v)) return v.length && typeof v[0] === "object" ? Array.from({ length: n }, (_, i) => grown(v[i % v.length], 3)) : v;
+  return v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, grown(x, n)])) : v;
+}
+
+test("a long answer from any of the new APIs fits what the model reads, with what matters most first", async () => {
+  const first: Record<string, string> = {
+    token_report: "verdict", insider_check: "verdict", buyers_sellers: "symbol", pool_depth: "token", token_chart: "chain", stock_company: "company",
+    address_profile: "summary", wallet_check: "summary", trader_profile: "wallet", tx_preview: "explanation",
+  };
+  for (const [tool, key] of Object.entries(first)) {
+    const full = grown((EXAMPLES as Record<string, unknown>)[AGENT_TOOLS[tool].slug], 25);
+    const short = await AGENT_TOOLS[tool].forModel!(full, {});
+    const size = JSON.stringify(short).length;
+    assert.ok(size < 8_000, `${tool}: ${size} characters of ${JSON.stringify(full).length}`);
+    assert.equal(Object.keys(short as object)[0], key, tool);
+    const error = { error: "not_found", message: "Nothing here." };
+    assert.equal(await AGENT_TOOLS[tool].forModel!(error, {}), error, tool);
+  }
+  const buyers = (await AGENT_TOOLS.buyers_sellers.forModel!(grown(EXAMPLES["buyers-sellers"], 10), {})) as { top_buyers: unknown[]; top_buyersNotShown: number };
+  assert.deepEqual([buyers.top_buyers.length, buyers.top_buyersNotShown], [5, 5]);
+  // Cut once by its own list and again to fit: the count still says how many there were.
+  const long = { notes: Array.from({ length: 40 }, (_, i) => `${i} ${"word ".repeat(60)}`), few: [1, 2] };
+  const cut = shorten({ lists: { notes: 30 } })(long) as { notes: string[]; notesNotShown: number; few: number[] };
+  assert.equal(cut.notes.length + cut.notesNotShown, 40);
+  assert.ok(cut.notes.length < 30 && cut.notes[0].startsWith("0 "));
+  assert.deepEqual(cut.few, [1, 2]);
+});
+
+test("a chart keeps its newest candles and says what happened over all of them", () => {
+  const candles = Array.from({ length: 200 }, (_, i) => ({ time: `t${i}`, open: i + 1, high: i + 2, low: i === 3 ? 0.5 : i + 1, close: i + 2, volume_usd: 10, trades: 1 }));
+  const short = chartForModel({ interval: "1h", candles, indicators: { rsi: candles.map((_, i) => i) } }) as {
+    over_all_candles: Record<string, unknown>;
+    newest_candles: unknown[][];
+    indicators_newest_values: { rsi: number[] };
+  };
+  assert.deepEqual(short.over_all_candles, { count: 200, from: "t0", to: "t199", high: 201, low: 0.5, change_pct: 20000, volume_usd: 2000 });
+  assert.equal(short.newest_candles.length, 48);
+  assert.equal(short.newest_candles.at(-1)![0], "t199");
+  assert.equal(short.indicators_newest_values.rsi.at(-1), 199);
+});
+
+test("a swap's amount out is given in whole tokens, never guessed when the token's decimals can't be read", async () => {
+  const quote = { quote_id: "secret", verdict: "caution", flags: [], expected_out: "1500000", min_out: "1485000", next: "Build it" };
+  const fields: [string, string][] = [["expected_out", "out"], ["min_out", "least"]];
+  const short = (await swapForModel(fields, async () => 6)(quote, { token_out: USDG })) as Record<string, unknown>;
+  assert.deepEqual([short.out, short.least, short.quote_id, short.next], ["1.5", "1.485", undefined, undefined]);
+  // Stoa may nest its quote one level down.
+  assert.equal(((await swapForModel([["amountOut", "out"]], async () => 18)({ quote: { amountOut: "2000000000000000000" } }, { token_out: A })) as { out: string }).out, "2");
+  const unread = (await swapForModel(fields, async () => Promise.reject(new Error("rpc")))(quote, { token_out: A })) as Record<string, unknown>;
+  assert.equal(unread.out, undefined);
+  assert.match(String(unread.amounts_note), /smallest unit/);
+});
+
+test("the agent is told when Latens answered for another model or setting than the one asked about", () => {
+  const answer = (input: object) => ({ input, vram_breakdown: { total_required_vram_gb: 62.5 }, ecosystem_token: { symbol: "$LTNS" }, matches: Array.from({ length: 20 }, () => ({ provider_display_name: "Vast.ai", hourly_compute_usd: 0.4 })) });
+  const used = { presetId: "llama-3.3-70b", workload: "inference", quantization: "q4_k_m", contextTokens: 32768, durationHours: 4 };
+  const right = gpuSizeForModel(answer(used), { model: "llama-3.3-70b", quant: "q4_k_m", mode: "inference" }) as Record<string, unknown> & { offers: unknown[] };
+  assert.equal(right.warning, undefined);
+  assert.equal(right.offers.length, 6);
+  assert.equal(right.offersNotShown, 14);
+  assert.ok(!JSON.stringify(right).includes("LTNS"));
+  const wrong = gpuSizeForModel(answer(used), { model: "qwen3-32b", context: 8192 }) as { warning: string };
+  assert.match(wrong.warning, /model qwen3-32b became llama-3\.3-70b, context length 8192 became 32768/);
+});
+
+test("news is cut to the newest stories, wherever the answer keeps them", () => {
+  const stories = Array.from({ length: 30 }, (_, i) => ({ headline: `Story ${i}`, summary: "word ".repeat(300) }));
+  for (const answer of [stories, { stories }, { data: stories, total: 30 }]) {
+    const short = newsForModel(answer) as { stories: { headline: string; summary: string }[]; storiesNotShown: number };
+    assert.deepEqual([short.stories.length, short.stories[0].headline, short.storiesNotShown], [8, "Story 0", 22]);
+    assert.ok(JSON.stringify(short).length < 8_000);
+  }
+  assert.deepEqual(newsForModel({ error: "down" }), { error: "down" });
+});
+
+test("text from outside websites and from other teams' servers is treated as untrusted", () => {
+  for (const name of ["endpoint_health", "website_check", "token_report", "stoa_safety", "stoa_quote", "kestrel", "paparazzi_news", "gpu_sizer"]) assert.ok(UNTRUSTED_TEXT_TOOLS.has(name), name);
+  for (const name of UNTRUSTED_TEXT_TOOLS) assert.ok(AGENT_TOOLS[name], name);
 });
 
 test("each new API's example question routes to that API, with the path it needs", () => {

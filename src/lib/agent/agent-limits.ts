@@ -14,11 +14,13 @@ import { freeDaily } from "@/lib/agent/telegram";
 //   SESSION_SECRET       Keys the hash of visitor ids. Without it the agent takes no questions.
 //   AGENT_FREE_DAILY     Optional: free questions per website visitor per day (default 5).
 //   AGENT_SITE_DAILY     Optional: questions per day for everyone together, the ceiling on model costs (default 500).
-//   RESEARCH_FREE_DAILY  Optional: free token reports per website visitor per day in the Playground's Research mode
+//   RESEARCH_FREE_DAILY  Optional: free token reports per website visitor per day in the Playground
 //                        (default 3). Top holder checks have their own count of the same size.
 //   RESEARCH_SITE_DAILY  Optional: free reports and holder checks per day for everyone together (default 300).
 //   DOCS_FREE_DAILY      Optional: questions per visitor per day to the docs agent on /docs/search (default 20).
 //   DOCS_SITE_DAILY      Optional: docs agent questions per day for everyone together (default 300).
+//   AGENT_COSTLY_DAILY   Optional: how many times a day, for everyone together, the agent may pay for an API priced above
+//                        its ordinary payment limit, such as Insider Check (default 3).
 //   ORBIO_PLAYGROUND_DAILY  Optional: questions and reports a day for one Orbio account once its free ones are used,
 //                        paid from its Orbio balance (default 30). The agent's wallet still pays the APIs.
 //   ORBIO_SITE_DAILY     Optional: the same for every Orbio account together (default 300).
@@ -27,7 +29,7 @@ import { freeDaily } from "@/lib/agent/telegram";
 export type AgentSurface = "web" | "telegram";
 type CountedSurface = AgentSurface | "research" | "research-holder" | "docs" | "orbio";
 
-/** What a visitor spends in Research mode: a report, or a check of one of its top holders. */
+/** What a visitor spends on full reports: a report, or a check of one of its top holders. */
 export type ResearchKind = "report" | "holder";
 
 const KEEP_COUNTERS_DAYS = 7;
@@ -99,6 +101,17 @@ export async function reserveQuestion(surface: AgentSurface, visitorId: string):
       .catch((e) => console.error("couldn't clear old agent counters", e));
   }
   return { ok: true, subject, left: limit - used };
+}
+
+/** Counts one call to an API priced above the agent's ordinary limit. False when today's are used. */
+export async function reserveCostlyCall() {
+  const day = utcDay();
+  return (await take(`costly:${day}`, day, envLimit("AGENT_COSTLY_DAILY", 3))) !== null;
+}
+
+/** Hands back a call that wasn't paid for. */
+export async function returnCostlyCall() {
+  await giveBack(`costly:${utcDay()}`);
 }
 
 export const orbioDaily = () => envLimit("ORBIO_PLAYGROUND_DAILY", 30);

@@ -11,7 +11,8 @@ import { editMessage, esc, freeDaily, Progress, recordAnswer, sendMessage, teleg
 // In private chats every message is a question. In groups the bot only answers /ask <question>, messages that
 // mention it, and replies to its own messages, so it never talks over a conversation.
 
-export const maxDuration = 60;
+// The agent may take 100 seconds over a question (agent-ai.ts), and it has paid by then.
+export const maxDuration = 120;
 
 const SITE = (process.env.NEXT_PUBLIC_SITE_URL || "https://autonomo.fun").replace(/\/$/, "");
 const PLAYGROUND = { text: "Open the Agent Playground", url: `${SITE}/playground` };

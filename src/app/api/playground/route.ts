@@ -2,8 +2,10 @@ import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { askAgentWithLimits } from "@/lib/agent/agent-ai";
 import type { AgentEvent } from "@/lib/agent/agent-events";
+import { sampleAnswer } from "@/lib/agent/ask-sample";
 import { webVisitorId } from "@/lib/agent/agent-limits";
 import { CONNECTION_COOKIE, requestConnection } from "@/lib/agent/orbio-connect";
+import { researchSampleMode } from "@/lib/agent/research-sample";
 
 // One question can take several model turns and on-chain payments, and the first run may also send the one-time
 // Permit2 approval.
@@ -34,10 +36,12 @@ export async function POST(request: Request) {
   const visitor = webVisitorId(request.headers);
   if (tooFast(visitor)) return Response.json({ error: "Too many questions, try again in a minute." }, { status: 429 });
 
-  const body = (await request.json().catch(() => null)) as { question?: unknown; conversationId?: unknown } | null;
+  const body = (await request.json().catch(() => null)) as { question?: unknown; conversationId?: unknown; sample?: unknown } | null;
   const question = typeof body?.question === "string" ? body.question.trim().slice(0, MAX_QUESTION_CHARS) : "";
   if (question.length < 3) return Response.json({ error: "Ask a question first." }, { status: 400 });
   const conversationId = typeof body?.conversationId === "string" ? body.conversationId : null;
+  // Local development only: a made-up answer, with nothing paid and nothing counted (see ask-sample.ts).
+  const sample = body?.sample === true && researchSampleMode(true);
   const { connection, cookie } = await requestConnection((await cookies()).get(CONNECTION_COOKIE)?.value);
   const orbio = connection ? { token: connection.at, sub: connection.sub } : null;
 
@@ -51,7 +55,8 @@ export async function POST(request: Request) {
       };
       const keepAlive = setInterval(() => send({ type: "ping" }), PING_MS);
       try {
-        await askAgentWithLimits("web", visitor, question, send, { conversationId, orbio });
+        if (sample) await sampleAnswer(question, send);
+        else await askAgentWithLimits("web", visitor, question, send, { conversationId, orbio });
       } finally {
         clearInterval(keepAlive);
       }

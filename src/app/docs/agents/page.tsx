@@ -262,9 +262,10 @@ export default function AgentsGuidePage() {
           questions a day.
         </p>
         <p>
-          Its <Link href="/playground?mode=research">Research a token</Link> tab is the research agent: paste a token and it pays Token
-          Risk, Dev Wallet Tracker, Holders &amp; Bundles, Tx Explainer and Wallet Portfolio one after another, then writes one
-          report on the token, what its creator did, who really holds it, its launch and its largest holder.
+          Paste a token address instead of a question and you get{" "}
+          <Link href="/playground?mode=research">a full report</Link>: the agent pays Risk Checker, Dev Wallet Tracker,
+          Holders &amp; Bundles, Tx Explainer and Wallet Portfolio one after another, then writes up the token, what its
+          creator did, who really holds it, its launch and its largest holder.
         </p>
         <p>
           <b>The Autonomo agent bot</b> does the same in Telegram. Message{" "}

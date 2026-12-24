@@ -176,7 +176,7 @@ export function sampleDeps(token: string): ResearchDeps {
     gateway: async (slug) => ({
       name:
         {
-          "token-risk": "Token Risk",
+          "token-risk": "Risk Checker",
           "dev-wallet": "Dev Wallet Tracker",
           "holders-bundles": "Holders & Bundles",
           "tx-explainer": "Tx Explainer",

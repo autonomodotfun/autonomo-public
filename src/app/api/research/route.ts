@@ -10,7 +10,7 @@ import { researchSampleMode, sampleDeps } from "@/lib/agent/research-sample";
 // Up to four payments one after another, a first-time Permit2 approval at most, and the written summary.
 export const maxDuration = 120;
 
-// The research agent behind the Playground's Research mode: one free token report per request, paid by the
+// The research agent behind the Playground's full reports: one free token report per request, paid by the
 // Playground's wallet, streamed to the page as NDJSON (see ResearchEvent in src/lib/agent/research.ts). Once the free
 // reports are used, a visitor signed in with Orbio keeps going: the summary is written on their Orbio balance, and the
 // Playground's wallet still pays the checks.

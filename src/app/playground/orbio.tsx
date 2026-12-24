@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 
 // Sign in with Orbio in the Playground (src/lib/agent/orbio-connect.ts). Once the free questions or reports for the day
 // are used, a visitor can connect their Orbio account and keep going: the model runs on their Orbio CREDIT balance,
-// and the agent's wallet still pays for the APIs. Ask and Research share one connection, so the Playground owns it.
+// and the agent's wallet still pays for the APIs. Questions and reports share one connection, so the Playground owns it.
 
 type Status = { enabled: boolean; connected: boolean; balanceUsd?: number | null; feePercent?: number | null };
 type Notice = "connected" | "cancelled" | "failed";
@@ -75,7 +75,7 @@ export function OrbioBox({ orbio, need, left, back, what }: { orbio: OrbioState;
   const signIn = `/api/orbio/connect?back=${encodeURIComponent(back)}`;
 
   const noticeLine = notice && (
-    <p role="status" className={`mt-3 flex items-start justify-between gap-3 rounded-md border px-3 py-2 text-sm ${notice === "connected" ? "border-accent/40 text-ink" : "border-warn/50 text-muted"}`}>
+    <p role="status" className={`mt-3 flex items-start justify-between gap-3 rounded-md border px-3 py-2 text-base ${notice === "connected" ? "border-accent/40 text-ink" : "border-warn/50 text-muted"}`}>
       <span>{NOTICES[notice]}</span>
       <button type="button" onClick={orbio.dismiss} aria-label="Dismiss" className="-my-1 min-h-8 px-1 text-faint hover:text-ink">
         ✕
@@ -92,7 +92,7 @@ export function OrbioBox({ orbio, need, left, back, what }: { orbio: OrbioState;
     return (
       <div className="mt-3">
         {noticeLine}
-        <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-xs text-muted">
+        <p className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-base text-muted">
           <span className="inline-flex items-center gap-1.5 text-ink">
             <span className="h-1.5 w-1.5 rounded-full bg-green-500" aria-hidden />
             Orbio connected
@@ -113,7 +113,7 @@ export function OrbioBox({ orbio, need, left, back, what }: { orbio: OrbioState;
     return (
       <div className="mt-1">
         {noticeLine}
-        <p className="mt-1 font-mono text-xs text-muted">
+        <p className="mt-1 text-base text-muted">
           After the free {what}, keep going on your Orbio balance.{" "}
           <a href={signIn} className="text-ink underline decoration-faint underline-offset-4 hover:decoration-ink">
             Sign in with Orbio
@@ -126,13 +126,12 @@ export function OrbioBox({ orbio, need, left, back, what }: { orbio: OrbioState;
   return (
     <div className="mt-4 rounded-lg border border-accent/50 bg-surface p-5">
       {noticeLine}
-      <p className="font-mono text-xs tracking-[0.14em] text-accent uppercase">Keep going with Orbio</p>
-      <p className="mt-2 font-semibold">Today&apos;s free {what} are used.</p>
-      <p className="mt-1 text-sm text-muted">
+      <p className="text-lg font-semibold">Today&apos;s free {what} are used.</p>
+      <p className="mt-1 text-base text-muted">
         Sign in with Orbio and the model runs on your Orbio CREDIT balance. The agent&apos;s wallet still pays for every API call, with
         the same on-chain receipts. You approve it on orbio.so and can disconnect any time.
       </p>
-      <a href={signIn} className="btn-brand mt-4 inline-flex min-h-11 w-full items-center justify-center px-5 text-sm font-semibold sm:w-auto">
+      <a href={signIn} className="btn-brand mt-4 inline-flex min-h-11 w-full items-center justify-center px-5 text-base sm:w-auto">
         Sign in with Orbio
       </a>
     </div>

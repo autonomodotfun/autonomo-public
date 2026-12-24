@@ -1,25 +1,27 @@
 "use client";
 
 import { useState } from "react";
-import { OrbioBox, type OrbioState } from "./orbio";
+import type { OrbioState } from "./orbio";
+import { PaidTiles, WorkingWall, type Lights, type WallApi } from "./wall";
 import type { CreatorRecord, HoldersCheck, LaunchCheck, Receipt, Report, ResearchEvent, ResearchStep, Verdict, WalletCheck } from "@/lib/agent/research";
 
-// The Playground's Research mode: paste a token, watch the agent pay each official API that knows something about
-// it, and read one report. The server side is /api/research and src/lib/agent/research.ts.
+// The Playground's full reports: paste a token, watch the agent pay each official API that knows something about it,
+// and read one report. The server side is /api/research and src/lib/agent/research.ts.
 
 /** The APIs one report pays, in order, for the page to show their prices before anything runs. */
 export type ResearchPrice = { step: ResearchStep; api: string; autonomo: string };
 
 type StepState = { state: "waiting" | "running" | "done" | "fail" | "skipped"; detail: string; receipt?: Receipt };
 
-const STEPS: { step: ResearchStep; title: string }[] = [
-  { step: "risk", title: "Token Risk" },
-  { step: "dev", title: "Dev Wallet Tracker: what the creator did" },
-  { step: "holders", title: "Holders & Bundles: who really holds it" },
-  { step: "launch", title: "Tx Explainer: the launch" },
-  { step: "creator", title: "Wallet Portfolio: the creator" },
-  { step: "holder", title: "Wallet Portfolio: the largest holder" },
-  { step: "summary", title: "The agent's summary" },
+/** The line above the wall while each step runs. `api` is the API's name on the wall. */
+const STEPS: { step: ResearchStep; line: (api: string) => string }[] = [
+  { step: "risk", line: (api) => `Paying ${api} for its score, holders and trading…` },
+  { step: "dev", line: (api) => `Paying ${api} to see what the creator did…` },
+  { step: "holders", line: (api) => `Paying ${api} to see who really holds it…` },
+  { step: "launch", line: (api) => `Paying ${api} to read how it launched…` },
+  { step: "creator", line: (api) => `Paying ${api} to see what the creator holds…` },
+  { step: "holder", line: (api) => `Paying ${api} to look at its largest holder…` },
+  { step: "summary", line: () => "Everything is back. Writing it up…" },
 ];
 
 type Run = {
@@ -89,7 +91,7 @@ const stopSteps = (run: Run): Run => ({
 });
 
 /** Sample-mode addresses: the last character picks the story (see src/lib/agent/research-sample.ts). */
-const SAMPLES: [string, string][] = [
+export const SAMPLES: [string, string][] = [
   ["Risky token", `0x${"1".repeat(40)}`],
   ["High risk, launch check fails", `0x${"1".repeat(39)}8`],
   ["Ordinary token", `0x${"1".repeat(39)}f`],
@@ -124,25 +126,8 @@ function age(iso: string | null) {
   return `${Math.round(minutes / 1440)} days ago`;
 }
 
-export function ResearchPanel({
-  orbio,
-  freeDaily,
-  live,
-  sample,
-  prices,
-  onAsk,
-}: {
-  /** The Playground's Orbio connection, shared with Ask mode. */
-  orbio: OrbioState;
-  freeDaily: number;
-  live: boolean;
-  /** Local development only: reports are made-up samples and nothing is paid. */
-  sample: boolean;
-  prices: ResearchPrice[];
-  /** Switches to Ask mode with a follow-up about the token ready to send. */
-  onAsk: (question: string) => void;
-}) {
-  const [draft, setDraft] = useState("");
+/** One report at a time, streamed from /api/research. The Playground owns it, so moving between views keeps it. */
+export function useResearch({ orbio, sample }: { orbio: OrbioState; sample: boolean }) {
   const [run, setRun] = useState<Run | null>(null);
   const [freeLeft, setFreeLeft] = useState<number | null>(null);
   /** Today's free reports are used, so Sign in with Orbio is offered in full. */
@@ -151,20 +136,12 @@ export function ResearchPanel({
   /** Top holders checked on request after the report, which the spent total counts too. */
   const [extraPaid, setExtraPaid] = useState<Receipt[]>([]);
   const busy = run?.state === "working";
-  const valid = /^0x[0-9a-fA-F]{40}$/.test(draft.trim());
-  const most = prices.reduce((sum, p) => sum + Number(p.autonomo.replace(/,/g, "")), 0);
 
   const update = (change: (r: Run) => Run) => setRun((r) => (r ? change(r) : r));
   const fail = (error: string) => update((r) => (r.state === "working" ? { ...stopSteps(r), state: "fail", error } : r));
 
-  function research(e: React.FormEvent) {
-    e.preventDefault();
-    if (valid) start(draft.trim());
-  }
-
   async function start(token: string) {
     if (busy) return;
-    setDraft(token);
     setRun(newRun(token));
     setExtraPaid([]);
     let connected = false;
@@ -208,169 +185,90 @@ export function ResearchPanel({
     }
   }
 
-  const started = run !== null;
   const paid = run ? [...reportPaid(run), ...extraPaid] : [];
-  const spent = paid.reduce((sum, r) => sum + amountOf(r), 0);
+  return {
+    run,
+    busy,
+    start,
+    freeLeft,
+    needOrbio,
+    orbioLeft,
+    paid,
+    /** What to call the token: its symbol once it's known. */
+    name: run ? (run.report?.symbol ? `$${run.report.symbol}` : short(run.token)) : "",
+    addPaid: (r: Receipt) => setExtraPaid((all) => [...all, r]),
+  };
+}
 
+export type Research = ReturnType<typeof useResearch>;
+
+/** What each API on the wall is doing for the report. Wallet Portfolio is paid twice, so its steps share one tile. */
+function lightsOf(run: Run, prices: ResearchPrice[]): Lights {
+  const lights: Lights = {};
+  for (const { step, api, autonomo } of prices) {
+    const s = run.steps[step];
+    if (s.state === "waiting" || s.state === "skipped") continue;
+    const paid = [...(lights[api]?.paid ?? []), ...(s.receipt ? [s.receipt] : [])];
+    const paying = s.state === "running" || lights[api]?.state === "paying";
+    lights[api] = { state: paying ? "paying" : paid.length ? "paid" : "stopped", paid, price: autonomo };
+  }
+  return lights;
+}
+
+/** A report, from its first payment to the finished page. */
+export function ResearchReport({
+  research,
+  apis,
+  prices,
+  live,
+  sample,
+}: {
+  research: Research;
+  apis: WallApi[];
+  prices: ResearchPrice[];
+  live: boolean;
+  sample: boolean;
+}) {
+  const { run, paid } = research;
+  if (!run) return null;
+  const step = STEPS.find((s) => run.steps[s.step].state === "running");
+  const api = prices.find((p) => p.step === step?.step)?.api ?? "";
+  const line = step ? step.line(apis.find((a) => a.name === api)?.label ?? api) : "Starting the report…";
   return (
-    <div className="grid items-start gap-8 lg:grid-cols-[minmax(0,1fr)_340px] lg:gap-12">
-      <section className="min-w-0">
-        {!started && (
-          <>
-            <h1 className="heading page-title">
-              Paste a token.
-              <br />
-              The agent digs.
-            </h1>
-            <p className="mt-5 max-w-2xl text-lg text-muted">
-              The research agent pays every Autonomo API that knows something about a Robinhood Chain token: its risk, what its
-              creator did, who really holds it, its launch and its largest holder. Then it writes up what it found, with an on-chain
-              receipt for each call.
-            </p>
-          </>
-        )}
-
-        <form onSubmit={research} className={`flex gap-2 rounded-lg border bg-surface p-2 ${started ? "" : "mt-8"} ${busy ? "border-line" : "border-accent"}`}>
-          <input
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            placeholder="Token address, 0x…"
-            aria-label="Token contract address"
-            spellCheck={false}
-            autoComplete="off"
-            disabled={!live || busy}
-            className="min-h-12 min-w-0 flex-1 bg-transparent px-3 font-mono text-sm outline-none placeholder:font-sans placeholder:text-base placeholder:text-muted sm:text-base"
-          />
-          <button className="btn-brand inline-flex min-h-12 items-center justify-center gap-2 px-5 sm:px-7" disabled={!live || busy || !valid}>
-            {busy && <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-on-brand border-t-transparent" />}
-            {busy ? "Researching" : started ? "Research" : "Research it"}
-          </button>
-        </form>
-        <p className="mt-2.5 font-mono text-xs text-muted">
-          {!live
-            ? "Reports aren't live right now. Ask the agent instead."
-            : sample
-              ? "Local preview: sample reports, nothing is paid"
-              : freeLeft === null
-              ? `${freeDaily} free reports a day, paid for by the agent's wallet`
-              : `${freeLeft} of ${freeDaily} free reports left today`}
-        </p>
-        {live && !sample && <OrbioBox orbio={orbio} need={needOrbio} left={orbioLeft} back="/playground?mode=research" what="reports" />}
-
-        {sample && (
-          <div className="mt-4 rounded-lg border border-dashed border-faint p-4 text-sm">
-            <p className="font-medium">Local preview</p>
-            <p className="mt-1 text-muted">
-              Sample mode: reports use made-up data, and no API, payment or model is called. Any address works; these show each kind
-              of report:
-            </p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              {SAMPLES.map(([label, token]) => (
-                <button
-                  key={label}
-                  type="button"
-                  onClick={() => start(token)}
-                  disabled={busy}
-                  className="min-h-9 rounded-md border border-line px-3 text-xs hover:border-accent hover:text-accent disabled:opacity-60"
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {run && (
-          <div className="mt-8 space-y-6" aria-live="polite">
-            <StepList run={run} />
-            {run.state === "fail" && (
-              <div className="rounded-lg border border-warn/50 bg-surface p-5">
-                <p className="font-medium text-warn">{run.report ? "The report stopped early" : "No report"}</p>
-                <p className="mt-1 text-sm text-muted">{run.error}</p>
-              </div>
-            )}
-            {run.report && (
-              <ReportView
-                key={run.report.token}
-                run={run}
-                report={run.report}
-                live={live}
-                sample={sample}
-                onAsk={onAsk}
-                onPaid={(r) => setExtraPaid((all) => [...all, r])}
-              />
-            )}
-          </div>
-        )}
-      </section>
-
-      <aside className="min-w-0 rounded-lg border border-line bg-surface lg:sticky lg:top-24">
-        {started ? (
-          <div className="px-4 py-4">
-            <p className="font-mono text-xs tracking-[0.1em] text-muted uppercase">This report spent</p>
-            <p className="mt-0.5 font-display text-6xl leading-none font-bold text-accent">{spent.toLocaleString("en-US")}</p>
-            <p className="mt-1 font-mono text-xs text-muted">
-              $AUTONOMO · {paid.length} {paid.length === 1 ? "call" : "calls"} settled
-            </p>
-          </div>
-        ) : (
-          <div className="border-b border-line px-4 py-4">
-            <h2 className="heading text-2xl">What a report pays for</h2>
-            <p className="mt-1 text-sm text-muted">One x402 payment per call, on Robinhood Chain.</p>
-          </div>
-        )}
-        <ul className={`divide-y divide-line ${started ? "border-t border-line" : ""}`}>
-          {prices.map((p) => (
-            <li key={p.step} className="flex justify-between gap-3 px-4 py-3 text-sm">
-              <span>{STEPS.find((s) => s.step === p.step)?.title ?? p.api}</span>
-              <span className="font-mono text-xs whitespace-nowrap text-accent">{p.autonomo}</span>
-            </li>
-          ))}
-        </ul>
-        {most > 0 && (
-          <p className="border-t border-line px-4 py-3 font-mono text-xs text-muted">
-            At most {most.toLocaleString("en-US")} $AUTONOMO a report. The summary costs no payment.
+    <div>
+      <h2 className="heading section-title [overflow-wrap:anywhere]">Full report on {research.name}</h2>
+      {run.state === "working" && (
+        <>
+          <p role="status" className="mt-3 text-lg text-muted">
+            {line}
           </p>
-        )}
-      </aside>
+          <div className="mt-6">
+            <WorkingWall apis={apis} lights={lightsOf(run, prices)} />
+          </div>
+        </>
+      )}
+      {run.state === "fail" && (
+        <div className="mt-6">
+          <p className="text-xl font-semibold text-warn">{run.report ? "The report stopped early" : "No report"}</p>
+          <p className="mt-1 max-w-3xl text-lg text-muted">{run.error}</p>
+        </div>
+      )}
+      {run.report && (
+        <div className="mt-8">
+          <ReportView key={run.report.token} run={run} report={run.report} live={live} sample={sample} onPaid={research.addPaid} />
+        </div>
+      )}
+      {run.state !== "working" && (
+        <div className="mt-8">
+          <PaidTiles apis={apis} receipts={paid} title="Paid for this report:" />
+        </div>
+      )}
     </div>
   );
 }
 
 /** What the report itself paid: the final list once done, or each finished step's receipt so far. */
 const reportPaid = (run: Run) => (run.state === "done" ? run.receipts : Object.values(run.steps).flatMap((s) => (s.receipt ? [s.receipt] : [])));
-
-function StepList({ run }: { run: Run }) {
-  return (
-    <ol className="divide-y divide-line rounded-lg border border-line bg-surface">
-      {STEPS.map(({ step, title }) => {
-        const s = run.steps[step];
-        return (
-          <li key={step} className={`flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 ${s.state === "running" ? "bg-accent-soft" : ""}`}>
-            <StepMark state={s.state} />
-            <div className="min-w-44 flex-1">
-              <p className={`font-semibold ${s.state === "waiting" || s.state === "skipped" ? "text-muted" : ""}`}>{title}</p>
-              {s.detail && <p className="text-sm text-muted">{s.detail}</p>}
-            </div>
-            {s.receipt && <span className="font-mono text-xs text-accent">{s.receipt.amount} $AUTONOMO</span>}
-            {s.receipt?.explorer && s.receipt.tx && (
-              <a href={s.receipt.explorer} target="_blank" rel="noopener noreferrer" className="font-mono text-xs text-accent underline">
-                tx {short(s.receipt.tx)}
-              </a>
-            )}
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
-
-function StepMark({ state }: { state: StepState["state"] }) {
-  if (state === "done") return <span className="w-5 text-center text-lg text-green-600 dark:text-green-400" aria-label="Done">✓</span>;
-  if (state === "fail") return <span className="w-5 text-center text-lg text-warn" aria-label="Stopped">✗</span>;
-  if (state === "running") return <span className="h-5 w-5 flex-none animate-spin rounded-full border-2 border-accent border-t-transparent" aria-label="Working" />;
-  return <span className="w-5 text-center text-lg text-faint" aria-label={state === "skipped" ? "Skipped" : "Waiting"}>–</span>;
-}
 
 type Holder = { kind: "idle" } | { kind: "working" } | { kind: "done"; check: WalletCheck; receipt: Receipt } | { kind: "error"; message: string };
 
@@ -379,14 +277,12 @@ function ReportView({
   report: r,
   live,
   sample,
-  onAsk,
   onPaid,
 }: {
   run: Run;
   report: Report;
   live: boolean;
   sample: boolean;
-  onAsk: (question: string) => void;
   onPaid: (receipt: Receipt) => void;
 }) {
   const v = VERDICT[r.verdict];
@@ -394,8 +290,6 @@ function ReportView({
   const title = r.symbol ? `$${r.symbol}` : short(r.token);
   const isCreator = (a: string) => !!r.creator && a.toLowerCase() === r.creator.toLowerCase();
   const largest = r.topHolders[0]?.address.toLowerCase();
-  const extraPaid = Object.values(extra).flatMap((h) => (h.kind === "done" ? [h.receipt] : []));
-  const paid = [...reportPaid(run), ...extraPaid];
 
   async function checkHolder(wallet: string) {
     const key = wallet.toLowerCase();
@@ -417,29 +311,26 @@ function ReportView({
     }
   }
 
-  const followUp = `What else should I know about ${r.symbol ? `$${r.symbol}` : "this token"} (${r.token})?`;
-
   return (
     <article className="rounded-lg border border-line bg-surface">
       <header className="flex flex-wrap items-start justify-between gap-4 border-b border-line p-5 sm:p-6">
         <div className="min-w-0">
-          <h2 className="heading text-3xl [overflow-wrap:anywhere]">{title}</h2>
-          <p className="mt-1 text-sm text-muted [overflow-wrap:anywhere]">
-            {r.name && r.name !== r.symbol ? `${r.name} · ` : ""}
+          <h3 className="heading text-2xl [overflow-wrap:anywhere]">{r.name ?? title}</h3>
+          <p className="mt-1 text-base text-muted [overflow-wrap:anywhere]">
             <span className="font-mono">{short(r.token)}</span> · launched {age(r.launchedAt)}
           </p>
         </div>
         <div className={`rounded-md border-2 px-4 py-2 text-right ${v.tone}`}>
           <p className="heading text-2xl leading-none">{v.label}</p>
-          <p className="mt-1 font-mono text-xs">risk score {r.score}</p>
+          <p className="mt-1 text-base">risk score {r.score}</p>
         </div>
       </header>
 
       {(run.summary || run.steps.summary.state === "running") && (
         <section className="border-b border-line p-5 sm:p-6">
-          <p className="font-mono text-xs tracking-[0.14em] text-accent uppercase">The agent&apos;s read</p>
+          <p className="text-base font-medium text-accent">The agent&apos;s read</p>
           {run.summary ? (
-            <p className="mt-2 text-lg [overflow-wrap:anywhere]">{run.summary}</p>
+            <p className="mt-2 max-w-4xl text-xl leading-relaxed [overflow-wrap:anywhere]">{run.summary}</p>
           ) : (
             <p className="mt-2 text-muted">Reading the results…</p>
           )}
@@ -451,10 +342,10 @@ function ReportView({
         {r.flags.length > 0 && (
           <ul className="mt-4 space-y-2">
             {r.flags.map((f) => (
-              <li key={f.text} className="flex gap-2.5 text-sm">
+              <li key={f.text} className="flex gap-2.5 text-base">
                 <span
                   aria-hidden
-                  className={`mt-1.5 size-2 shrink-0 rounded-full ${f.severity === "high" ? "bg-warn" : f.severity === "medium" ? "bg-accent" : "bg-faint"}`}
+                  className={`mt-2 size-2 shrink-0 rounded-full ${f.severity === "high" ? "bg-warn" : f.severity === "medium" ? "bg-accent" : "bg-faint"}`}
                 />
                 <span>
                   {f.text}
@@ -483,13 +374,13 @@ function ReportView({
           {!run.holders && <Fact label="Bought at launch" value={pct(r.launchBlockBuyersPercent)} />}
           {r.burnedPercent !== null && r.burnedPercent > 0 && <Fact label="Burned" value={pct(r.burnedPercent)} />}
         </dl>
-        <p className="mt-3 text-xs text-faint">Holder shares are of circulating supply; the creator&apos;s is of total supply.</p>
+        <p className="mt-3 text-base text-muted">Holder shares are of circulating supply; the creator&apos;s is of total supply.</p>
       </div>
 
       {(run.dev || run.steps.dev.state === "fail") && (
         <section className="border-t border-line p-5 sm:p-6">
           <h3 className="heading text-xl">What the creator did</h3>
-          {run.dev ? <CreatorView record={run.dev} /> : <p className="mt-2 text-sm text-muted">The creator check didn&apos;t finish: {run.steps.dev.detail}</p>}
+          {run.dev ? <CreatorView record={run.dev} /> : <p className="mt-2 text-base text-muted">The creator check didn&apos;t finish: {run.steps.dev.detail}</p>}
         </section>
       )}
 
@@ -499,7 +390,7 @@ function ReportView({
           {run.holders ? (
             <HoldersView check={run.holders} />
           ) : (
-            <p className="mt-2 text-sm text-muted">The holders check didn&apos;t finish: {run.steps.holders.detail}</p>
+            <p className="mt-2 text-base text-muted">The holders check didn&apos;t finish: {run.steps.holders.detail}</p>
           )}
         </section>
       )}
@@ -510,15 +401,15 @@ function ReportView({
           {run.launch ? (
             <>
               <Flags flags={run.launch.flags} empty="Nobody else bought in the launch transaction." />
-              <p className="mt-3 text-sm text-muted [overflow-wrap:anywhere]">{run.launch.summary}</p>
+              <p className="mt-3 text-base text-muted [overflow-wrap:anywhere]">{run.launch.summary}</p>
               {run.launch.explorer && (
-                <a href={run.launch.explorer} target="_blank" rel="noreferrer" className="mt-3 inline-block text-xs text-muted underline hover:text-ink">
+                <a href={run.launch.explorer} target="_blank" rel="noreferrer" className="mt-3 inline-block text-base text-muted underline hover:text-ink">
                   Launch transaction on Blockscout
                 </a>
               )}
             </>
           ) : (
-            <p className="mt-2 text-sm text-muted">The launch check didn&apos;t finish: {run.steps.launch.detail}</p>
+            <p className="mt-2 text-base text-muted">The launch check didn&apos;t finish: {run.steps.launch.detail}</p>
           )}
         </section>
       )}
@@ -529,7 +420,7 @@ function ReportView({
           {run.creator ? (
             <WalletView check={run.creator} symbol={r.symbol} />
           ) : (
-            <p className="mt-2 text-sm text-muted">The creator check didn&apos;t finish: {run.steps.creator.detail}</p>
+            <p className="mt-2 text-base text-muted">The creator check didn&apos;t finish: {run.steps.creator.detail}</p>
           )}
         </section>
       )}
@@ -540,7 +431,7 @@ function ReportView({
           {run.holder ? (
             <WalletView check={run.holder} symbol={r.symbol} />
           ) : (
-            <p className="mt-2 text-sm text-muted">The holder check didn&apos;t finish: {run.steps.holder.detail}</p>
+            <p className="mt-2 text-base text-muted">The holder check didn&apos;t finish: {run.steps.holder.detail}</p>
           )}
         </section>
       )}
@@ -554,20 +445,20 @@ function ReportView({
               const covered = isCreator(h.address) || key === largest;
               const state = extra[key] ?? { kind: "idle" };
               return (
-                <li key={key} className="px-3 py-2.5 text-sm">
+                <li key={key} className="px-3 py-2.5 text-base">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="font-mono">
                       {short(h.address)}
-                      {isCreator(h.address) && <span className="ml-2 font-sans text-xs text-muted">the creator</span>}
+                      {isCreator(h.address) && <span className="ml-2 font-sans text-base text-muted">the creator</span>}
                     </span>
                     <span className="flex items-center gap-3">
-                      <span className="font-mono text-xs">{h.percent.toFixed(1)}%</span>
+                      <span className="font-mono text-base">{h.percent.toFixed(1)}%</span>
                       {!covered && state.kind !== "done" && (
                         <button
                           type="button"
                           onClick={() => checkHolder(h.address)}
                           disabled={!live || state.kind === "working" || run.state === "working"}
-                          className="inline-flex min-h-9 items-center gap-2 rounded-md border border-line px-3 text-xs hover:border-accent hover:text-accent disabled:opacity-60"
+                          className="inline-flex min-h-9 items-center gap-2 rounded-md border border-line px-3 text-base hover:border-accent hover:text-accent disabled:opacity-60"
                         >
                           {state.kind === "working" && <span className="h-3 w-3 animate-spin rounded-full border-2 border-current border-t-transparent" />}
                           {state.kind === "working" ? "Checking…" : "Check this wallet"}
@@ -581,42 +472,18 @@ function ReportView({
               );
             })}
           </ul>
-          <p className="mt-2 text-xs text-faint">Each check is one more payment to Wallet Portfolio. Free checks are counted apart from reports.</p>
+          <p className="mt-2 text-base text-muted">Each check is one more payment to Wallet Portfolio. Free checks are counted apart from reports.</p>
         </section>
       )}
 
-      <footer className="flex flex-wrap items-start justify-between gap-3 border-t border-line px-5 py-4 text-sm text-muted sm:px-6">
-        <ul className="space-y-1">
-          {paid.map((p, i) => (
-            <li key={`${p.tx ?? p.api}-${i}`}>
-              Paid {p.amount} $AUTONOMO to {p.api}
-              {p.explorer && p.tx && (
-                <>
-                  {" · "}
-                  <a href={p.explorer} target="_blank" rel="noreferrer" className="font-mono underline hover:text-ink">
-                    tx {short(p.tx)}
-                  </a>
-                </>
-              )}
-            </li>
-          ))}
-        </ul>
-        <span className="flex flex-wrap gap-4">
-          {r.explorer && (
-            <a href={r.explorer} target="_blank" rel="noreferrer" className="underline hover:text-ink">
-              Token on Blockscout
-            </a>
-          )}
-          {run.state !== "working" && (
-            <button type="button" onClick={() => onAsk(followUp)} className="underline hover:text-ink">
-              Ask the agent about it
-            </button>
-          )}
-        </span>
+      <footer className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2 border-t border-line p-5 text-base text-muted sm:px-6">
+        <p>Read from public on-chain data. A low score doesn&apos;t make a token safe.</p>
+        {r.explorer && (
+          <a href={r.explorer} target="_blank" rel="noreferrer" className="underline hover:text-ink">
+            Token on Blockscout
+          </a>
+        )}
       </footer>
-      <p className="border-t border-line px-5 py-3 text-xs text-faint sm:px-6">
-        A heuristic from public on-chain data, not financial advice. A low score doesn&apos;t make a token safe.
-      </p>
     </article>
   );
 }
@@ -626,10 +493,10 @@ function SeverityFlags({ flags }: { flags: { severity: string; text: string }[] 
   return (
     <ul className="mt-3 space-y-2">
       {flags.map((f) => (
-        <li key={f.text} className="flex gap-2.5 text-sm">
+        <li key={f.text} className="flex gap-2.5 text-base">
           <span
             aria-hidden
-            className={`mt-1.5 size-2 shrink-0 rounded-full ${f.severity === "warn" ? "bg-warn" : f.severity === "good" ? "bg-brand" : "bg-faint"}`}
+            className={`mt-2 size-2 shrink-0 rounded-full ${f.severity === "warn" ? "bg-warn" : f.severity === "good" ? "bg-brand" : "bg-faint"}`}
           />
           <span>
             {f.text}
@@ -660,9 +527,9 @@ function CreatorView({ record: d }: { record: CreatorRecord }) {
         <Fact label="Other launches" value={count(d.otherLaunches)} />
         {d.funder && <Fact label="Its funder's launches" value={count(d.funder.launches)} />}
       </dl>
-      <p className="mt-3 text-xs text-faint">Shares are of total supply. A funder is a probable link, never proof.</p>
+      <p className="mt-3 text-base text-muted">Shares are of total supply. A funder is a probable link, never proof.</p>
       {d.explorer && (
-        <a href={d.explorer} target="_blank" rel="noreferrer" className="mt-2 inline-block text-xs text-muted underline hover:text-ink">
+        <a href={d.explorer} target="_blank" rel="noreferrer" className="mt-2 inline-block text-base text-muted underline hover:text-ink">
           Creator on Blockscout
         </a>
       )}
@@ -686,9 +553,9 @@ function HoldersView({ check: c }: { check: HoldersCheck }) {
         <Fact label="Same-block buys" value={count(c.sameBlockBuys)} />
         {c.repeatSnipers !== null && <Fact label="Repeat snipers" value={count(c.repeatSnipers)} />}
       </dl>
-      <p className="mt-3 text-xs text-faint">Shares are of total supply, across the top 30 holders. Linked wallets share a first funder: probable, never proven.</p>
+      <p className="mt-3 text-base text-muted">Shares are of total supply, across the top 30 holders. Linked wallets share a first funder: probable, never proven.</p>
       {c.explorer && (
-        <a href={c.explorer} target="_blank" rel="noreferrer" className="mt-2 inline-block text-xs text-muted underline hover:text-ink">
+        <a href={c.explorer} target="_blank" rel="noreferrer" className="mt-2 inline-block text-base text-muted underline hover:text-ink">
           Holders on Blockscout
         </a>
       )}
@@ -697,12 +564,12 @@ function HoldersView({ check: c }: { check: HoldersCheck }) {
 }
 
 function Flags({ flags, empty }: { flags: string[]; empty: string }) {
-  if (!flags.length) return <p className="mt-2 text-sm text-muted">{empty}</p>;
+  if (!flags.length) return <p className="mt-2 text-base text-muted">{empty}</p>;
   return (
     <ul className="mt-3 space-y-2">
       {flags.map((f) => (
-        <li key={f} className="flex gap-2.5 text-sm">
-          <span aria-hidden className="mt-1.5 size-2 shrink-0 rounded-full bg-accent" />
+        <li key={f} className="flex gap-2.5 text-base">
+          <span aria-hidden className="mt-2 size-2 shrink-0 rounded-full bg-accent" />
           <span>{f}</span>
         </li>
       ))}
@@ -722,7 +589,7 @@ function WalletView({ check: c, symbol }: { check: WalletCheck; symbol: string |
         <Fact label="Other new launches" value={count(c.launchCount)} />
       </dl>
       {c.launches.length > 0 && (
-        <p className="mt-3 text-xs text-muted [overflow-wrap:anywhere]">
+        <p className="mt-3 text-base text-muted [overflow-wrap:anywhere]">
           Among them:{" "}
           {c.launches.map((l, i) => (
             <span key={l.token}>
@@ -734,11 +601,11 @@ function WalletView({ check: c, symbol }: { check: WalletCheck; symbol: string |
         </p>
       )}
       {c.explorer && (
-        <a href={c.explorer} target="_blank" rel="noreferrer" className="mt-3 inline-block text-xs text-muted underline hover:text-ink">
+        <a href={c.explorer} target="_blank" rel="noreferrer" className="mt-3 inline-block text-base text-muted underline hover:text-ink">
           Wallet on Blockscout
         </a>
       )}
-      <p className="mt-2 text-xs text-faint">Covers ETH, USDG and $AUTONOMO, plus tokens it received in the last 2 days.</p>
+      <p className="mt-2 text-base text-muted">Covers ETH, USDG and $AUTONOMO, plus tokens it received in the last 2 days.</p>
     </div>
   );
 }
@@ -746,7 +613,7 @@ function WalletView({ check: c, symbol }: { check: WalletCheck; symbol: string |
 function Fact({ label, value }: { label: string; value: string }) {
   return (
     <div>
-      <dt className="text-xs text-faint">{label}</dt>
+      <dt className="text-base text-muted">{label}</dt>
       <dd className="mt-0.5 font-mono">{value}</dd>
     </div>
   );

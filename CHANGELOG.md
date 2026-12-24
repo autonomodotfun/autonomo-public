@@ -5,6 +5,16 @@ repo gets a copy of each release.
 
 ## December 24, 2026
 
+- **The Playground is one box and a wall of APIs.** Ask a question, or paste a token address in the same box for a full
+  report. Point at an API to see something you could ask it and what the call costs. While the agent works, each API it
+  pays lights up, and under the answer every one of them links to its payment on-chain.
+
+- **The Playground's agent can now use every API on Autonomo.** That is 30, up from 13. Ask it for a full report on a token,
+  who really controls a launch, who is buying and selling, what a trade would lose to slippage, a chart or a swap quote. It
+  can also say what a transaction would do before you sign it, what a wallet has traded and which approvals it left open,
+  how a tokenized stock compares with the real share, and what its company filed. APIs from other teams are in too: Stoa,
+  Kestrel, Paparazzi and Latens. The agent in our Telegram bot can use them all as well.
+
 - **Gifts under the tree.** One opens on the homepage each day from December 24 to 28, at 3 pm UTC, and each holds a new
   API your agent can call right away. On December 30 a gold gift lands for $AUTONOMO holders; it opens on January 1.
 

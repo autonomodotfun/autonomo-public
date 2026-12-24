@@ -214,7 +214,7 @@ An API's score is its answer rate (60%) and speed (30%) over its last 20 measure
 
 Code: [`src/lib/agent`](src/lib/agent), [`src/lib/docs`](src/lib/docs).
 
-The Playground and the Telegram bot share one agent. It picks an official API, reads the live price and pays in $AUTONOMO from its own wallet, with a limit per payment and per day that the model can't change. The [docs search](https://autonomo.fun/docs/search) has an agent of its own, which answers from the guides and pays nothing.
+The Playground and the Telegram bot share one agent. It picks one of the APIs listed here, reads the live price and pays in $AUTONOMO from its own wallet, with limits per payment, per question and per day that the model can't change. The [docs search](https://autonomo.fun/docs/search) has an agent of its own, which answers from the guides and pays nothing.
 
 ## Configuration
 

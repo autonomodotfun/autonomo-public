@@ -5,7 +5,7 @@ import { failureOf, orbioClient, orbioKey, orbioModel } from "@/lib/agent/orbio"
 import { payAndCall, type PayResult } from "@/lib/agent/playground-pay";
 import { listAutonomoGateways } from "@/lib/directory/queries";
 
-// The research agent, in the Agent Playground's Research mode: paste a Robinhood Chain token, get one report built
+// The research agent, behind the Agent Playground's full reports: paste a Robinhood Chain token, get one report built
 // from every official API that knows something about it, paid one call at a time from the Playground's wallet:
 //
 //   1. Token Risk: the score and warning signs, price, market cap, holders, supply and trading.
