@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { CopyButton } from "@/components/copy-button";
 import { BOXES, drawBox, drawGlow, drawShootingStar, drawTree, GOLD, GROUND, TREE_PNG, type BoxPose } from "@/components/holiday/art";
 import { clamp, dayText, OPENS_AT, stage, type TreeStage } from "@/components/holiday/stage";
+import { GiftRow, GiftWrapping } from "@/components/holiday/wrapping";
 import { JsonView } from "@/components/json-view";
 import type { Gift, Gifts } from "@/lib/gifts";
 
@@ -169,75 +170,104 @@ export function HolidayTree({ className = "" }: { className?: string }) {
         })}
       </div>
 
-      {/* A sheet from the bottom on phones, a window in the middle on wider screens. */}
+      {/* A sheet from the bottom on phones, a window in the middle on wider screens. The dialog itself can't be seen, so the
+          bow, the lights and the robot can stand out over the window's edge. */}
       <dialog
         ref={dialog}
         aria-labelledby="gift-title"
         onClose={() => setShown(null)}
         onClick={(e) => e.target === e.currentTarget && dialog.current?.close()}
-        className="gift-sheet fixed inset-x-0 top-auto bottom-0 m-0 max-h-[92dvh] w-full max-w-none overflow-y-auto rounded-t-xl border-t border-line bg-surface p-0 text-left text-ink backdrop:bg-black/70 sm:inset-0 sm:m-auto sm:h-fit sm:w-[32rem] sm:max-w-[calc(100%-2rem)] sm:rounded-xl sm:border"
+        className="gift-sheet fixed inset-x-0 top-auto bottom-0 m-0 max-h-none w-full max-w-none overflow-visible border-0 bg-transparent p-0 text-left text-ink backdrop:bg-black/70 sm:inset-0 sm:m-auto sm:h-fit sm:w-[32rem]"
       >
-        {shown !== null && gifts && <Inside i={shown} gifts={gifts} close={() => dialog.current?.close()} />}
+        {shown !== null && gifts && <Inside i={shown} gifts={gifts} opened={opened} close={() => dialog.current?.close()} />}
       </dialog>
     </div>
   );
 }
 
-/** The window: what was in the gift. */
-function Inside({ i, gifts, close }: { i: number; gifts: Gifts; close: () => void }) {
+/** The window: what was in the gift, between what is left of its wrapping. */
+function Inside({ i, gifts, opened, close }: { i: number; gifts: Gifts; opened: number[]; close: () => void }) {
   const gift: Gift | null = i === GOLD ? null : gifts.gifts[i];
   const api = gift?.state === "open" ? gift.api : null;
   const next = gifts.gifts.find((g) => g.state === "locked");
   const address = api ? `${location.host}/x/${api.slug}${api.usage}` : "";
   return (
-    <div className="p-5 sm:p-7">
-      <div className="flex items-start justify-between gap-4">
-        <p className="font-mono text-xs tracking-wide text-accent uppercase">{gift ? `Gift ${i + 1} of 5 · ${dayText(gift.day)}` : "The gold gift · for holders"}</p>
-        <button type="button" onClick={close} aria-label="Close" className="-mt-2 -mr-2 grid h-10 w-10 shrink-0 cursor-pointer place-items-center rounded-md text-muted hover:bg-bg hover:text-ink">
-          <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden>
-            <path d="M6 6l12 12M18 6 6 18" />
-          </svg>
-        </button>
-      </div>
-      {api ? (
-        <>
-          <h2 id="gift-title" className="heading mt-2 text-[2rem] leading-tight tracking-[-0.03em]">
-            {api.name}
-          </h2>
-          <p className="mt-2 text-muted">{api.line}</p>
-          <div className="mt-5 flex h-11 items-center gap-3 rounded-lg border border-line bg-bg pr-2 pl-4">
-            <code className="min-w-0 flex-1 overflow-x-auto font-mono text-[13px] whitespace-nowrap [scrollbar-width:none]">
-              <span className="font-medium text-accent">GET</span> {address}
-            </code>
-            <CopyButton text={`https://${address}`} label={`Copy ${api.name}'s address`} className="shrink-0 cursor-pointer rounded-md border border-line bg-surface px-2.5 py-1 text-xs text-muted hover:text-ink" />
-          </div>
-          {api.example && <JsonView text={api.example} className="mt-3 max-h-48 rounded-lg border border-line px-4 py-3" />}
-          <div className="mt-6 flex flex-wrap items-center justify-between gap-4">
-            <p className="font-mono text-[15px] leading-tight font-medium">
-              {api.price} a call
-              {api.tokens && <span className="block text-xs font-normal text-muted">or {api.tokens}</span>}
-            </p>
-            <div className="flex gap-2">
-              <Link href={api.page} className="flex h-11 items-center rounded-md border border-line px-4 text-sm hover:border-faint">
-                How it works
-              </Link>
-              {api.official && (
-                <Link href="/playground" className="btn-brand flex h-11 items-center px-5 text-sm">
-                  Try it
-                </Link>
+    <div className="relative">
+      <GiftWrapping gift={i} />
+      {/* What is inside scrolls when it doesn't fit, under the torn paper. Room is kept above for the robot. */}
+      <div className="flex max-h-[max(min(20rem,92dvh),calc(100dvh-5.75rem))] flex-col rounded-t-xl border-t border-line bg-surface sm:max-h-[max(min(20rem,92dvh),calc(100dvh-11.5rem))] sm:rounded-xl sm:border">
+        <div className="relative z-20 flex h-25 shrink-0 items-start justify-between pt-11 pr-3.5 pl-4 sm:pl-6">
+          <p className="-rotate-4 bg-paper py-2 pr-3.5 pl-6.5 font-mono text-xs leading-snug font-medium text-paper-ink [clip-path:polygon(12px_0,100%_0,100%_100%,12px_100%,0_50%)] before:absolute before:top-1/2 before:left-3 before:-mt-[3px] before:h-1.5 before:w-1.5 before:bg-paper-muted">
+            {gift ? `Gift ${i + 1} of 5` : "The gold gift"}
+            <span className="block text-paper-muted">{gift ? dayText(gift.day) : "For holders"}</span>
+          </p>
+          <button type="button" onClick={close} aria-label="Close" className="grid h-10 w-10 shrink-0 cursor-pointer place-items-center rounded-md bg-bg/90 text-ink hover:bg-bg">
+            <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden>
+              <path d="M6 6l12 12M18 6 6 18" />
+            </svg>
+          </button>
+        </div>
+        <div className="min-h-0 overflow-y-auto px-5 pt-9 pb-10 sm:px-7 sm:pb-11">
+          {api ? (
+            <>
+              <h2 id="gift-title" className="heading text-[2rem] leading-tight tracking-[-0.03em]">
+                {api.name}
+              </h2>
+              <p className="mt-2 text-muted">{api.line}</p>
+              <div className="mt-5 flex h-11 items-center gap-3 rounded-lg border border-line bg-bg pr-2 pl-4">
+                <code className="min-w-0 flex-1 overflow-x-auto font-mono text-[13px] whitespace-nowrap [scrollbar-width:none]">
+                  <span className="font-medium text-accent">GET</span> {address}
+                </code>
+                <CopyButton text={`https://${address}`} label={`Copy ${api.name}'s address`} className="shrink-0 cursor-pointer rounded-md border border-line bg-surface px-2.5 py-1 text-xs text-muted hover:text-ink" />
+              </div>
+              {api.example && (
+                <details className="group mt-2 text-sm">
+                  <summary className="flex w-fit cursor-pointer list-none items-center gap-2 py-1 text-muted hover:text-ink [&::-webkit-details-marker]:hidden">
+                    <svg viewBox="0 0 24 24" className="h-3.5 w-3.5 group-open:rotate-90" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                      <path d="m9 5 7 7-7 7" />
+                    </svg>
+                    See an example answer
+                  </summary>
+                  <JsonView text={api.example} className="mt-2 max-h-48 rounded-lg border border-line px-4 py-3" />
+                </details>
+              )}
+              <div className="mt-5 flex flex-wrap items-center justify-between gap-4">
+                <p className="font-mono text-[15px] leading-tight font-medium">
+                  {api.price} a call
+                  {api.tokens && <span className="block text-xs font-normal text-muted">or {api.tokens}</span>}
+                </p>
+                <div className="flex gap-2">
+                  <Link href={api.page} className="flex h-11 items-center rounded-md border border-line px-4 text-sm hover:border-faint">
+                    How it works
+                  </Link>
+                  {api.official && (
+                    <Link href="/playground" className="btn-brand flex h-11 items-center px-5 text-sm">
+                      Try it
+                    </Link>
+                  )}
+                </div>
+              </div>
+            </>
+          ) : (
+            <>
+              <h2 id="gift-title" className="heading text-[2rem] leading-tight tracking-[-0.03em]">
+                {gift ? "Back in a moment." : "It's open."}
+              </h2>
+              <p className="mt-3 whitespace-pre-line text-muted">{gift ? "This one is being wrapped again." : gifts.gold.state === "open" ? gifts.gold.note : ""}</p>
+            </>
+          )}
+          {gift && (
+            <div className="mt-5 flex items-center gap-3 border-t border-line pt-4 text-[13px] text-muted sm:gap-4 sm:text-sm">
+              <GiftRow gifts={gifts.gifts.map((g, n) => ({ opened: n === i || (opened.includes(n) && g.state !== "locked"), locked: g.state === "locked" }))} />
+              {next && (
+                <p className="text-balance">
+                  Next: {dayText(next.day)}, {OPENS_AT}
+                </p>
               )}
             </div>
-          </div>
-        </>
-      ) : (
-        <>
-          <h2 id="gift-title" className="heading mt-2 text-[2rem] leading-tight tracking-[-0.03em]">
-            {gift ? "Back in a moment." : "It's open."}
-          </h2>
-          <p className="mt-3 whitespace-pre-line text-muted">{gift ? "This one is being wrapped again." : gifts.gold.state === "open" ? gifts.gold.note : ""}</p>
-        </>
-      )}
-      {gift && next && <p className="mt-6 border-t border-line pt-4 text-sm text-muted">The next one opens on {dayText(next.day)}, at {OPENS_AT}.</p>}
+          )}
+        </div>
+      </div>
     </div>
   );
 }

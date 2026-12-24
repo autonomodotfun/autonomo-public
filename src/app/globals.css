@@ -64,6 +64,11 @@ html:has(.settings-window:not([hidden])) {
   overflow: hidden;
 }
 
+/* While a gift is open the robot sits on its window (components/holiday/wrapping.tsx), so it isn't on the page as well. */
+html:has(dialog.gift-sheet[open]) .holiday-robot {
+  opacity: 0;
+}
+
 ::selection {
   background: var(--color-brand);
   color: var(--color-on-brand);

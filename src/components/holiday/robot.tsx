@@ -83,7 +83,7 @@ export function HolidayRobot() {
 
   if (hidden) return null;
   return (
-    <div ref={layer} className="pointer-events-none absolute top-0 left-0 z-30 w-full overflow-hidden print:hidden">
+    <div ref={layer} className="holiday-robot pointer-events-none absolute top-0 left-0 z-30 w-full overflow-hidden print:hidden">
       <canvas ref={canvas} aria-hidden className="absolute top-0 left-0 max-w-none" />
       <button ref={handle} type="button" aria-label="Say hi to the robot" onClick={tap} className="pointer-events-auto invisible absolute top-0 left-0 cursor-pointer touch-manipulation" />
       <div ref={bubble} aria-hidden className="invisible absolute top-0 left-0 w-max max-w-60 bg-ink px-2.5 py-1.5 font-mono text-xs leading-snug font-medium text-bg" />

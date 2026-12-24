@@ -29,6 +29,7 @@ repo gets a copy of each release.
 
 - **Gifts under the tree.** One opens on the homepage each day from December 24 to 28, at 3 pm UTC, and each holds a new
   API your agent can call right away. On December 30 a gold gift lands for $AUTONOMO holders; it opens on January 1.
+  It opens into a window in its own torn wrapping paper, with fairy lights and the agent sitting on top.
 
 - **Autonomo's agent lives on the site.** It walks around on every page except the dashboard, opens the gifts for you,
   builds snowmen, and says so when someone has just paid for an API call. It never says who paid. If your device is set to
