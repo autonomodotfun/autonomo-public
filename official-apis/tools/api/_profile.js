@@ -15,7 +15,7 @@
 
 import { formatEther, formatUnits, keccak256, parseAbi } from "viem";
 import {
-  AUTONOMO, BASE_LAUNCHPADS, blockscout, CHAINS, codeClient, ethUsd, EXECUTOR_V3, FACTORY, FACTORY_V3, FEE_ESCROWS, findLaunch, HOOK_V3, LAUNCH_RELAY, LOCKER_V3, PONS_SENDERS, hasBlockscout, kindOfCode, SPLITTER_FACTORIES,
+  AUTONOMO, BASE_LAUNCHPADS, blockscout, BOOK_FACTORY, BOOK_LAUNCHER, CHAINS, codeClient, ethUsd, EXECUTOR_V3, FACTORY, FACTORY_V3, FEE_ESCROWS, findLaunch, HOOK_V3, LAUNCH_RELAY, LAUNCHER_FACTORY, LOCKER_V3, PONS_SENDERS, hasBlockscout, kindOfCode, SPLITTER_FACTORIES,
   splittersFor, USDG, WETH,
 } from "./_lib.js";
 import { stockTokens } from "./_stocks.js";
@@ -98,6 +98,9 @@ const KNOWN = {
     [HOOK_V3]: [`${LAUNCHPAD} V3 Uniswap v4 hook`, "launchpad"],
     [EXECUTOR_V3]: [`${LAUNCHPAD} V3 pool opener`, "launchpad"],
     [LAUNCH_RELAY]: ["Launch relay for Pons V3 (not Pons's own)", "launchpad"],
+    [BOOK_LAUNCHER]: ["Shared launcher for Pons V3 (not Pons's own)", "launchpad"],
+    [LAUNCHER_FACTORY]: ["Shared launcher's factory, for Pons V3 (not Pons's own)", "launchpad"],
+    [BOOK_FACTORY]: ["Shared launcher's group factory, for Pons V3 (not Pons's own)", "launchpad"],
     ...Object.fromEntries([...PONS_SENDERS].map((x) => [x, [`${LAUNCHPAD} Launch API wallet`, "launchpad"]])),
     [FEE_ESCROWS[1]]: [`${LAUNCHPAD} V3 fee escrow`, "launchpad"],
     [USDG]: ["USDG", "token"],

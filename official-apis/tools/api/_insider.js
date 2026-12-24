@@ -22,7 +22,7 @@
 // Wallets buying in one block with no exemption, and an exempted wallet that never bought, are only "possible":
 // sniping bots land in one block too.
 
-import { blockscout, CHAINS, contractName, FACTORY, FACTORY_V3, FEE_ESCROWS, hooksOf, isWalletKind, loadPonsSenders, PLUMBING_V3, PONS_SENDERS, poolMoves, registeredCreator, relayedFor } from "./_lib.js";
+import { blockscout, BOOK_LAUNCHER, CHAINS, contractName, FACTORY, FACTORY_V3, FEE_ESCROWS, hooksOf, isWalletKind, launchedFor, loadPonsSenders, PLUMBING_V3, PONS_SENDERS, poolMoves, registeredCreator, relayedFor } from "./_lib.js";
 
 export const BUNDLE_BLOCKS = 300; // blocks after the first transfer looked at for bundles
 export const BUNDLE_MIN = 3; // wallets buying in one block before it is called a bundle
@@ -86,14 +86,17 @@ export function launchFacts(tx, logs, factory = FACTORY) {
   }
   // Who the launch was made for, when the deployer isn't a person: Pons's own wallet, which launches for everyone through its
   // Launch API, or a throwaway contract of the launch relay's. Read from the raw logs, so it doesn't rest on the explorer
-  // decoding them. `creator` stays null when Pons's wallet launched it and for whom can't be read.
+  // decoding them. `creator` stays null when the logs can't say who it was for: Pons's API on the first launchpad, and the
+  // shared launcher, whose transactions anyone can send. withCreator() asks the chain then.
   const raw = logs.map((l) => ({ address: low(l.address?.hash), topics: (l.topics ?? []).filter(Boolean), data: l.data ?? "0x" }));
   const hooks = v3 ? hooksOf(raw) : new Set();
-  const byPons = v3 && PONS_SENDERS.has(main.deployer);
-  const viaApi = byPons ? (raw.filter((l) => hooks.has(l.address)).map((l) => registeredCreator(l, main.token)).find(Boolean) ?? null) : null;
+  const byPons = PONS_SENDERS.has(main.deployer);
+  const byBook = main.deployer === BOOK_LAUNCHER;
+  const viaApi = v3 && byPons ? (raw.filter((l) => hooks.has(l.address)).map((l) => registeredCreator(l, main.token)).find(Boolean) ?? null) : null;
   const relayed = v3 && !byPons ? relayedFor(raw, main.deployer) : null;
   if (byPons) for (const x of PONS_SENDERS) people.delete(x);
-  if (relayed) people.delete(main.deployer);
+  if (relayed || byBook) people.delete(main.deployer);
+  if (byBook) people.delete(low(tx.from?.hash));
   if (viaApi ?? relayed) people.add(viaApi ?? relayed);
   // What the creator paid for the first buy. On V3 its own event says it; the transaction's value also holds the launch fee,
   // the same for everyone.
@@ -117,10 +120,11 @@ export function launchFacts(tx, logs, factory = FACTORY) {
     block: Number(tx.block_number),
     at: tx.timestamp ?? null,
     sender: low(tx.from?.hash),
-    creator: byPons ? viaApi : relayed ? relayed : (main.deployer && main.deployer !== launcher ? main.deployer : low(tx.from?.hash)),
+    creator: byPons || byBook ? viaApi : relayed ? relayed : (main.deployer && main.deployer !== launcher ? main.deployer : low(tx.from?.hash)),
     people: [...people],
     launcher,
     launcherName: tx.to?.name ?? null,
+    deployer: main.deployer ?? null,
     token: main.token,
     version: v3 ? 3 : 2,
     curve: main.curve ?? null,
@@ -130,6 +134,14 @@ export function launchFacts(tx, logs, factory = FACTORY) {
     beyond: exempted.filter((e) => !standard.has(e.address)),
     undecodedLogs: undecoded,
   };
+}
+
+/** The same facts with their creator read from the chain where the logs don't name one; `creator` stays null when that fails. */
+export async function withCreator(facts, creatorOf) {
+  if (!facts || facts.creator || !creatorOf) return facts;
+  const creator = await creatorOf({ version: facts.version, token: facts.token, creator: facts.deployer, block: BigInt(facts.block) }).catch(() => null);
+  if (!creator) return facts;
+  return { ...facts, creator, people: [...new Set([...facts.people, creator])], standard: [...new Set([...facts.standard, creator])], beyond: facts.beyond.filter((e) => e.address !== creator) };
 }
 
 /**
@@ -345,6 +357,7 @@ export function blockscoutReads(chain = CHAINS.robinhood) {
     token: (address) => bs(`/api/v2/tokens/${address}`),
     counters: (address) => bs(`/api/v2/addresses/${address}/counters`),
     name: (address) => contractName(address, chain),
+    creatorOf: async (launch) => (await launchedFor(launch)).creator,
     transfers: async (token, offset = 1000) => list(await bs("/api", { module: "account", action: "tokentx", contractaddress: token, sort: "asc", page: 1, offset })),
     walletTokens: async (wallet, offset = 100) => list(await bs("/api", { module: "account", action: "tokentx", address: wallet, sort: "asc", page: 1, offset })),
     balance: async (token, wallet) => big((await bs("/api", { module: "account", action: "tokenbalance", contractaddress: token, address: wallet }))?.result),
@@ -387,7 +400,7 @@ export async function insiderCheck(token_, { io, kindsOf, chain = CHAINS.robinho
   if (!hash) return { status: 404, body: { error: "no_launch", message: "No launch found for this token on the Robinhood Chain launchpad." } };
   const [tx, logs, info] = await Promise.all([io.tx(hash), io.logs(hash), io.token(token)]);
   await loadPonsSenders();
-  const launch = tx && launchFacts(tx, logs);
+  const launch = tx && (await withCreator(launchFacts(tx, logs), io.creatorOf));
   if (launch && !launch.creator) throw new Error("the launch's creator couldn't be read");
   if (!launch) return { status: 404, body: { error: "no_launch", message: "This token wasn't launched on the Robinhood Chain launchpad, so there is no launch to read." } };
   const supply = big(info?.total_supply);
@@ -474,7 +487,7 @@ export async function insiderCheck(token_, { io, kindsOf, chain = CHAINS.robinho
   const others = new Map(); // token -> row
   const readLaunch = async (launchTx, via, extra = {}) => {
     const [t, l] = await Promise.all([io.tx(launchTx).catch(() => null), io.logs(launchTx).catch(() => [])]);
-    const o = t && launchFacts(t, l);
+    const o = t && (await withCreator(launchFacts(t, l), io.creatorOf));
     if (!o || o.token === token || others.has(o.token)) return;
     others.set(o.token, { token: o.token, launchTx: o.tx, at: o.at, creator: o.creator, devBuyEth: eth(big(o.devBuyWei)), via, ...compareLaunch(launch, o), ...extra });
   };

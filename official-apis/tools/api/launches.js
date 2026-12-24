@@ -17,7 +17,7 @@ import { timingSafeEqual } from "node:crypto";
 import { createPublicClient, defineChain, http, parseAbi } from "viem";
 import {
   addr as lowAddr, badChain, BASE_LAUNCHPADS, BUY, chainNotReady, chainReady, chainRequest, CHAINS, erc20 as erc20Full, ethUsd as ethUsdCached, FACTORY, FACTORY_V3, LAUNCHED, LAUNCHED_V3, launchedToken, logsBetween,
-  loadPonsSenders, PLUMBING_V3, poolMoves, quotePerToken, QUOTES, readLaunch, relayLogs, searchBack, SELL, signed, toEth, tokenMeta, TRANSFER, V4_SWAP, v3Creator, v3Record, words,
+  launchedFor, launchesForOthers, loadPonsSenders, PLUMBING_V3, poolMoves, quotePerToken, QUOTES, readLaunch, relayLogs, searchBack, SELL, signed, toEth, tokenMeta, TRANSFER, V4_SWAP, v3Creator, v3Record, words,
 } from "./_lib.js";
 import { dexPools } from "./_riskbase.js";
 
@@ -66,15 +66,16 @@ async function newestLaunches(limit) {
   const newest = lists.flat().filter(readLaunch).sort((a, b) => (order(b) > order(a) ? 1 : -1)).slice(0, limit);
   // One search tells who the relay launched for, for all of them.
   const read = newest.map(readLaunch).filter((l) => l.version === 3);
+  await loadPonsSenders();
   const relays = read.length ? await relayLogs(read.at(-1).block, latest) : [];
   const launches = await Promise.all(
     newest.map(async (log) => {
       const l = { ...readLaunch(log), timestamp: Number(log.blockTimestamp ?? 0) };
-      if (l.version !== 3) return l;
+      // Launched for someone else, and for whom couldn't be read: no creator rather than who launched it.
+      if (l.version !== 3) return launchesForOthers(l.creator) ? { ...l, ...(await launchedFor(l).catch(() => ({ creator: null }))) } : l;
       // Without its record a V3 launch is still listed, with its trades left out rather than shown as none.
       const record = await v3Record(l.token, { client: rh }).catch(() => null);
-      // Sent by Pons for someone else, and for whom couldn't be read: no creator rather than Pons's own wallet.
-      const who = record ? await v3Creator(l, record, { client: rh, relays }).catch(() => ({ creator: null })) : (await loadPonsSenders()).has(l.creator) ? { creator: null } : {};
+      const who = record ? await v3Creator(l, record, { client: rh, relays }).catch(() => ({ creator: null })) : launchesForOthers(l.creator) ? { creator: null } : {};
       return { ...l, ...who, pool: record && { id: record.pool, tokenIs0: record.key.currency0 === l.token } };
     }),
   );

@@ -34,6 +34,11 @@ repo gets a copy of each release.
   Sellers wrong, a few of them by a lot. The index now reads which two currencies each pool holds instead of working
   it out from the transfers.
 
+- **Shared launchers and Pons's API: the right creator in more places.** Some Pons V3 tokens are launched through a shared
+  launcher contract, which was shown as the creator of all of them. The creator is now the wallet that set the launch up,
+  or that opened the group behind it. Dev Wallet also finds that wallet's other launches made this way. Insider Check no
+  longer names Pons's own wallet on a Pons V2 token launched through Pons's API.
+
 ## December 22, 2026
 
 - **The dashboard, calmer and at full width.** The page opens with who you are and your APIs, and what they all earned

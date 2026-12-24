@@ -31,7 +31,7 @@ import {
   hasBlockscout, isWalletKind, logsBetween, PLUMBING_V3, PONS_SENDERS, rh, sendJson, tokenMeta, TRANSFER, transferRow,
 } from "./_lib.js";
 import { pad } from "viem";
-import { blockscoutReads, launchFacts, settled } from "./_insider.js";
+import { blockscoutReads, launchFacts, settled, withCreator } from "./_insider.js";
 
 const ZERO = "0x0000000000000000000000000000000000000000";
 const DEAD = "0x000000000000000000000000000000000000dead";
@@ -195,17 +195,18 @@ async function checkRobinhood(token) {
     creationTx ? blockscout(`/api/v2/transactions/${creationTx}`).catch(() => null) : null,
     creationTx ? blockscoutReads(chain).logs(creationTx).catch(() => null) : null,
   ]);
-  // Without the launch, who sent the transaction: but never one of Pons's own wallets, which send other people's.
+  // What the launch transaction exempted. Null when the token wasn't launched on the launchpad; `notRead` when it was
+  // but the transaction's logs couldn't be read.
+  const facts = created && createdLogs ? await withCreator(launchFacts(created, createdLogs), async () => launch?.creator) : null;
+  // Without the launch, who sent the transaction: but never one of Pons's own wallets, which send other people's, nor
+  // whoever set off a launch that was made for someone else.
   const sentBy = low(created?.from?.hash) || null;
-  const dev = launch?.creator ?? (PONS_SENDERS.has(sentBy) ? null : sentBy);
+  const dev = launch?.creator ?? (PONS_SENDERS.has(sentBy) || (facts && !facts.creator) ? null : sentBy);
   // Where the whole supply went first: the launch contract that buyers then buy from. Pons V3 has none: its supply goes
   // to the pool in the launch transaction, and every buy comes from there.
   // The first transfer says so too, for when the launch couldn't be read.
   const v3 = launch?.version === 3 || low(early[0]?.to) === FACTORY_V3;
   const launchSource = v3 ? null : launch?.curve ?? (early[0] && low(early[0].from) === ZERO ? low(early[0].to) : null);
-  // What the launch transaction exempted. Null when the token wasn't launched on the launchpad; `notRead` when it was
-  // but the transaction's logs couldn't be read.
-  const facts = created && createdLogs ? launchFacts(created, createdLogs) : null;
   const exemptions = facts?.token === token ? facts : created && !createdLogs && launch ? { notRead: true } : null;
 
   return report({

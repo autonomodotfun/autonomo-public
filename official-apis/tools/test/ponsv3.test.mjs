@@ -16,7 +16,8 @@ const { FACTORY, FACTORY_V3, HOOK_V3, LAUNCHED, LAUNCHED_V3, launchKey, PLUMBING
 const { default: risk } = await import("../api/risk.js");
 const { default: price } = await import("../api/price.js");
 const { default: launches } = await import("../api/launches.js");
-const { compareLaunch, launchFacts, settled } = await import("../api/_insider.js");
+const { bookLaunchesBy } = await import("../api/dev.js");
+const { compareLaunch, launchFacts, settled, withCreator } = await import("../api/_insider.js");
 const { launchPools } = await import("../api/_chartindex.js");
 const { liquidityFlag } = await import("../api/_riskscore.js");
 const { infraKind } = await import("../api/holders.js");
@@ -157,19 +158,26 @@ const factoryAbi = parseAbi([
   "function getSlot0(bytes32 id) view returns (uint160 sqrtPriceX96, int24 tick, uint24 protocolFee, uint24 lpFee)",
   "function getLiquidity(bytes32 id) view returns (uint128)",
   "function latestRoundData() view returns (uint80, int256, uint256, uint256, uint80)",
+  "function isLauncher(address) view returns (bool)",
+  "function beneficiary() view returns (address)",
+  "function isBook(address) view returns (bool)",
+  "function creator() view returns (address)",
 ]);
 const abi = [...erc20Abi, ...factoryAbi];
 const LATEST = BLOCK + 100_000n;
 const NOW = Math.floor(Date.now() / 1000);
 
 /** A chain with these logs and these launch records. ETH is $2,000. DexScreener lists nothing. */
-function chain({ logs, records = {}, liquidity = 0n, sqrt = 2n ** 96n, codes = {}, unread = [] }) {
+function chain({ logs, records = {}, liquidity = 0n, sqrt = 2n ** 96n, codes = {}, unread = [], curveRecords = {}, launchers = {}, books = {} }) {
   const answer = (to, data) => {
     const { functionName, args } = decodeFunctionData({ abi, data });
     const result = {
       name: "Token", symbol: "TKN", totalSupply: 1_000_000_000n * E18, balanceOf: 0n, decimals: to === "0x71041dddad3595f9ced3dccfbe3d1f4b0a16bb70" ? 8 : 18,
       latestRoundData: [1n, 2_000n * 10n ** 8n, BigInt(NOW), BigInt(NOW), 1n], getSlot0: [sqrt, 0, 0, 0], getLiquidity: liquidity, hookOf: HOOK_V3,
-      getLaunchedToken: to === FACTORY_V3 && records[args?.[0]?.toLowerCase()] ? records[args[0].toLowerCase()] : record({ exists: false }),
+      getLaunchedToken: (to === FACTORY_V3 ? records : curveRecords)[args?.[0]?.toLowerCase()] ?? record({ exists: false }),
+      // The factories know their own; a made-up launcher answers beneficiary() all the same.
+      isLauncher: to === lib.LAUNCHER_FACTORY && Boolean(launchers[args?.[0]?.toLowerCase()]?.real), beneficiary: launchers[to]?.beneficiary ?? ETH,
+      isBook: to === lib.BOOK_FACTORY && Boolean(books[args?.[0]?.toLowerCase()]?.real), creator: books[to]?.creator ?? ETH,
     }[functionName];
     return encodeFunctionResult({ abi, functionName, result });
   };
@@ -441,6 +449,88 @@ test("a launch through the relay belongs to the wallet behind it, not to the con
   const f = launchFacts({ hash: h(1), block_number: 1, from: { hash: WALLET }, to: { hash: lib.LAUNCH_RELAY }, value: "1" }, [{ ...relayLog(), address: { hash: lib.LAUNCH_RELAY }, topics: [...relayLog().topics, null, null] }, log(FACTORY_V3, "TokenLaunchedInstant", { token, deployer: THROWAWAY, pairToken: ETH })]);
   assert.deepEqual([f.creator, f.people], [WALLET, [WALLET]]);
   assert.ok(f.standard.includes(THROWAWAY), "its contract isn't an early buyer");
+});
+
+const [OPENER, LAUNCHER, BOOK, FEES, BOT] = [a(0x0b1), a(0x1a1), a(0xb00c), a(0xfee5), a(0xb07)];
+const booked = (token, launcher = LAUNCHER, block = BLOCK, tx = h(1)) => ({ address: launcher, topics: [lib.BOOK_LAUNCHED, pad(FEES), pad(token)], data: `0x${word(0n)}${word(0n)}`, blockNumber: toHex(block), transactionHash: tx, logIndex: "0x8" });
+
+test("a launch by the shared launcher belongs to the wallet behind it, itself or through a book it opened", async (t) => {
+  const X = lib.BOOK_LAUNCHER;
+  for (const [token, launchers, books] of [
+    [a(0xf1f1), { [LAUNCHER]: { real: true, beneficiary: OPENER } }, {}],
+    [a(0xf1f2), { [LAUNCHER]: { real: true, beneficiary: BOOK } }, { [BOOK]: { real: true, creator: OPENER } }],
+    // A contract that only says it is a book: who owns the launch is that contract, whoever it names.
+    [a(0xf1f3), { [LAUNCHER]: { real: true, beneficiary: BOOK } }, { [BOOK]: { real: false, creator: OPENER } }],
+  ]) {
+    // Somebody else's contract copies the event for the same token in the same block, first, and names another wallet.
+    const FAKE = a(0xfa4e);
+    const logs = [v3Log({ token, creator: X }), booked(token, FAKE), booked(token)];
+    t.mock.method(globalThis, "fetch", chain({ logs, records: { [token]: record({ token, deployer: X, creatorFeeRecipient: FEES }) }, launchers: { ...launchers, [FAKE]: { real: false, beneficiary: a(0xbad) } }, books }));
+    const { status, body } = await ask(risk, { token });
+    const want = books[BOOK]?.real === false ? BOOK : OPENER;
+    assert.deepEqual([status, body.launch.creator, body.launch.through], [200, want, X]);
+  }
+  // Who it was for can't be read: an error, or no creator in New Launches. Never the launcher, never who set it off.
+  t.mock.method(console, "error", () => {});
+  let block = BLOCK + 60n;
+  for (const [token, over] of [
+    [a(0xf1f4), { launchers: {} }],
+    [a(0xf1f5), { launchers: { [LAUNCHER]: { real: true, beneficiary: ETH } } }],
+    [a(0xf1f6), { launchers: { [LAUNCHER]: { real: true, beneficiary: OPENER } }, records: {} }],
+  ]) {
+    const logs = [v3Log({ token, creator: X, block }), booked(token, LAUNCHER, block)];
+    t.mock.method(globalThis, "fetch", chain({ logs, records: { [token]: record({ token, deployer: X }) }, ...over }));
+    assert.equal((await ask(risk, { token })).status, 502);
+    // Each asks for its own number of launches, since New Launches keeps its answers for a while.
+    const listed = (await ask(launches, { limit: String(4 + Number(block - BLOCK - 60n)) })).body.launches[0];
+    assert.deepEqual([listed.token, listed.creator], [token, null]);
+    block += 1n;
+  }
+});
+
+test("Dev Wallet finds a wallet's launches by the shared launcher, its own and its books', and nobody else's", async (t) => {
+  const [mine, viaBook, never, theirs] = [a(0x1a2), a(0x1a3), a(0x1a4), a(0x1a5)];
+  const at = toHex(lib.BOOK_LAUNCHER_START + 10n);
+  const made = (launcher, owner) => ({ address: lib.LAUNCHER_FACTORY, topics: [lib.LAUNCHER_MADE, pad(launcher), pad(owner)], data: "0x", blockNumber: at, transactionHash: h(70), logIndex: "0x0" });
+  const opened = (book, by) => ({ address: lib.BOOK_FACTORY, topics: [lib.BOOK_MADE, pad(book), pad(by), pad(lib.LAUNCHER_FACTORY)], data: "0x", blockNumber: at, transactionHash: h(71), logIndex: "0x0" });
+  const logs = [
+    opened(BOOK, OPENER), opened(a(0xb00d), a(0x999)), made(mine, OPENER), made(viaBook, BOOK), made(never, OPENER), made(theirs, a(0xb00d)),
+    booked(a(0xe1), mine, BLOCK, h(81)), booked(a(0xe2), viaBook, BLOCK + 5n, h(82)), booked(a(0xe3), theirs, BLOCK, h(83)), booked(a(0xe4), a(0xfa4e), BLOCK, h(84)),
+  ];
+  t.mock.method(globalThis, "fetch", chain({ logs }));
+  const found = await bookLaunchesBy(OPENER, 0n, LATEST);
+  assert.deepEqual(found.map((l) => [l.token, l.tx, l.block]), [[a(0xe1), h(81), BLOCK], [a(0xe2), h(82), BLOCK + 5n]]);
+  assert.deepEqual(await bookLaunchesBy(a(0x12345), 0n, LATEST), []);
+  assert.deepEqual(await bookLaunchesBy(OPENER, 0n, lib.BOOK_LAUNCHER_START - 1n), []);
+});
+
+test("Insider Check doesn't tie together strangers whose launches the same bot set off", async () => {
+  const log = (hash, name, p) => ({ address: { hash }, decoded: { method_call: `${name}(…)`, parameters: Object.entries(p).map(([k, value]) => ({ name: k, value })) } });
+  const facts = (token) => launchFacts({ hash: h(1), block_number: Number(BLOCK), from: { hash: BOT }, to: { hash: LAUNCHER }, value: "0" }, [log(FACTORY_V3, "TokenLaunchedInstant", { token, deployer: lib.BOOK_LAUNCHER, pairToken: ETH })]);
+  const [one, two] = [facts(a(1)), facts(a(2))];
+  assert.deepEqual([one.creator, one.people], [null, []], "neither the bot nor the launcher");
+  assert.equal(compareLaunch(one, two).sameCreator, false);
+  const asked = [];
+  const full = await withCreator(one, async (l) => (asked.push(l), OPENER));
+  assert.deepEqual(asked, [{ version: 3, token: a(1), creator: lib.BOOK_LAUNCHER, block: BLOCK }]);
+  assert.deepEqual([full.creator, full.people, full.standard.includes(OPENER), full.standard.includes(lib.BOOK_LAUNCHER)], [OPENER, [OPENER], true, true]);
+  assert.equal((await withCreator(one, async () => { throw new Error("unavailable"); })).creator, null);
+  assert.equal(compareLaunch(full, await withCreator(two, async () => OPENER)).sameCreator, true);
+  assert.equal(compareLaunch(full, await withCreator(two, async () => a(0x0b2))).sameCreator, false);
+});
+
+test("a token Pons's Launch API made on the first launchpad belongs to who gets its fees, never to Pons's wallet", async (t) => {
+  const SENDER = "0xc5ccee2078835f6d1a41147b1f6f589ca90f750a";
+  const [token, CURVE] = [a(0xf1c1), a(0xc8)];
+  const log = (hash, name, p) => ({ address: { hash }, decoded: { method_call: `${name}(…)`, parameters: Object.entries(p).map(([k, value]) => ({ name: k, value })) } });
+  const f = launchFacts({ hash: h(1), block_number: Number(BLOCK), from: { hash: SENDER }, to: { hash: FACTORY }, value: "1" }, [log(FACTORY, "TokenLaunched", { token, curve: CURVE, deployer: SENDER })]);
+  assert.deepEqual([f.version, f.creator, f.people], [2, null, []]);
+  const logs = [v2Log({ token, curve: CURVE, creator: SENDER, target: 4n * E18, block: BLOCK + 70n })];
+  t.mock.method(globalThis, "fetch", chain({ logs, curveRecords: { [token]: record({ token, curve: CURVE, deployer: SENDER, creatorFeeRecipient: OPENER }) } }));
+  assert.equal((await withCreator(f, async (l) => (await lib.launchedFor(l)).creator)).creator, OPENER);
+  assert.equal((await ask(launches, { limit: "7" })).body.launches[0].creator, OPENER);
+  t.mock.method(globalThis, "fetch", chain({ logs }));
+  assert.equal((await ask(launches, { limit: "8" })).body.launches[0].creator, null, "it can't be read");
 });
 
 // ---------------------------------------------------------------- Smart Money

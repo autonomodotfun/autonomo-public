@@ -27,8 +27,8 @@
 
 import { isAddress, pad, parseAbi } from "viem";
 import {
-  addr, addressKinds, authorized, badChain, chainNotReady, chainReady, chainRequest, checkOnChain, baseLaunchesBy, baseOrigin, blockscout, blockscoutList, CHAINS, contractName, erc20, FACTORY, FACTORY_V3, FEE_ESCROWS, findLaunch,
-  fullHistory, HOOK_V3, LAUNCH_RELAY, LAUNCHED, LAUNCHED_V3, LAUNCHPAD_START, LAUNCHPAD_V3_START, logsBetween, PONS_SENDERS, readLaunch, RELAY_START, RELAYED, rh, sendJson, tokenMeta, TRANSFER, transferRow, v3Record,
+  addr, addressKinds, authorized, badChain, chainNotReady, chainReady, chainRequest, checkOnChain, baseLaunchesBy, baseOrigin, blockscout, blockscoutList, BOOK_FACTORY, BOOK_LAUNCHED, BOOK_LAUNCHER_START, BOOK_MADE, CHAINS, contractName, erc20, FACTORY, FACTORY_V3, FEE_ESCROWS, findLaunch,
+  fullHistory, HOOK_V3, LAUNCH_RELAY, LAUNCHED, LAUNCHED_V3, LAUNCHER_FACTORY, LAUNCHER_MADE, LAUNCHPAD_START, LAUNCHPAD_V3_START, logsBetween, PONS_SENDERS, readLaunch, RELAY_START, RELAYED, rh, sendJson, tokenMeta, TRANSFER, transferRow, v3Record,
 } from "./_lib.js";
 import { BRIDGE } from "./_insider.js";
 import { lockFacts, lockFlags, readLocks, timeLockAt } from "./_locks.js";
@@ -43,6 +43,7 @@ const LIST_MAX = 50; // rows of each list in the answer; totals always cover eve
 const LOOKUPS = 3; // unknown addresses the creator sent tokens to that get a name lookup
 const TRAIL_STEPS = 4; // how far back the creator's funding is followed
 const RELAYED_READ = 60; // launches made through the relay that are looked up, newest first
+const BOOKS_READ = 20; // the same for the shared launcher's books and launchers
 const OUTCOMES = 5; // earlier launches whose outcome is read, newest first
 const SENDERS = 8; // senders of the creator's ETH that are listed
 const SENDER_NAMES = 4; // of those, how many get a name lookup
@@ -73,6 +74,9 @@ const sourceOf = (launch) => launch.curve ?? launch.hook ?? HOOK_V3;
 async function launchesBy(wallet, latest) {
   const recent = latest > RECENT_SPAN ? latest - RECENT_SPAN : 0n;
   const from = fullHistory() ? LAUNCHPAD_START : recent > LAUNCHPAD_START ? recent : LAUNCHPAD_START;
+  // Asked first and awaited last: it is three searches in a row, and the others don't need it.
+  const booking = bookLaunchesBy(wallet, from, latest);
+  booking.catch(() => {}); // awaited below; a search that fails before that isn't left unhandled
   const lists = await Promise.all([
     logsBetween({ address: FACTORY, topics: [LAUNCHED, null, null, pad(wallet)] }, from, latest),
     logsBetween({ address: FACTORY_V3, topics: [LAUNCHED_V3, null, pad(wallet)] }, from > LAUNCHPAD_V3_START ? from : LAUNCHPAD_V3_START, latest),
@@ -80,10 +84,28 @@ async function launchesBy(wallet, latest) {
   // Launches the relay made for this wallet carry another deployer each: the relay's events lead to them, newest first.
   const start = from > RELAY_START ? from : RELAY_START;
   const relayed = await logsBetween({ address: LAUNCH_RELAY, topics: [RELAYED, pad(wallet)] }, start, latest);
-  const made = await Promise.all(
-    relayed.slice(-RELAYED_READ).map((l) => logsBetween({ address: FACTORY_V3, topics: [LAUNCHED_V3, null, `0x${l.data.slice(2, 66)}`] }, BigInt(l.blockNumber), BigInt(l.blockNumber))),
-  );
-  return [...lists, ...made].flat().map(readLaunch).sort((a, b) => Number(a.block - b.block)).map((l) => ({ token: l.token, tx: l.tx, curve: sourceOf(l) }));
+  const [made, booked] = await Promise.all([
+    Promise.all(relayed.slice(-RELAYED_READ).map((l) => logsBetween({ address: FACTORY_V3, topics: [LAUNCHED_V3, null, `0x${l.data.slice(2, 66)}`] }, BigInt(l.blockNumber), BigInt(l.blockNumber)))),
+    booking,
+  ]);
+  return [...[...lists, ...made].flat().map(readLaunch), ...booked].sort((a, b) => Number(a.block - b.block)).map((l) => ({ token: l.token, tx: l.tx, curve: sourceOf(l) }));
+}
+
+/** The launches BOOK_LAUNCHER made for this wallet: those of the launchers it is the beneficiary of, itself or through a book it
+ * opened. { token, tx, block, curve } each; its newest BOOKS_READ books and launchers only. One search an address: the public
+ * RPC allows a search for several only over 100,000 blocks. */
+export async function bookLaunchesBy(wallet, from, latest) {
+  const start = from > BOOK_LAUNCHER_START ? from : BOOK_LAUNCHER_START;
+  if (start > latest) return [];
+  const newest = (logs) => logs.flat().sort((x, y) => Number(BigInt(x.blockNumber) - BigInt(y.blockNumber))).slice(-BOOKS_READ);
+  const madeFor = (owner, since) => logsBetween({ address: LAUNCHER_FACTORY, topics: [LAUNCHER_MADE, null, owner] }, since, latest);
+  const own = madeFor(pad(wallet), start);
+  own.catch(() => {}); // awaited below
+  const books = newest(await logsBetween({ address: BOOK_FACTORY, topics: [BOOK_MADE, null, pad(wallet)] }, start, latest));
+  // A book is opened before its launcher is made, and a launcher is made before its launch.
+  const launchers = newest([await own, ...(await Promise.all(books.map((l) => madeFor(l.topics[1], BigInt(l.blockNumber)))))]);
+  const logs = await Promise.all(launchers.map((l) => logsBetween({ address: addr(l.topics[1]), topics: [BOOK_LAUNCHED] }, BigInt(l.blockNumber), latest)));
+  return logs.flat().map((l) => ({ token: addr(l.topics[2]), tx: l.transactionHash, block: BigInt(l.blockNumber), curve: null }));
 }
 
 /** The earliest ETH that reached a wallet, sent directly or from inside a contract. Null when the lists hold none. */
@@ -330,7 +352,7 @@ async function checkRobinhood(token, extras = true, started = Date.now()) {
       foundFrom: launch ? `launchpad launch event${launch.sender ? ", sent by Pons's Launch API for this wallet" : ""}` : "contract creation transaction",
       launchTx: launch?.tx ?? creationTx,
       launchedAt: created?.timestamp ?? null,
-      ...(launch?.through ? { through: launch.through } : {}), // the relay's contract the launch event names instead
+      ...(launch?.through ? { through: launch.through } : {}), // the contract the launch event names instead
     },
     quoteMoves,
     fees: { from: FEE_ESCROWS, pending: pendingFees, elsewhere, quote: paidIn },
@@ -415,7 +437,7 @@ async function report({ chain, token, meta, supply, dev, launchSource, moves, in
     const other = low(incoming ? t.from : t.to);
     const raw = BigInt(t.value);
     const type = classify(incoming, other, launchSource, chain);
-    // On Pons V3 the first buy can pass through a relay's contract on its way: what arrives in the launch itself was bought.
+    // On Pons V3 the first buy can pass through a launcher's contract on its way: what arrives in the launch itself was bought.
     if (type === "received" && creator.through && low(t.hash) === low(creator.launchTx)) return { time: iso(t.timeStamp), type: "bought", raw, counterparty: other, tx: t.hash };
     return { time: iso(t.timeStamp), type: type === "sold" && !paidIn.has(low(t.hash)) ? "pooled" : type, raw, counterparty: other, tx: t.hash };
   });

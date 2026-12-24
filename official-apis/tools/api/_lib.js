@@ -572,10 +572,49 @@ export function relayedFor(logs, deployer) {
 }
 export const relayLogs = (from, to, chain = CHAINS.robinhood) => (to < RELAY_START ? [] : logsBetween({ address: LAUNCH_RELAY, topics: [RELAYED] }, from > RELAY_START ? from : RELAY_START, to, chain));
 
-/** Who created a V3 launch: its deployer, or the wallet it was made for when that is one of Pons's own (its Launch API) or a
- * contract the launch relay made. { creator, sender, through }: sender is Pons's wallet, through the relay's contract, else null.
- * `relays` are the relay's logs when the caller has them, for many launches at once. */
+// Another launcher, unverified and not Pons's either: BOOK_LAUNCHER is the deployer of every token it launches. Someone sets up a
+// launcher contract of their own first (LAUNCHER_FACTORY makes them), and later anyone can set the launch off: the
+// transaction's sender is a passer-by, often a bot, and the fees go to a contract made for the token. A launcher's
+// beneficiary is the wallet behind it, or a "book" (BOOK_FACTORY makes them), where many wallets put money in: its creator is
+// the wallet that opened it. All nine launches up to Dec 23, 2026 lead to a wallet this way, three without a book and six with.
+export const BOOK_LAUNCHER = "0x7c4db37c89e51e69960328734900e883e0404b2f";
+export const LAUNCHER_FACTORY = "0xfa100c7e2c8fba935f4e67ea5edc96dde7a390dd";
+export const BOOK_FACTORY = "0x31b03eb62df2eb6029c5923abaf9390614eef6e0";
+export const LAUNCHER_MADE = "0xdd6b97ca3f5e91b91d8e7c44606e4b6cdc92fa14e085a0be857c3f0269b19c53"; // topics: launcher, beneficiary
+export const BOOK_MADE = "0xf27cd2e48e337c5d2b4f0143e58ccaab653317126573d5d6b5d32917ee23ab90"; // topics: book, creator, launcher factory
+export const BOOK_LAUNCHED = "0xdeb10c20c312be4ef535f8c7d997457b1e8e27eebe85fb37e0f7ff31800e7585"; // from the launcher; topics: the fees' contract, token
+export const BOOK_LAUNCHER_START = 130_000_000n; // it was made on Dec 5, 2026, at block 130,286,011
+const bookAbi = parseAbi([
+  "function isLauncher(address) view returns (bool)",
+  "function beneficiary() view returns (address)",
+  "function isBook(address) view returns (bool)",
+  "function creator() view returns (address)",
+]);
+
+/** The wallet behind a launch by BOOK_LAUNCHER. Throws when it can't be read. Anyone can make a contract that claims to be a
+ * launcher or a book, so each factory is asked whether it is one of its own. */
+async function bookCreator(launch, client = rh) {
+  const read = (address, functionName, args = []) => client.readContract({ address, abi: bookAbi, functionName, args });
+  const at = toHex(launch.block);
+  const logs = await getLogs({ topics: [BOOK_LAUNCHED, null, pad(launch.token)], fromBlock: at, toBlock: at }, client);
+  for (const l of logs) {
+    const launcher = String(l.address).toLowerCase();
+    if (!(await read(LAUNCHER_FACTORY, "isLauncher", [launcher]))) continue;
+    const owner = (await read(launcher, "beneficiary")).toLowerCase();
+    const creator = (await read(BOOK_FACTORY, "isBook", [owner])) ? (await read(owner, "creator")).toLowerCase() : owner;
+    if (BigInt(creator) !== 0n) return creator;
+  }
+  throw new Error("the launch's creator couldn't be read");
+}
+
+/** Whether a launch event's deployer launches for others, so that the event alone doesn't say who the creator is. */
+export const launchesForOthers = (deployer) => PONS_SENDERS.has(deployer) || deployer === BOOK_LAUNCHER;
+
+/** Who created a V3 launch: its deployer, or the wallet it was made for when that is one of Pons's own (its Launch API), a
+ * contract the launch relay made or BOOK_LAUNCHER. { creator, sender, through }: sender is Pons's wallet, through the relay's
+ * contract or BOOK_LAUNCHER, else null. `relays` are the relay's logs when the caller has them, for many launches at once. */
 export async function v3Creator(launch, record, { client = rh, relays = null } = {}) {
+  if (launch.creator === BOOK_LAUNCHER) return { creator: await bookCreator(launch, client), sender: null, through: BOOK_LAUNCHER };
   if (!(await loadPonsSenders()).has(launch.creator)) {
     const wallet = relayedFor(relays ?? (await relayLogs(launch.block, launch.block, { ...CHAINS.robinhood, client })), launch.creator);
     return { creator: wallet ?? launch.creator, sender: null, through: wallet ? launch.creator : null };
@@ -586,6 +625,16 @@ export async function v3Creator(launch, record, { client = rh, relays = null } =
   return { creator, sender: launch.creator, through: null };
 }
 
+/** Who a launch on either launchpad was made for, when its deployer launches for others: { creator, sender, through }. Throws
+ * when it can't be read. */
+export async function launchedFor(launch) {
+  if (launch.version === 3) return v3Creator(launch, launch.creator === BOOK_LAUNCHER ? null : await v3Record(launch.token));
+  // Pons's Launch API made its first tokens on the first launchpad: there the factory's record says who gets the fees.
+  const l = await rh.readContract({ address: FACTORY, abi: factoryAbi, functionName: "getLaunchedToken", args: [launch.token] });
+  if (!l.exists) throw new Error("the launch factory's record couldn't be read");
+  return { creator: l.creatorFeeRecipient.toLowerCase(), sender: launch.creator, through: null };
+}
+
 /** The launch of a token on either launchpad (readLaunch), or null if it wasn't launched there. A V3 launch comes with
  * its `pool`, as findPool gives it. */
 export async function findLaunch(token, latest, options) {
@@ -593,10 +642,7 @@ export async function findLaunch(token, latest, options) {
   const launch = log && readLaunch(log);
   if (!launch) return launch;
   if (launch.version !== 3) {
-    // Pons's Launch API made its first tokens on the first launchpad: there the factory's record says who gets the fees.
-    if (!PONS_SENDERS.has(launch.creator)) return launch;
-    const l = await rh.readContract({ address: FACTORY, abi: factoryAbi, functionName: "getLaunchedToken", args: [launch.token] });
-    return { ...launch, creator: l.creatorFeeRecipient.toLowerCase(), sender: launch.creator };
+    return PONS_SENDERS.has(launch.creator) ? { ...launch, ...(await launchedFor(launch)) } : launch;
   }
   const record = await v3Record(token);
   // The event is there and the record isn't: a node behind the others. Better no answer than half of one.

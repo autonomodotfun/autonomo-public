@@ -99,11 +99,15 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
   factory's record, never taken from a pool's own events. Buyers are read from who is left with the tokens at the end of a
   transaction (`poolMoves`), since routers pass them on. Token Risk adds one flag on V3 only: the creator sent 5% of the
   supply or more to other wallets (1 point; contracts, like time locks, aren't counted).
-- **Who created a V3 launch** (`v3Creator` in `_lib.js`): the deployer in the launch event, with two exceptions. Pons's Launch API
+- **Who created a V3 launch** (`v3Creator` in `_lib.js`): the deployer in the launch event, with three exceptions. Pons's Launch API
   signs with Pons's own wallets (`PONS_SENDERS`, read again each hour from its status page): the creator is then the wallet
   registered with the pool's hook. A launch relay (`LAUNCH_RELAY`, unverified, not Pons's) makes a throwaway contract per
-  launch: the creator is the wallet its event names, and `through` is that contract. A creator that can't be read is an error
-  or null, never Pons's wallet.
+  launch: the creator is the wallet its event names, and `through` is that contract. A shared launcher (`BOOK_LAUNCHER`,
+  unverified, not Pons's either) is the deployer of every token it launches, and anyone, often a bot, can set a launch off.
+  The creator is the wallet behind the launch's own launcher contract: its `beneficiary()`, or when that is a "book" where
+  many wallets put money in, the wallet that opened it. Each factory is asked whether the contract is one of its own. A
+  creator that can't be read is an error or null, never Pons's wallet, the launcher or whoever set it off. `launchedFor`
+  answers the same for the first launchpad, where Pons's API made its first tokens.
 - A launch on either launchpad can be against USDG or another token instead of ETH. Amounts are given in ETH all the same
   (`toEth`), and are null when the other side has no price here. `launch.quote` or `quote` says what it is.
 - Token Risk on Base (`api/_riskbase.js`): there's no bonding curve, so holders and trades come from every transfer

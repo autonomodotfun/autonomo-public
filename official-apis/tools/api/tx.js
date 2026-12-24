@@ -17,7 +17,7 @@ const parseUnitsSafe = (amount, decimals) => {
 };
 import {
   addr, authorized, badChain, baseLaunchFromLogs, blockscout, BUY, chainNotReady, chainReady, chainRequest, CHAINS, checkOnChain, contractName, erc20, ethUsd,
-  EXECUTOR_V3, FACTORY, FACTORY_V3, FEE_ESCROWS, hasBlockscout, HOOK_V3, LOCKER_V3, curveQuote, loadPonsSenders, PLUMBING_V3, PONS_SENDERS, QUOTES, readLaunch, registeredCreator, hooksOf, relayedFor, SELL, sendJson, short, tokenMeta, TRANSFER, USDG, WETH, words,
+  EXECUTOR_V3, FACTORY, FACTORY_V3, FEE_ESCROWS, hasBlockscout, HOOK_V3, LOCKER_V3, curveQuote, launchedFor, launchesForOthers, loadPonsSenders, PLUMBING_V3, PONS_SENDERS, QUOTES, readLaunch, registeredCreator, hooksOf, relayedFor, SELL, sendJson, short, tokenMeta, TRANSFER, USDG, WETH, words,
 } from "./_lib.js";
 import { controlEvents, isBurnAddress, methodOf, mintsAndBurns, v4Trades } from "./_txfacts.js";
 
@@ -159,18 +159,21 @@ async function explain(tx, receipt, chain = CHAINS.robinhood) {
   };
 
   const actions = [];
-  if (launches.some((l) => l.version === 3)) await loadPonsSenders();
+  if (launches.length) await loadPonsSenders();
   for (const l of launches) {
     const token = l.token;
     const m = meta[token] ?? (await tokenMeta(token, chain));
     // Through Pons's Launch API, Pons's wallet sends it for the creator the launch registers.
     const viaApi = l.version === 3 && PONS_SENDERS.has(l.creator) ? (logs.filter((x) => hooksOf(logs).has(x.address.toLowerCase())).map((x) => registeredCreator(x, token)).find(Boolean) ?? null) : null;
     const wallet = l.version === 3 ? relayedFor(logs, l.creator) : null;
-    // Pons's wallet, and who it was for can't be read: said as Pons's, not as a creator's.
-    const byPons = !viaApi && l.version === 3 && PONS_SENDERS.has(l.creator);
-    const creator = viaApi ?? wallet ?? l.creator;
-    const launcher = creator === tx.to?.toLowerCase() ? `${label(tx.from)} (through a launcher contract)` : byPons ? "Pons's Launch API" : label(creator);
-    actions.push({ type: "launch", text: `${launcher} launched $${m.symbol ?? "?"}${m.name && m.name !== m.symbol ? ` (${m.name})` : ""} on the Robinhood Chain launchpad${viaApi ? ", through its Launch API" : wallet ? ", through a launch relay" : ""}.`, token, details: { creator: creator === tx.to?.toLowerCase() ? tx.from.toLowerCase() : creator, launchpad: "Robinhood Chain launchpad" } });
+    // Where the logs don't name the wallet: Pons's API on the first launchpad, and the shared launcher.
+    const asked = !viaApi && launchesForOthers(l.creator) ? ((await launchedFor(l).catch(() => null))?.creator ?? null) : null;
+    // Who it was for can't be read: said as the launcher's, not as a creator's.
+    const unread = !viaApi && !asked && launchesForOthers(l.creator);
+    const creator = unread ? null : (viaApi ?? wallet ?? asked ?? l.creator);
+    const byPons = PONS_SENDERS.has(l.creator);
+    const launcher = unread ? (byPons ? "Pons's Launch API" : "A shared launcher contract") : creator === tx.to?.toLowerCase() ? `${label(tx.from)} (through a launcher contract)` : label(creator);
+    actions.push({ type: "launch", text: `${launcher} launched $${m.symbol ?? "?"}${m.name && m.name !== m.symbol ? ` (${m.name})` : ""} on the Robinhood Chain launchpad${viaApi || (asked && byPons) ? ", through its Launch API" : wallet ? ", through a launch relay" : asked ? ", through a shared launcher contract" : ""}.`, token, details: { creator: creator === tx.to?.toLowerCase() ? tx.from.toLowerCase() : creator, launchpad: "Robinhood Chain launchpad" } });
   }
   if (onBase) {
     for (const token of tokens) {
