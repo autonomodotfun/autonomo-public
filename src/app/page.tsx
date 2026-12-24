@@ -7,6 +7,7 @@ import { thanksBannerOn } from "@/lib/directory/thanks";
 import { OFFICIAL_OWNER, TRACK_RECORD_DAYS } from "@/lib/directory/track-record";
 import { baseCoverage } from "@/lib/gateway/gateway";
 import { openGiftSlugs } from "@/lib/gifts";
+import { connectOn } from "@/lib/connect/http";
 import { allowanceEnv } from "@/lib/mcp/allowance-rules";
 import { burnPercent } from "@/lib/payments/burn";
 import { formatUsd } from "@/lib/payments/networks";
@@ -52,7 +53,7 @@ export default async function Home() {
             <span aria-hidden className="text-accent">→</span>
           </Link>
         )}
-        <StartHere burn={burn} payIn={payIn} allowance={allowanceEnv().on} />
+        <StartHere burn={burn} payIn={payIn} allowance={allowanceEnv().on} connect={connectOn() !== null} />
       </section>
 
       {count > 0 && (

@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { connectOn } from "@/lib/connect/http";
 import { bondEnabled } from "@/lib/trust/bond";
 import { burnFactory } from "@/lib/payments/burn";
 import { holderPriceEnabled } from "@/lib/payments/holder-rules";
@@ -47,6 +48,7 @@ function columns(): { title: string; links: FooterLink[] }[] {
       title: "Build an agent",
       links: [
         { label: "Connect your agent", href: "/docs/agents" },
+        ...(connectOn() ? [{ label: "Add to your AI app", href: "/connect" }] : []),
         { label: "Quickstart", href: "/docs/quickstart" },
         { label: "How x402 works", href: "/docs/x402" },
         { label: "SDK", href: "/docs/sdk" },

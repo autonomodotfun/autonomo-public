@@ -35,9 +35,11 @@ type Props = {
   payIn: string;
   /** Allowance mode is on, so the allowance page is open. */
   allowance: boolean;
+  /** People can connect an AI app with a budget, so /connect has a button for each app. */
+  connect: boolean;
 };
 
-export function StartHere({ burn, payIn, allowance }: Props) {
+export function StartHere({ burn, payIn, allowance, connect }: Props) {
   const keep = 100 - (burn ?? 0);
   return (
     <div className="pt-10 pb-16 sm:pt-14 sm:pb-24 lg:pt-16 lg:pb-28">
@@ -96,6 +98,15 @@ export function StartHere({ burn, payIn, allowance }: Props) {
             </code>
             <CopyButton text={MCP_URL} label="Copy the server's address" caption="Copy address" className="btn-brand h-14 cursor-pointer rounded-none! px-6" />
           </div>
+          {connect && (
+            <p className="mt-4 text-[15px] leading-snug text-muted">
+              Using Claude, ChatGPT, Grok or Cursor?{" "}
+              <Link href="/connect" className={INLINE}>
+                Add it with a button
+              </Link>
+              .
+            </p>
+          )}
           <Checks>
             <Check>
               Pays from{" "}
