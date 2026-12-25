@@ -384,7 +384,11 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
     whose key isn't found right away is `pending` until the next run finds its Initialize event; the trades it made
     meanwhile are read back then. Only pools against ETH, WETH or USDG are priced. It reads Robinhood Chain through
     `CHART_RPC_URL` or the public RPC, one request at a time (the public RPC refuses batches), never
-    `ROBINHOOD_RPC_URL`, which bills each read; a read refused as too many is tried again after a pause.
+    `ROBINHOOD_RPC_URL`, which bills each read; a read refused as too many is tried again after a pause. For each page
+    it reads the pools that traded in it from the database, never the whole list, which only grows.
+  - **Its watch** (`api/_chartwatch.js`). The team gets a message when the index hasn't been up to date for three runs in
+    a row, whether they failed, fell behind or were cut off, and another when it is back
+    (`ALERT_TELEGRAM_CHAT_ID` and `TELEGRAM_BOT_TOKEN`; without them, only the log).
   - **A pool's past.** The first chart that reaches further back than the index reads the pool's older trades for up to
     8 s (the gateway waits 25 s in all), and the cron carries on from there, both through `ROBINHOOD_RPC_URL`. Until
     they are all in, `coverage.complete` is false and indicators are null where their warm-up is missing.

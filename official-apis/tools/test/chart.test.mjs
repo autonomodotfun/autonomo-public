@@ -16,9 +16,10 @@ import {
 } from "../api/_chart.js";
 import { runIndex } from "../api/_chartindex.js";
 import {
-  addPools, ensureSchema, getState, guardCursor, guardPool, pendingPools, poolsOfToken, pruneCandles, raced, readChart, resetSchemaFlag,
-  retryPending, setState, settle, writeCandles,
+  addPools, ensureSchema, getState, guardCursor, guardPool, pendingPools, poolsById, poolsOfToken, pruneCandles, raced, readChart, resetSchemaFlag,
+  retryPending, setFirstTrades, setState, settle, writeCandles,
 } from "../api/_chartstore.js";
+import { LATE_MS, watchChartRun } from "../api/_chartwatch.js";
 import { poolId } from "../api/_depth.js";
 import { FACTORY, FACTORY_V3, USDG } from "../api/_lib.js";
 import { ETH } from "../api/_pools.js";
@@ -242,6 +243,54 @@ test("a chart's read: candles from a time on, the close before it and the cursor
   assert.deepEqual((await db.query(`select t from chart_1h order by t`)).map((x) => Number(x.t)), [7_200, 7_200]);
 });
 
+test("a pool's first trade is written only when it is new or earlier", async () => {
+  const db = await memoryDb();
+  const [a, b] = await addPools(db, [{ id: "0xaa", venue: "other" }, { id: "0xbb", venue: "other" }]);
+  const rows = async () => (await db.query(`select first_trade, ctid::text from chart_pools order by n`)).map((r) => [Number(r.first_trade), r.ctid]);
+  await db.query(...setFirstTrades(new Map([[a.n, 500], [b.n, 500]])));
+  const before = await rows();
+  await db.query(...setFirstTrades(new Map([[a.n, 900], [b.n, 300]])));
+  const after = await rows();
+  assert.deepEqual(after.map((r) => r[0]), [500, 300]);
+  assert.equal(after[0][1], before[0][1], "the row that keeps its first trade isn't rewritten");
+});
+
+test("the index's watch: one message once it hasn't kept up for three runs, whatever the reason, and one when it is back", async () => {
+  const min = 60_000;
+  const good = { run: { behind: 0 } };
+  const cases = [
+    ["runs that fail", { error: "RPC Request failed." }, /Last up to date 45 minutes ago\. Last error: RPC Request failed\./],
+    ["runs that can't keep up", { run: { behind: 50_000 } }, /Last up to date 45 minutes ago\. The last run ended 50000 blocks behind/],
+    ["runs that never report", null, /Last up to date 60 minutes ago\. The last runs ended without a word/],
+  ];
+  const db = await memoryDb();
+  for (const [what, outcome, says] of cases) {
+    await db.query(`delete from chart_state`);
+    const sent = [];
+    const at = (now, o) => watchChartRun(db, o, { now, send: async (title, lines) => sent.push([title, lines.join(" ")]) });
+    const run = async (now, o) => [await at(now, { started: true }), o && (await at(now, o))];
+    await run(0, good);
+    await run(15 * min, outcome);
+    await run(30 * min, outcome);
+    assert.deepEqual(sent, [], `${what}: two stay quiet`);
+    for (const m of [45, 60, 75, 90]) await run(m * min, outcome);
+    assert.equal(sent.length, 1, `${what}: one message, not one per run`);
+    assert.match(sent[0].join(" "), says);
+    await run(105 * min, { run: { skipped: "Another run holds the lock." } });
+    assert.equal(sent.length, 1);
+    await run(120 * min, good);
+    await run(135 * min, good);
+    assert.deepEqual(sent.map((s) => s[0]), ["Token Chart's index has stopped keeping up", "Token Chart's index is back"]);
+  }
+  assert.ok(LATE_MS > 30 * min);
+});
+
+test("the watch on a database that has none yet counts from its first run", async () => {
+  const db = await memoryDb();
+  assert.equal(await watchChartRun(db, { started: true }, { now: 5_000, send: assert.fail }), null);
+  assert.equal(await getState(db, "caught_up_at"), "5000");
+});
+
 // ---------------------------------------------------------------- the whole flow, on a fake chain
 
 const L = 20_000_000n; // the newest block: a search over the whole chain spans more than the 10M one may
@@ -419,6 +468,32 @@ test("index, pending pool, backfill and chart, end to end on a fake chain", asyn
   const [after] = await poolsOfToken(db, TOKEN);
   assert.equal(after.createdBlock, 5_000_000);
   assert.ok(after.historyFrom < start);
+});
+
+test("a run reads the pools of its own pages, never the whole list, and looks up no pool twice", async () => {
+  const db = await memoryDb();
+  const strangers = Array.from({ length: 400 }, (_, i) => ({ id: `0x${(i + 1).toString(16).padStart(64, "0")}`, venue: "other" }));
+  await addPools(db, strangers);
+  const read = [];
+  const watched = {
+    ...db,
+    query: async (text, params) => {
+      const rows = await db.query(text, params);
+      if (/^\s*select[\s\S]*from chart_pools/.test(text)) read.push(...rows.map((r) => r.id));
+      return rows;
+    },
+  };
+  let keysAsked = 0;
+  globalThis.fetch = async (url, init) => {
+    if (init.body.includes(toFunctionSelector("poolKeys(bytes25)").slice(2))) keysAsked++;
+    return fakeChain(url, init);
+  };
+  const run = await runIndex(watched, { budgetMs: 30_000, now: Date.now() });
+  assert.deepEqual([run.pages, run.trades, run.newPools, run.pending, run.behind], [13, 4, 1, 1, 0], "the same run as with an empty list");
+  assert.deepEqual([...new Set(read)].sort(), [P1, P2].sort(), "only the pools that traded were read");
+  assert.equal(keysAsked, 2, "P1 and P2 trade on several pages, and were each looked up on the first");
+  assert.equal((await poolsById(db, [strangers[0].id, "0xnone"])).size, 1);
+  assert.equal((await poolsById(db, [])).size, 0);
 });
 
 test("a token Pons didn't launch gets its chart: its pools are found though the V3 factory refuses its hook", async () => {

@@ -22,7 +22,7 @@
 import { createPublicClient, decodeFunctionResult, defineChain, encodeFunctionData, http, parseAbi, toHex } from "viem";
 import { CURVE_BUY, CURVE_SELL, POOL_MANAGER, TABLES, V4_INITIALIZE, V4_SWAP, candlesOf, markDust, tradesFrom } from "./_chart.js";
 import {
-  addPools, addRounds, allPools, firstPrice, getState, guardCursor, guardPool, lastPrices, lock, pendingPools, poolsToBackfill, PRICED, pruneCandles, raced,
+  addPools, addRounds, firstPrice, getState, guardCursor, guardPool, lastPrices, lock, pendingPools, poolsById, poolsToBackfill, PRICED, pruneCandles, raced,
   roundsBetween, setCreated, setFirstTrades, setHistoryFrom, setState, settle, unlock, writeCandles,
 } from "./_chartstore.js";
 import { PHASE_POOL, poolId } from "./_depth.js";
@@ -427,7 +427,6 @@ export async function runIndex(db, { budgetMs = 50_000, now = Date.now(), backfi
       return 0;
     });
     const round = await latestRound();
-    const known = await allPools(db);
     const forwardUntil = now + budgetMs * (1 - backfillShare);
 
     while (at < latest && Date.now() < forwardUntil) {
@@ -437,6 +436,9 @@ export async function runIndex(db, { budgetMs = 50_000, now = Date.now(), backfi
         patient(() => logsBetween({ address: POOL_MANAGER, topics: [[V4_SWAP, V4_INITIALIZE]] }, a, b, chain)),
         patient(() => logsBetween({ topics: [[CURVE_BUY, CURVE_SELL]] }, a, b, chain)),
       ]);
+      // The pools and curves of this page, as far as they are known: pending and unpriced ones too, or they would be
+      // looked up on the chain again. Read page by page, so what an earlier page added is there.
+      const known = await poolsById(db, [...new Set([...pm.map((l) => low(l.topics[1])), ...curve.map((l) => low(l.address))])]);
       // New pools: those initialized in this page, then any other id or curve seen trading.
       const fresh = new Map();
       for (const l of pm) {

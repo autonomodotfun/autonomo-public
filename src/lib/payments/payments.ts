@@ -12,6 +12,7 @@ import { base as baseChain } from "viem/chains";
 import { privateKeyToAccount } from "viem/accounts";
 import { TOKEN } from "@/lib/constants";
 import { holderAtomic } from "@/lib/payments/holder-rules";
+import { publicFailure, settleSender } from "@/lib/payments/settle-send";
 
 // x402 payments for hosted gateways.
 //
@@ -131,24 +132,30 @@ export function railForAsset(asset: string | undefined, network?: string): Rail 
 
 const INSUFFICIENT_BALANCE = new Set(["invalid_exact_evm_insufficient_balance", "permit2_insufficient_balance"]);
 
-// Adapts the in-process facilitator to the FacilitatorClient interface the resource server expects.
-function localFacilitator(): FacilitatorClient {
+/** The longest a settle waits for its transaction's receipt. The library's own 3 minutes outlast the gateway's 90 s. */
+const RECEIPT_MS = 30_000;
+
+// Adapts the in-process facilitator to the FacilitatorClient interface the resource server expects. Exported for the tests.
+export function localFacilitator(): FacilitatorClient {
   const account = privateKeyToAccount(env("FACILITATOR_PRIVATE_KEY") as Hex);
   const client = createWalletClient({
     account,
     chain: robinhood,
     transport: http(env("ROBINHOOD_RPC_URL")),
+    pollingInterval: 250, // a block takes about 0.1 s
   }).extend(publicActions);
+  // Every transaction goes out through settleSender, so payments that arrive together don't knock each other out.
+  const sender = settleSender(client as never, account);
   // Explicit mapping: viem's overloaded method types don't line up with the SDK's signer interface.
   const signer = toFacilitatorEvmSigner({
     address: account.address,
     readContract: (args) => client.readContract({ ...args, args: args.args ?? [] } as never),
     verifyTypedData: (args) => client.verifyTypedData(args as never),
-    writeContract: (args) => client.writeContract(args as never),
-    sendTransaction: (args) => client.sendTransaction(args),
-    waitForTransactionReceipt: (args) => client.waitForTransactionReceipt(args),
+    writeContract: (args) => sender.writeContract(args as never),
+    sendTransaction: (args) => sender.sendTransaction(args),
+    waitForTransactionReceipt: (args) => sender.waitForTransactionReceipt(args),
     getCode: (args) => client.getCode(args),
-  });
+  }, { confirmationTimeoutMs: RECEIPT_MS });
   const facilitator = new x402Facilitator().register(TOKEN.network, new ExactEvmFacilitator(signer));
   return {
     // The balance is already read at the latest block, but a payer who just received the money (an agent that
@@ -160,7 +167,7 @@ function localFacilitator(): FacilitatorClient {
       await new Promise((r) => setTimeout(r, 2000));
       return facilitator.verify(payload, requirements);
     },
-    settle: (payload, requirements) => facilitator.settle(payload, requirements),
+    settle: async (payload, requirements) => publicFailure(await facilitator.settle(payload, requirements)),
     getSupported: async () => facilitator.getSupported() as Awaited<ReturnType<FacilitatorClient["getSupported"]>>,
   };
 }

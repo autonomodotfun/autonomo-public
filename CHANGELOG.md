@@ -3,6 +3,16 @@
 What shipped on [autonomo.fun](https://autonomo.fun), newest first. Development happens in a private repo; this
 repo gets a copy of each release.
 
+## December 25, 2026
+
+- **Paid calls sent at the same moment all go through.** When an agent paid for several calls at once, one payment
+  could get in another's way and the call had to be made again. Payments now take turns, and one that loses its place
+  is sent again within the same call. If a payment can't be sent because of a problem on our side, the answer says
+  `settlement_unavailable`, nothing is charged, and the router doesn't pause the wallet that paid.
+
+- **Token Chart's index reads only what it needs.** Each run looks up the pools that traded since the last one, not every
+  pool it has ever seen, so it stays quick as the list grows. We also get a message if it ever stops keeping up.
+
 ## December 24, 2026
 
 - **Connect Claude, ChatGPT, Grok or Cursor without pasting a key.** Start at `autonomo.fun/connect`: one button adds

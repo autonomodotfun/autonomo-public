@@ -225,14 +225,28 @@ test("a failed settlement returns no answer and pauses the wallet", async () => 
 });
 
 test("a settlement that failed through no fault of the payer gives no answer, and no pause", async () => {
-  const w = await world();
-  w.settleOk = false;
-  w.settleError = "";
-  const res = await w.pay(await w.ask(), { payer: "0xHonest" });
-  assert.equal(res.status, 402);
-  assert.equal("price_usd" in (await res.json()), false);
-  w.settleOk = true;
-  assert.equal((await w.pay(await w.ask(), { payer: "0xhonest" })).status, 200, "the wallet can pay again right away");
+  // No reason at all, our own failure to send, a receipt that didn't come in time, and a word about our wallet's number.
+  for (const reason of ["", "settlement_unavailable", "settlement_pending", "Nonce provided for the transaction is lower than the current nonce"]) {
+    const w = await world();
+    w.settleOk = false;
+    w.settleError = reason;
+    const res = await w.pay(await w.ask(), { payer: "0xHonest" });
+    assert.equal(res.status, 402);
+    assert.equal("price_usd" in (await res.json()), false);
+    w.settleOk = true;
+    assert.equal((await w.pay(await w.ask(), { payer: "0xhonest" })).status, 200, `the wallet can pay again right away (${reason})`);
+  }
+});
+
+test("a signature used twice, or money that moved before settling, pauses the wallet", async () => {
+  for (const reason of ["invalid_exact_evm_nonce_already_used", "permit2_invalid_nonce", "permit2_insufficient_balance", "permit2_allowance_required", "invalid_exact_evm_transaction_failed"]) {
+    const w = await world();
+    w.settleOk = false;
+    w.settleError = reason;
+    await w.pay(await w.ask(), { payer: "0xBad" });
+    w.settleOk = true;
+    assert.equal((await w.pay(await w.ask(), { payer: "0xbad" })).status, 403, reason);
+  }
 });
 
 test("one address can't send more than its share of requests a minute", async () => {

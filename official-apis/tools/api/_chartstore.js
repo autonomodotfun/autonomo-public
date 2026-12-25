@@ -58,6 +58,9 @@ export const SCHEMA = [
     tried_at bigint
   )`,
   `create index if not exists chart_pools_token on chart_pools (token) where token is not null`,
+  // What each run asks for: the pending pools to look for (pendingPools) and the pools whose past is wanted (poolsToBackfill).
+  `create index if not exists chart_pools_pending on chart_pools (tried_at nulls first, n) where venue = 'pending'`,
+  `create index if not exists chart_pools_wanted on chart_pools (wanted_at desc) where want_from is not null`,
   ...Object.keys(TABLES).map(candleTable),
   `create table if not exists chart_eth (t bigint primary key, usd double precision not null)`,
   `create table if not exists chart_tokens (token text primary key, discovered_at bigint not null)`,
@@ -120,9 +123,11 @@ export const poolRow = (r) => ({
   triedAt: num(r.tried_at),
 });
 
-/** Every pool the index knows, priced or not: Map(id -> pool). */
-export async function allPools(db) {
-  const rows = await db.query(`select ${POOL_FIELDS} from chart_pools`);
+/** These pools and curves, by id, as far as the index knows them, priced or not: Map(id -> pool). Never the whole table:
+ * it only grows, and Neon refuses an answer over 64 MB. */
+export async function poolsById(db, ids) {
+  if (!ids.length) return new Map();
+  const rows = await db.query(`select ${POOL_FIELDS} from chart_pools where id = any($1::text[])`, [ids]);
   return new Map(rows.map((r) => [r.id, poolRow(r)]));
 }
 
@@ -152,8 +157,7 @@ export async function addPools(db, pools) {
      on conflict (id) do nothing`,
     [col("id"), col("venue"), col("token"), col("quote"), col("tokenDecimals"), col("quoteDecimals"), col("tokenIs0"), col("fee"), col("hooks"), col("createdBlock"), col("historyFrom")],
   );
-  const rows = await db.query(`select ${POOL_FIELDS} from chart_pools where id = any($1::text[])`, [col("id")]);
-  return rows.map(poolRow);
+  return [...(await poolsById(db, col("id"))).values()];
 }
 
 // ---------------------------------------------------------------- pools whose key is still being looked for
@@ -221,13 +225,14 @@ export const raced = (e) => /division by zero/i.test(String(e?.message ?? e));
 export const setCreated = (n, block) => [`update chart_pools set created_block = $2 where n = $1`, [n, block]];
 export const setHistoryFrom = (n, block) => [`update chart_pools set history_from = $2 where n = $1`, [n, block]];
 
-/** The earliest trade stored for each pool, kept as the smallest seen. `firsts`: Map(n -> seconds). */
+/** The earliest trade stored for each pool, kept as the smallest seen; a pool it changes nothing for isn't written.
+ * `firsts`: Map(n -> seconds). */
 export function setFirstTrades(firsts) {
   if (!firsts.size) return null;
   const ns = [...firsts.keys()];
   return [
-    `update chart_pools p set first_trade = least(coalesce(p.first_trade, v.t), v.t)
-     from unnest($1::int[], $2::bigint[]) as v(n, t) where p.n = v.n`,
+    `update chart_pools p set first_trade = v.t
+     from unnest($1::int[], $2::bigint[]) as v(n, t) where p.n = v.n and (p.first_trade is null or v.t < p.first_trade)`,
     [ns, ns.map((n) => firsts.get(n))],
   ];
 }
