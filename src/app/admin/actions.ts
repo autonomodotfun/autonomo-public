@@ -39,6 +39,7 @@ async function requireAdmin() {
 // separate pay-to wallet. One statement, so it all applies or none.
 export async function switchCreatorWallet(form: FormData): Promise<ActionResult> {
   await requireAdmin();
+  return no("Switched off for now."); // Take this line out to use it for one creator, then put it back.
 
   const from = String(form.get("from") ?? "").trim().toLowerCase();
   const to = String(form.get("to") ?? "").trim().toLowerCase();
@@ -71,6 +72,7 @@ export async function switchCreatorWallet(form: FormData): Promise<ActionResult>
 // itself clears it.
 export async function setCreatorPayTo(form: FormData): Promise<ActionResult> {
   await requireAdmin();
+  return no("Switched off for now."); // Take this line out to use it for one creator, then put it back.
 
   const owner = String(form.get("owner") ?? "").trim().toLowerCase();
   const payTo = String(form.get("payTo") ?? "").trim().toLowerCase();
