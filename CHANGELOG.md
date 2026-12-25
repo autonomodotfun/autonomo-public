@@ -5,6 +5,14 @@ repo gets a copy of each release.
 
 ## December 25, 2026
 
+- **Pool Depth finds pools it used to miss.** Some launchers create their Uniswap v4 pools in a way we didn't look for. A
+  token trading in one of those got "no pool", or an answer from a much smaller pool. Now they are found, and when most of
+  a token's trading is in pools that can't be quoted, the answer says so.
+
+- **Pool Depth works for tokens traded against a Stock Token.** A token paired with NVDA or SPY used to get "no pool". Now
+  its sizes are quoted in dollars, and `paid_in_stock` says what selling the Stock Token on for USDG or ETH would cost.
+  Only the Stock Tokens on Robinhood's own list count.
+
 - **Key Exposure: is a wallet's public key already visible on chain?** A new official API at
   `autonomo.fun/x/key-exposure/exposure/<address>`. A wallet's address hides its public key until the wallet signs
   something that lands on a chain. This says whether that has happened on eight chains, and what did it: a transaction, a

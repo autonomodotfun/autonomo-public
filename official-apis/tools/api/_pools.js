@@ -20,6 +20,14 @@ export const ETH = "0x0000000000000000000000000000000000000000";
 export const QUOTE_DECIMALS = { [USDG]: 6, [WETH]: 18, [ETH]: 18 };
 export const quoteName = (address) => (address === USDG ? "USDG" : address === WETH ? "WETH" : "ETH");
 export const quoteUsd = (address, ethPrice) => (address === USDG ? 1 : ethPrice);
+/** The same for a pool that may be against a Stock Token too: { decimals, usd, name }, or null for anything else. `stocks` are
+ * those priced for this answer (_stockpaid.js). Only Pool Depth and Sell Check pass any: everywhere else such a pool has no
+ * known price, as before. */
+export function paidIn(address, ethPrice, stocks = null) {
+  if (QUOTE_DECIMALS[address] !== undefined) return { decimals: QUOTE_DECIMALS[address], usd: quoteUsd(address, ethPrice), name: quoteName(address) };
+  const s = stocks?.get(address);
+  return s ? { decimals: s.decimals, usd: s.usd, name: s.symbol } : null;
+}
 
 const POOLS_MS = 5_000;
 const low = (a) => String(a ?? "").toLowerCase();
@@ -40,15 +48,17 @@ export async function fetchPairs(token, fetcher = fetch, chainKey = "robinhood")
 /**
  * Every pool of the token DexScreener lists, deepest first. Deepest is `exitLiquidityUsd`, what a seller could take
  * out: the USDG or ETH side. The other side counts for nothing here, since a pool prices it itself: a pool holding one
- * token "worth" a million would come first. Pools against another token (AAPL against SPY) have no such side: null.
+ * token "worth" a million would come first. Pools against another token (AAPL against SPY) have no such side: null, unless
+ * it is one of `stocks` (paidIn).
  */
-export function allPools(pairs, token, ethPrice) {
+export function allPools(pairs, token, ethPrice, stocks = null) {
   const out = [];
   for (const p of pairs ?? []) {
     const quote = low(p.quoteToken?.address);
     if (low(p.baseToken?.address) !== token) continue;
     const side = num(p.liquidity?.quote);
-    const usd = QUOTE_DECIMALS[quote] === undefined || side === null ? null : quote === USDG ? side : ethPrice ? side * ethPrice : null;
+    const paid = paidIn(quote, ethPrice, stocks);
+    const usd = side === null || !paid?.usd ? null : side * paid.usd;
     const version = (p.labels ?? []).find((l) => l === "v2" || l === "v3" || l === "v4") ?? null;
     const id = low(p.pairAddress);
     const uniswap = p.dexId === "uniswap";

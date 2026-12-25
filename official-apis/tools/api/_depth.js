@@ -3,16 +3,19 @@
 //
 // Everything is quoted against the chain at one block, by eth_call: Uniswap's own quoters for v3 and v4 pools (they
 // include the pool's fee and what a hook takes), the reserves for a v2 pool, and the launchpad's own formula for a token
-// still on its curve. Nothing is sent. Only the token's pools against USDG, WETH or ETH are quoted, one pool per trade:
-// routes through several pools aren't searched, so KyberSwap may do better on a token with many.
+// still on its curve. Nothing is sent. Only the token's pools against USDG, WETH, ETH or a Robinhood
+// Stock Token (_stockpaid.js) are quoted, one pool per trade: routes through several pools aren't searched, so KyberSwap may do
+// better on a token with many.
 //
 // A quote never moves the token, so it doesn't see a transfer tax, or a token that refuses to be sold. Launchpad tokens
 // share one contract with neither. For any other token transfer_tax_pct is null, "not checked", until there is a
 // simulator to check it with (Tx Preview).
 
 import { decodeFunctionResult, encodeAbiParameters, encodeFunctionData, keccak256, parseAbi } from "viem";
+import { initOf, keyFromInit } from "./_chartindex.js";
 import { CHAINS, codeClient, erc20, ethUsd, FACTORY, findLaunch, quoteInV3Pool, USDG, v3Record, WETH } from "./_lib.js";
-import { allPools, ETH, fetchPairs, poolsFrom, priceFromSqrt, QUOTE_DECIMALS, quoteName, quoteUsd, UNISWAP, v4Keeps } from "./_pools.js";
+import { otherPairs, soldOn, stocksPaid } from "./_stockpaid.js";
+import { allPools, ETH, fetchPairs, paidIn, poolsFrom, priceFromSqrt, QUOTE_DECIMALS, UNISWAP, v4Keeps } from "./_pools.js";
 
 export const DEFAULT_SIZES = [100, 500, 1_000, 5_000];
 export const MAX_SIZES = 6;
@@ -149,20 +152,64 @@ export async function readToken(token, client = codeClient(CHAINS.robinhood), at
   return { address: token, decimals: Number(decimals), symbol, name, block: blockNumber, blockTime: Number(block.timestamp), launch: launch.exists ? launch : v3 };
 }
 
+const KEY_MS = 6_000;
+const NO_KEY = { currency0: ETH, currency1: ETH };
+/**
+ * A v4 pool's key, by its id: from Uniswap's PositionManager, or from the pool's own Initialize event. Several launchers make
+ * their pools in the PoolManager directly, and the PositionManager then answers zeros (Dec 25, 2026: MAXIMUSK's only real pool,
+ * beside a $3 one it did know). Null when neither has it, or when the search fails or takes more than KEY_MS: the pool is then left
+ * out, and leftOut says how much that matters. A key is checked against its id by the caller.
+ */
+export async function keyOf(id, { read, client, block }) {
+  const k = await read(UNISWAP.positionManager, "poolKeys", [id.slice(0, 52)]).catch((e) => { if (refused(e)) return null; throw e; });
+  const key = k ? { currency0: low(k[0]), currency1: low(k[1]), fee: k[2], tickSpacing: k[3], hooks: low(k[4]) } : NO_KEY;
+  if (key.currency1 !== ETH) return key;
+  if (typeof client.request !== "function") return null;
+  const late = new Promise((resolve) => setTimeout(() => resolve(null), KEY_MS).unref?.());
+  const made = await Promise.race([initOf(id, block, { client }), late]).catch((e) => (console.error("pool key:", e?.shortMessage ?? e?.name ?? "error"), null)); // never the RPC's address
+  return made ? keyFromInit(made) : null;
+}
+
+/** How a pool ranks: by what a seller could take out, or, where DexScreener lists no size, by the day's volume, its only sign of
+ * life. A pool with neither comes last. */
+const rankOf = (p) => p.exitLiquidityUsd ?? p.volume24hUsd ?? 0;
+
+/** The listed pools worth reading: those with money in them on the side sellers are paid in, and those traded today whose size
+ * isn't listed. */
+export const worthReading = (listed, ethPrice, stocks) => listed.filter((p) => p.exitLiquidityUsd !== null || (p.volume24hUsd > 0 && paidIn(p.quote, ethPrice, stocks)?.usd));
+
+/**
+ * How much of a token's trading today is in listed pools that aren't in `read`: { share, dexes }, share from 0 to 1 of the day's
+ * volume, or of the listed liquidity on a day without any. An answer from what is left could be far from what a sale would
+ * bring. Pure.
+ */
+export function leftOut(listed, read) {
+  const ids = new Set(read.map((p) => p.id));
+  const of = (pick) => {
+    const all = listed.reduce((s, p) => s + (pick(p) ?? 0), 0);
+    return all > 0 ? listed.filter((p) => !ids.has(p.id)).reduce((s, p) => s + (pick(p) ?? 0), 0) / all : null;
+  };
+  const share = of((p) => p.volume24hUsd) ?? of((p) => p.liquidityUsd) ?? 0;
+  const by = (p) => p.volume24hUsd ?? 0;
+  const dexes = [...new Set(listed.filter((p) => !ids.has(p.id)).sort((a, b) => by(b) - by(a)).map((p) => p.dex).filter(Boolean))].slice(0, 3);
+  return { share: round(share, 3), dexes };
+}
+
 /**
  * The pools that can be quoted, read at the token's block and checked: a v4 pool's key must hash to its id, a v3 or v2
  * pool must come from Uniswap's own factory, and each must hold this token and its paired one. `pools` are candidates
  * from allPools; the launchpad's own venue is added from the chain. Each comes back with priceUsd and what quoting needs.
+ * With `stocks` (_stockpaid.js), pools against those Stock Tokens count too.
  */
-export async function readPools(token, pools, ethPrice, client = codeClient(CHAINS.robinhood)) {
+export async function readPools(token, pools, ethPrice, client = codeClient(CHAINS.robinhood), stocks = null) {
   const at = { blockNumber: token.block };
   const read = (address, functionName, args = []) => client.readContract({ address, abi, functionName, args, ...at });
-  const inUsd = (inQuote, quote) => (inQuote === null ? null : inQuote * quoteUsd(quote, ethPrice));
+  const inUsd = (inQuote, quote) => (inQuote === null ? null : inQuote * paidIn(quote, ethPrice, stocks).usd);
   const list = [...pools];
 
   const launch = token.launch;
   const launchQuote = low(launch?.pairToken);
-  const launchQuoted = launch && QUOTE_DECIMALS[launchQuote] !== undefined;
+  const launchQuoted = launch && paidIn(launchQuote, ethPrice, stocks) !== null;
   if (launchQuoted && launch.phase === PHASE_POOL) {
     const [currency0, currency1] = BigInt(launchQuote) < BigInt(token.address) ? [launchQuote, token.address] : [token.address, launchQuote];
     const key = launch.version === 3 ? launch.key : { currency0, currency1, fee: launch.poolFee, tickSpacing: launch.tickSpacing, hooks: low(await read(FACTORY, "memeHook")) };
@@ -174,8 +221,7 @@ export async function readPools(token, pools, ethPrice, client = codeClient(CHAI
   if (launchQuoted && launch.version !== 3 && launch.phase === PHASE_CURVE) list.push({ id: low(launch.curve), quote: launchQuote, version: "curve", dex: "pons", launchpad: true, listedUsd: null, liquidityUsd: null, exitLiquidityUsd: null, volume24hUsd: null });
 
   const one = async (p) => {
-    const qd = QUOTE_DECIMALS[p.quote];
-    const usd = quoteUsd(p.quote, ethPrice);
+    const { decimals: qd, usd } = paidIn(p.quote, ethPrice, stocks) ?? {};
     if (qd === undefined || !usd) return null;
     if (p.version === "curve") {
       const [reserves, sellable, realQuote, feeBps, taxBps, snipeBps, graduated] = await Promise.all([
@@ -190,8 +236,8 @@ export async function readPools(token, pools, ethPrice, client = codeClient(CHAI
     }
     if (!p.uniswap) return null;
     if (p.version === "v4") {
-      const key = p.key ?? (await read(UNISWAP.positionManager, "poolKeys", [p.id.slice(0, 52)]).then((k) => ({ currency0: low(k[0]), currency1: low(k[1]), fee: k[2], tickSpacing: k[3], hooks: low(k[4]) })));
-      if (poolId(key) !== p.id || ![key.currency0, key.currency1].includes(token.address) || ![key.currency0, key.currency1].includes(p.quote)) return null;
+      const key = p.key ?? (await keyOf(p.id, { read, client, block: token.block }));
+      if (!key || poolId(key) !== p.id || ![key.currency0, key.currency1].includes(token.address) || ![key.currency0, key.currency1].includes(p.quote)) return null;
       const [s, liquidity] = await Promise.all([read(UNISWAP.stateView, "getSlot0", [p.id]), read(UNISWAP.stateView, "getLiquidity", [p.id])]);
       if (s[0] === 0n) return null;
       // The launchpad's pool is one full-range position, so its liquidity says what its ETH side holds: used until
@@ -224,8 +270,11 @@ export async function readPools(token, pools, ethPrice, client = codeClient(CHAI
   // A pool with no liquidity at its price comes after the others, whatever DexScreener says it holds: its price is a
   // leftover. It is still quoted, since a hook may add liquidity as a swap arrives.
   return readable
-    .map((p) => ({ ...p, quoteDecimals: QUOTE_DECIMALS[p.quote], quoteUsd: quoteUsd(p.quote, ethPrice) }))
-    .sort((a, b) => Number(b.active) - Number(a.active) || (b.exitLiquidityUsd ?? 0) - (a.exitLiquidityUsd ?? 0));
+    .map((p) => {
+      const { decimals, usd, name } = paidIn(p.quote, ethPrice, stocks);
+      return { ...p, quoteDecimals: decimals, quoteUsd: usd, quoteName: name };
+    })
+    .sort((a, b) => Number(b.active) - Number(a.active) || rankOf(b) - rankOf(a));
 }
 
 // ---------------------------------------------------------------- quoting
@@ -329,8 +378,8 @@ const between = (from, to, n) => Array.from({ length: n }, (_, i) => from * (to 
  */
 export async function measure(token, pools, sizes, quoteMany, { thresholds = THRESHOLDS, grid = GRID, refine = REFINE, passes = 2 } = {}) {
   const price = pools[0].priceUsd;
-  const deepest = pools[0].exitLiquidityUsd ?? 0;
-  const quoted = pools.filter((p, i) => i === 0 || p.launchpad || (p.exitLiquidityUsd ?? 0) >= deepest * SMALL_SHARE).slice(0, POOLS_QUOTED);
+  const deepest = rankOf(pools[0]);
+  const quoted = pools.filter((p, i) => i === 0 || p.launchpad || rankOf(p) >= deepest * SMALL_SHARE).slice(0, POOLS_QUOTED);
   const searched = quoted.filter((p) => Math.abs(p.priceUsd / price - 1) <= OFF_PRICE).slice(0, POOLS_SEARCHED);
 
   const request = (pool, side, usd) => ({ pool, side, usd, amountIn: side === "buy" ? units(usd / pool.quoteUsd, pool.quoteDecimals) : units(usd / price, token.decimals) });
@@ -436,21 +485,23 @@ export async function measure(token, pools, sizes, quoteMany, { thresholds = THR
 
 // ---------------------------------------------------------------- the answer
 
-const whyNot = (p) =>
-  QUOTE_DECIMALS[p.quote] === undefined ? `paired with ${p.quoteSymbol ?? "another token"}, which isn't USDG, WETH or ETH`
-  : p.exitLiquidityUsd === null ? "nothing on its USDG or ETH side"
+const whyNot = (p, stocks, unread) =>
+  unread?.has(p.quote) ? `paired with ${p.quoteSymbol ?? "a Stock Token"}, whose price couldn't be read right now`
+  : QUOTE_DECIMALS[p.quote] === undefined && !stocks?.has(p.quote) ? `paired with ${p.quoteSymbol ?? "another token"}, which isn't USDG, WETH or ETH`
+  : p.exitLiquidityUsd === null ? `nothing on its ${stocks?.get(p.quote)?.symbol ?? "USDG or ETH"} side`
   : !p.uniswap ? "not a Uniswap pool"
   : "couldn't be read";
 
-/** The answer from what was measured. No network. `listed` is every pool DexScreener gave, null when it didn't answer. */
-export function describe({ token, listed, pools, m, ethPrice }) {
+/** The answer from what was measured. No network. `listed` is every pool DexScreener gave, null when it didn't answer. `paid`: the
+ * Stock Tokens its quoted pools pay in, [{ stock, sold }] with soldOn's rows; `stocks` every one priced, `unread` those that couldn't be. */
+export function describe({ token, listed, pools, m, ethPrice, paid = [], stocks = null, unread = null }) {
   const keep = (p, side) => m.small.get(`${p.id}:${side}`);
   const lost = (k) => (k ? round(Math.max(0, (1 - k) * 100), 3) : null);
   const quotedIds = new Set(m.quoted.map((p) => p.id));
   const readIds = new Set(pools.map((p) => p.id));
   const rows = [
     ...pools.map((p) => ({
-      pool: p.id, dex: p.dex, version: p.version, pairedWith: quoteName(p.quote), priceUsd: sig(p.priceUsd, 8), feePct: p.version === "curve" ? round((p.curve.feeBps + p.curve.taxBps) / 100, 4) : (p.feePct ?? null), hook: p.hook ?? null,
+      pool: p.id, dex: p.dex, version: p.version, pairedWith: p.quoteName ?? paidIn(p.quote, ethPrice).name, priceUsd: sig(p.priceUsd, 8), feePct: p.version === "curve" ? round((p.curve.feeBps + p.curve.taxBps) / 100, 4) : (p.feePct ?? null), hook: p.hook ?? null,
       liquidityUsd: p.liquidityUsd === null ? null : Math.round(p.liquidityUsd), exitLiquidityUsd: p.exitLiquidityUsd === null ? null : Math.round(p.exitLiquidityUsd),
       ...(p.launchpad ? { launchpad: true } : {}),
       ...(p.active ? {} : { activeLiquidity: false }),
@@ -458,7 +509,7 @@ export function describe({ token, listed, pools, m, ethPrice }) {
       ...(quotedIds.has(p.id) ? { smallBuyCost_pct: lost(keep(p, "buy")), smallSellCost_pct: lost(keep(p, "sell")) } : { why: (p.exitLiquidityUsd ?? 0) < (m.quoted[0].exitLiquidityUsd ?? 0) * SMALL_SHARE ? "holds under 1% of what the deepest does" : `only the ${POOLS_QUOTED} deepest are quoted` }),
     })),
     ...(listed ?? []).filter((p) => !readIds.has(p.id)).map((p) => ({
-      pool: p.id, dex: p.dex, version: p.version, pairedWith: p.quoteSymbol, liquidityUsd: p.liquidityUsd === null ? null : Math.round(p.liquidityUsd), exitLiquidityUsd: p.exitLiquidityUsd === null ? null : Math.round(p.exitLiquidityUsd), quoted: false, why: whyNot(p),
+      pool: p.id, dex: p.dex, version: p.version, pairedWith: p.quoteSymbol, liquidityUsd: p.liquidityUsd === null ? null : Math.round(p.liquidityUsd), exitLiquidityUsd: p.exitLiquidityUsd === null ? null : Math.round(p.exitLiquidityUsd), quoted: false, why: whyNot(p, stocks, unread),
     })),
   ];
 
@@ -474,9 +525,16 @@ export function describe({ token, listed, pools, m, ethPrice }) {
   const snipe = m.quoted.find((p) => p.curve?.snipeBps > 0);
   if (snipe) flag("caution", "snipe_tax", `The launchpad takes ${snipe.curve.snipeBps / 100}% of a buy right now: its opening tax, which falls to nothing within seconds of the launch.`);
 
+  for (const { stock, sold } of paid) if (!sold.some((r) => r.available)) flag("caution", "stock_not_sold_on", `Some of its pools pay in ${stock.symbol}, and no pool was found here to sell that on.`);
+
+  const missed = leftOut(listed ?? [], pools);
+  if (missed.share > 0.5) flag("caution", "main_pools_not_quoted", `${Math.round(missed.share * 100)}% of this token's trading today is in pools that aren't quoted here${missed.dexes.length ? ` (${missed.dexes.join(", ")})` : ""}: a trade could cost much less there. See pools.`);
+
   const launchpad = Boolean(token.launch);
   const notes = ["Each size is quoted in one of the token's own pools, the best for that size. Routes through several pools aren't searched."];
   notes.push("A round trip quotes each leg on the pools as they are now, so it counts both sides' impact: what a buy and a later sell would lose if the price came back in between. Selling back in the same moment would lose about fees_pct.");
+  if (paid.length) notes.push(`Sizes in a pool against ${paid.map((x) => x.stock.symbol).join(" or ")} are dollars' worth of it at price_usd: a sale there pays in ${paid.length === 1 ? "that Stock Token" : "those Stock Tokens"}, and a buy has to be paid in it. paid_in_stock says what selling it on costs.`);
+  if (unread?.size) notes.push("One Stock Token this token is traded against couldn't be priced right now, so its pools aren't quoted.");
   if (listed === null) notes.push("DexScreener didn't answer, so only the launchpad's own pool is quoted.");
   if (!launchpad) notes.push("A quote never moves the token, so a transfer tax or a block on selling would not show here.");
 
@@ -494,6 +552,7 @@ export function describe({ token, listed, pools, m, ethPrice }) {
     sell: m.sell,
     round_trip: m.round_trip,
     max_size: m.max_size,
+    ...(paid.length ? { paid_in_stock: paid.map(({ stock, sold }) => ({ symbol: stock.symbol, name: stock.name, address: stock.address, price_usd: sig(stock.usd, 8), price_from: stock.from, sold_on: sold })), eligibility: ELIGIBILITY } : {}),
     transfer_tax_pct: launchpad ? 0 : null,
     transfer_tax: launchpad ? "none: the launchpad's standard token, which has no transfer tax" : "not checked",
     flags,
@@ -504,21 +563,29 @@ export function describe({ token, listed, pools, m, ethPrice }) {
 
 const unavailable = (message) => ({ status: 503, body: { error: "source_unavailable", message } });
 
-/** Reads and answers for one token: { status, body }. */
-export async function depthFor(address, sizes, client = codeClient(CHAINS.robinhood)) {
-  const [pairs, ethPrice, token] = await Promise.all([fetchPairs(address), ethUsd().catch(() => null), readToken(address, client)]);
+/** Said wherever an answer has someone end up with a Stock Token. */
+export const ELIGIBILITY = "A Stock Token is a debt security issued by Robinhood Assets (Jersey) Limited, not the share itself, and it isn't offered everywhere. Its issuer can pause it or block a wallet. Terms: https://robinhood.com/stocktoken/rhj";
+
+/** Reads and answers for one token: { status, body }. The last argument is its readers, for the tests. */
+export async function depthFor(address, sizes, client = codeClient(CHAINS.robinhood), { ethPriceOf = ethUsd, pairsOf = fetchPairs, ...stockDeps } = {}) {
+  const [pairs, ethPrice, token] = await Promise.all([pairsOf(address), ethPriceOf().catch(() => null), readToken(address, client)]);
   if (!token) return { status: 404, body: { error: "not_found", message: "No token found at this address on Robinhood Chain." } };
   if (pairs === null && !token.launch) return unavailable("Couldn't read this token's pools right now. Try again in a moment.");
-  const listed = pairs === null ? null : allPools(pairs, address, ethPrice);
+  const { stocks, unread } = await stocksPaid(otherPairs(token, pairs), { of: address, block: token.block, ethPrice, client, pairsOf, ...stockDeps });
+  const listed = pairs === null ? null : allPools(pairs, address, ethPrice, stocks);
   // Without the ETH price, a pool against ETH can't be valued: a failed read, not a token without pools.
   if (ethPrice === null && (token.launch || allPools(pairs, address, 1).some((p) => p.quote !== USDG && p.exitLiquidityUsd !== null))) return unavailable("Couldn't read the ETH price right now. Try again in a moment.");
-  const pools = await readPools(token, (listed ?? []).filter((p) => p.exitLiquidityUsd !== null), ethPrice, client);
+  const pools = await readPools(token, worthReading(listed ?? [], ethPrice, stocks), ethPrice, client, stocks);
+  // The pool it was launched in can't be left out without a word: the others would look like all there is.
+  if (unread.has(low(token.launch?.pairToken)) || (!pools.length && unread.size)) return unavailable("Couldn't price the Stock Token this token is traded against right now. Try again in a moment.");
   if (!pools.length) {
-    const unread = (listed ?? []).length;
-    return { status: 404, body: { error: "no_pool", message: `${token.symbol ?? "This token"} has no Uniswap pool or launchpad curve against USDG, WETH or ETH on Robinhood Chain that can be quoted${unread ? ` (${unread} other pool${unread === 1 ? "" : "s"} found)` : ""}.` } };
+    const others = (listed ?? []).length;
+    return { status: 404, body: { error: "no_pool", message: `${token.symbol ?? "This token"} has no Uniswap pool or launchpad curve against USDG, WETH, ETH or a Robinhood Stock Token that can be quoted${others ? ` (${others} other pool${others === 1 ? "" : "s"} found)` : ""}.` } };
   }
   const m = await measure(token, pools, sizes, quoterFor(token, client));
-  return { status: 200, body: describe({ token, listed, pools, m, ethPrice }) };
+  const used = [...new Set(m.quoted.map((p) => p.quote))].map((a) => stocks.get(a)).filter(Boolean);
+  const paid = await Promise.all(used.map(async (stock) => ({ stock, sold: await soldOn(stock, sizes, { block: token.block, client }) })));
+  return { status: 200, body: describe({ token, listed, pools, m, ethPrice, paid, stocks, unread }) };
 }
 
 /**

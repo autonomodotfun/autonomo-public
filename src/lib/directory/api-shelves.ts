@@ -31,6 +31,7 @@ const SHELF_OF: Record<string, ShelfId> = {
   "insider-check": "tokens",
   "safe-swap": "tokens",
   "pool-depth": "tokens",
+  "sell-check": "tokens",
   "token-chart": "tokens",
   "stock-token-gap": "tokens",
   "stock-company": "tokens",

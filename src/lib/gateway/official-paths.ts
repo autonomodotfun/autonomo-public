@@ -23,6 +23,7 @@ export const OFFICIAL_PATHS: Readonly<Record<string, readonly string[]>> = {
   "safe-swap": ["/swap/quote", "/swap/build", "/swap/build/:quote"],
   "stock-token-gap": ["/gap", "/gap/:token"],
   "pool-depth": ["/depth/:token"],
+  "sell-check": ["/sell-check/:token"],
   "token-chart": ["/chart/:token"],
   "insider-check": ["/insider/:token"],
   "wallet-portfolio": ["/portfolio/:wallet"],

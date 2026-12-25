@@ -57,6 +57,10 @@
       "destination": "/api/depth?token=:token"
     },
     {
+      "source": "/v1/sell-check/:token",
+      "destination": "/api/sell-check?token=:token"
+    },
+    {
       "source": "/v1/chart/:token",
       "destination": "/api/chart?token=:token"
     },

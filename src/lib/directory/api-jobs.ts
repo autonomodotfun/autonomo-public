@@ -86,6 +86,11 @@ const INFO: Record<string, Info> = {
     icon: "M4 8h13M14 4l4 4-4 4M20 16H7M10 12l-4 4 4 4",
     show: ["verdict", "price_impact_pct", "round_trip_loss_pct", "checks.risk.level"],
   },
+  "sell-check": {
+    job: "sign",
+    line: "Can this wallet sell the token now, and what would really arrive?",
+    icon: "M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M3 12h12M11 8l4 4-4 4",
+  },
   "pool-depth": {
     job: "sign",
     line: "What a buy or a sell of any size would really cost.",
