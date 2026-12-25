@@ -38,6 +38,7 @@ export const OFFICIAL_PATHS: Readonly<Record<string, readonly string[]>> = {
   "ostrapad-offer-finder": ["/offers"],
   "tokyo-futuro-job-finder": ["/jobs"],
   "wallet-check": ["/wallet-check/:address"],
+  "key-exposure": ["/exposure/:address"],
   "stock-company": ["/company", "/company/:token"],
   "macro-brief": ["/macro"],
   "public-data": ["/data/:source"],

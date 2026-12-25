@@ -5,6 +5,13 @@ repo gets a copy of each release.
 
 ## December 25, 2026
 
+- **Key Exposure: is a wallet's public key already visible on chain?** A new official API at
+  `autonomo.fun/x/key-exposure/exposure/<address>`. A wallet's address hides its public key until the wallet signs
+  something that lands on a chain. This says whether that has happened on eight chains, and what did it: a transaction, a
+  delegation, a permit or an x402 payment. A wallet that only ever paid by x402 has a transaction count of zero, so the
+  count alone misses it. For a Safe, it says how many of its owners' keys are visible against how many it needs. A visible
+  key is normal for a wallet in use, and it isn't a leaked private key.
+
 - **A first visit to the homepage downloads about half as much.** The code of the dashboard, the Connect page, the
   allowance page and the Arena used to come along for every visitor. Each now starts loading when you point at its link,
   touch it or reach it with the keyboard, and your browser keeps our partners' logos for a day.

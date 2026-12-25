@@ -21,6 +21,7 @@ export const TILES: Record<string, TileText> = {
   "stock-company": { question: "What did Apple file lately?" },
   "address-profile": { question: "What is this address?" },
   "wallet-check": { question: "Is this wallet sanctioned?" },
+  "key-exposure": { question: "Is its public key visible?" },
   "wallet-portfolio": { question: "What does this wallet hold?" },
   "trader-profile": { question: "Did this trader make money?" },
   "dev-wallet": { question: "What did the creator do?" },

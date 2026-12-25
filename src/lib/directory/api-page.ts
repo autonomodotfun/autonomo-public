@@ -57,6 +57,7 @@ const ASK: Record<string, string> = {
   "page-reader": "Read https://example.com and sum it up",
   "trader-profile": "What has wallet 0xWALLET_ADDRESS traded on Robinhood Chain, and did it make money?",
   "wallet-check": "Is 0x098b716b8aaf21512996dc57eb0615e2383e2f96 on a sanctions list? Check it on Base",
+  "key-exposure": "Is the public key of 0x92a99FBD386F87277b6009BFF4C56728Ec5f7354 already visible on chain?",
   "stock-company": "What has the company behind the AAPL Stock Token filed lately, and are insiders selling?",
   "macro-brief": "What are US inflation and the yield curve doing right now?",
   "public-data": "Get the Treasury yield curve for the last 5 days",

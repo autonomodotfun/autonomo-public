@@ -118,6 +118,12 @@ const INFO: Record<string, Info> = {
     icon: "M3 7h16v13H3zM3 7l13-3v3M8 13.5l2 2 4-4",
     show: ["flags[].text", "sanctions.listed", "sanctions.entries[].name", "sanctions.list.publishedAt", "approvals.count"],
   },
+  "key-exposure": {
+    job: "address",
+    line: "Is a wallet's public key already visible on chain, and what revealed it?",
+    icon: "M4 14a4 4 0 1 0 8 0 4 4 0 1 0-8 0M11 11l8-8M16 6l3 3M13.5 8.5l2 2",
+    show: ["kind", "verdict", "visibleOwners", "ownerCount", "threshold", "owners[].verdict"],
+  },
   "wallet-portfolio": {
     job: "address",
     line: "Everything a wallet holds, in dollars.",

@@ -27,6 +27,7 @@ $AUTONOMO or USDG, and the Agent Playground and the Telegram bot use them to ans
 | Website Check | `autonomo.fun/x/website-check` | `tools/` → `/v1/site?url=…` |
 | Page Reader | `autonomo.fun/x/page-reader` | `tools/` → `/v1/page?url=…` |
 | Wallet Check | `autonomo.fun/x/wallet-check` | `tools/` → `/v1/wallet-check/<address>` |
+| Key Exposure | `autonomo.fun/x/key-exposure` | `tools/` → `/v1/exposure/<address>` |
 | Stock Company | `autonomo.fun/x/stock-company` | `tools/` → `/v1/company/<token>`, `/v1/company?symbol=<ticker>` |
 | Macro Brief | `autonomo.fun/x/macro-brief` | `tools/` → `/v1/macro` |
 | Public Data | `autonomo.fun/x/public-data` | `tools/` → `/v1/data/<sec\|ofac\|bls\|treasury>` |

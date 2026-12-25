@@ -371,6 +371,15 @@ export const BAZAAR_LISTINGS: Record<keyof typeof EXAMPLES, Listing> = {
     query: { chain: "base" },
     querySchema: { properties: { chain: { type: "string", enum: ["robinhood", "base"], description: "Optional: robinhood (the default) or base" } } },
   },
+  // The example is Autonomo's own payment Safe.
+  "key-exposure": {
+    routeTemplate: "/x/key-exposure/exposure/:address",
+    description:
+      "Whether a wallet's public key is already visible on chain, and what revealed it: transactions, EIP-7702 delegations, permits and x402 payments it signed, on eight chains including Robinhood Chain, Base and Ethereum. For a Safe, how many of its owners' keys are visible against the number it needs. A visible key is normal for a wallet in use and isn't a leaked private key. The answer lists the chains it couldn't read.",
+    tags: ["public-key", "wallet", "multisig", "base", "robinhood-chain"],
+    pathParams: { address: "0x92a99fbd386f87277b6009bff4c56728ec5f7354" },
+    pathParamsSchema: { properties: { address: { ...ADDRESS, description: "The wallet or Safe to check" } }, required: ["address"] },
+  },
   "stock-company": {
     routeTemplate: "/x/stock-company/company/:token",
     description:

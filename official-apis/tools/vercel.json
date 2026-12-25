@@ -133,6 +133,10 @@
       "destination": "/api/tokyojobs"
     },
     {
+      "source": "/v1/exposure/:address",
+      "destination": "/api/exposure?address=:address"
+    },
+    {
       "source": "/v1/wallet-check/:address",
       "destination": "/api/wallet-check?address=:address"
     },

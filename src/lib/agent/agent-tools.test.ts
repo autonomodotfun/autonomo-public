@@ -134,6 +134,7 @@ test("each new tool builds the address its API documents", async () => {
     ["address_profile", { address: A, chain: "base" }, `/address/${a}?chain=base`],
     ["address_profile", { address: A }, `/address/${a}`],
     ["wallet_check", { address: A }, `/wallet-check/${a}`],
+    ["key_exposure", { address: A }, `/exposure/${a}`],
     ["trader_profile", { address: A }, `/trader/${a}`],
     ["kestrel", { address: A }, `/${a}`],
     ["paparazzi_news", {}, ""],
@@ -188,7 +189,7 @@ function grown(v: unknown, n: number): unknown {
 test("a long answer from any of the new APIs fits what the model reads, with what matters most first", async () => {
   const first: Record<string, string> = {
     token_report: "verdict", insider_check: "verdict", buyers_sellers: "symbol", pool_depth: "token", token_chart: "chain", stock_company: "company",
-    address_profile: "summary", wallet_check: "summary", trader_profile: "wallet", tx_preview: "explanation",
+    address_profile: "summary", wallet_check: "summary", key_exposure: "summary", trader_profile: "wallet", tx_preview: "explanation",
   };
   for (const [tool, key] of Object.entries(first)) {
     const full = grown((EXAMPLES as Record<string, unknown>)[AGENT_TOOLS[tool].slug], 25);
@@ -280,6 +281,7 @@ test("each new API's example question routes to that API, with the path it needs
     ["website-check", "website", `/site?url=${encodeURIComponent("autonomo.fun")}`],
     ["token-lookup", "lookup", "/price/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96"],
     ["wallet-check", "approvals", "/wallet-check/0x098b716b8aaf21512996dc57eb0615e2383e2f96"],
+    ["key-exposure", "exposure", "/exposure/0x92a99fbd386f87277b6009bff4c56728ec5f7354"],
     ["stock-company", "company", "/company?symbol=AAPL"],
     ["macro-brief", "macro", "/macro"],
     ["public-data", "bls", "/data/bls?series=CUUR0000SA0,LNS14000000"],
@@ -498,6 +500,11 @@ test("the data APIs: a wallet's checks, a Stock Token's company, U.S. macro and 
   assert.ok(!intentKeywords(`Is ${W} on the OFAC list?`).includes("approvals"));
   assert.ok(intentKeywords(`Is ${W} sanctioned, and is it safe to pay?`).includes("approvals"));
   assert.ok(!intentKeywords(`Is ${W} safe to pay?`).includes("risk"), "a wallet to pay isn't a token's rug risk");
+  // Key Exposure needs a wallet and a word about its key; a quantum question alone names no wallet.
+  assert.equal(gatewayPath("key-exposure", `Is ${W}'s public key exposed?`), `/exposure/${W}`);
+  assert.equal(gatewayPath("key-exposure", `Is ${W} safe to pay?`), null);
+  assert.equal(gatewayPath("key-exposure", "Are my keys visible to a quantum computer?"), null);
+  assert.deepEqual(intentKeywords(`Has ${W} revealed keys on chain?`), ["key", "exposure"]);
   // Stock Company by ticker or Stock Token address; EPS and CEO aren't tickers.
   assert.equal(gatewayPath("stock-company", "What's the EPS of AAPL?"), "/company?symbol=AAPL");
   assert.equal(gatewayPath("stock-company", `Insider selling at ${AAPL}?`), `/company/${AAPL}`);
@@ -532,6 +539,10 @@ test("the data APIs' answers: the summary and what stands out, each with its per
     approvals: { ...EXAMPLES["wallet-check"].approvals, live: [{ kind: "erc20", symbol: "USDC", amount: "unlimited", at_risk: 81.816095, spender: { address: "0xb13c", name: "True Yield Dollar" }, flags: [{ code: "unlimited", severity: "medium" }] }] },
   });
   assert.match(withApproval, /\n• unlimited USDC approved to True Yield Dollar, 81\.8161 at risk now \(unlimited\)\n/);
+
+  const key = { summary: "Its public key is visible: it sent a transaction on Base.", verdict: "visible", chainsRead: ["robinhood"], chainsIncomplete: ["base"] };
+  assert.equal(answerFrom(key), `${key.summary}\nNot read in full: base.\nA visible public key is normal for a wallet in use. It isn't a leaked private key.`);
+  assert.equal(answerFrom({ ...key, summary: "No trace.", verdict: "no_trace_found", chainsIncomplete: [] }), "No trace.");
 
   const company = answerFrom(EXAMPLES["stock-company"]);
   assert.match(company, /^Apple Inc\. \(AAPL Stock Token\), Nasdaq · Electronic Computers\n/);

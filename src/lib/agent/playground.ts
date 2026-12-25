@@ -164,6 +164,8 @@ const WALLET_CHECK_WORDS =
 // The sanctions list alone: Public Data's OFAC lookup answers that, a full Wallet Check the rest.
 const SANCTION_WORDS = /\b(sanction(s|ed)?|ofac|sdn|blacklist(ed)?)\b/i;
 const BEYOND_SANCTIONS = /\b(approvals?|allowances?|revokes?|revoking|permit2|drainers?|to (pay|send|receive|sign|deal|trade))\b/i;
+// Whether a wallet's public key can be seen on chain. "Quantum" is what makes most people ask.
+const KEY_WORDS = /\b(public keys?|key exposure|keys? (is |are )?(already )?(visible|exposed|revealed)|(visible|exposed|revealed) keys?|quantum)\b/i;
 // The company behind a Stock Token, from its SEC filings.
 const COMPANY_WORDS = /\b(company|business|filings?|10-?k|10-?q|8-?k|insiders?|earnings|revenue|net income|fundamentals|financials|balance sheet|eps|edgar|sec)\b/i;
 const FIGURE_WORDS = /\b(figures|financials|fundamentals|revenue|net income|earnings|eps|balance sheet)\b/i;
@@ -303,6 +305,10 @@ const GATEWAY_PATHS: Record<string, (question: string) => string | null> = {
     const address = addressIn(q, false);
     return address && WALLET_CHECK_WORDS.test(q) ? `/wallet-check/${address}${/\bbase\b/i.test(q) ? "?chain=base" : ""}` : null;
   },
+  "key-exposure": (q) => {
+    const address = addressIn(q, false);
+    return address && KEY_WORDS.test(q) ? `/exposure/${address}` : null;
+  },
   "stock-company": (q) => {
     const stock = COMPANY_WORDS.test(q) ? stockIn(q) : null;
     if (!stock) return null;
@@ -384,6 +390,7 @@ export const GATEWAY_USAGE: Record<string, string> = {
   "insider-check": "/insider/<token contract address> (the Robinhood Chain launchpad only; optional: ?depth=full adds twins; answers in up to 50 seconds; priced above the default per-call cap of 0.5 USDG)",
   "token-chart": "/chart/<token contract address> (Robinhood Chain only; optional: ?interval=1m|5m|15m|1h|4h|1d&limit=<1 to 500>&indicators=<up to 6 of sma<n>, ema<n>, rsi, macd, atr, vwap>)",
   "wallet-check": "/wallet-check/<wallet address> (optional: ?chain=base)",
+  "key-exposure": "/exposure/<wallet or Safe address>",
   "stock-company": "/company?symbol=<ticker> or /company/<Stock Token address> (Robinhood's Stock Tokens only)",
   "macro-brief": "/macro",
   "public-data": "/data/sec?ticker=<ticker> or /data/ofac?address=<any address> or /data/bls?series=<BLS series ids> or /data/treasury?days=<days> (sec: add &what=figures for key figures; bls: 1 to 5 series ids, separated by commas; treasury: 1 to 20 days)",
@@ -411,6 +418,7 @@ export const MISSING_INPUT: Record<string, string> = {
   "token-chart": "a token contract address, and the word chart or candles",
   "insider-check": "a token contract address, and the word insiders or exempted",
   "wallet-check": "a wallet address, and a word like sanctions or approvals",
+  "key-exposure": "a wallet or Safe address, and the words public key",
   "stock-company": "a ticker such as AAPL or a Stock Token's address, and a word like company, filings or insiders",
   "macro-brief": "a word like inflation, unemployment or yield curve",
   "public-data": "BLS series ids and the word series, an address and the word OFAC, a ticker and the word SEC, or the words yield curve",
@@ -448,6 +456,7 @@ const EXAMPLE_QUESTIONS: Record<string, string> = {
   "token-chart": "Show me the hourly chart of $AUTONOMO with RSI and EMA 20",
   "insider-check": "Who really controls $AUTONOMO's launch? Run an insider check",
   "wallet-check": "Is 0x098b716b8aaf21512996dc57eb0615e2383e2f96 on a sanctions list, and what approvals has it left open?",
+  "key-exposure": "Is the public key of 0x92a99FBD386F87277b6009BFF4C56728Ec5f7354 already visible on chain?",
   "stock-company": "What has the company behind the AAPL stock token filed lately, and are insiders selling?",
   "safe-swap": "Quote a swap of 10 USDG to $AUTONOMO for wallet 0x92a99FBD386F87277b6009BFF4C56728Ec5f7354, and check the token first",
   "stoa-safety": "Can $AUTONOMO be sold again, and what tax does it charge?",
@@ -496,6 +505,7 @@ export function intentKeywords(question: string) {
   // BLS series ids, a wallet's sanctions and approvals, U.S. macro and the company behind a Stock Token are each named
   // by words of their own, so they come before the token questions an address or a ticker would otherwise go to.
   if (blsSeriesIn(question).length) return [...extra, "public", "data", "bls", "series"];
+  if (hasAddress && KEY_WORDS.test(question)) return [...extra, "key", "exposure"];
   if (hasAddress && WALLET_CHECK_WORDS.test(question)) {
     const listOnly = SANCTION_WORDS.test(question) && !BEYOND_SANCTIONS.test(question);
     return [...extra, ...(listOnly ? ["ofac", "sanctions", "public", "data"] : ["wallet", "check", "sanctions", "approvals"])];
@@ -624,6 +634,12 @@ export function answerFrom(data: unknown): string {
       const listed = Date.parse(d.sanctions.list?.publishedAt ?? "");
       if (Number.isFinite(listed)) lines.push(`OFAC's list of ${new Date(listed).toISOString().slice(0, 10)}${d.sanctions.list.stale ? ", kept from an earlier read" : ""}.`);
       return lines.join("\n");
+    }
+    // Key Exposure: its own sentence, the chains it couldn't read in full, and what a visible key isn't.
+    if (typeof d.verdict === "string" && Array.isArray(d.chainsRead) && typeof d.summary === "string") {
+      const missed = d.chainsIncomplete?.length ? `Not read in full: ${d.chainsIncomplete.join(", ")}.` : "";
+      const normal = d.verdict === "visible" ? "A visible public key is normal for a wallet in use. It isn't a leaked private key." : "";
+      return [d.summary, missed, normal].filter(Boolean).join("\n");
     }
     // Stock Company: who it is, what stands out in its filings, its latest figures, what insiders did on the market.
     if (d.company && typeof d.company.cik === "number" && d.filings && d.insiders) {

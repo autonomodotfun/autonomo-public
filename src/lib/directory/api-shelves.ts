@@ -36,6 +36,7 @@ const SHELF_OF: Record<string, ShelfId> = {
   "stock-company": "tokens",
   "address-profile": "wallets",
   "wallet-check": "wallets",
+  "key-exposure": "wallets",
   "wallet-portfolio": "wallets",
   "trader-profile": "wallets",
   "dev-wallet": "wallets",

@@ -381,6 +381,14 @@ export const AGENT_TOOLS: Record<string, ToolSpec<z.ZodObject>> = {
     path: ({ address, chain }) => `/wallet-check/${address.toLowerCase()}${chain === "base" ? "?chain=base" : ""}`,
     forModel: shorten({ first: ["summary", "flags", "sanctions"], lists: { "approvals.live": 8, "exposure.listedCounterparties": 8 }, drop: ["revoke"] }),
   }),
+  key_exposure: spec({
+    slug: "key-exposure",
+    description:
+      "Is a wallet's public key already visible on chain, and what revealed it: a transaction, a delegation, a permit or an x402 payment it signed, on eight chains. For a Safe, how many of its owners' keys are visible against how many it needs. A visible key is normal for a wallet in use and isn't a leaked private key; finding no trace proves nothing. Never call a wallet safe, at risk or quantum-proof from it.",
+    input: z.strictObject({ address: address.describe("A wallet's or a Safe's address") }),
+    path: ({ address }) => `/exposure/${address.toLowerCase()}`,
+    forModel: shorten({ first: ["summary", "verdict", "chainsIncomplete"], lists: { owners: 10, evidence: 8 } }),
+  }),
   trader_profile: spec({
     slug: "trader-profile",
     description:

@@ -1812,6 +1812,62 @@
       }
     ]
   },
+  "key-exposure": {
+    "address": "0x92a99fbd386f87277b6009bff4c56728ec5f7354",
+    "summary": "A Safe: at least 2 of its 2 owners' public keys are visible, and it takes 2 to move money.",
+    "kind": "multisig",
+    "verdict": "visible",
+    "chain": "robinhood",
+    "alsoOn": [],
+    "threshold": 2,
+    "executed": 5,
+    "ownerCount": 2,
+    "visibleOwners": 2,
+    "evidence": [],
+    "owners": [
+      {
+        "address": "0x8e451df31669fa84246529de1e2c601632c1aea2",
+        "verdict": "visible",
+        "evidence": [
+          {
+            "chain": "robinhood",
+            "how": "sent_transactions",
+            "count": 3
+          }
+        ]
+      },
+      {
+        "address": "0xefaa9bc262cd45a0dc57c844b5cf853d932d5802",
+        "verdict": "visible",
+        "evidence": [
+          {
+            "chain": "robinhood",
+            "how": "sent_transactions",
+            "count": 5
+          }
+        ]
+      }
+    ],
+    "chainsRead": [
+      "robinhood",
+      "ethereum",
+      "arbitrum",
+      "optimism",
+      "polygon",
+      "gnosis",
+      "unichain"
+    ],
+    "chainsIncomplete": [
+      "base"
+    ],
+    "limits": [
+      "Only the chains listed in chainsRead are covered. The same address on BNB Chain, Avalanche or another chain isn't.",
+      "A signature given off chain, such as a login or an order, also reveals the key to whoever received it, and leaves no trace here.",
+      "Signed payments are looked up in USDG on Robinhood Chain and in USDC on Base, Ethereum, Arbitrum One and Polygon, not in other tokens or on the other chains.",
+      "A visible public key isn't a leaked private key. This isn't a security audit of the wallet."
+    ],
+    "readAt": "2026-12-24T17:00:24.890Z"
+  },
   "stock-company": {
     "token": {
       "address": "0xaf3d76f1834a1d425780943c99ea8a608f8a93f9",

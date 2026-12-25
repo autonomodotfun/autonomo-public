@@ -837,8 +837,8 @@ export const hasBlockscout = () => Boolean(process.env.BLOCKSCOUT_KEY?.trim());
 
 /** One Blockscout request on a chain (Robinhood Chain unless given); null for a 404. The key rides in the query,
  * so errors never carry the URL. Both chains share one key and one rate limit. Each try gets `waitMs`, up to
- * `tries` times. */
-export async function blockscout(path, params = {}, chain = CHAINS.robinhood, { waitMs = 10_000, tries = 4 } = {}) {
+ * `tries` times. With `body`, it is POSTed as JSON (the explorer's /json-rpc). */
+export async function blockscout(path, params = {}, chain = CHAINS.robinhood, { waitMs = 10_000, tries = 4, body } = {}) {
   const url = new URL(chain.blockscout + path);
   for (const [k, v] of Object.entries(params)) url.searchParams.set(k, String(v));
   url.searchParams.set("apikey", process.env.BLOCKSCOUT_KEY.trim());
@@ -847,7 +847,11 @@ export async function blockscout(path, params = {}, chain = CHAINS.robinhood, { 
     let res;
     try {
       // Blockscout turns away some default client names, so this sends the one its docs are tested with.
-      res = await fetch(url, { headers: { "user-agent": "curl/8.5.0", accept: "application/json" }, signal: AbortSignal.timeout(waitMs) });
+      res = await fetch(url, {
+        headers: { "user-agent": "curl/8.5.0", accept: "application/json", ...(body && { "content-type": "application/json" }) },
+        ...(body && { method: "POST", body: JSON.stringify(body) }),
+        signal: AbortSignal.timeout(waitMs),
+      });
     } catch {
       continue;
     }
