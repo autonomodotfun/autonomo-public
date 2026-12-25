@@ -15,11 +15,13 @@
 // the trades it made meanwhile are read back then.
 //
 // runIndex follows the chain through its own connection (indexChain): CHART_RPC_URL, or the public RPC when it isn't
-// set, never the APIs' provider (ROBINHOOD_RPC_URL), which bills every read. Backfills and tails still read through the
+// set, not the APIs' provider (ROBINHOOD_RPC_URL), which bills every read: only while that node keeps failing does a run
+// go through the provider, up to a daily limit (_backup.js). Backfills and tails still read through the
 // provider: they answer a paid chart, and its logs carry their block's time, where the public RPC's don't (each old
 // trade's block would be read too, and backfills there hit the rate limit). ETH's price comes from Base, as before.
 
-import { createPublicClient, decodeFunctionResult, defineChain, encodeFunctionData, http, parseAbi, toHex } from "viem";
+import { decodeFunctionResult, encodeFunctionData, parseAbi, toHex } from "viem";
+import { backupClient, usualClient } from "./_backup.js";
 import { CURVE_BUY, CURVE_SELL, POOL_MANAGER, TABLES, V4_INITIALIZE, V4_SWAP, candlesOf, markDust, tradesFrom } from "./_chart.js";
 import {
   addPools, addRounds, firstPrice, getState, guardCursor, guardPool, lastPrices, lock, pendingPools, poolsById, poolsToBackfill, PRICED, pruneCandles, raced,
@@ -32,18 +34,13 @@ import { ETH, UNISWAP } from "./_pools.js";
 const rh = CHAINS.robinhood.client;
 const bs = CHAINS.base.client;
 
-const PUBLIC_RPC = "https://rpc.mainnet.chain.robinhood.com";
 let own = null;
-/** The indexer's own connection to Robinhood Chain (see the top of this file). One request per call: the public RPC
- * refuses batches of several (429). 20 s, not viem's 10, and a read it refuses is tried again after a pause (patient). */
+/** The indexer's own connection to Robinhood Chain (see the top of this file), or the backup's inside a
+ * run that reads through it. A read it refuses is tried again after a pause (patient). */
 export function indexChain() {
-  own ??= {
-    ...CHAINS.robinhood,
-    client: createPublicClient({
-      chain: defineChain({ id: 4663, name: "Robinhood Chain", nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 }, rpcUrls: { default: { http: [process.env.CHART_RPC_URL?.trim() || PUBLIC_RPC] } } }),
-      transport: http(undefined, { timeout: 20_000 }),
-    }),
-  };
+  const backup = backupClient();
+  if (backup) return { ...CHAINS.robinhood, client: backup };
+  own ??= { ...CHAINS.robinhood, client: usualClient(process.env.CHART_RPC_URL) };
   return own;
 }
 

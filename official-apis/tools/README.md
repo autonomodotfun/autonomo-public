@@ -66,14 +66,21 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
   shared addresses can use up. Never put it anywhere a browser can read it; if it leaks, ask HEY to rotate it.
 - `CHART_DATABASE_URL` and `CRON_SECRET` (Token Chart): its own Neon database, which it sets up on first use, and the
   secret Vercel's cron sends to the indexer. Without the database Token Chart answers 503 and callers aren't charged.
-  The indexer follows every swap all day through `CHART_RPC_URL` (optional), or the public RPC when it isn't set, never
-  `ROBINHOOD_RPC_URL`, which bills each read. Backfills and the newest trades a chart asks for still want
+  The indexer follows every swap all day through `CHART_RPC_URL` (optional), or the public RPC when it isn't set, not
+  `ROBINHOOD_RPC_URL`, which bills each read and is only its backup (`INDEX_BACKUP_DAILY_UNITS`). Backfills and the newest trades a chart asks for still want
   `ROBINHOOD_RPC_URL`: on the public RPC backfills hit the rate limit, and its logs carry no block times.
 - `SM_DATABASE_URL` (the Smart Money index): its own Neon database, which the index sets up on first use. Without it
   the index does nothing. `SM_RPC_URL` is optional: a Robinhood Chain RPC for the index alone, which otherwise reads the
-  public one, never `ROBINHOOD_RPC_URL` (following every block all day would use up that provider's monthly allowance).
+  public one, not `ROBINHOOD_RPC_URL` (following every block all day would use up that provider's monthly allowance),
+  which is only its backup.
   It keeps the ETH/USD rounds it values trades with in that database too (`api/_smeth.js`), and never opens Token
   Chart's: running every minute, it would keep that one from ever sleeping. It runs with the same `CRON_SECRET`.
+- `INDEX_BACKUP_DAILY_UNITS` (optional, both indexes, `api/_backup.js`): what each index may spend a day on its backup
+  node, in Alchemy's compute units; 1,500,000 when it isn't set, 0 for no backup. When runs in a row keep failing on an
+  index's usual node (5 for Smart Money, 2 for Token Chart), the next ones read through `ROBINHOOD_RPC_URL`, with the
+  usual node tried again after every 5 and 3 runs. The team is told when it switches, when it goes back, and when the
+  day's units are used up. Measured Dec 25, 2026: a Smart Money run took 1,356 units with an empty database, a page of
+  Token Chart's 274.
 - `ALERT_TELEGRAM_CHAT_ID` and `TELEGRAM_BOT_TOKEN` (alerts, `api/_alert.js`): the team chat that hears when the Smart
   Money index starts failing or falls behind, and when it is back, and the bot that sends it. Without both, alerts only
   reach the log.
@@ -395,8 +402,9 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
     Initialize event and must hash to its id; a curve must be the one the launch factory lists for its token. A pool
     whose key isn't found right away is `pending` until the next run finds its Initialize event; the trades it made
     meanwhile are read back then. Only pools against ETH, WETH or USDG are priced. It reads Robinhood Chain through
-    `CHART_RPC_URL` or the public RPC, one request at a time (the public RPC refuses batches), never
-    `ROBINHOOD_RPC_URL`, which bills each read; a read refused as too many is tried again after a pause. For each page
+    `CHART_RPC_URL` or the public RPC, one request at a time (the public RPC refuses batches); a read
+    refused as too many is tried again after a pause. `ROBINHOOD_RPC_URL`, which bills each read, is only its backup
+    while that node keeps failing, up to a daily limit (`api/_backup.js`). For each page
     it reads the pools that traded in it from the database, never the whole list, which only grows.
   - **Its watch** (`api/_chartwatch.js`). The team gets a message when the index hasn't been up to date for three runs in
     a row, whether they failed, fell behind or were cut off, and another when it is back

@@ -8,11 +8,13 @@
 // token0 and token1), which is never a trader. A page and the cursor move are written in one guarded transaction, so a
 // page is never counted twice, even when two runs overlap.
 //
-// The chain is read through SM_RPC_URL, or the public RPC when it isn't set, and never through the APIs' own provider
-// (ROBINHOOD_RPC_URL): following every block all day would use up its monthly allowance. Measured Dec 6, 2026: reading
+// The chain is read through SM_RPC_URL, or the public RPC when it isn't set, and not through the APIs' own provider
+// (ROBINHOOD_RPC_URL): following every block all day would use up its monthly allowance. Only while that node keeps
+// failing does a run read through the provider, up to a daily limit (_backup.js). Measured Dec 6, 2026: reading
 // the newest blocks every few seconds with these three searches drew no refusals from the public RPC.
 
-import { createPublicClient, decodeFunctionResult, defineChain, encodeFunctionData, http, parseAbi, toHex } from "viem";
+import { decodeFunctionResult, encodeFunctionData, parseAbi, toHex } from "viem";
+import { backupClient, usualClient } from "./_backup.js";
 import { CURVE_BUY, CURVE_SELL, POOL_MANAGER, V4_INITIALIZE } from "./_chart.js";
 import { initOf, multicall, v4Keys } from "./_chartindex.js";
 import { addr, CHAINS, FACTORY, kindOfCode, limited, logsBetween, patient, TRANSFER, V4_SWAP } from "./_lib.js";
@@ -24,16 +26,12 @@ import {
 import { loadStocks, refreshReferences, valueTrades, writeStocks } from "./_smstocks.js";
 import { byTx, ENTRY_POINTS, tradesOfTx, USER_OP } from "./_smtrades.js";
 
-const PUBLIC_RPC = "https://rpc.mainnet.chain.robinhood.com";
 let client = null;
-/** The index's own connection to Robinhood Chain. */
+/** The index's own connection to Robinhood Chain, or the backup's inside a run that reads through it. */
 export function smClient() {
-  client ??= createPublicClient({
-    chain: defineChain({ id: 4663, name: "Robinhood Chain", nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 }, rpcUrls: { default: { http: [process.env.SM_RPC_URL?.trim() || PUBLIC_RPC] } } }),
-    // One request per call: the public RPC refuses batches of several (429). 20 s, not viem's 10: a busy page's
-    // Transfer events can take 10 s and more to arrive.
-    transport: http(undefined, { timeout: 20_000 }),
-  });
+  const backup = backupClient();
+  if (backup) return backup;
+  client ??= usualClient(process.env.SM_RPC_URL);
   return client;
 }
 /** Runs `fn` over a list, `width` at a time. */

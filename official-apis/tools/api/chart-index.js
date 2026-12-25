@@ -3,19 +3,23 @@
 //
 // Env: CHART_DATABASE_URL (Token Chart's own Neon database) and CRON_SECRET. Vercel calls it with
 // `Authorization: Bearer $CRON_SECRET`; anyone else gets 401, and without CRON_SECRET nobody can run it. CHART_RPC_URL
-// is optional: a Robinhood Chain RPC for following the chain, which otherwise reads the public one, never
-// ROBINHOOD_RPC_URL (see _chartindex.js).
+// is optional: a Robinhood Chain RPC for following the chain, which otherwise reads the public one. While that
+// node keeps failing, runs read through ROBINHOOD_RPC_URL, up to a daily limit (INDEX_BACKUP_DAILY_UNITS, _backup.js).
 //
 // The team is told when the index stops keeping up, and when it is back (_chartwatch.js), through
 // ALERT_TELEGRAM_CHAT_ID and TELEGRAM_BOT_TOKEN (_alert.js; without them, only the log).
 
 import { timingSafeEqual } from "node:crypto";
 import { alertTeam } from "./_alert.js";
+import { withBackup } from "./_backup.js";
 import { runIndex } from "./_chartindex.js";
-import { ensureSchema, neonDb } from "./_chartstore.js";
+import { ensureSchema, getState, neonDb, setState } from "./_chartstore.js";
 import { watchChartRun } from "./_chartwatch.js";
 import { sendJson } from "./_lib.js";
 
+/** The backup node: from the third run in a row, 45 minutes after the last good one, with the usual node tried again
+ * about every hour. */
+const BACKUP = { name: "Token Chart's index", after: 2, retry: 3 };
 const DB_ALERT_MS = 3 * 3_600_000;
 let dbAlertAt = 0; // when this instance last said the database couldn't be reached
 
@@ -46,7 +50,8 @@ export default async function handler(req, res) {
   try {
     await ensureSchema(db);
     await watch(db, { started: true });
-    const run = await runIndex(db, { budgetMs: 50_000 });
+    const store = { get: (k) => getState(db, k), set: (k, v) => db.query(...setState(k, v)) };
+    const run = await withBackup(store, { ...BACKUP, own: process.env.CHART_RPC_URL }, () => runIndex(db, { budgetMs: 50_000 }));
     console.log("chart index", JSON.stringify(run));
     await watch(db, { run });
     return sendJson(res, 200, { ok: true, ...run });

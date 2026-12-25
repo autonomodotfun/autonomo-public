@@ -2,8 +2,9 @@
 // attached to their traders, in the index's own database. See _smindex.js.
 //
 // Env: SM_DATABASE_URL (the index's own Neon database), CRON_SECRET, and optionally SM_RPC_URL (a Robinhood Chain RPC of
-// its own; the public one otherwise). Token Chart's database is never opened here: this run comes every minute, and would
-// keep it from ever sleeping. Vercel calls it with `Authorization: Bearer $CRON_SECRET`; anyone else gets 401.
+// its own; the public one otherwise). While that node keeps failing, runs read through ROBINHOOD_RPC_URL, up to a daily
+// limit (INDEX_BACKUP_DAILY_UNITS, _backup.js). Token Chart's database is never opened here: this run comes every minute,
+// and would keep it from ever sleeping. Vercel calls it with `Authorization: Bearer $CRON_SECRET`; anyone else gets 401.
 //
 // After the trades come the launches of the same blocks: the wallets each one exempted from its anti-snipe tax, whose
 // gains on that token don't count (_smlaunch.js).
@@ -13,12 +14,15 @@
 
 import { timingSafeEqual } from "node:crypto";
 import { alertTeam } from "./_alert.js";
+import { withBackup } from "./_backup.js";
 import { sendJson } from "./_lib.js";
 import { runSmIndex } from "./_smindex.js";
 import { runLaunches } from "./_smlaunch.js";
-import { smDb } from "./_smstore.js";
+import { ensureSmSchema, getSmState, setSmState, smDb } from "./_smstore.js";
 import { watchSmRun } from "./_smwatch.js";
 
+/** The backup node: from the sixth minute without a good run, with the usual node tried again every sixth run. */
+const BACKUP = { name: "Smart Money index", after: 5, retry: 5 };
 const DB_ALERT_MS = 30 * 60_000;
 let dbAlertAt = 0; // when this instance last said the database couldn't be read
 
@@ -48,8 +52,13 @@ export default async function handler(req, res) {
   if (!db) return sendJson(res, 200, { ok: true, skipped: "SM_DATABASE_URL isn't set." });
   try {
     const started = Date.now();
-    const run = await runSmIndex(db, { budgetMs: 45_000 });
-    if (!run.skipped) run.exempted = await runLaunches(db, { deadline: started + 45_000 });
+    await ensureSmSchema(db);
+    const store = { get: (k) => getSmState(db, k), set: (k, v) => db.query(...setSmState(k, v)) };
+    const run = await withBackup(store, { ...BACKUP, own: process.env.SM_RPC_URL }, async () => {
+      const done = await runSmIndex(db, { budgetMs: 45_000 });
+      if (!done.skipped) done.exempted = await runLaunches(db, { deadline: started + 45_000 });
+      return done;
+    });
     console.log("smart money index", JSON.stringify(run));
     await watch(db, { ok: true, run });
     return sendJson(res, 200, { ok: true, ...run });

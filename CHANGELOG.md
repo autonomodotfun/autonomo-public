@@ -31,6 +31,10 @@ repo gets a copy of each release.
 - **Token Chart's index reads only what it needs.** Each run looks up the pools that traded since the last one, not every
   pool it has ever seen, so it stays quick as the list grows. We also get a message if it ever stops keeping up.
 
+- **Our two trade indexes have a backup.** Token Chart, Trader Profile and Buyers & Sellers answer from trades we read off
+  Robinhood Chain all day through its public node. When that node keeps refusing us, the reading now goes on through
+  another one, and goes back by itself once the public node works again.
+
 - **Token Report, Holders & Bundles and Safe Swap answer sooner.** Who first funded a wallet and when a token first moved
   never change, so we look them up once and keep them. A token whose wallets were read before gains the most. Safe Swap
   also looks up the route back while the token checks are still running. The checks themselves are the same.
