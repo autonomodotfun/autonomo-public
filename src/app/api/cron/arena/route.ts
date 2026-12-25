@@ -30,7 +30,7 @@ export async function GET(request: Request) {
     const holdings = await readHoldings(now);
     const engine = await runEngine(now);
     const values = await readValues(now);
-    if (holdings.out.length || values > 0 || engine.bought + engine.sold > 0) revalidateTag(ARENA_TAG, { expire: 0 });
+    if (holdings.out.length || values > 0 || engine.bought + engine.sold > 0) revalidateTag(ARENA_TAG, "max");
     const summary = { holdings: { read: holdings.read, unread: holdings.unread, out: holdings.out.length }, engine, values };
     if (holdings.read + holdings.unread + engine.ran + values > 0) console.log("arena", JSON.stringify(summary));
     return Response.json({ ok: true, ...summary });

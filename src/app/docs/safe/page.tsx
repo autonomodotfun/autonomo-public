@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { TOKEN } from "@/lib/constants";
 import { baseCoverage } from "@/lib/gateway/gateway";
 import { verifiedAmount, verifiedEnabled } from "@/lib/trust/verified";
 import { GroupLabel } from "../docs-nav";
 import { NAV } from "../nav";
 import { Section, Step } from "../ui";
+import { PageLink } from "@/components/page-link";
 
 export const metadata: Metadata = {
   title: "Get paid at a Safe",
@@ -54,7 +54,7 @@ export default function SafeGuidePage() {
               {TOKEN.chainName} added to that wallet (chain ID <code>{TOKEN.chainId}</code>, RPC{" "}
               <code>{TOKEN.rpcUrl}</code>).
             </li>
-            <li>At least one API listed from the <Link href="/dashboard">dashboard</Link>.</li>
+            <li>At least one API listed from the <PageLink href="/dashboard">dashboard</PageLink>.</li>
           </ul>
         </Section>
 
@@ -105,7 +105,7 @@ export default function SafeGuidePage() {
         <Section title="Point your APIs at it">
           <Step n={6} title="Check it on the dashboard">
             <p>
-              Sign in to the <Link href="/dashboard">dashboard</Link> with your usual wallet and choose <b>Paid to</b>, under
+              Sign in to the <PageLink href="/dashboard">dashboard</PageLink> with your usual wallet and choose <b>Paid to</b>, under
               your APIs. Paste the Safe&apos;s address there and choose <b>Check Safe</b>. We read it from {TOKEN.chainName}{" "}
               and show its signers and threshold. Make sure they&apos;re your wallets. A Safe that isn&apos;t on{" "}
               {TOKEN.chainName}, or that needs only one signature, is turned down.

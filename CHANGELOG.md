@@ -5,6 +5,14 @@ repo gets a copy of each release.
 
 ## December 25, 2026
 
+- **A first visit to the homepage downloads about half as much.** The code of the dashboard, the Connect page, the
+  allowance page and the Arena used to come along for every visitor. Each now starts loading when you point at its link,
+  touch it or reach it with the keyboard, and your browser keeps our partners' logos for a day.
+
+- **No more waiting on a page whose numbers were just refreshed.** The first visitor after a refresh waited while the
+  page was made again. Now they get the page as it was, at once, and the new one is ready right behind it. When you
+  change something yourself, you still see it straight away.
+
 - **Paid calls sent at the same moment all go through.** When an agent paid for several calls at once, one payment
   could get in another's way and the call had to be made again. Payments now take turns, and one that loses its place
   is sent again within the same call. If a payment can't be sent because of a problem on our side, the answer says

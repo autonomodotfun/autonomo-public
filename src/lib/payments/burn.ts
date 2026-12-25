@@ -333,7 +333,7 @@ export async function runBurnKeeper(): Promise<BurnRun> {
     run.receipts = read.saved;
     const behind = receiptsBehindProblem(read.blocksLeft);
     if (behind) run.errors.push(`receipts: ${behind}`);
-    revalidateTag(BURNS_TAG, { expire: 0 });
+    revalidateTag(BURNS_TAG, "max");
   } catch (e) {
     run.errors.push(`receipts: ${said(e)}`);
   }
@@ -355,7 +355,7 @@ export async function noteBurnCall(payee: string) {
   await flush(k, c);
   await runBuyback(k);
   await syncBurnReceipts();
-  revalidateTag(BURNS_TAG, { expire: 0 });
+  revalidateTag(BURNS_TAG, "max");
 }
 
 // ---------- splitters on Base ----------
@@ -551,6 +551,7 @@ export async function getMirror() {
 
 // ---------- receipts ----------
 
+// Cleared with "max" after a burn: the next visitor gets the stored page at once, and the new numbers are read meanwhile.
 const BURNS_TAG = "burns";
 // The public RPC allows 10M blocks for one address and one event, but only 100,000 for a search with several of either.
 // The buyback is one address, so each of its events gets its own wide search; the splitters are read all at once, in

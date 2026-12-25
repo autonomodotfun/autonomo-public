@@ -4,7 +4,7 @@ import { getDb, schema } from "@/db";
 import { logAdmin } from "@/lib/admin/admin-log";
 import { planReprice } from "@/lib/gateway/gateway-rules";
 import { dayPriceUsd } from "@/lib/payments/pool-price";
-import { revalidateCatalog } from "@/lib/directory/queries";
+import { dropGatewayReads } from "@/lib/directory/queries";
 
 const { gateways } = schema;
 
@@ -28,7 +28,7 @@ export async function repriceAll() {
     await db.update(gateways).set({ priceUsd: c.priceUsd, autonomoAmount: c.autonomoAmount }).where(eq(gateways.id, c.id));
   }
   if (changes.length) {
-    revalidateCatalog();
+    dropGatewayReads();
     await logAdmin({
       kind: "prices_updated",
       subject: `${changes.length} API${changes.length === 1 ? "" : "s"}`,

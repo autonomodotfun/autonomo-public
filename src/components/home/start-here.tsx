@@ -4,6 +4,7 @@ import { CopyButton } from "@/components/copy-button";
 import { HolidayTree } from "@/components/holiday/tree";
 import { LaunchField } from "@/components/home/launch-field";
 import { ALLOWANCE_PAGE, CLAUDE_CODE_ADD, MCP_URL } from "@/lib/mcp/hosted-info";
+import { PageLink } from "@/components/page-link";
 
 // The top of the homepage: what Autonomo is in one line, then the two ways in side by side (one above the other on a
 // phone), listing an API first. A link with #list, or #launch (its name from before), lands on the listing card, and
@@ -101,9 +102,9 @@ export function StartHere({ burn, payIn, allowance, connect }: Props) {
           {connect && (
             <p className="mt-4 text-[15px] leading-snug text-muted">
               Using Claude, ChatGPT, Grok or Cursor?{" "}
-              <Link href="/connect" className={INLINE}>
+              <PageLink href="/connect" className={INLINE}>
                 Add it with a button
-              </Link>
+              </PageLink>
               .
             </p>
           )}
@@ -118,9 +119,9 @@ export function StartHere({ burn, payIn, allowance, connect }: Props) {
             {allowance && (
               <Check>
                 No wallet?{" "}
-                <Link href={ALLOWANCE_PAGE} className={INLINE}>
+                <PageLink href={ALLOWANCE_PAGE} className={INLINE}>
                   Open an allowance
-                </Link>
+                </PageLink>
                 : it pays from yours, within limits you set. Audited by Kann.
               </Check>
             )}

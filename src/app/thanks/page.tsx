@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { PageLink } from "@/components/page-link";
 import { USE_WITH, PartnerMark } from "@/components/partners";
 import { TOKEN } from "@/lib/constants";
 import { getThanks } from "@/lib/directory/queries";
@@ -154,9 +155,9 @@ export default async function ThanksPage() {
             <Link href="/projects" className={link}>
               See the APIs
             </Link>
-            <Link href="/dashboard" className={link}>
+            <PageLink href="/dashboard" className={link}>
               List your own
-            </Link>
+            </PageLink>
           </p>
         </Letter>
 
@@ -210,9 +211,9 @@ export default async function ThanksPage() {
           <Link href="/projects" className="rounded-md bg-on-brand px-5 py-2.5 text-sm font-semibold tracking-wide text-brand uppercase no-underline hover:opacity-90">
             Explore the APIs
           </Link>
-          <Link href="/dashboard" className="rounded-md border border-on-brand px-5 py-2.5 text-sm font-semibold tracking-wide uppercase no-underline hover:bg-on-brand/10">
+          <PageLink href="/dashboard" className="rounded-md border border-on-brand px-5 py-2.5 text-sm font-semibold tracking-wide uppercase no-underline hover:bg-on-brand/10">
             List your API
-          </Link>
+          </PageLink>
         </div>
       </section>
 

@@ -5,6 +5,13 @@ import type { NextConfig } from "next";
 // dashboard-config.test.ts checks the two are the same.
 const signedIn = { type: "cookie" as const, key: "autonomo_session" };
 
+// The partners' logos (src/components/*-logo.tsx). By name, so a picture that changes often never lands here by accident.
+const LOGOS = [
+  "/borro-logo.png", "/enclaus-logo.jpg", "/gloam-wordmark-white.svg", "/hey-research-logo.png", "/kann-audits-logo.jpg", "/latens-logo.jpg",
+  "/nomad-logo.jpg", "/oak-logo.jpg", "/offrouter-logo.jpg", "/orbio-logo.jpg", "/paparazzi-logo.jpg", "/priors-logo.jpg", "/qhooks-logo.png",
+  "/raeto-logo.jpg", "/stoa-logo.jpg", "/tokyo-futuro-logo.png",
+];
+
 const nextConfig: NextConfig = {
   // PGlite ships WASM + data files that must be loaded from node_modules at runtime.
   serverExternalPackages: ["@electric-sql/pglite"],
@@ -32,6 +39,8 @@ const nextConfig: NextConfig = {
           { key: "Referrer-Policy", value: "no-referrer" },
         ],
       },
+      // A browser keeps a partner's logo for a day instead of asking about it on every visit. A new logo gets a new name.
+      ...LOGOS.map((source) => ({ source, headers: [{ key: "Cache-Control", value: "public, max-age=86400, stale-while-revalidate=604800" }] })),
       { source: "/.well-known/:path*", headers: [{ key: "Access-Control-Allow-Origin", value: "*" }] },
       ...["/api/v1/stats", "/api/v1/gateways", "/api/v1/projects", "/api/v1/projects-first", "/openapi.json"].map((source) => ({ source, headers: cors })),
     ];

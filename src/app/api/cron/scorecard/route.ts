@@ -21,8 +21,9 @@ export async function GET(request: Request) {
   if (!authorized(request.headers.get("authorization"))) return new Response("unauthorized", { status: 401 });
   try {
     const run = await readDueMarks();
-    // The page keeps its numbers 10 minutes; new readings should show sooner than that.
-    if (run.priced + run.noPool + run.late > 0) revalidateTag(SCORECARD_TAG, { expire: 0 });
+    // The page keeps its numbers 10 minutes; new readings should show sooner than that. The next visitor still gets the
+    // stored page while the new one is made.
+    if (run.priced + run.noPool + run.late > 0) revalidateTag(SCORECARD_TAG, "max");
     if (run.due > 0) console.log("scorecard", JSON.stringify(run));
     return Response.json({ ok: true, ...run });
   } catch (e) {

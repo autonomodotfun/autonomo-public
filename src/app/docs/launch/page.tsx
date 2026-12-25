@@ -8,6 +8,7 @@ import { verifiedAmount, verifiedEnabled } from "@/lib/trust/verified";
 import { GroupLabel } from "../docs-nav";
 import { NAV } from "../nav";
 import { Section, Shot, Step } from "../ui";
+import { PageLink } from "@/components/page-link";
 
 export const metadata: Metadata = {
   title: "List your API from the dashboard",
@@ -63,7 +64,7 @@ export default function LaunchGuidePage() {
         <Section title="List it">
           <Step n={1} title="Sign in to the dashboard">
             <p>
-              Open the <Link href="/dashboard">dashboard</Link> and sign in
+              Open the <PageLink href="/dashboard">dashboard</PageLink> and sign in
               {privyEnabled() ? " with email, Google, X or a wallet. You can also sign in directly with a browser wallet." : " with your wallet."}{" "}
               Your APIs get paid at the wallet you sign in with, so keep using the same one.
             </p>
@@ -159,7 +160,7 @@ export default function LaunchGuidePage() {
             <Shot src="/docs/launch/4-live.png" width={1008} height={447} alt="The API page right after listing, showing Your API is live, the gateway URL and earnings" caption="Right after listing: the gateway URL to share, and your earnings so far." />
           </Step>
           <p>
-            <strong>Several APIs at one address?</strong> Use <Link href="/dashboard/bulk">List several at once</Link>.
+            <strong>Several APIs at one address?</strong> Use <PageLink href="/dashboard/bulk">List several at once</PageLink>.
             You enter the address and key once, then list the APIs, each with its own paid address and price: type them
             in, or paste a list. &ldquo;Check all&rdquo; applies the same rules as above and makes one free test call to
             each. Nothing is listed unless all of them pass, and you can ask to show all of them in the directory in the same

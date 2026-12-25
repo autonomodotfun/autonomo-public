@@ -8,7 +8,7 @@ export function HeyLogo({ className = "" }: { className?: string }) {
   return (
     <span className="inline-flex items-center gap-2">
       <span className={`inline-flex shrink-0 ${className}`}>
-        <img src="/hey-research-logo.png" alt="" width={192} height={192} className="aspect-square h-full w-auto rounded-md ring-1 ring-line" />
+        <img loading="lazy" decoding="async" src="/hey-research-logo.png" alt="" width={192} height={192} className="aspect-square h-full w-auto rounded-md ring-1 ring-line" />
       </span>
       <span className="text-[1.15em] leading-[1.05] font-medium tracking-tight text-ink @max-[9.5rem]:text-[0.95em]">HEY Research&nbsp;Lab</span>
     </span>

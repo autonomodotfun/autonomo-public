@@ -10,6 +10,7 @@ import { ALLOWANCE_PAGE } from "@/lib/mcp/hosted-info";
 import { TOKEN } from "@/lib/constants";
 import { CopyButton } from "@/components/copy-button";
 import { Logo } from "@/components/logo";
+import { PageLink } from "@/components/page-link";
 import { GITHUB, SOCIALS, Socials } from "@/components/socials";
 
 // The footer on every page: the brand with the social icons, then every page of the site in columns grouped by what
@@ -132,9 +133,9 @@ export function SiteFooter() {
                         {l.label}
                       </a>
                     ) : (
-                      <Link href={l.href} className="text-muted hover:text-ink">
+                      <PageLink href={l.href} className="text-muted hover:text-ink">
                         {l.label}
-                      </Link>
+                      </PageLink>
                     )}
                   </li>
                 ))}

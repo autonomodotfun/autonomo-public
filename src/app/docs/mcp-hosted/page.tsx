@@ -3,6 +3,7 @@ import Link from "next/link";
 import { ALLOWANCE_AUDIT_REPORT, TOKEN } from "@/lib/constants";
 import { allowanceEnv, hasPayeeRule } from "@/lib/mcp/allowance-rules";
 import { AppButtons } from "@/app/connect/app-buttons";
+import { PageLink } from "@/components/page-link";
 import { connectOn } from "@/lib/connect/http";
 import { ALLOWANCE_PAGE, CLAUDE_CODE_ADD, claudeCodeAddWithKey, HOSTED_TOOLS, MCP_JSON, MCP_URL } from "@/lib/mcp/hosted-info";
 import { Code, Page, Section, Step, Table } from "../ui";
@@ -148,11 +149,11 @@ export default function HostedMcpPage() {
           <p>
             The app can only buy data within that budget. It never gets your key and can&apos;t send, swap or withdraw anything, and
             the money stays in your wallet until an answer arrives. Each paid answer says what it cost and what is left. To
-            stop, disconnect your apps or close the budget on <Link href="/connect/apps">Connected apps</Link>.
+            stop, disconnect your apps or close the budget on <PageLink href="/connect/apps">Connected apps</PageLink>.
           </p>
           <p>
             The page that asks is always <code>{new URL(MCP_URL).host}/connect</code>, and it names the app. If you didn&apos;t press Connect
-            yourself, close it. Opened without an app, <Link href="/connect">the same page</Link> shows these buttons.
+            yourself, close it. Opened without an app, <PageLink href="/connect">the same page</PageLink> shows these buttons.
           </p>
         </Section>
       )}
@@ -192,7 +193,7 @@ export default function HostedMcpPage() {
         <Section id="allowance" title="Without a wallet: an allowance">
           <p>
             When the AI provider&apos;s servers call this server (the Grok API, OpenAI, Claude), there is no wallet to sign
-            with. Open an allowance on the <Link href={ALLOWANCE_PAGE}>allowance page</Link> instead: you set a
+            with. Open an allowance on the <PageLink href={ALLOWANCE_PAGE}>allowance page</PageLink> instead: you set a
             total, a cap per call, a cap per day and an end date, and the money stays in your wallet. You get an agent
             key, shown once.
           </p>

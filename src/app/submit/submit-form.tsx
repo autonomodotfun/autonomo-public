@@ -1,11 +1,11 @@
 "use client";
 
-import Link from "next/link";
 import { useActionState, useSyncExternalStore } from "react";
 import { CATEGORIES } from "@/lib/constants";
 import { PageHead } from "@/components/page-head";
 import { CATEGORY_INFO } from "@/lib/directory/categories";
 import { submitProject, type SubmitState } from "./actions";
+import { PageLink } from "@/components/page-link";
 
 const never = () => () => {};
 const claimInAddress = () => new URLSearchParams(window.location.search).get("claim")?.slice(0, 80) || undefined;
@@ -37,7 +37,7 @@ export function SubmitBody() {
             </li>
             <li>
               <span className="font-medium text-ink">Your API doesn&apos;t take x402 payments yet?</span>{" "}
-              <Link href="/dashboard" className="underline hover:text-ink">List it from the dashboard</Link> instead. No code needed.
+              <PageLink href="/dashboard" className="underline hover:text-ink">List it from the dashboard</PageLink> instead. No code needed.
             </li>
             <li>
               <span className="font-medium text-ink">Already in the Coinbase or PayAI x402 catalog?</span> We import

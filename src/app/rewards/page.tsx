@@ -7,6 +7,7 @@ import { REWARDS_REPORTS } from "@/data/rewards-reports";
 import { REWARDS } from "@/lib/rewards/rewards-rules";
 import { REWARDS_SAFE, REWARDS_VESTING, minimumsOrNull, rewardsEnabled, vestingOrNull } from "@/lib/rewards/rewards";
 import { WalletCheck } from "./wallet-check";
+import { PageLink } from "@/components/page-link";
 
 export const metadata: Metadata = {
   title: "Rewards",
@@ -118,7 +119,7 @@ export default async function RewardsPage() {
       </h2>
       <ol className="mt-4 list-decimal space-y-2 pl-5 text-muted">
         <li>
-          Sign in and register a code on your <Link href="/dashboard#ref-code" className="underline hover:text-ink">dashboard</Link>:
+          Sign in and register a code on your <PageLink href="/dashboard#ref-code" className="underline hover:text-ink">dashboard</PageLink>:
           3 to 20 letters or digits, one per wallet. The wallet you sign in with is the one that gets paid.
         </li>
         <li>
@@ -246,9 +247,9 @@ function Card({ eyebrow, title, points, action }: { eyebrow: string; title: stri
           <li key={p}>{p}</li>
         ))}
       </ul>
-      <Link href={action.href} className="mt-4 text-sm underline hover:text-ink">
+      <PageLink href={action.href} className="mt-4 text-sm underline hover:text-ink">
         {action.label}
-      </Link>
+      </PageLink>
     </section>
   );
 }

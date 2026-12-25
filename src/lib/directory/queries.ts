@@ -596,8 +596,8 @@ async function newestPaidCallsFresh(): Promise<{ slug: string; name: string; own
 
 // ---------- cached reads ----------
 // Every page view and API call used to query the database, which kept it awake around the clock. These reads are
-// cached (shared across server instances), so most requests never reach it. Admin changes and the directory refresh
-// (every 3 days) clear the tags (see revalidateCatalog), so directory reads can live a day; gateway lists refresh sooner.
+// cached (shared across server instances), so most requests never reach it. Admin changes, the directory refresh
+// (every 3 days) and the daily repricing clear the tags (see revalidateCatalog), so directory reads can live a day; gateway lists refresh sooner.
 //
 // A page that only uses these reads is cached whole as well: it takes on their tags and the shortest of their cache
 // times, so clearing a tag rebuilds the pages that showed that data (see prerender.ts).
@@ -655,8 +655,16 @@ export const getGatewayBonds = cache(async (): Promise<GatewayBonds> => {
 });
 export const findAutonomoGateways = cachedRead(findAutonomoGatewaysFresh, "find-autonomo-gateways", 300, CATALOG_TAGS.gateways);
 
-/** Drop cached catalog reads now (after admin changes, gateway edits and the directory refresh). */
+/** Drop cached catalog reads now, after an admin's or a creator's change, so they see it at once. The next visitor of
+ * each page waits while it is made again, so background jobs use the two below. */
 export function revalidateCatalog() {
   revalidateTag(CATALOG_TAGS.directory, { expire: 0 });
   revalidateTag(CATALOG_TAGS.gateways, { expire: 0 });
 }
+
+/** After the directory's import: each page is made again behind its next visitor, who gets the stored one at once. */
+export const refreshDirectory = () => revalidateTag(CATALOG_TAGS.directory, "max");
+
+/** After the daily repricing: only the gateways changed, and they are dropped at once, never served old. The Playground's
+ * agent takes the most it will pay from these reads, so yesterday's lower $AUTONOMO amount would refuse today's price. */
+export const dropGatewayReads = () => revalidateTag(CATALOG_TAGS.gateways, { expire: 0 });

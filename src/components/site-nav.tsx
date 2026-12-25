@@ -1,7 +1,7 @@
 "use client";
 
-import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { PageLink } from "@/components/page-link";
 
 // The header's links: a few plain links to the most important pages, with the one for the page the visitor is on
 // underlined. Nothing opens or expands. Which links there are is decided in layout.tsx; the footer lists every page.
@@ -19,14 +19,14 @@ export function SiteNav({ links, className = "", itemClassName = "" }: { links: 
   return (
     <nav aria-label="Main" className={className}>
       {links.map((n) => (
-        <Link
+        <PageLink
           key={n.href}
           href={n.href}
           aria-current={n.href === active ? "page" : undefined}
           className={`nav-link flex items-center rounded-md font-medium whitespace-nowrap text-muted hover:text-ink aria-[current=page]:text-ink ${itemClassName}`}
         >
           {n.label}
-        </Link>
+        </PageLink>
       ))}
     </nav>
   );

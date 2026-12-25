@@ -19,6 +19,7 @@ import {
 import { PRICE_BANDS, priceBand, topic, TOPICS } from "@/lib/directory/topics";
 import { ApiCard, mostPaid, type AutonomoApi } from "@/components/api-card";
 import { FilterSheet } from "@/components/filter-sheet";
+import { PageLink } from "@/components/page-link";
 import { compact, ProjectList, ServiceGrid } from "@/components/project-row";
 import { PageHead } from "@/components/page-head";
 import { baseCoverage } from "@/lib/gateway/gateway";
@@ -531,7 +532,7 @@ function Results({
           <p>Nothing matches these filters.</p>
           <p className="mt-2 text-sm">
             <Link href={clear ?? "/projects"} className="underline">Clear filters</Link> or{" "}
-            <Link href="/dashboard" className="underline">list your API</Link>.
+            <PageLink href="/dashboard" className="underline">list your API</PageLink>.
           </p>
         </div>
       )}

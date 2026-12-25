@@ -1,11 +1,11 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { plainAnswer, type AgentEvent, type AgentReceipt } from "@/lib/agent/agent-events";
 import { OrbioBox, useOrbio } from "./orbio";
 import { ResearchReport, SAMPLES, useResearch, type ResearchPrice } from "./research";
 import { PaidTiles, Wall, WorkingWall, type Lights, type WallApi } from "./wall";
+import { PageLink } from "@/components/page-link";
 
 // The Playground: one box over a wall of every API the agent can pay (wall.tsx). A question starts a conversation, and
 // a pasted token address starts a full report (research.tsx).
@@ -431,9 +431,9 @@ export function Playground({
         {view === "start" && (
           <p>
             Want your API on this wall?{" "}
-            <Link href="/dashboard" className="text-ink underline decoration-faint underline-offset-4 hover:decoration-ink">
+            <PageLink href="/dashboard" className="text-ink underline decoration-faint underline-offset-4 hover:decoration-ink">
               List it on Autonomo
-            </Link>
+            </PageLink>
           </p>
         )}
         {view === "start" && !orbio.notice && !needOrbio && !research.needOrbio && orbioBox}

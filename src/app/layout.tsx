@@ -3,6 +3,7 @@ import { Barlow, Geist, Geist_Mono } from "next/font/google";
 import Link from "next/link";
 import { HolidayRobot } from "@/components/holiday/robot";
 import { Logo } from "@/components/logo";
+import { PageLink } from "@/components/page-link";
 import { RevealFallback } from "@/components/reveal-fallback";
 import { SiteFooter } from "@/components/site-footer";
 import { type NavItem, SiteNav } from "@/components/site-nav";
@@ -63,10 +64,10 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                   <path d={GITHUB.path} />
                 </svg>
               </a>
-              <Link href="/dashboard" className="btn-brand flex h-9 items-center px-3 text-sm whitespace-nowrap sm:px-4">
+              <PageLink href="/dashboard" className="btn-brand flex h-9 items-center px-3 text-sm whitespace-nowrap sm:px-4">
                 <span className="sm:hidden">List API</span>
                 <span className="hidden sm:inline">List your API</span>
-              </Link>
+              </PageLink>
             </div>
           </div>
         </header>

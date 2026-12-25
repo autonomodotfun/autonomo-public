@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { formatUnits } from "viem";
 import { CopyButton } from "@/components/copy-button";
 import { Fold, PageHead, SectionHead } from "@/components/page-head";
+import { PageLink } from "@/components/page-link";
 import { Receipt } from "@/components/receipt";
 import { Term } from "@/components/term";
 import {
@@ -205,9 +206,9 @@ export default async function TokenPage() {
       about: (
         <>
           Holds what is left of the{" "}
-          <Link href="/arena" className="underline hover:text-ink">
+          <PageLink href="/arena" className="underline hover:text-ink">
             Agent Arena
-          </Link>
+          </PageLink>
           &apos;s prizes, and does nothing else.
           {PAYOUTS.map((p) => (
             <span key={p.tx}>
@@ -266,9 +267,9 @@ export default async function TokenPage() {
               <h3 className="heading mt-3 text-xl">{u.title}</h3>
               {u.big && <p className="heading mt-3 text-3xl leading-none text-ink">{u.big}</p>}
               <p className="mt-4 max-w-2xl flex-1 text-[15px] leading-relaxed text-muted">{u.text}</p>
-              <Link href={u.link.href} className="mt-5 text-sm text-muted underline-offset-4 hover:text-ink hover:underline">
+              <PageLink href={u.link.href} className="mt-5 text-sm text-muted underline-offset-4 hover:text-ink hover:underline">
                 {u.link.label} <span aria-hidden>→</span>
-              </Link>
+              </PageLink>
             </article>
           ))}
         </div>

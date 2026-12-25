@@ -8,6 +8,7 @@ import { TOKEN } from "@/lib/constants";
 import { PageHead } from "@/components/page-head";
 import { getGatewayBonds } from "@/lib/directory/queries";
 import { orFallbackAtBuild } from "@/lib/prerender";
+import { PageLink } from "@/components/page-link";
 
 export const metadata: Metadata = {
   title: "Provider bond",
@@ -102,7 +103,7 @@ export default async function BondPage() {
         <li>
           Lock about ${bondUsd().toLocaleString("en-US")} of {TOKEN.symbol} or more from the wallet your APIs pay. It&apos;s one
           bond per wallet, for all of that wallet&apos;s APIs. The steps are on your{" "}
-          <Link href="/dashboard#bond" className="underline hover:text-ink">dashboard</Link>.
+          <PageLink href="/dashboard#bond" className="underline hover:text-ink">dashboard</PageLink>.
         </li>
         <li>
           The amount in tokens is set once a week from the previous week&apos;s average price, like Verified. Once your APIs

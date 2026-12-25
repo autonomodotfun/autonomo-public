@@ -1,7 +1,5 @@
 import { timingSafeEqual } from "node:crypto";
-import { revalidateTag } from "next/cache";
 import { syncPayerFunding } from "@/lib/directory/payer-funding";
-import { CATALOG_TAGS } from "@/lib/directory/queries";
 
 // Looks up who first funded each new payer (src/lib/directory/payer-funding.ts), which the track record needs before
 // it can count that payer as a verified customer. Scheduled every 10 minutes in vercel.json, so a new payer is on
@@ -22,8 +20,8 @@ export async function GET(request: Request) {
   if (!authorized(request.headers.get("authorization"))) return new Response("unauthorized", { status: 401 });
   try {
     const run = await syncPayerFunding();
-    // The track records are kept for an hour; a payer just looked up should count sooner than that.
-    if (run.looked.length > 0) revalidateTag(CATALOG_TAGS.gateways, { expire: 0 });
+    // Nothing cached is cleared for it: a payer counts once its first payment is a week old (track-record.ts), and the
+    // track records are read again every hour.
     if (run.looked.length > 0 || run.errors.length > 0) console.log("payer funding", JSON.stringify(run));
     return Response.json({ ok: true, ...run });
   } catch (e) {

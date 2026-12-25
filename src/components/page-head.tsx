@@ -1,5 +1,5 @@
-import Link from "next/link";
 import type { ReactNode } from "react";
+import { PageLink } from "@/components/page-link";
 
 // The top every page shares: a label, a big short title, one sentence anyone understands, one main action with at most
 // one quiet link, and one live number. Details go further down the page, or into a <HowItWorks> fold.
@@ -36,14 +36,14 @@ export function PageHead({
         {(action || link) && (
           <div className="mt-8 flex flex-wrap items-center gap-x-5 gap-y-3">
             {action && (
-              <Link href={action.href} className="btn-brand flex h-12 items-center px-6 text-sm">
+              <PageLink href={action.href} className="btn-brand flex h-12 items-center px-6 text-sm">
                 {action.label}
-              </Link>
+              </PageLink>
             )}
             {link && (
-              <Link href={link.href} className="text-sm text-muted underline-offset-4 hover:text-ink hover:underline">
+              <PageLink href={link.href} className="text-sm text-muted underline-offset-4 hover:text-ink hover:underline">
                 {link.label} <span aria-hidden>→</span>
-              </Link>
+              </PageLink>
             )}
           </div>
         )}
@@ -72,9 +72,9 @@ export function SectionHead({ title, children, link }: { title: ReactNode; child
         {children && <p className="mt-3 max-w-2xl text-muted">{children}</p>}
       </div>
       {link && (
-        <Link href={link.href} className="text-sm text-muted underline-offset-4 hover:text-ink hover:underline">
+        <PageLink href={link.href} className="text-sm text-muted underline-offset-4 hover:text-ink hover:underline">
           {link.label} <span aria-hidden>→</span>
-        </Link>
+        </PageLink>
       )}
     </div>
   );
