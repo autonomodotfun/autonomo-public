@@ -28,7 +28,7 @@ export async function POST(request: Request) {
   if (!owner) return Response.json({ error: "Your sign-in has ended. Sign in again to go on." }, { status: 401 });
   if (tooFast(owner)) return Response.json({ error: "That's a lot of tests. Wait a minute and try again." }, { status: 429 });
 
-  const body = (await request.json().catch(() => null)) as { address?: unknown; header?: unknown; secret?: unknown; path?: unknown; again?: unknown; example?: { question?: unknown; path?: unknown } } | null;
+  const body = (await request.json().catch(() => null)) as { address?: unknown; header?: unknown; secret?: unknown; path?: unknown; again?: unknown; keyOnly?: unknown; example?: { question?: unknown; path?: unknown } } | null;
   const header = text(body?.header, 64);
   if (header && !headerNameValid(header)) return Response.json({ error: "Use a plain header name for your key, like Authorization or X-API-Key." }, { status: 400 });
   const ask: ListingRequest = {
@@ -37,6 +37,7 @@ export async function POST(request: Request) {
     secret: text(body?.secret, 2000),
     path: text(body?.path, 500),
     again: body?.again === true,
+    keyOnly: body?.again === true && body.keyOnly === true,
     example: body?.example ? checkExample(text(body.example.question, 200), text(body.example.path, 500)) : null,
   };
 

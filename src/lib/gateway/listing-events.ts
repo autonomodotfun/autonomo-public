@@ -18,6 +18,8 @@ export type ListingRequest = {
   again?: boolean;
   /** The question to try, from an earlier reading. */
   example?: Example | null;
+  /** With `again`: only sees whether the API takes the key, without the AI. */
+  keyOnly?: boolean;
 };
 
 export type ListingEvent =

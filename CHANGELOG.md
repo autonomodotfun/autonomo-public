@@ -12,6 +12,9 @@ repo gets a copy of each release.
   count alone misses it. For a Safe, it says how many of its owners' keys are visible against how many it needs. A visible
   key is normal for a wallet in use, and it isn't a leaked private key.
 
+- **"List it" tries your API's key by itself.** If your API needs a key, type it and press "List it": we try the key and
+  then list your API. You no longer have to press "Test it" first, and a key your API refuses is marked right there.
+
 - **A first visit to the homepage downloads about half as much.** The code of the dashboard, the Connect page, the
   allowance page and the Arena used to come along for every visitor. Each now starts loading when you point at its link,
   touch it or reach it with the keyboard, and your browser keeps our partners' logos for a day.

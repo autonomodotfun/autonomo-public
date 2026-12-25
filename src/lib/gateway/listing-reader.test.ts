@@ -68,6 +68,23 @@ test("an API that refuses the call still gets its boxes, and no question is aske
   assert.deepEqual(again.types, ["call", "answered", "ask", "tried"]);
 });
 
+test("before listing, a key is tried on a real call too, without the AI", async () => {
+  const ask = { address: ADDRESS, header: "X-API-Key", secret: KEY, again: true, keyOnly: true, example: { question: written.question, path: written.path } };
+  const taken = await run(ask, [json({}), json({ high: "15:42" })], []);
+  assert.deepEqual(taken.types, ["call", "answered"]);
+  assert.deepEqual(taken.calls.map((c) => c.path), ["", written.path]);
+  assert.ok(taken.calls.every((c) => c.auth?.secret === KEY));
+  assert.deepEqual([taken.requests.length, taken.recorded.length], [0, 0]);
+  const refused = (r: typeof taken) => r.events.some((e) => e.type === "answered" && e.refused);
+  assert.equal(refused(taken), false);
+  // It takes any key at the address alone, and refuses this one on its real calls.
+  assert.equal(refused(await run(ask, [json({}), json({}, 401)], [])), true);
+  assert.equal(refused(await run(ask, [json({}, 401), json({}, 401)], [])), true);
+  // A question the AI got wrong says nothing about the key.
+  assert.equal(refused(await run(ask, [json({}), json({}, 404)], [])), false);
+  assert.equal(refused(await run({ ...ask, example: null }, [json({}, 404)], [])), false);
+});
+
 test("an API that only refuses its real calls asks for the key then", async () => {
   const r = await run({ address: ADDRESS, header: "", secret: "" }, [json({}, 404), json({}, 403)], [written]);
   assert.deepEqual(r.types, ["call", "answered", "docs", "draft", "ask", "answered"]);

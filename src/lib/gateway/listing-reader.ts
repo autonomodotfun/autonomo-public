@@ -87,7 +87,7 @@ export async function readListing(owner: string, ask: ListingRequest, send: (e: 
 
   // Counted before the model runs, whatever comes of it.
   const usage: AgentUsage = { model: "", inputTokens: 0, cachedTokens: 0, cacheWriteTokens: 0, outputTokens: 0 };
-  const allowance = deps.send && (!ask.again || ask.example) ? await deps.reserve(owner).catch((e) => (console.error("listing reader limit:", e), null)) : null;
+  const allowance = deps.send && !ask.keyOnly && (!ask.again || ask.example) ? await deps.reserve(owner).catch((e) => (console.error("listing reader limit:", e), null)) : null;
   const model = deps.send && allowance?.ok ? deps.send : null;
   let useful = false;
   const run = async (request: BetaMessageStreamParams) => {
@@ -112,6 +112,14 @@ export async function readListing(owner: string, ask: ListingRequest, send: (e: 
     send({ type: "answered", url: at.url, name: at.name, ms: t.ms, status: t.status, unsure: Boolean(after.unsure), refused: after.next === "key", text: after.text });
     return true;
   };
+
+  // "List it", pressed with a key that hasn't been tried. Some APIs take any key at the address alone and refuse a wrong
+  // one on their real calls, so one of those is made too.
+  if (ask.keyOnly) {
+    const real = first.ok && first.status < 500 && ask.example ? await deps.call(at.url, ask.example.path, auth) : null;
+    await answered(real?.ok && (real.status === 401 || real.status === 403) ? real : first);
+    return;
+  }
 
   try {
     let refused = false;

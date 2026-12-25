@@ -56,6 +56,8 @@ export function ListingForm({
   // The key the API last answered with. Only this one is saved.
   const [savedKey, setSavedKey] = useState(NO_KEY);
   const [keyProblem, setKeyProblem] = useState("");
+  // "List it" was pressed with a key that hasn't been tried: it's tried first, and then the API is listed.
+  const [listNext, setListNext] = useState(false);
 
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
@@ -176,12 +178,12 @@ export function ListingForm({
   }
 
   /** Calls the API again with everything filled in already: with a key, or on a path the creator typed. */
-  function callAgain(key: typeof NO_KEY, onPath: string) {
+  function callAgain(key: typeof NO_KEY, onPath: string, keyOnly = false) {
     const show = onPath ? setTryProblem : setKeyProblem;
     setKeyProblem("");
     setTryProblem("");
     void read(
-      { address: url, path: onPath, ...key, again: true, example: onPath ? null : example },
+      { address: url, path: onPath, ...key, again: true, example: onPath ? null : example, keyOnly },
       (e) => {
         if (e.type === "fix") show(e.text);
         else if (e.type === "answered") {
@@ -199,12 +201,15 @@ export function ListingForm({
     );
   }
 
-  function testKey() {
+  /** False when the key can't be tried as it's typed. */
+  function testKey(keyOnly = false) {
     const h = header.trim();
-    if (!headerNameValid(h)) return setKeyProblem("Enter the header your API reads its key from, like X-API-Key or Authorization.");
-    if (!secret.trim()) return setKeyProblem("Paste the key too.");
+    const wrong = !headerNameValid(h) ? "Enter the header your API reads its key from, like X-API-Key or Authorization." : secret.trim() ? "" : "Paste the key too.";
+    setKeyProblem(wrong);
+    if (wrong) return false;
     clear("authHeader");
-    callAgain({ header: h, secret: secret.trim() }, "");
+    callAgain({ header: h, secret: secret.trim() }, "", keyOnly);
+    return true;
   }
 
   // An address typed on the homepage or the dashboard was already sent once, so it's read straight away. Taken once:
@@ -247,10 +252,11 @@ export function ListingForm({
 
   function list() {
     if (pending || writing) return;
+    const keyTyped = refused && secretsEnabled && Boolean(header.trim() || secret.trim());
     const found: Errors = {
       name: name.trim() ? undefined : "Give your API a name.",
       upstreamUrl: changed ? "You changed this address, so have it read again first." : undefined,
-      authHeader: refused ? "Your API refused the call, so add its key first." : undefined,
+      authHeader: refused && !keyTyped ? "Your API refused the call, so add its key first." : undefined,
       priceUsd: priceNow ? undefined : price.trim() ? "A price between $0.000001 and $100, up to 6 decimals." : "Type your price per call.",
       acceptUsdg: usdg || autonomo ? undefined : payNeeded,
       // It's made from the name, so without a name that's what to fix.
@@ -260,6 +266,11 @@ export function ListingForm({
     setErrors(found);
     setHeld(wrong);
     if (wrong) return showFirst();
+    if (keyTyped) {
+      if (testKey(true)) return setListNext(true);
+      setHeld(true);
+      return showFirst();
+    }
     stop();
     const form = new FormData();
     const values: Record<string, string> = {
@@ -279,6 +290,18 @@ export function ListingForm({
     for (const [k, v] of Object.entries(values)) form.set(k, v);
     startTransition(() => send(form));
   }
+
+  // The key has been tried. When the API took it, "List it" goes on from what's in the boxes now.
+  useEffect(() => {
+    if (!listNext || step) return;
+    setListNext(false);
+    if (refused) {
+      setHeld(true);
+      showFirst();
+    } else list();
+    // Only when the test ends.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [listNext, step]);
 
   const host = site.replace(/^https?:\/\//, "");
   const keep = burnPercent ? 100 - burnPercent : 100;
@@ -570,15 +593,15 @@ export function ListingForm({
         </div>
 
         <div className="mt-auto pt-2">
-          {held && !pending && Object.values(errors).some(Boolean) && <Problem>Not listed yet. Fix what&apos;s marked.</Problem>}
+          {held && !pending && !listNext && (keyProblem || Object.values(errors).some(Boolean)) && <Problem>Not listed yet. Fix what&apos;s marked.</Problem>}
           <button
             type="button"
             onClick={list}
             disabled={!live || pending || writing}
-            aria-busy={pending}
+            aria-busy={pending || listNext}
             className={live ? "btn-brand mt-3 min-h-13 w-full text-base xl:min-h-16 xl:text-[17px]" : "min-h-16 w-full rounded-md border border-dashed border-faint/60 text-[17px] font-semibold tracking-wide uppercase"}
           >
-            {pending ? "Listing" : "List it"}
+            {pending ? "Listing" : listNext ? "Testing its key" : "List it"}
           </button>
         </div>
       </Panel>

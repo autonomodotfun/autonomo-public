@@ -93,7 +93,8 @@ export default function LaunchGuidePage() {
               If your API refuses the call, the page asks for its key: the name of the header your API reads it from, such as{" "}
               <code>X-API-Key</code>, and the key. With <code>Authorization</code>, most APIs want <code>Bearer</code> in front
               of the key. The key is encrypted, added to every paid call and never shown again. Agents never see it, and
-              neither does the AI.
+              neither does the AI. <b>Test it</b> tells you now whether your API takes the key. If you skip that,{" "}
+              <b>List it</b> tries the key before it lists anything.
             </p>
             <p>
               Some APIs answer at their bare address without a key but want one on their real paths. If no question was tried
