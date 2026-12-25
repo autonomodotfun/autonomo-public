@@ -359,6 +359,16 @@ export function normalizeToken(t) {
   return isAddress(v) ? v : null;
 }
 
+/** The route that sells everything a route would buy: { r }, { e } when it couldn't be read, or null with nothing to sell. */
+async function wayBack(there, tokenOut, tokenIn, taker) {
+  try {
+    const bought = BigInt(there?.routeSummary?.amountOut ?? 0);
+    return bought > 0n ? { r: await route(tokenOut, tokenIn, bought, taker) } : null;
+  } catch (e) {
+    return { e };
+  }
+}
+
 export async function quote(query, now = Date.now(), checksFor = runChecks) {
   const tokenIn = normalizeToken(query.token_in);
   const tokenOut = normalizeToken(query.token_out);
@@ -376,11 +386,11 @@ export async function quote(query, now = Date.now(), checksFor = runChecks) {
   const slippageBps = Math.min(Number(rawSlippage), MAX_SLIPPAGE_BPS);
 
   const buying = !trusted().has(tokenOut);
-  // The checks take a while the first time; the route is asked for at the same time.
-  const [checks, routed] = await Promise.all([
-    buying ? checksFor(tokenOut) : null,
-    route(tokenIn, tokenOut, amountIn, taker).then((r) => ({ r }), (e) => ({ e })),
-  ]);
+  // The checks take a while the first time; the route is asked for at the same time, and so is the way back, as soon as
+  // the route says how much there would be to sell.
+  const routing = route(tokenIn, tokenOut, amountIn, taker).then((r) => ({ r }), (e) => ({ e }));
+  const returning = buying ? routing.then(({ r }) => wayBack(r, tokenOut, tokenIn, taker)) : null;
+  const [checks, routed, returned] = await Promise.all([buying ? checksFor(tokenOut) : null, routing, returning]);
   if (checks?.late) {
     return {
       ...fail(503, "checks_slow", "The token checks are taking longer than usual. Try again in a minute: they'll be ready.", { retry_after_seconds: CHECKS_RETRY_SEC }),
@@ -411,7 +421,8 @@ export async function quote(query, now = Date.now(), checksFor = runChecks) {
   let roundTrip = null;
   if (buying) {
     try {
-      const back = await route(tokenOut, tokenIn, expectedOut, taker);
+      if (returned.e) throw returned.e;
+      const back = returned.r;
       const backOut = BigInt(back?.routeSummary?.amountOut ?? "x"); // a malformed answer throws, and the quote fails
       roundTrip = Math.max(0, (1 - Number((backOut * 1_000_000n) / amountIn) / 1_000_000) * 100);
       flag(level(roundTrip, "roundTripLoss"), "round_trip", `Buying then selling right away would lose about ${roundTrip.toFixed(1)}% (tax, fees, price impact).`);

@@ -4,7 +4,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CHAINS } from "../api/_lib.js";
-import { bridgedOut, classify, DONE_BY_MS, extrasDeadline, firstFunding, incomeBySender, outcomeOf } from "../api/dev.js";
+import { bridgedOut, classify, DONE_BY_MS, extrasDeadline, incomeBySender, outcomeOf } from "../api/dev.js";
+import { firstFunding } from "../api/_facts.js";
 
 const DEV = "0x00000000000000000000000000000000000000d1";
 const A = "0x00000000000000000000000000000000000000a1";

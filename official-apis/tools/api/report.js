@@ -31,7 +31,7 @@
 // A report states facts and a light. It never says buy or sell.
 
 import { isAddress } from "viem";
-import { authorized, badChain, CHAINS, chainNotReady, chainReady, chainRequest, ethUsd, sendJson, USDG, WETH } from "./_lib.js";
+import { authorized, badChain, CHAINS, chainNotReady, chainReady, chainRequest, ethUsd, sendJson, USDG, waitUntil, WETH } from "./_lib.js";
 import devHandler from "./dev.js";
 import holdersHandler from "./holders.js";
 import { dayOf, fetchPairs } from "./_pools.js";
@@ -45,9 +45,6 @@ import { assessToken, level, roundTrip } from "./swap.js";
 // same token asked again a minute later comes back quickly. Every report that isn't answered leaves one "report" line
 // in the logs: which check was slow or failed, and how long each took.
 export const REPORT_DEADLINE_MS = 21_000;
-// Vercel's waitUntil, as @vercel/functions exports it, without the package: keeps the function running until the
-// promise settles, up to its time limit. Outside Vercel (tests, local runs) there's no request context: it does nothing.
-const waitUntil = (promise) => globalThis[Symbol.for("@vercel/request-context")]?.get?.()?.waitUntil?.(promise);
 export const RETRY_SEC = 60;
 const DEX_TIMEOUT_MS = 6_000;
 // Page Reader gets this long to say whether the listed site shows the token; past it the answer is null, no caution.

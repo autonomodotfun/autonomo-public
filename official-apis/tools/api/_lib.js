@@ -808,6 +808,18 @@ export async function launchPrice(token, launch, latest) {
 // Holders & Bundles. BLOCKSCOUT_KEY is its own key; BLOCKSCOUT_RPS is how many requests a second the plan allows
 // (the Builder plan takes 15, so the default leaves a little room).
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** What a promise gives, or null when it takes longer than `ms`. */
+export async function inTime(promise, ms) {
+  let timer;
+  const late = new Promise((done) => { timer = setTimeout(done, Math.max(0, ms), null); });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+
+/** Vercel's waitUntil, as @vercel/functions exports it, without the package: keeps the function running until the promise
+ * settles, up to its time limit. Outside Vercel (tests, local runs) there's no request context: it does nothing. */
+export const waitUntil = (promise) => globalThis[Symbol.for("@vercel/request-context")]?.get?.()?.waitUntil?.(promise);
+
 const GAP_MS = 1000 / Math.max(1, Number(process.env.BLOCKSCOUT_RPS) || 13);
 let queue = Promise.resolve();
 let lastSent = 0;
@@ -886,11 +898,25 @@ export const LIST_PAGE = 1_000;
 export const LIST_MAX = 10_000;
 const PAGE_WAIT = { waitMs: 20_000, tries: 2 };
 
+/** The rows of an Etherscan-style answer, [] when it says there are none, or null when it says neither: an error comes
+ * back with status 200 and no list too. */
+export function rowsOf(answer) {
+  if (Array.isArray(answer?.result)) return answer.result.length || saysNone(answer) ? answer.result : null;
+  return saysNone(answer) ? [] : null;
+}
+const saysNone = (answer) => /^no .*found$/i.test(String(answer?.message ?? "").trim());
+
+const listPage = (action, params, chain, options) => blockscout("/api", { module: "account", action, sort: "asc", ...params }, chain, options);
+
+/** One page of a list, or null when Blockscout's answer isn't a list and doesn't say there is nothing: for a caller that
+ * keeps what it finds, and must not take a failure for "nothing there". */
+export const blockscoutRows = async (action, params, chain = CHAINS.robinhood) => rowsOf(await listPage(action, params, chain));
+
 /** An Etherscan-style list (tokentx, txlist, txlistinternal), oldest first. Empty comes back as a message, not a list.
  * A caller that names a page or a page size gets that page; otherwise the whole list, up to LIST_MAX rows. */
 export async function blockscoutList(action, params, chain = CHAINS.robinhood) {
   const read = async (page) => {
-    const r = await blockscout("/api", { module: "account", action, sort: "asc", ...params, ...page }, chain, page ? PAGE_WAIT : undefined);
+    const r = await listPage(action, { ...params, ...page }, chain, page ? PAGE_WAIT : undefined);
     return Array.isArray(r?.result) ? r.result : [];
   };
   if ("page" in params || "offset" in params) return read();

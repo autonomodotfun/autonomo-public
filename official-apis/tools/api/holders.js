@@ -1,6 +1,7 @@
 // Official Autonomo API: who really holds a token, who sniped its launch, and which wallets probably have one owner.
 //
-// GET /v1/holders/<token address>   (header: x-api-key: <TOOLS_API_KEY>)
+// GET /v1/holders/<token address>?depth=basic   (header: x-api-key: <TOOLS_API_KEY>)
+//   depth=basic leaves step 4 out, up to 60 requests to Blockscout: Safe Swap asks for it, since a quote never uses it.
 //
 // 1. Top holders, with the pool, the launch contracts and burns set apart, and unnamed contracts counted on their own.
 //    What each holder is comes from its code on the chain (_lib.js addressKinds): an EIP-7702 smart wallet is a
@@ -15,8 +16,9 @@
 //    tax beyond its own plumbing, what each bought and holds now. Whoever launched chose them, so a flag about them is
 //    "proven". Read the way Insider Check reads it (_insider.js launchFacts); Insider Check goes further.
 //
-// Holders, trades and wallet histories come from the Blockscout PRO API (BLOCKSCOUT_KEY, roughly 60 to 110 requests a
-// call); balances and wallet checks from the chain. Based on the audit method in an advisor's notes (Nov 2026).
+// Holders, trades and wallet histories come from the Blockscout PRO API (BLOCKSCOUT_KEY, roughly 60 to 110 requests for
+// a token never asked about, far fewer once its wallets' first funders are on file: _facts.js); balances and wallet
+// checks from the chain. Based on the audit method in an advisor's notes (Nov 2026).
 //
 // A shared funder is always "probable", never proven: each link flag says its strength in `strength`. Every claim comes
 // with the addresses and transactions behind it.
@@ -29,9 +31,10 @@
 import { isAddress } from "viem";
 import {
   addressKinds, authorized, badChain, chainNotReady, chainReady, chainRequest, checkOnChain, baseOrigin, blockPast, blockscout, blockscoutList, CHAINS, contractName, erc20, FACTORY_V3, findLaunch, firstLog, isPoolOf,
-  hasBlockscout, isWalletKind, logsBetween, PLUMBING_V3, PONS_SENDERS, rh, sendJson, tokenMeta, TRANSFER, transferRow,
+  hasBlockscout, inTime, isWalletKind, logsBetween, PLUMBING_V3, PONS_SENDERS, rh, sendJson, tokenMeta, TRANSFER, transferRow,
 } from "./_lib.js";
 import { pad } from "viem";
+import { firstFunders, keepFirstTransfers, knownFirstTransfers } from "./_facts.js";
 import { blockscoutReads, launchFacts, settled, withCreator } from "./_insider.js";
 
 const ZERO = "0x0000000000000000000000000000000000000000";
@@ -46,6 +49,7 @@ const REPEAT_TOKENS = 5; // other tokens looked at for each of them, newest firs
 const SERVICE_TXS = 5000; // a funder busier than this (busyCount) is an exchange or a service
 const REPEAT_DEADLINE_MS = 14_000; // past this, the repeat-sniper step is skipped so the answer stays in time
 const REPEAT_END_MS = 20_000; // and past this it's given up (the gateway waits 25 seconds)
+const FAR_BLOCKS = 20_000; // a buy this many blocks after a launch is no snipe: they take about half an hour, never 15 seconds
 const SELLERS_CHECKED = 12; // biggest early recipients checked for being a pool or a curve
 const EXEMPT_BALANCES = 40; // exempted wallets whose current balance is read
 
@@ -69,19 +73,6 @@ export function infraKind(address, name, isContract, launchSource, chain = CHAIN
   // Base launchpads' own contracts: Clanker's vaults and lockers, Virtuals' bonding curve.
   if (chain === CHAINS.base && /bonding|vault|clanker|vesting/.test(n)) return "launch";
   return null;
-}
-
-/** The earliest ETH that reached a wallet, sent directly or from inside a contract. */
-async function firstFunder(wallet, chain) {
-  const [normal, internal] = await Promise.all([
-    blockscoutList("txlist", { address: wallet, page: 1, offset: 20 }, chain),
-    blockscoutList("txlistinternal", { address: wallet, page: 1, offset: 20 }, chain),
-  ]);
-  const first = [...normal.filter((t) => t.isError !== "1"), ...internal]
-    .filter((t) => low(t.to) === wallet && positive(t))
-    .sort((a, b) => Number(a.timeStamp) - Number(b.timeStamp))[0];
-  if (!first) return null;
-  return { funder: low(first.from), eth: Number(first.value) / 1e18, time: iso(first.timeStamp), at: Number(first.timeStamp), tx: first.transactionHash ?? first.hash ?? null };
 }
 
 /**
@@ -131,7 +122,7 @@ async function classifyHolders(holders, chain) {
 }
 
 async function firstTransferTime(token, chain) {
-  const key = chain === CHAINS.robinhood ? token : `${chain.key}:${token}`;
+  const key = transferKey(token, chain);
   if (firstTransferAt.has(key)) return firstTransferAt.get(key);
   let at = null;
   if (chain === CHAINS.robinhood) {
@@ -142,38 +133,74 @@ async function firstTransferTime(token, chain) {
     const mint = await firstLog({ address: token, topics: [TRANSFER, pad("0x0")] }, 0n, await chain.client.getBlockNumber(), chain);
     at = mint?.blockTimestamp ? Number(mint.blockTimestamp) : null;
   }
-  if (at !== null) {
-    if (firstTransferAt.size > 20_000) firstTransferAt.clear();
-    firstTransferAt.set(key, at);
-  }
+  if (at !== null) rememberTransfer(key, at);
   return at;
 }
 
-/** What a promise gives, or null when it takes longer than `ms`. */
-export async function inTime(promise, ms) {
-  let timer;
-  const late = new Promise((done) => { timer = setTimeout(done, Math.max(0, ms), null); });
-  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+// The same address can be a token on each chain.
+const transferKey = (token, chain) => (chain === CHAINS.robinhood ? token : `${chain.key}:${token}`);
+
+function rememberTransfer(key, at) {
+  if (firstTransferAt.size > 20_000) firstTransferAt.clear();
+  firstTransferAt.set(key, at);
 }
 
-/** Other tokens a wallet bought within the snipe window of their first transfer. */
-async function otherSnipes(wallet, token, chain) {
+/** The other tokens a wallet got most recently: [[token, { at, block, symbol, tx }]], each with its earliest receipt in these rows. */
+async function otherTokens(wallet, token, chain) {
   const rows = await blockscoutList("tokentx", { address: wallet, sort: "desc", page: 1, offset: 200 }, chain);
   const earliest = new Map(); // other token -> the wallet's earliest receipt of it in these rows
   for (const t of rows) {
     const tk = low(t.contractAddress);
     if (tk === token || low(t.to) !== wallet) continue;
-    earliest.set(tk, { at: Number(t.timeStamp), symbol: t.tokenSymbol ?? null, tx: t.hash });
+    earliest.set(tk, { at: Number(t.timeStamp), block: Number(t.blockNumber), symbol: t.tokenSymbol ?? null, tx: t.hash });
   }
-  const recent = [...earliest].slice(0, REPEAT_TOKENS);
+  return [...earliest].slice(0, REPEAT_TOKENS);
+}
+
+/**
+ * For each wallet, the other tokens it bought within the snipe window of their first transfer; null for a wallet whose
+ * transfers couldn't be read. When each token first moved comes from memory, then what is on file, then Blockscout.
+ */
+export async function otherSnipes(wallets, token, chain) {
+  const got = await Promise.all(wallets.map((w) => otherTokens(w, token, chain).catch(() => null)));
+  const remembered = (tk) => firstTransferAt.get(transferKey(tk, chain));
+  const wanted = [...new Set(got.flatMap((list) => (list ?? []).map(([tk]) => tk)))].filter((tk) => remembered(tk) === undefined);
+  const onFile = chain === CHAINS.robinhood ? await knownFirstTransfers(wanted) : new Map();
+  const asked = new Map(); // token -> its first transfer being asked for, once however many wallets bought it
+  const learned = [];
+  const ask = async (tk, launch) => {
+    const block = launch ? await chain.client.getBlock({ blockNumber: BigInt(launch.block) }).catch(() => null) : null;
+    const at = block ? Number(block.timestamp) : await firstTransferTime(tk, chain);
+    if (at === null) return null;
+    rememberTransfer(transferKey(tk, chain), at);
+    learned.push([tk, at]);
+    return at;
+  };
+  // The token's first transfer in seconds; null when it isn't known, or so long before the buy that it doesn't matter.
+  const startOf = (tk, buy) => {
+    const known = remembered(tk);
+    if (known !== undefined) return known;
+    const filed = onFile.get(tk);
+    if (filed?.at) return filed.at;
+    if (filed && buy.block - filed.block > FAR_BLOCKS) return null;
+    if (!asked.has(tk)) asked.set(tk, ask(tk, filed).catch(() => null));
+    return asked.get(tk);
+  };
   const hits = await Promise.all(
-    recent.map(async ([tk, got]) => {
-      const start = await firstTransferTime(tk, chain).catch(() => null);
-      const after = start === null ? null : got.at - start;
-      return after !== null && after >= 0 && after <= SNIPE_SECONDS ? { token: tk, symbol: got.symbol, secondsAfterLaunch: after, tx: got.tx } : null;
+    got.map(async (list) => {
+      if (!list) return null;
+      const each = await Promise.all(
+        list.map(async ([tk, buy]) => {
+          const start = await startOf(tk, buy);
+          const after = start === null ? null : buy.at - start;
+          return after !== null && after >= 0 && after <= SNIPE_SECONDS ? { token: tk, symbol: buy.symbol, secondsAfterLaunch: after, tx: buy.tx } : null;
+        }),
+      );
+      return each.filter(Boolean);
     }),
   );
-  return hits.filter(Boolean);
+  if (chain === CHAINS.robinhood) keepFirstTransfers(learned);
+  return hits;
 }
 
 /**
@@ -235,7 +262,7 @@ export function boughtFrom(transfers, sellers) {
   return [...transfers.slice(0, 1), ...buys];
 }
 
-async function checkRobinhood(token) {
+async function checkRobinhood(token, basic) {
   const chain = CHAINS.robinhood;
   const started = Date.now();
   const [page, info, early, meta, supply, latest, about] = await Promise.all([
@@ -284,7 +311,7 @@ async function checkRobinhood(token) {
   const exemptions = facts?.token === token ? facts : created && !createdLogs && launch ? { notRead: true } : null;
 
   return report({
-    chain, token, started, meta, supply, dev, launchSource, exemptions,
+    chain, token, basic, started, meta, supply, dev, launchSource, exemptions,
     early: v3 ? settled(early, chain.poolManager) : elsewhere ? boughtFrom(early, sellers ?? new Set()) : early,
     holders: (await classifyHolders(page.items.map(fromBlockscout), chain)).map((h) => (elsewhere && sellers?.has(h.address) && h.address !== launchSource ? { ...h, pool: true } : h)),
     holdersCount: Number(info?.holders_count ?? info?.holders ?? 0) || null,
@@ -302,7 +329,7 @@ export async function firstSeconds(token, origin, chain) {
   return rows.filter((t) => Number(t.timeStamp) <= time + SNIPE_SECONDS);
 }
 
-async function checkBase(token) {
+async function checkBase(token, basic) {
   const chain = CHAINS.base;
   const started = Date.now();
   const [page, info, meta, supply, origin] = await Promise.all([
@@ -363,7 +390,7 @@ async function checkBase(token) {
   const buyFrom = new Set([chain.poolManager, launchSource, busiest, ...pools].filter(Boolean));
 
   return report({
-    chain, token, started, meta, supply, dev, launchSource, early, holders, holdersCount, buyFrom,
+    chain, token, basic, started, meta, supply, dev, launchSource, early, holders, holdersCount, buyFrom,
     notBuys: launchTx ? new Set([launchTx]) : null,
     windowFullyRead: () => true,
     holdersFrom: indexed ? "Base's Blockscout" : "every transfer since the mint, read from the chain",
@@ -404,7 +431,7 @@ export function exemptionsOf(facts, kinds, early, { venues, balances = new Map()
 }
 
 /** The report from what was read, the same on both chains. */
-async function report({ chain, token, started, meta, supply, dev, launchSource, early, exemptions = null, holders, holdersCount, buyFrom, notBuys, noSeller = false, windowFullyRead, holdersFrom }) {
+async function report({ chain, token, basic = false, started, meta, supply, dev, launchSource, early, exemptions = null, holders, holdersCount, buyFrom, notBuys, noSeller = false, windowFullyRead, holdersFrom }) {
   const client = chain.client;
   const unit = 10 ** meta.decimals;
   const pct = (raw) => Number((BigInt(raw) * 1_000_000n) / supply) / 10_000;
@@ -443,11 +470,11 @@ async function report({ chain, token, started, meta, supply, dev, launchSource, 
   // ---- 2. Linked wallets: the same first funder, once exchanges and other services are set aside
   // Started here and collected after the sniper steps, so the two run side by side.
   const linking = (async () => {
-  await Promise.all(wallets.map(async (r) => { r.funding = await firstFunder(r.address, chain).catch(() => null); }));
+  const funders = await firstFunders(wallets.map((r) => r.address), chain);
+  for (const r of wallets) r.funding = funders.get(r.address) ?? null;
   const funded = new Map();
   for (const r of wallets) if (r.funding?.funder) funded.set(r.funding.funder, (funded.get(r.funding.funder) ?? 0) + 1);
-  const funders = [...funded.keys()];
-  const service = new Map(await Promise.all(funders.map(async (f) => [f, await isService(f, chain, funded.get(f) >= 2)])));
+  const service = new Map(await Promise.all([...funded.keys()].map(async (f) => [f, await isService(f, chain, funded.get(f) >= 2)])));
   const byFunder = new Map();
   for (const r of wallets) {
     const f = r.funding?.funder;
@@ -507,9 +534,9 @@ async function report({ chain, token, started, meta, supply, dev, launchSource, 
 
   // ---- 4. Repeat snipers: did the biggest early buyers snipe other launches too?
   let repeatChecked = false;
-  if (snipers.buyers.length && Date.now() - started < REPEAT_DEADLINE_MS) {
+  if (!basic && snipers.buyers.length && Date.now() - started < REPEAT_DEADLINE_MS) {
     const top = snipers.buyers.slice(0, REPEAT_CHECKED);
-    const found = await inTime(Promise.all(top.map((s) => otherSnipes(s.address, token, chain).catch(() => null))), started + REPEAT_END_MS - Date.now());
+    const found = await inTime(otherSnipes(top.map((s) => s.address), token, chain), started + REPEAT_END_MS - Date.now());
     if (found) top.forEach((s, i) => { s.otherLaunchesSniped = found[i]; });
     repeatChecked = found !== null;
   }
@@ -566,7 +593,7 @@ async function report({ chain, token, started, meta, supply, dev, launchSource, 
   const notChecked = [
     ...(noSeller ? [`snipers (no trading pool or curve found in the token's first ${SNIPE_SECONDS} seconds)`] : []),
     ...(snipers.windowFullyRead === false ? ["the end of the sniper window (too many early transfers)"] : []),
-    ...(snipers.buyers.length && !repeatChecked ? ["whether early buyers sniped other launches (out of time)"] : []),
+    ...(snipers.buyers.length && !repeatChecked ? [`whether early buyers sniped other launches (${basic ? "depth=basic leaves it out" : "out of time"})`] : []),
     ...(exemptions?.notRead || exempt?.failed ? ["which wallets the launch exempted from the anti-snipe tax (its transaction couldn't be read)"] : []),
     ...(launchExemptions?.unread.length ? [`whether ${n(launchExemptions.unread.length, "account")} the launch exempted ${launchExemptions.unread.length === 1 ? "is a wallet" : "are wallets"} (the chain couldn't be read)`] : []),
   ];
@@ -587,6 +614,7 @@ async function report({ chain, token, started, meta, supply, dev, launchSource, 
       snipers,
       sameBlockBuyers,
       repeatSnipersChecked: repeatChecked,
+      ...(basic ? { depth: "basic" } : {}),
       // Robinhood Chain's launchpad only: null on Base and for tokens launched elsewhere.
       launchExemptions,
       explorer: `${chain.explorer}/token/${token}`,
@@ -606,14 +634,17 @@ export default async function handler(req, res) {
   const asked = chainRequest(req.query);
   if (!asked) return sendJson(res, 400, badChain);
   if (!chainReady(asked.chain)) return sendJson(res, 503, chainNotReady);
+  const basic = String(req.query.depth ?? "").trim().toLowerCase() === "basic";
   const key = asked.key(token);
+  // A full answer serves a basic question too; a basic one never serves a full one.
+  const fresh = (k) => { const hit = cache.get(k); return hit && Date.now() - hit.at < CACHE_MS ? hit : null; };
   try {
-    const hit = cache.get(key);
-    if (hit && Date.now() - hit.at < CACHE_MS) return sendJson(res, hit.status, hit.body);
+    const hit = fresh(key) ?? (basic ? fresh(`${key}:basic`) : null);
+    if (hit) return sendJson(res, hit.status, hit.body);
     // Left out, the chain is Robinhood Chain, or Base when the token is only there (src: _lib.js checkOnChain).
-    const result = await checkOnChain(asked, token, { robinhood: checkRobinhood, base: checkBase });
+    const result = await checkOnChain(asked, token, { robinhood: (t) => checkRobinhood(t, basic), base: (t) => checkBase(t, basic) });
     if (cache.size > 2000) cache.clear();
-    cache.set(key, { at: Date.now(), ...result });
+    cache.set(basic ? `${key}:basic` : key, { at: Date.now(), ...result });
     return sendJson(res, result.status, result.body);
   } catch (e) {
     console.error(e.message);

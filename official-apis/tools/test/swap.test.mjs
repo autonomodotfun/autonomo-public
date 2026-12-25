@@ -352,6 +352,58 @@ test("buying a healthy token is ok, with the round trip measured", async () => {
   assert.equal(r.body.round_trip_loss_pct, 4);
 });
 
+test("Safe Swap reads only the summary and the holder count from Holders: depth=basic may leave the rest out", async () => {
+  const only = (name, target, allowed) => new Proxy(target, { get: (t, k) => {
+    assert.ok(typeof k === "symbol" || allowed.includes(k), `${name}.${String(k)} is read`);
+    return t[k];
+  } });
+  const full = holders();
+  const token = only("token", full.body.token, ["holders"]);
+  const pinned = { status: 200, body: only("body", { ...full.body, token }, ["summary", "token"]) };
+  assert.equal(assessToken({ holders: pinned, dev: dev(), risk: risk() }, NOW * 1000).failed, undefined);
+});
+
+test("the way back is asked for while the checks still run, and not at all when nothing would be bought", async () => {
+  stub();
+  const base = globalThis.fetch;
+  let asked = 0;
+  let backAsked;
+  const seen = new Promise((r) => (backAsked = r));
+  globalThis.fetch = async (url, init) => {
+    const u = new URL(String(url));
+    if (u.pathname.endsWith("/routes") && u.searchParams.get("tokenIn").toLowerCase() === TOKEN) {
+      asked++;
+      backAsked();
+      return answer({ code: 0, data: { routerAddress: ROUTER, routeSummary: { amountOut: "960000" } } });
+    }
+    return base(url, init);
+  };
+  // These checks finish only once the way back has been asked for: in turn, the quote would never end.
+  const waits = async () => {
+    await Promise.race([seen, new Promise((_, no) => setTimeout(() => no(new Error("the way back waited for the checks")), 2_000))]);
+    return { holders: holders(), dev: dev(), risk: risk() };
+  };
+  const r = await quote({ token_in: USDG, token_out: TOKEN, amount_in: "1000000", taker: TAKER }, NOW, waits);
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.round_trip_loss_pct, 4);
+  assert.equal(asked, 1, "once, not again after the checks");
+});
+
+test("a way back that fails never hides what the checks found, and leaves nothing unhandled", async () => {
+  stub();
+  const base = globalThis.fetch;
+  globalThis.fetch = async (url, init) => (new URL(String(url)).searchParams.get("tokenIn")?.toLowerCase() === TOKEN ? answer("busy", 502) : base(url, init));
+  const loose = [];
+  const note = (e) => loose.push(e);
+  process.on("unhandledRejection", note);
+  const ask = (checks) => quote({ token_in: USDG, token_out: TOKEN, amount_in: "1000000", taker: TAKER }, NOW, checks);
+  assert.equal((await ask(async () => ({ late: true }))).body.error, "checks_slow");
+  assert.equal((await ask(async () => ({ holders: { status: 404, body: { error: "not_found" } }, dev: dev(), risk: risk() }))).status, 404);
+  await new Promise((r) => setTimeout(r, 20));
+  process.off("unhandledRejection", note);
+  assert.deepEqual(loose, []);
+});
+
 test("a sell route that can't be checked fails the quote; one that doesn't exist blocks", async () => {
   for (const back of [() => answer("busy", 429), () => answer({}, 502), () => answer({ code: 0, data: { routeSummary: {} } })]) {
     const r = await buyWithRouteBack(back);

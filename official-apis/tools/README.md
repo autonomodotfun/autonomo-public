@@ -88,6 +88,17 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
   Robinhood Chain found nothing, and only once Base is set up). A token on both chains gets the Robinhood Chain
   answer. `chain=robinhood` looks there only, and a Base token's 404 then says to pass `chain=base`. Measured per report: Dev Wallet about 2 to 5 Blockscout and 12 to 14 RPC
   requests; Holders about 2 to 10 Blockscout requests for a new token and about 50 for a large one like Brett.
+- On Robinhood Chain, who first funded a wallet and when a token first moved are asked for once and then kept in the
+  Smart Money index's database (`api/_facts.js`, tables `sm_funders` and `sm_first_transfers`), since they never change:
+  Holders asked about again made 19 to 26 Blockscout requests where it made 58 to 105 (Dec 25, 2026, three tokens), with
+  the same answer. Requests go out one every 77 ms, so that is most of the wait. Kept only when settled (a funder when
+  both of the wallet's lists came back and the money is a day old; a first transfer after an hour), and never "none
+  found". The database gets half a second; without it Blockscout is asked as before. A launch already in
+  `sm_exemptions` gives the block of its token's first transfer too (never its time there, which is only roughly right).
+  Everything else is read live every time.
+- Holders with `depth=basic` leaves out whether early buyers sniped other launches, up to 60 requests: `flags` then says
+  so in `partly_checked`. Safe Swap asks for it, since a quote reads only the summary and the holder count, and it asks
+  for the way back's route while the checks still run.
 - Windows on Base are given in seconds, never in blocks: Base went from a block every 2 seconds to one every 0.2 seconds
   in November 2026. `blocksIn` (`api/_lib.js`) measures the pace over the newest 10,000 blocks, at most every 10
   minutes (0.2 s when it can't). `blockPast` finds where a window after an older block ends by the blocks' own times,

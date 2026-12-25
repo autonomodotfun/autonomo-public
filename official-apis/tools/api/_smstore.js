@@ -15,6 +15,8 @@
 //   sm_stocks        Robinhood's Stock Tokens, with the last trades and the reference that price them (_smstocks.js)
 //   sm_eth           Chainlink's ETH/USD rounds, to value trades against ETH at their own time (_smeth.js), kept for good:
 //                    about 260 a day
+//   sm_funders       who first sent ETH to a wallet, and sm_first_transfers when a token first moved: facts Holders &
+//                    Bundles and Dev Wallet Tracker ask Blockscout for once (_facts.js), kept for good
 //   sm_state         the cursor, the lock, when indexing started
 //
 // Every function takes a `db` with the shape _chartstore.js describes: { query(text, params), tx([[text, params], ...]) }.
@@ -130,6 +132,14 @@ export const SM_SCHEMA = [
     primary key (token, account)
   )`,
   `create index if not exists sm_exemptions_account on sm_exemptions (account)`,
+  `create table if not exists sm_funders (
+    wallet text primary key,
+    funder text not null,
+    wei numeric not null,
+    time bigint not null,
+    tx text
+  )`,
+  `create table if not exists sm_first_transfers (token text primary key, time bigint not null)`,
 ];
 
 let ready = null;

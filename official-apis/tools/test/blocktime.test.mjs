@@ -5,9 +5,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { pad, toHex } from "viem";
-import { blockPast, blocksIn, LAUNCH_WINDOWS, searchBack, TRANSFER } from "../api/_lib.js";
+import { blockPast, blocksIn, inTime, LAUNCH_WINDOWS, searchBack, TRANSFER } from "../api/_lib.js";
 import { onceOnly } from "../api/gas.js";
-import { firstSeconds, inTime } from "../api/holders.js";
+import { firstSeconds } from "../api/holders.js";
 
 const NEWEST = 65_000_000n;
 const NOW = 1_796_300_000;

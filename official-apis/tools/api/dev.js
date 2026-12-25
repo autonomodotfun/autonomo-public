@@ -30,6 +30,7 @@ import {
   addr, addressKinds, authorized, badChain, chainNotReady, chainReady, chainRequest, checkOnChain, baseLaunchesBy, baseOrigin, blockscout, blockscoutList, BOOK_FACTORY, BOOK_LAUNCHED, BOOK_LAUNCHER_START, BOOK_MADE, CHAINS, contractName, erc20, FACTORY, FACTORY_V3, FEE_ESCROWS, findLaunch,
   fullHistory, HOOK_V3, LAUNCH_RELAY, LAUNCHED, LAUNCHED_V3, LAUNCHER_FACTORY, LAUNCHER_MADE, LAUNCHPAD_START, LAUNCHPAD_V3_START, logsBetween, PONS_SENDERS, readLaunch, RELAY_START, RELAYED, rh, sendJson, tokenMeta, TRANSFER, transferRow, v3Record,
 } from "./_lib.js";
+import { firstFunder } from "./_facts.js";
 import { BRIDGE } from "./_insider.js";
 import { lockFacts, lockFlags, readLocks, timeLockAt } from "./_locks.js";
 
@@ -106,15 +107,6 @@ export async function bookLaunchesBy(wallet, from, latest) {
   const launchers = newest([await own, ...(await Promise.all(books.map((l) => madeFor(l.topics[1], BigInt(l.blockNumber)))))]);
   const logs = await Promise.all(launchers.map((l) => logsBetween({ address: addr(l.topics[1]), topics: [BOOK_LAUNCHED] }, BigInt(l.blockNumber), latest)));
   return logs.flat().map((l) => ({ token: addr(l.topics[2]), tx: l.transactionHash, block: BigInt(l.blockNumber), curve: null }));
-}
-
-/** The earliest ETH that reached a wallet, sent directly or from inside a contract. Null when the lists hold none. */
-export function firstFunding(wallet, normal, internal, skipFrom = null) {
-  return (
-    [...normal.filter((t) => t.isError !== "1"), ...internal]
-      .filter((t) => low(t.to) === wallet && BigInt(t.value || 0) > 0n && low(t.from) !== skipFrom)
-      .sort((a, b) => Number(a.timeStamp) - Number(b.timeStamp))[0] ?? null
-  );
 }
 
 /**
@@ -197,18 +189,12 @@ async function fundingTrail({ chain, dev, funding, launchesOf, deadline }) {
     }
     seen.add(hop.funder);
     wallet = hop.funder;
-    // The first ETH in is among a wallet's earliest transactions: it can't send anything before it has gas.
-    const [normal, internal] = await Promise.all([
-      list("txlist", { address: wallet, page: 1, offset: 25 }, chain),
-      list("txlistinternal", { address: wallet, page: 1, offset: 25 }, chain),
-    ]);
-    const first = firstFunding(wallet, normal, internal);
+    const first = await firstFunder(wallet, chain);
     if (!first) {
       endedAt = "not_found";
       break;
     }
-    const funder = low(first.from);
-    hop = { funder, eth: eth(first.value), time: iso(first.timeStamp), tx: first.transactionHash ?? first.hash ?? null, ...(await describeFunder(chain, funder, launchesOf)) };
+    hop = { funder: first.funder, eth: first.eth, time: first.time, tx: first.tx, ...(await describeFunder(chain, first.funder, launchesOf)) };
   }
   // Who the trail ends at, when the explorer has a name for it (an exchange, a bridge).
   const last = steps.at(-1);

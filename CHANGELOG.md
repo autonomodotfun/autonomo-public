@@ -13,6 +13,10 @@ repo gets a copy of each release.
 - **Token Chart's index reads only what it needs.** Each run looks up the pools that traded since the last one, not every
   pool it has ever seen, so it stays quick as the list grows. We also get a message if it ever stops keeping up.
 
+- **Token Report, Holders & Bundles and Safe Swap answer sooner.** Who first funded a wallet and when a token first moved
+  never change, so we look them up once and keep them. A token whose wallets were read before gains the most. Safe Swap
+  also looks up the route back while the token checks are still running. The checks themselves are the same.
+
 ## December 24, 2026
 
 - **Connect Claude, ChatGPT, Grok or Cursor without pasting a key.** Start at `autonomo.fun/connect`: one button adds
