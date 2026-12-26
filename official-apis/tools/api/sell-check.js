@@ -4,7 +4,7 @@
 // GET /v1/sell-check/<token>?wallet=0x…&amount=1500
 //
 // Robinhood Chain only. `wallet` is the one that holds the tokens: only its public balances are read, and nothing is signed or
-// sent. `pct` is the share of what it holds, `amount` a number of tokens instead. The work is in _exitcheck.js; the answer is
+// sent. `pct` is the share of what it holds, `amount` a number of tokens instead. The work is in _sellcheck.js; the answer is
 // facts and a verdict on the sale itself, never on whether to sell.
 //
 // Charged only when it answers: a bad input, an empty wallet or too large an amount is a 400; no token or no pool a 404; prices
@@ -15,7 +15,7 @@
 // who else is selling: without it those checks say unknown.
 
 import { NOT_TOKENS } from "./_depth.js";
-import { checkExit, DEFAULT_MAX_COST_PCT } from "./_exitcheck.js";
+import { checkExit, DEFAULT_MAX_COST_PCT } from "./_sellcheck.js";
 import { authorized, sendJson } from "./_lib.js";
 
 const CACHE_MS = 5_000;

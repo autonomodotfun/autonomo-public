@@ -24,6 +24,8 @@ export const OFFICIAL_PATHS: Readonly<Record<string, readonly string[]>> = {
   "stock-token-gap": ["/gap", "/gap/:token"],
   "pool-depth": ["/depth/:token"],
   "sell-check": ["/sell-check/:token"],
+  "trade-check": ["/trade/buy/:token", "/trade/sell/:token"],
+  "token-compare": ["/compare"],
   "token-chart": ["/chart/:token"],
   "insider-check": ["/insider/:token"],
   "wallet-portfolio": ["/portfolio/:wallet"],

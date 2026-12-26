@@ -1,13 +1,14 @@
-// Offline tests for Sell Check (api/_exitcheck.js, api/sell-check.js). One real answer is replayed from its recorded requests
-// (fixtures/exit-check-autonomo.json); the rest stands in for the chain. The database is a real Postgres in memory.
-// Run from the repo root: node --test official-apis/tools/test/exitcheck.test.mjs
+// Offline tests for Sell Check (api/_sellcheck.js, api/sell-check.js). One real answer is replayed from its recorded requests
+// (fixtures/sell-check-autonomo.json); the rest stands in for the chain. The database is a real Postgres in memory.
+// Run from the repo root: node --test official-apis/tools/test/sellcheck.test.mjs
 
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { afterEach, test } from "node:test";
 import { createPublicClient, custom, decodeAbiParameters, decodeFunctionData, defineChain, encodeAbiParameters, encodeErrorResult, keccak256, parseAbi, toHex } from "viem";
-import { APPROVALS, canSend, checkExit, checksOf, comparedTo, drainOf, flowsOf, partRow, quoteParts, rawOf, rowsOf, runSale, saleCalls, trySale, UNIVERSAL_ROUTER, verdictOf } from "../api/_exitcheck.js";
+import { canSend, checkExit, checksOf, comparedTo, drainOf, flowsOf, partRow, quoteParts, rawOf, rowsOf, runSale, trySale, verdictOf } from "../api/_sellcheck.js";
+import { APPROVALS, saleCalls, UNIVERSAL_ROUTER } from "../api/_orders.js";
 import { USDG, WETH } from "../api/_lib.js";
 import { ETH, UNISWAP } from "../api/_pools.js";
 import { PERMIT2 } from "../api/_preview.js";
@@ -20,7 +21,7 @@ afterEach(resetSmSchemaFlag);
 const who = (n) => `0x${n.toString(16).padStart(40, "0")}`;
 const [TOKEN, WALLET, CREATOR, OTHER] = [who(0xaa1), who(0x71), who(0xc1), who(0x51)];
 const word = (n) => toHex(n, { size: 32 });
-const REC = JSON.parse(readFileSync(new URL("./fixtures/exit-check-autonomo.json", import.meta.url), "utf8"));
+const REC = JSON.parse(readFileSync(new URL("./fixtures/sell-check-autonomo.json", import.meta.url), "utf8"));
 
 /** A client that answers only what was recorded. */
 const replay = (change = (_, r) => r) => {

@@ -17,22 +17,21 @@
 //   look_first   a warn, or a check that couldn't be made. What couldn't be read is never taken for fine
 //   clear        none of these checks found anything. It says nothing about whether to sell
 
-import { encodeAbiParameters, encodeFunctionData, parseAbi, toHex } from "viem";
-import { amountOf, ELIGIBILITY, leftOut, measure, quoterFor, readPools, readToken, worthReading } from "./_depth.js";
+import { encodeFunctionData, parseAbi, toHex } from "viem";
+import { amountOf, ELIGIBILITY, leftOut, measure, quoterFor, rankOf, readPools, readToken, worthReading } from "./_depth.js";
 import { CHAINS, codeClient, erc20, ethUsd, findLaunch, USDG } from "./_lib.js";
 import { otherPairs, soldOn, stocksPaid } from "./_stockpaid.js";
 import { allPools, ETH, fetchPairs, UNISWAP } from "./_pools.js";
-import { CannotSimulate, decodeRevert, inTime, PERMIT2, simulate } from "./_preview.js";
+import { APPROVALS, saleCalls } from "./_orders.js";
+import { CannotSimulate, decodeRevert, inTime, simulate } from "./_preview.js";
 import { indexState, iso, staleAnswer } from "./_smprofile.js";
 import { ensureSmSchema, smDb } from "./_smstore.js";
 
-/** Uniswap's Universal Router 2.1.2 on Robinhood Chain, from Uniswap's own list of deployments. Its verified constructor
- * names the same Permit2, WETH, factories and PoolManager as _pools.js and _lib.js (read Dec 24, 2026). */
-export const UNIVERSAL_ROUTER = "0x204faca1764b154221e35c0d20abb3c525710498";
 export const PARTS = [25, 50, 100]; // percent of the sale asked for
 export const DEFAULT_MAX_COST_PCT = 5;
 const MULTICALL3 = "0xca11bde05977b3631167028862be2a173976ca11";
 const LIMIT_PCT = 2; // the impact `largest_under_2pct` stays under
+const POOLS_READ = 12; // the listed pools read, the largest first: a Stock Token has 30, most of them empty
 const POOLS_TRIED = 3; // pools the sale is run in before it is called impossible
 const TAKEN_WARN_PCT = 0.5; // less than the pool quoted by more than this: the token keeps something
 const CREATOR_WARN_PCT = 5; // of what the creator held a day ago
@@ -57,59 +56,16 @@ const unavailable = (message) => refuse(503, "source_unavailable", message);
 /** Resolves to `other` when `promise` takes longer than `ms`. */
 const within = (promise, ms, other) => Promise.race([promise, new Promise((resolve) => setTimeout(() => resolve(other), ms).unref?.())]);
 
-// ---------------------------------------------------------------- the sale, as calls
+// ---------------------------------------------------------------- the sale, run
 
 const abi = parseAbi([
-  "function approve(address spender, uint256 amount) returns (bool)",
   "function transfer(address to, uint256 amount) returns (bool)",
   "function balanceOf(address account) view returns (uint256)",
   "function getEthBalance(address account) view returns (uint256)",
   "function getLiquidity(bytes32 id) view returns (uint128)",
 ]);
-const permit2Abi = parseAbi(["function approve(address token, address spender, uint160 amount, uint48 expiration)"]);
-const routerAbi = parseAbi(["function execute(bytes commands, bytes[] inputs, uint256 deadline) payable"]);
-const curveAbi = parseAbi(["function sell(uint256 tokensIn, uint256 minQuoteOut, address recipient) returns (uint256 quoteOut)"]);
-const FAR = 2n ** 48n - 1n;
-const TO_SENDER = "0x0000000000000000000000000000000000000001"; // the router's own word for whoever called it
-const p = (...types) => types.map((type) => ({ type }));
-const KEY = { type: "tuple", components: [{ name: "currency0", type: "address" }, { name: "currency1", type: "address" }, { name: "fee", type: "uint24" }, { name: "tickSpacing", type: "int24" }, { name: "hooks", type: "address" }] };
-const EXACT_IN_SINGLE = { type: "tuple", components: [{ name: "poolKey", ...KEY }, { name: "zeroForOne", type: "bool" }, { name: "amountIn", type: "uint128" }, { name: "amountOutMinimum", type: "uint128" }, { name: "minHopPriceX36", type: "uint256" }, { name: "hookData", type: "bytes" }] };
-
-/** What the Universal Router is told for one pool: { commands, inputs }. No minimum: the point is to see what comes out. */
-export function routerPlan(token, pool, amount) {
-  if (pool.version === "v4") {
-    const zeroForOne = pool.key.currency0 === token;
-    const swap = encodeAbiParameters([EXACT_IN_SINGLE], [{ poolKey: pool.key, zeroForOne, amountIn: amount, amountOutMinimum: 0n, minHopPriceX36: 0n, hookData: "0x" }]);
-    const settle = encodeAbiParameters(p("address", "uint256"), [token, amount]);
-    const take = encodeAbiParameters(p("address", "uint256"), [pool.quote, 0n]);
-    // SWAP_EXACT_IN_SINGLE, SETTLE_ALL, TAKE_ALL
-    return { commands: "0x10", inputs: [encodeAbiParameters(p("bytes", "bytes[]"), ["0x060c0f", [swap, settle, take]])] };
-  }
-  if (pool.version === "v3") {
-    const path = `0x${token.slice(2)}${pool.fee.toString(16).padStart(6, "0")}${pool.quote.slice(2)}`;
-    return { commands: "0x00", inputs: [encodeAbiParameters(p("address", "uint256", "uint256", "bytes", "bool", "uint256[]"), [TO_SENDER, amount, 0n, path, true, []])] };
-  }
-  return { commands: "0x08", inputs: [encodeAbiParameters(p("address", "uint256", "uint256", "address[]", "bool", "uint256[]"), [TO_SENDER, amount, 0n, [token, pool.quote], true, []])] };
-}
-
-/** The ways to approve a sale, in the order they are tried. A few honest tokens refuse the first: some want an old approval put
- * back to zero before a new one, others give Permit2 an unlimited one for good and refuse any other amount. */
-export const APPROVALS = ["exact", "unlimited", "from_zero"];
-
-/** The unsigned calls that sell `amount` of a token into one pool, from `wallet`, the swap last. */
-export function saleCalls(token, pool, amount, wallet, approval = "exact") {
-  const one = (spender, value) => ({ to: token, value: 0n, data: encodeFunctionData({ abi, functionName: "approve", args: [spender, value] }) });
-  const approve = (spender) => (approval === "from_zero" ? [one(spender, 0n), one(spender, amount)] : [one(spender, approval === "unlimited" ? 2n ** 256n - 1n : amount)]);
-  if (pool.version === "curve") return [...approve(pool.id), { to: pool.id, value: 0n, data: encodeFunctionData({ abi: curveAbi, functionName: "sell", args: [amount, 0n, wallet] }) }];
-  const { commands, inputs } = routerPlan(token, pool, amount);
-  return [
-    ...approve(PERMIT2),
-    { to: PERMIT2, value: 0n, data: encodeFunctionData({ abi: permit2Abi, functionName: "approve", args: [token, UNIVERSAL_ROUTER, amount, Number(FAR)] }) },
-    { to: UNIVERSAL_ROUTER, value: 0n, data: encodeFunctionData({ abi: routerAbi, functionName: "execute", args: [commands, inputs, FAR] }) },
-  ];
-}
-
-const balanceOf = (token, wallet) => (token === ETH ? { to: MULTICALL3, data: encodeFunctionData({ abi, functionName: "getEthBalance", args: [wallet] }) } : { to: token, data: encodeFunctionData({ abi, functionName: "balanceOf", args: [wallet] }) });
+/** The read that says how much of a token, or of ETH, a wallet holds. */
+export const balanceOf = (token, wallet) => (token === ETH ? { to: MULTICALL3, data: encodeFunctionData({ abi, functionName: "getEthBalance", args: [wallet] }) } : { to: token, data: encodeFunctionData({ abi, functionName: "balanceOf", args: [wallet] }) });
 
 /** The simulator, held to one block: what it calls the latest is the block everything else was read at. */
 export const heldTo = (client, block) => (method, params) =>
@@ -417,10 +373,35 @@ export function withSoldOn(row, sold, tokenWorthUsd) {
   return { ...row, sold_on: { receives_usd: sold.receives_usd, in: sold.in, pool: sold.pool }, lost_in_all_pct: round(Math.max(0, (1 - sold.receives_usd / tokenWorthUsd) * 100), 2) };
 }
 
+/**
+ * A token's pools that can be quoted, deepest first, with the Stock Tokens some of them pay in: { pools, listed, stocks }, or { refusal },
+ * the answer to give when there is nothing to quote. `pairs` is what DexScreener lists, null when it didn't answer. `most` is how many of the
+ * listed Uniswap pools are read, the largest first, and `paidOf` prices the Stock Tokens: Token Compare (_tokencompare.js) shares one between its tokens.
+ */
+export async function marketFor(token, { pairs, ethPrice, client, stockDeps = {}, most = POOLS_READ, paidOf = stocksPaid }) {
+  const no = (refusal) => ({ refusal });
+  if (pairs === null && !token.launch) return no(unavailable("Couldn't read this token's pools right now. Try again in a moment."));
+  const { stocks, unread } = await paidOf(otherPairs(token, pairs), { of: token.address, block: token.block, ethPrice, client, ...stockDeps });
+  const listed = pairs === null ? [] : allPools(pairs, token.address, ethPrice, stocks);
+  // Without the ETH price, a pool against ETH can't be valued: a failed read, not a token without pools.
+  if (ethPrice === null && (token.launch || allPools(pairs, token.address, 1).some((x) => x.quote !== USDG && x.exitLiquidityUsd !== null))) return no(unavailable("Couldn't read the ETH price right now. Try again in a moment."));
+  // Only Uniswap's are read: another DEX's larger pools mustn't take their places.
+  const best = worthReading(listed, ethPrice, stocks).filter((x) => x.uniswap && x.version).sort((a, b) => rankOf(b) - rankOf(a)).slice(0, most);
+  const pools = await readPools(token, best, ethPrice, client, stocks);
+  // The pool it was launched in can't be left out without a word: the others would look like all there is.
+  if (unread.has(low(token.launch?.pairToken)) || (!pools.length && unread.size)) return no(unavailable("Couldn't price the Stock Token this token is traded against right now. Try again in a moment."));
+  if (!pools.length) {
+    const other = otherPairs(token, pairs).length > 0;
+    return no(refuse(404, "no_pool", `${token.symbol ?? "This token"} ${other ? "is only traded against a token that isn't USDG, WETH, ETH or one of Robinhood's Stock Tokens, so what a trade is worth can't be read here" : "has no Uniswap pool or launch curve against USDG, WETH, ETH or a Robinhood Stock Token that can be quoted"}.`));
+  }
+  return { pools, listed, stocks };
+}
+
 /** Reads and answers for one sale: { status, body }. `asked`: { wallet, pct, amount (a decimal text, or null), maxCostPct }. The
- * readers are arguments so the tests can stand in for the outside. */
+ * readers are arguments so the tests can stand in for the outside. For Trade Check (_tradecheck.js), `alongside(sale)` is run while the pools
+ * are quoted, and `work` comes back beside the answer, with the sale as it was run, in smallest units. */
 export async function checkExit(address, { wallet, pct = 100, amount = null, maxCostPct = DEFAULT_MAX_COST_PCT }, deps = {}) {
-  const { stockDeps = {}, client = codeClient(CHAINS.robinhood), pairsOf = fetchPairs, ethPriceOf = ethUsd, launcherOf = creatorOf, db = smDb(), now = Date.now } = deps;
+  const { stockDeps = {}, client = codeClient(CHAINS.robinhood), pairsOf = fetchPairs, ethPriceOf = ethUsd, launcherOf = creatorOf, db = smDb(), now = Date.now, alongside = () => null } = deps;
   const [pairs, ethPrice, token] = await Promise.all([pairsOf(address), ethPriceOf().catch(() => null), readToken(address, client)]);
   if (!token) return refuse(404, "not_found", "No token found at this address on Robinhood Chain.");
   const symbol = token.symbol ?? "this token";
@@ -431,20 +412,12 @@ export async function checkExit(address, { wallet, pct = 100, amount = null, max
   if (raw > held) return refuse(400, "balance_too_low", `This wallet holds ${sig(amountOf(held, token.decimals), 10)} ${symbol}, less than that.`);
   if (raw >= 2n ** 127n) return refuse(400, "bad_amount", "That amount is larger than Uniswap's pools can take in one sale.");
 
-  if (pairs === null && !token.launch) return unavailable("Couldn't read this token's pools right now. Try again in a moment.");
-  const { stocks, unread } = await stocksPaid(otherPairs(token, pairs), { of: address, block: token.block, ethPrice, client, ...stockDeps });
-  const listed = pairs === null ? [] : allPools(pairs, address, ethPrice, stocks);
-  // Without the ETH price, a pool against ETH can't be valued: a failed read, not a token without pools.
-  if (ethPrice === null && (token.launch || allPools(pairs, address, 1).some((x) => x.quote !== USDG && x.exitLiquidityUsd !== null))) return unavailable("Couldn't read the ETH price right now. Try again in a moment.");
-  const pools = await readPools(token, worthReading(listed, ethPrice, stocks), ethPrice, client, stocks);
-  // The pool it was launched in can't be left out without a word: the others would look like all there is.
-  if (unread.has(low(token.launch?.pairToken)) || (!pools.length && unread.size)) return unavailable("Couldn't price the Stock Token this token is traded against right now. Try again in a moment.");
-  if (!pools.length) {
-    const other = otherPairs(token, pairs).length > 0;
-    return refuse(404, "no_pool", `${symbol} ${other ? "is only traded against a token that isn't USDG, WETH, ETH or one of Robinhood's Stock Tokens, so what a sale is worth can't be read here" : "has no Uniswap pool or launch curve against USDG, WETH, ETH or a Robinhood Stock Token that can be quoted"}.`);
-  }
+  const market = await marketFor(token, { pairs, ethPrice, client, stockDeps });
+  if (market.refusal) return market.refusal;
+  const { stocks, listed, pools } = market;
   if (amountOf(raw, token.decimals) * pools[0].priceUsd < MIN_WORTH_USD) return refuse(400, "nothing_to_sell", "At the current price that is worth less than a cent.");
 
+  const beside = Promise.resolve(alongside({ token, amount: raw, pools, ethPrice })).catch(() => null);
   const quoteMany = quoterFor(token, client);
   const m = await measure(token, pools, [], quoteMany, QUICK);
   const parts = await quoteParts({ pools: m.quoted, price: m.price, decimals: token.decimals, amount: raw, quoteMany });
@@ -504,6 +477,7 @@ export async function checkExit(address, { wallet, pct = 100, amount = null, max
   const got = sale.status === "ok" ? amountOf(sale.received, sale.pool.quoteDecimals) : null;
   return {
     status: 200,
+    work: { token, amount: raw, tried, pools: m.quoted, price: m.price, asks: whole.asks, taken, sale, stock, onward, ethPrice, request, beside },
     body: {
       token: { address, symbol: token.symbol, name: token.name, decimals: token.decimals },
       chain: "robinhood", block: Number(token.block), as_of: iso(token.blockTime),

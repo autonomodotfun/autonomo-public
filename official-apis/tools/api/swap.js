@@ -203,7 +203,7 @@ async function kyber(path, { params, body, base = KYBER } = {}) {
   return json.data;
 }
 
-const route = (tokenIn, tokenOut, amountIn, taker, base) =>
+export const route = (tokenIn, tokenOut, amountIn, taker, base) =>
   kyber("/routes", { params: { tokenIn, tokenOut, amountIn: amountIn.toString(), origin: taker }, base });
 
 // Where a round trip can be measured with no wallet behind it (Token Report's cost block): KyberSwap's address for the
@@ -333,7 +333,8 @@ function ask(handler, token) {
   });
 }
 
-async function runChecks(token) {
+/** The three checks on one token, or { late: true }. */
+export async function runChecks(token) {
   let timer;
   const late = new Promise((resolve) => (timer = setTimeout(() => resolve(null), CHECKS_DEADLINE_MS)));
   try {
@@ -477,14 +478,21 @@ export async function build(id, now = Date.now()) {
   if (read.error) return fail(400, "bad_quote", "That isn't a quote_id from /swap/quote.");
   const q = read.quote;
   if (q.verdict === "block") return fail(403, "blocked", "The token checks blocked this swap, so Autonomo won't build it.");
+  return makeSwap(q, now);
+}
 
+/**
+ * The transactions for one swap, checked against `q` ({ tokenIn, tokenOut, amountIn, minOut, taker, verdict }): { status, body }. Whoever
+ * calls it has already decided the token may be bought: build() above, and Trade Check (_tradecheck.js), which has just asked for the route
+ * (`r`) and runs the result itself (`estimate: false`).
+ */
+export async function makeSwap(q, now = Date.now(), { r = null, estimate = true, client = rh } = {}) {
   const amountIn = BigInt(q.amountIn);
   const minOut = BigInt(q.minOut);
   const ethIn = q.tokenIn === NATIVE;
   // A fresh route: KyberSwap's routes go stale in seconds. It must still meet the quoted minimum.
-  let r;
   try {
-    r = await route(q.tokenIn, q.tokenOut, amountIn, q.taker);
+    r ??= await route(q.tokenIn, q.tokenOut, amountIn, q.taker);
   } catch (e) {
     if (e instanceof KyberError) return fail(409, "no_route", `KyberSwap has no route for this swap any more: ${e.message}. Ask for a new quote.`);
     throw e;
@@ -496,8 +504,8 @@ export async function build(id, now = Date.now()) {
   if (bps === null) return fail(409, "price_moved", "The price moved past your slippage limit. Ask for a new quote.");
 
   const [balance, allowance] = await Promise.all([
-    ethIn ? rh.getBalance({ address: q.taker }) : rh.readContract({ address: q.tokenIn, abi: allowanceAbi, functionName: "balanceOf", args: [q.taker] }),
-    ethIn ? null : rh.readContract({ address: q.tokenIn, abi: allowanceAbi, functionName: "allowance", args: [q.taker, router] }),
+    ethIn ? client.getBalance({ address: q.taker }) : client.readContract({ address: q.tokenIn, abi: allowanceAbi, functionName: "balanceOf", args: [q.taker] }),
+    ethIn ? null : client.readContract({ address: q.tokenIn, abi: allowanceAbi, functionName: "allowance", args: [q.taker, router] }),
   ]);
   if (balance < amountIn) return fail(400, "balance_too_low", `The taker holds ${balance} and the swap needs ${amountIn} (base units).`);
   const needsApprove = !ethIn && allowance < amountIn;
@@ -513,7 +521,7 @@ export async function build(id, now = Date.now()) {
         slippageTolerance,
         deadline,
         // The simulation would revert while the approval is missing, so it only runs when it can pass.
-        enableGasEstimation: !needsApprove,
+        enableGasEstimation: estimate && !needsApprove,
         source: "autonomo-safe-swap",
       },
     });
@@ -560,7 +568,7 @@ export async function build(id, now = Date.now()) {
       quoted_min_out: q.minOut,
       deadline,
       verdict: q.verdict,
-      simulated: !needsApprove,
+      simulated: estimate && !needsApprove,
       warning:
         "Check that 'to' is the router you expect before signing. Autonomo never asks for a key." +
         (needsApprove ? " The swap wasn't simulated because the approval is missing: send the approve first." : ""),

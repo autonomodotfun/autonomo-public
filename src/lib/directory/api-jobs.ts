@@ -91,6 +91,16 @@ const INFO: Record<string, Info> = {
     line: "Can this wallet sell the token now, and what would really arrive?",
     icon: "M14 4h4a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-4M3 12h12M11 8l4 4-4 4",
   },
+  "trade-check": {
+    job: "sign",
+    line: "One call that checks a buy or a sale, runs it first, and hands back the transactions to sign.",
+    icon: "M4 6h10M4 12h7M4 18h5M14 16l3 3 5-6",
+  },
+  "token-compare": {
+    job: "token",
+    line: "Up to 10 tokens side by side: price, what a trade costs, and whether they can be sold.",
+    icon: "M6 20V10M12 20V4M18 20v-7M4 20h16",
+  },
   "pool-depth": {
     job: "sign",
     line: "What a buy or a sell of any size would really cost.",

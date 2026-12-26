@@ -4,6 +4,12 @@
     "api/swap.js": {
       "maxDuration": 60
     },
+    "api/trade-check.js": {
+      "maxDuration": 60
+    },
+    "api/token-compare.js": {
+      "maxDuration": 30
+    },
     "api/report.js": {
       "maxDuration": 60
     },
@@ -55,6 +61,18 @@
     {
       "source": "/v1/depth/:token",
       "destination": "/api/depth?token=:token"
+    },
+    {
+      "source": "/v1/compare",
+      "destination": "/api/token-compare"
+    },
+    {
+      "source": "/v1/trade/buy/:token",
+      "destination": "/api/trade-check?side=buy&token=:token"
+    },
+    {
+      "source": "/v1/trade/sell/:token",
+      "destination": "/api/trade-check?side=sell&token=:token"
     },
     {
       "source": "/v1/sell-check/:token",

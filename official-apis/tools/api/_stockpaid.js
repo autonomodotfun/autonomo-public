@@ -1,5 +1,5 @@
 // Tokens traded against one of Robinhood's Stock Tokens instead of ETH or USDG: what that Stock Token is worth, and where it can
-// be sold on. Used by Pool Depth (_depth.js) and Sell Check (_exitcheck.js). On Dec 24, 2026 about one launch in ten on Pons was
+// be sold on. Used by Pool Depth (_depth.js) and Sell Check (_sellcheck.js). On Dec 24, 2026 about one launch in ten on Pons was
 // paired this way (97 of 1,038 in a day), and on Dec 23 21% of the trades on its curves were (_smstocks.js).
 //
 // Which tokens count: Robinhood's own list (_stocks.js) and nothing else. Anyone can name a token NVDA, or pair a launch with a

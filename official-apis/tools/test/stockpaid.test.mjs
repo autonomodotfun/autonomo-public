@@ -1,6 +1,6 @@
 // Offline tests for tokens traded against a Robinhood Stock Token (api/_stockpaid.js), in Pool Depth and Sell Check, and for the
 // pools neither used to find (keyOf, leftOut in api/_depth.js). One real answer is replayed from its recorded requests
-// (fixtures/exit-check-paid-in-nvda.json); the rest stands in for the chain.
+// (fixtures/sell-check-paid-in-nvda.json); the rest stands in for the chain.
 // Run from the repo root: node --test official-apis/tools/test/stockpaid.test.mjs
 
 import assert from "node:assert/strict";
@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { createPublicClient, custom, defineChain, encodeAbiParameters, pad, toHex } from "viem";
 import { depthFor, describe, keyOf, leftOut, poolId, readPools, worthReading } from "../api/_depth.js";
-import { checkExit, checksOf, runSale, trySoldOn, withSoldOn } from "../api/_exitcheck.js";
+import { checkExit, checksOf, runSale, trySoldOn, withSoldOn } from "../api/_sellcheck.js";
 import { USDG, WETH } from "../api/_lib.js";
 import { allPools, ETH, paidIn } from "../api/_pools.js";
 import { otherPairs, priceOf, soldOn, stocksPaid } from "../api/_stockpaid.js";
@@ -17,7 +17,7 @@ import { otherPairs, priceOf, soldOn, stocksPaid } from "../api/_stockpaid.js";
 const who = (n) => `0x${n.toString(16).padStart(40, "0")}`;
 const NVDA = "0xd0601ce157db5bdc3162bbac2a2c8af5320d9eec";
 const [TOKEN, FAKE, WALLET] = [who(0xaa1), who(0xfa), who(0x71)];
-const REC = JSON.parse(readFileSync(new URL("./fixtures/exit-check-paid-in-nvda.json", import.meta.url), "utf8"));
+const REC = JSON.parse(readFileSync(new URL("./fixtures/sell-check-paid-in-nvda.json", import.meta.url), "utf8"));
 
 const replay = (change = (_, r) => r, others = null) => {
   const missed = [];

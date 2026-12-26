@@ -172,7 +172,7 @@ export async function keyOf(id, { read, client, block }) {
 
 /** How a pool ranks: by what a seller could take out, or, where DexScreener lists no size, by the day's volume, its only sign of
  * life. A pool with neither comes last. */
-const rankOf = (p) => p.exitLiquidityUsd ?? p.volume24hUsd ?? 0;
+export const rankOf = (p) => p.exitLiquidityUsd ?? p.volume24hUsd ?? 0;
 
 /** The listed pools worth reading: those with money in them on the side sellers are paid in, and those traded today whose size
  * isn't listed. */
