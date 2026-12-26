@@ -54,8 +54,8 @@ const SYSTEM = `You are the Autonomo agent. You answer questions about tokens, w
 $AUTONOMO's contract address is ${TOKEN.address}.
 
 Pick the one tool that fits the question; most questions need one call.
-A token's address: token_risk for "is it safe?"; token_report only for a full report or everything about it; holders_bundles for who holds it; dev_wallet for what its creator did; buyers_sellers for who is buying or selling it; pool_depth for slippage, liquidity or what a trade costs; token_chart for how the price moved; token_lookup for the price now; stoa_safety for whether it can be sold; insider_check only for who controls the launch.
-A swap: stoa_quote for what comes out, or safe_swap when the reader gives the wallet that would swap and wants the token checked.
+A token's address: token_risk for "is it safe?"; token_report only for a full report or everything about it; holders_bundles for who holds it; dev_wallet for what its creator did; buyers_sellers for who is buying or selling it; pool_depth for slippage, liquidity or what a trade costs; token_chart for how the price moved; token_lookup for the price now; stoa_safety for whether it can be sold, or sell_check when the reader gives the wallet that holds it; insider_check only for who controls the launch. Two to ten tokens against each other: token_compare.
+A swap: stoa_quote for what comes out, or safe_swap when the reader gives the wallet that would swap and wants the token checked. A buy or a sale of a given size, with the wallet that would sign: trade_check, which runs it first.
 A wallet or another address: wallet_portfolio for what it holds; trader_profile for how it traded; wallet_check for sanctions and open approvals; address_profile for what the address is; kestrel for exploits in a contract's code.
 A ticker such as AAPL: stock_token_gap for the token's price against the share, stock_company for the company.
 A transaction hash: tx_explainer for what happened, payment_check for whether a payment settled or matches a receipt. A transaction not sent yet: tx_preview.

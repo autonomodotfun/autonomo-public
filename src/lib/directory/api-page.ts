@@ -40,6 +40,9 @@ export function plainWords(slug: string): PlainLine[] {
   return lines.filter((l): l is PlainLine => l !== null);
 }
 
+// A second token for the examples that need two: PONS.
+const OTHER_TOKEN = "0x39dbed3a2bd333467115de45665cc57f813c4571";
+
 /** A question to ask Claude Code once the Autonomo tools are added, per API. */
 const ASK: Record<string, string> = {
   "token-report": `Get a Token Report on ${TOKEN.address}`,
@@ -51,6 +54,9 @@ const ASK: Record<string, string> = {
   "token-lookup": `What's the price of ${TOKEN.address}?`,
   "token-chart": `Show me 1-hour candles for ${TOKEN.address}`,
   "pool-depth": `How much of ${TOKEN.address} can I sell before the price moves 5%?`,
+  "sell-check": `Can wallet 0xWALLET_ADDRESS sell all its ${TOKEN.address} now, and what would arrive?`,
+  "trade-check": `Check a $50 buy of ${TOKEN.address} for my wallet 0xWALLET_ADDRESS and give me the transactions to sign`,
+  "token-compare": `Compare ${TOKEN.address} and ${OTHER_TOKEN} for a $100 buy`,
   "new-launches": `What launched on ${TOKEN.chainName} in the last hour?`,
   "gas-now": `What does gas cost on ${TOKEN.chainName} right now?`,
   "website-check": "Is example.com a real, safe site?",
@@ -91,6 +97,8 @@ const FILL: Record<string, string> = {
   "url-encoded https:// link": "https%3A%2F%2Fexample.com",
   "website link or domain": "example.com",
   ticker: "AAPL",
+  dollars: "50",
+  "2 to 10 token contract addresses, separated by commas": `${TOKEN.address},${OTHER_TOKEN}`,
   "what you need done": "summarize+a+document",
   "the work you're after": "write+a+summary",
 };

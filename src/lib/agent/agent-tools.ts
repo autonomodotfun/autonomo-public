@@ -350,6 +350,64 @@ export const AGENT_TOOLS: Record<string, ToolSpec<z.ZodObject>> = {
     },
     forModel: swapForModel([["expected_out", "expected_out_in_whole_tokens"], ["min_out", "min_out_in_whole_tokens"]]),
   }),
+  sell_check: spec({
+    slug: "sell-check",
+    description:
+      "Can this wallet sell a Robinhood Chain token right now, and what would really arrive? The sale is run in a simulator from the wallet that holds the tokens: clear, look_first or blocked with the reasons, what a quarter, half and all of it would bring, and whether liquidity left, the creator is selling or others are selling heavily. It needs the wallet; without one, use stoa_safety. Clear means the sale would work now, never that the token is safe.",
+    input: z.strictObject({
+      token: address.describe("Token contract address"),
+      wallet: address.describe("The wallet that holds the tokens, as the reader gave it. Never one you chose"),
+      pct: z.number().min(0.01).max(100).multipleOf(0.01).optional().describe("The share of what it holds to sell; all of it when left out"),
+      amount: decimalAmount.optional().describe("Instead of pct: a number of tokens, such as 1500"),
+    }),
+    path: ({ token, wallet, pct, amount }) => {
+      if (pct !== undefined && amount) throw new ToolInputError("Give pct or amount, not both.");
+      return `/sell-check/${token.toLowerCase()}?wallet=${wallet.toLowerCase()}${pct !== undefined ? `&pct=${pct}` : ""}${amount ? `&amount=${amount}` : ""}`;
+    },
+    forModel: shorten({ first: ["verdict", "why", "token", "simulated", "parts", "checks"], drop: ["pool", "next"] }),
+  }),
+  trade_check: spec({
+    slug: "trade-check",
+    description:
+      "Checks one buy or one sale of a Robinhood Chain token for a given wallet and runs it in a simulator first: clear, look_first or blocked with the reasons, what would arrive, what it loses and, for a buy, what selling it right back would lose. It needs the wallet that would sign. The unsigned transactions it prepares are left out of what you see: you never trade and never hand them out; say they come with the API's own answer. Costs more than the single checks, so only when a trade of a given size is asked about.",
+    input: z.strictObject({
+      side: z.enum(["buy", "sell"]),
+      token: address.describe("Contract address of the token bought or sold"),
+      wallet: address.describe("The wallet that would sign, as the reader gave it. Never one you chose"),
+      usd: z.number().min(1).max(50_000).multipleOf(0.01).optional().describe("For a buy, required: the dollars to spend"),
+      pay: z.enum(["auto", "eth", "usdg"]).optional().describe("For a buy: what it is paid in; auto when left out"),
+      pct: z.number().min(0.01).max(100).multipleOf(0.01).optional().describe("For a sale: the share of what the wallet holds; all of it when left out"),
+      amount: decimalAmount.optional().describe("For a sale, instead of pct: a number of tokens"),
+      receive: z.enum(["auto", "eth", "usdg"]).optional().describe("For a sale: what it is paid out in; auto when left out"),
+    }),
+    path: ({ side, token, wallet, usd, pay, pct, amount, receive }) => {
+      const at = `/trade/${side}/${token.toLowerCase()}?wallet=${wallet.toLowerCase()}`;
+      if (side === "buy") {
+        if (usd === undefined) throw new ToolInputError("A buy needs usd, the dollars to spend.");
+        if (pct !== undefined || amount || receive) throw new ToolInputError("pct, amount and receive are for a sale.");
+        return `${at}&usd=${usd}${pay ? `&pay=${pay}` : ""}`;
+      }
+      if (usd !== undefined || pay) throw new ToolInputError("usd and pay are for a buy. A sale takes pct or amount.");
+      if (pct !== undefined && amount) throw new ToolInputError("Give pct or amount, not both.");
+      return `${at}${pct !== undefined ? `&pct=${pct}` : ""}${amount ? `&amount=${amount}` : ""}${receive ? `&receive=${receive}` : ""}`;
+    },
+    forModel: shorten({ first: ["side", "verdict", "why", "token", "pays", "sells", "receives", "sold_back", "checks"], drop: ["transactions", "next", "pool"] }),
+  }),
+  token_compare: spec({
+    slug: "token-compare",
+    description:
+      "2 to 10 Robinhood Chain tokens side by side, at the same block and for the same dollars: price, what a buy, a sale and a round trip cost, the money there is to sell into, and whether each can be sold again. One call instead of one per token. It orders them by cost and by money to sell into, never by which to buy: don't call one the best.",
+    input: z.strictObject({
+      tokens: z.array(address).min(2).max(10).describe("Token contract addresses"),
+      usd: z.number().min(1).max(10_000).multipleOf(0.01).optional().describe("The dollars to compare for; 100 when left out"),
+    }),
+    path: ({ tokens, usd }) => {
+      const list = [...new Set(tokens.map((t) => t.toLowerCase()))];
+      if (list.length < 2) throw new ToolInputError("Give at least two different tokens.");
+      return `/compare?tokens=${list.join(",")}${usd !== undefined ? `&usd=${usd}` : ""}`;
+    },
+    forModel: shorten({ first: ["usd", "order", "tokens"], drop: ["pool", "next"] }),
+  }),
   stock_token_gap: spec({
     slug: "stock-token-gap",
     description:

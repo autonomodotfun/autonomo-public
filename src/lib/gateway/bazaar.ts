@@ -6,8 +6,8 @@ import EXAMPLES from "./bazaar-examples.json";
 // after 30 days without one. Rules from its docs: a description that says what the API does in 500 characters or
 // fewer, complete input schemas with realistic examples, and nothing that reads as an instruction to an agent.
 //
-// The examples in bazaar-examples.json are real answers from each API, with lists cut to two items and the
-// Playground wallet replaced by a placeholder address.
+// The examples in bazaar-examples.json are real answers from each API, with lists cut to two items, long calldata cut
+// short, and the Playground wallet and a stranger's (Sell Check's biggest seller) replaced by a placeholder address.
 
 export const BAZAAR_SERVICE = "Autonomo";
 export const BAZAAR_ICON = "https://autonomo.fun/apple-icon.png";
@@ -357,6 +357,58 @@ export const BAZAAR_LISTINGS: Record<keyof typeof EXAMPLES, Listing> = {
         slippage_bps: { type: "string", pattern: "^[0-9]{1,5}$", description: "Optional: the slippage allowed in basis points, 100 (1%) when left out, at most 500" },
       },
       required: ["token_in", "token_out", "amount_in", "taker"],
+    },
+  },
+  // The example sells from the burn address, as a stand-in: its $AUTONOMO never moves and nobody can sign for it.
+  "sell-check": {
+    routeTemplate: "/x/sell-check/sell-check/:token",
+    description:
+      "Whether a wallet can sell a token now on Robinhood Chain, and what would really arrive. The sale is run in a simulator from that wallet, at the latest block, and nothing is signed. The answer says clear, look_first or blocked with the reasons, what a quarter, half and all of it would bring with fees and the token's own tax counted, and what stands out: liquidity that left the pool, the creator selling, heavy selling by others.",
+    tags: ["sell", "honeypot", "liquidity", "simulation", "robinhood-chain"],
+    ...token("The"),
+    query: { wallet: "0x000000000000000000000000000000000000dead", amount: "10000" },
+    querySchema: {
+      properties: {
+        wallet: { ...ADDRESS, description: "The wallet that holds the tokens" },
+        pct: { type: "string", pattern: "^[0-9]{1,3}(\\.[0-9]{1,2})?$", description: "Optional: the share of what it holds to sell, above 0 and up to 100. 100 when left out" },
+        amount: { type: "string", pattern: "^[0-9]{1,30}(\\.[0-9]{1,36})?$", description: "Optional, instead of pct: a number of tokens, such as 1500" },
+        max_cost_pct: { type: "string", pattern: "^[0-9]{1,2}(\\.[0-9]{1,2})?$", description: "Optional: the loss in percent above which the size is flagged, 0 to 99. 5 when left out" },
+      },
+      required: ["wallet"],
+    },
+  },
+  // Trade Check has a path for a buy and one for a sale. The Bazaar lists one address per API, so it lists the buy. The
+  // example is the wallet that covers gas for our payments, as the docs name it.
+  "trade-check": {
+    routeTemplate: "/x/trade-check/trade/buy/:token",
+    description:
+      "One call that checks a buy on Robinhood Chain and prepares it. It checks the token's holders, creator and rug risk, runs the trade in a simulator from the wallet that will sign, then sells everything straight back in the same run to see that there is a way out. The answer says clear, look_first or blocked with the reasons, what arrives and what a round trip loses, and holds the unsigned transactions unless a check stops it. Nothing is signed. A sale works the same way at /trade/sell/<token>.",
+    tags: ["trade", "swap", "simulation", "token-safety", "robinhood-chain"],
+    ...token("The"),
+    query: { wallet: "0x68aa21699247a5f0b90661c50004e426507fe9f8", usd: "5" },
+    querySchema: {
+      properties: {
+        wallet: { ...ADDRESS, description: "The wallet that will sign" },
+        usd: { type: "string", pattern: "^[0-9]{1,6}(\\.[0-9]{1,2})?$", description: "The dollars to spend, 1 to 50000" },
+        pay: { type: "string", enum: ["auto", "eth", "usdg"], description: "Optional: what the buy is paid in. auto when left out" },
+        slippage_bps: { type: "string", pattern: "^[0-9]{1,3}$", description: "Optional: the slippage allowed in basis points, 1 to 500. 100 (1%) when left out" },
+        max_cost_pct: { type: "string", pattern: "^[0-9]{1,2}(\\.[0-9]{1,2})?$", description: "Optional: the loss in percent above which the size is flagged, 0 to 99. 5 when left out" },
+      },
+      required: ["wallet", "usd"],
+    },
+  },
+  "token-compare": {
+    routeTemplate: "/x/token-compare/compare",
+    description:
+      "2 to 10 Robinhood Chain tokens side by side, read at the same block and for the same dollars: price, what a buy, a sale and a round trip cost with fees, how much money there is to sell into, and whether a wallet that buys the token can sell it again, tried in a simulator. Two orders, by the cost of a round trip and by the money to sell into; a token that fails the sell test is in neither. Facts about cost and size, not which token to buy.",
+    tags: ["compare", "token", "liquidity", "honeypot", "robinhood-chain"],
+    query: { tokens: `${AUTONOMO},0x39dbed3a2bd333467115de45665cc57f813c4571`, usd: "100" },
+    querySchema: {
+      properties: {
+        tokens: { type: "string", pattern: "^0x[0-9a-fA-F]{40}(,0x[0-9a-fA-F]{40}){1,9}$", description: "2 to 10 token contract addresses on Robinhood Chain, separated by commas" },
+        usd: { type: "string", pattern: "^[0-9]{1,5}(\\.[0-9]{1,2})?$", description: "Optional: the dollars to compare for, 1 to 10000. 100 when left out" },
+      },
+      required: ["tokens"],
     },
   },
   // The four data APIs read U.S. agencies' own publications. The Wallet Check example is the Lazarus Group's address

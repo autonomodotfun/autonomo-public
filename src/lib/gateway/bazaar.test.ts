@@ -12,10 +12,10 @@ const OFFICIAL = [
   "holders-bundles", "payment-check", "gas-now", "endpoint-health", "website-check", "page-reader",
   "ostrapad-offer-finder", "tokyo-futuro-job-finder", "safe-swap", "token-report", "address-profile",
   "stock-token-gap", "pool-depth", "tx-preview", "token-chart", "insider-check", "trader-profile", "wallet-check", "key-exposure",
-  "stock-company", "macro-brief", "public-data", "buyers-sellers",
+  "stock-company", "macro-brief", "public-data", "buyers-sellers", "sell-check", "trade-check", "token-compare",
 ];
 
-test("all 29 official APIs have a listing and a real example answer", () => {
+test("all 32 official APIs have a listing and a real example answer", () => {
   assert.deepEqual(Object.keys(BAZAAR_LISTINGS).sort(), [...OFFICIAL].sort());
   assert.deepEqual(Object.keys(EXAMPLES).sort(), [...OFFICIAL].sort());
 });

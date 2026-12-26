@@ -2442,5 +2442,307 @@
       "early_buyers bought in the first hour. still_open and sold_all go by their trades; holding_now and moved_away by the balance of the still_open ones.",
       "launch_insider (two launches or more chose to exempt the wallet) is the only label so far. Smart money, whale and others come later, once they have been checked."
     ]
+  },
+  "sell-check": {
+    "token": {
+      "address": "0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96",
+      "symbol": "AUTONOMO",
+      "name": "Autonomopad",
+      "decimals": 18
+    },
+    "chain": "robinhood",
+    "block": 146831793,
+    "as_of": "2026-12-26T04:42:21.000Z",
+    "wallet": "0x000000000000000000000000000000000000dead",
+    "holds": 10440115.27,
+    "price_usd": 0.00010214817,
+    "verdict": "clear",
+    "why": [],
+    "parts": [
+      {
+        "pct": 25,
+        "tokens": 2500,
+        "worth_usd": 0.26,
+        "fillable": true,
+        "receives_usd": 0.25,
+        "receives": 0.00015924492,
+        "in": "ETH",
+        "lost_pct": 3,
+        "impact_pct": 0,
+        "pool": "0x0785dca2d20352f173f88dd63a0d052ce017a7ba729f5d2a78fdb77a535f7195"
+      },
+      {
+        "pct": 50,
+        "tokens": 5000,
+        "worth_usd": 0.51,
+        "fillable": true,
+        "receives_usd": 0.5,
+        "receives": 0.00031848287,
+        "in": "ETH",
+        "lost_pct": 3,
+        "impact_pct": 0,
+        "pool": "0x0785dca2d20352f173f88dd63a0d052ce017a7ba729f5d2a78fdb77a535f7195"
+      }
+    ],
+    "simulated": {
+      "sold": 10000,
+      "receives": 0.00063693787,
+      "in": "ETH",
+      "receives_usd": 0.99,
+      "pool": "0x0785dca2d20352f173f88dd63a0d052ce017a7ba729f5d2a78fdb77a535f7195",
+      "pct": 100
+    },
+    "checks": [
+      {
+        "code": "sale",
+        "status": "ok",
+        "text": "The sale was run from this wallet and went through."
+      },
+      {
+        "code": "token_tax",
+        "status": "ok",
+        "text": "What arrives is what the pool pays: the token keeps nothing."
+      }
+    ],
+    "in_parts": {
+      "largest_under_2pct_usd": 237,
+      "last_hour": {
+        "bought_usd": 437.56,
+        "sold_usd": 11.05,
+        "buyers": 2,
+        "sellers": 1
+      },
+      "last_day": {
+        "bought_usd": 6217.7,
+        "sold_usd": 5679.75
+      },
+      "biggest_seller_24h": {
+        "wallet": "0x1111111111111111111111111111111111111111",
+        "net_sold_usd": 2973.19
+      },
+      "trades_to": "2026-12-26T04:42:20.000Z",
+      "note": "Selling in parts only helps when others buy in between: with no buyers, the parts together bring about the same as one sale. The last hour is what happened, not what will."
+    },
+    "next": {
+      "api": "safe-swap",
+      "path": "/swap/quote?token_in=0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96&token_out=ETH&amount_in=10000000000000000000000&taker=0x000000000000000000000000000000000000dead",
+      "what": "Safe Swap searches more routes, so it can do better than one pool, and prepares the unsigned sale. When it finds no route it says so."
+    },
+    "note": "None of these checks found anything. That says the sale would work now at about this price, not whether to sell. Each part is quoted alone in one pool, at this block, and isn't held: the price can move before a real sale. A token can also change its rules after this, and a hostile one can tell a simulation from a real sale.",
+    "disclaimer": "Data, not financial advice."
+  },
+  "trade-check": {
+    "side": "buy",
+    "token": {
+      "address": "0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96",
+      "symbol": "AUTONOMO",
+      "name": "Autonomopad",
+      "decimals": 18
+    },
+    "chain": "robinhood",
+    "chain_id": 4663,
+    "block": 146831326,
+    "as_of": "2026-12-26T04:41:15.000Z",
+    "wallet": "0x68aa21699247a5f0b90661c50004e426507fe9f8",
+    "verdict": "clear",
+    "why": [],
+    "price_usd": 0.00010231947,
+    "pays": {
+      "amount": 0.003209039691,
+      "in": "ETH",
+      "usd": 5
+    },
+    "receives": {
+      "amount": 47751.33043,
+      "usd": 4.89,
+      "at_least": 47278.59226,
+      "lost_pct": 2.28
+    },
+    "sold_back": {
+      "usd": 4.74,
+      "lost_pct": 5.25,
+      "pool": "0x0785dca2d20352f173f88dd63a0d052ce017a7ba729f5d2a78fdb77a535f7195"
+    },
+    "route": {
+      "through": "KyberSwap",
+      "contract": "0x6131b5fae19ea4f9d964eac0408e4408b66337b5"
+    },
+    "transactions": [
+      {
+        "from": "0x68aa21699247a5f0b90661c50004e426507fe9f8",
+        "chainId": 4663,
+        "to": "0x6131b5fae19ea4f9d964eac0408e4408b66337b5",
+        "data": "0xe21fd0e9…",
+        "value": "3209039691000000",
+        "gas": "536364",
+        "note": "The trade. It reverts on chain after the deadline, or if less than the minimum would arrive."
+      }
+    ],
+    "send_in_order": true,
+    "expires_at": 1798260196,
+    "gas": {
+      "units": 412588,
+      "eth": 8.26e-06,
+      "usd": 0.0129,
+      "wallet_can_pay": true
+    },
+    "checks": [
+      {
+        "code": "token",
+        "status": "ok",
+        "text": "Its holders, its creator and its launch show no scam pattern. That isn't proof that it is safe.",
+        "flags": []
+      },
+      {
+        "code": "buy",
+        "status": "ok",
+        "text": "The transactions were run from this wallet and went through."
+      }
+    ],
+    "token_report": {
+      "holders": {
+        "count": 478,
+        "poolLaunchBurnPercent": 21.340500000000002,
+        "unknownContractsPercent": 2.8961,
+        "largestWalletPercent": 3.3457,
+        "top10WalletsPercent": 23.5074,
+        "snipersBoughtPercent": 6.777,
+        "snipersStillHoldPercent": 0,
+        "linkedGroupsPercent": 0,
+        "smartWalletsPercent": 25.7673,
+        "namedContractsPercent": 1
+      },
+      "dev": {
+        "creator": {
+          "address": "0x46a84847300b93c147cb47e6bd9eac3eb3477616",
+          "foundFrom": "launchpad launch event",
+          "launchTx": "0x4584a8397ac28201d8369769617d199f1a59c053a819fa2e3ae42ca4c592fae1",
+          "launchedAt": "2026-10-28T08:10:16.000000Z"
+        },
+        "holdsPercent": 0.1023,
+        "holdsTokens": 1023364.2906272814,
+        "boughtPercent": 2.1439,
+        "mintedPercent": 0,
+        "receivedPercent": 0,
+        "soldPercent": 0,
+        "pooledPercent": 0,
+        "burnedPercent": 1.0415,
+        "lockedPercent": 0,
+        "sentPercent": 1
+      },
+      "risk": {
+        "level": "low",
+        "score": 0,
+        "launchedAt": "2026-10-28T08:10:16.000Z"
+      }
+    },
+    "next": {
+      "api": "trade-check",
+      "path": "/trade/sell/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96?wallet=0x68aa21699247a5f0b90661c50004e426507fe9f8",
+      "what": "The same call for the way out, once you hold it."
+    },
+    "note": "None of these checks found anything. That says the buy would work now and could be sold back now, not that the token is a good buy. Nothing is signed or sent: check the addresses, then sign in order and wait for each to confirm. The price isn't held: under the minimum the trade reverts instead, and after expires_at ask again. A token can change its rules at any time, and a hostile one can tell a simulation from a real trade.",
+    "disclaimer": "Data, not financial advice."
+  },
+  "token-compare": {
+    "chain": "robinhood",
+    "block": 146831337,
+    "as_of": "2026-12-26T04:41:17.000Z",
+    "usd": 100,
+    "tokens": [
+      {
+        "token": "0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96",
+        "symbol": "AUTONOMO",
+        "name": "Autonomopad",
+        "status": "ok",
+        "price_usd": 0.00010231947,
+        "market_cap_usd": 102319,
+        "buy": {
+          "cost_pct": 3.82,
+          "tokens": 939970.1893,
+          "pool": "0x0785dca2d20352f173f88dd63a0d052ce017a7ba729f5d2a78fdb77a535f7195",
+          "on": "Uniswap v4"
+        },
+        "sell": {
+          "cost_pct": 3.82,
+          "receives_usd": 96.18,
+          "pool": "0x0785dca2d20352f173f88dd63a0d052ce017a7ba729f5d2a78fdb77a535f7195"
+        },
+        "round_trip_loss_pct": 7.47,
+        "sell_test": "ok",
+        "money_to_sell_into_usd": 11690,
+        "flags": [],
+        "reported_24h": {
+          "volume_usd": 12352,
+          "buys": 83,
+          "sells": 49,
+          "price_change_pct": 2.36
+        }
+      },
+      {
+        "token": "0x39dbed3a2bd333467115de45665cc57f813c4571",
+        "symbol": "PONS",
+        "name": "Pons",
+        "status": "ok",
+        "price_usd": 0.13387195,
+        "market_cap_usd": 133871946,
+        "buy": {
+          "cost_pct": -0.16,
+          "tokens": 748.1751922,
+          "pool": "0x486435a1f76cd58193f854c6e6213cd05fd58d637865d02065ff558b387fa6ea",
+          "on": "Uniswap v4"
+        },
+        "sell": {
+          "cost_pct": 0.62,
+          "receives_usd": 99.38,
+          "pool": "0xed50bdeea8adc232f159486192a4157281d722ff"
+        },
+        "round_trip_loss_pct": 0.46,
+        "sell_test": "ok",
+        "money_to_sell_into_usd": 964130,
+        "flags": [
+          {
+            "code": "other_pools",
+            "text": "90% of its trading today is in pools that weren't read here (aero, ramses, metric), so it may cost less elsewhere."
+          }
+        ],
+        "reported_24h": {
+          "volume_usd": 5470322,
+          "buys": 15891,
+          "sells": 16080,
+          "price_change_pct": -5.41
+        }
+      }
+    ],
+    "order": {
+      "cheapest_round_trip": [
+        {
+          "token": "0x39dbed3a2bd333467115de45665cc57f813c4571",
+          "symbol": "PONS"
+        },
+        {
+          "token": "0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96",
+          "symbol": "AUTONOMO"
+        }
+      ],
+      "most_money_to_sell_into": [
+        {
+          "token": "0x39dbed3a2bd333467115de45665cc57f813c4571",
+          "symbol": "PONS"
+        },
+        {
+          "token": "0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96",
+          "symbol": "AUTONOMO"
+        }
+      ],
+      "not_ranked": []
+    },
+    "next": {
+      "api": "trade-check",
+      "path": "/trade/buy/<token>?wallet=<address>&usd=100",
+      "what": "Checks the one you pick, runs the trade from your own wallet and prepares its transactions."
+    },
+    "note": "Every token at the same block, each quoted alone in its best pool for $100, fees included. Where a pool is paid in a Stock Token (traded_against), buying it first and selling it last are counted too. cost_pct is against the token's price in its largest pool, so it can be below zero where another pool is cheaper. round_trip_loss_pct sells into the money that is there before the buy. The sell test buys and sells back in a simulator from a new wallet: it shows the token can be sold now, not that it will stay so, and a hostile token can tell a simulation from a real trade. The orders are about cost and size only: they don't say which token to buy. money_to_sell_into_usd and reported_24h come from DexScreener for most pools and aren't checked: bots can inflate a volume. A pool that takes no sale of this size isn't counted in money_to_sell_into_usd.",
+    "disclaimer": "Data, not financial advice."
   }
 }

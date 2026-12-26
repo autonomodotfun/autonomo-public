@@ -218,6 +218,55 @@ function stockIn(q: string) {
   return symbol ? { symbol } : null;
 }
 
+// Several tokens against each other: Token Compare. A wallet beside them makes it another question.
+const COMPARE_WORDS = /\b(compare|comparison|side by side|versus|vs)\b/i;
+function compareIn(q: string) {
+  if (!COMPARE_WORDS.test(q) || /\bwallets?\b/i.test(q)) return null;
+  const plain = q.replace(TX_HASH, " ").replace(HTTPS_URL, " ");
+  const named = AUTONOMO_NAME.test(plain) ? [TOKEN.address.toLowerCase()] : [];
+  const tokens = [...new Set([...named, ...[...plain.matchAll(new RegExp(ADDRESS, "g"))].map((m) => m[0].toLowerCase())])];
+  if (tokens.length < 2 || tokens.length > 10) return null;
+  const usd = dollarsIn(q, 10_000);
+  return `/compare?tokens=${tokens.join(",")}${usd ? `&usd=${usd}` : ""}`;
+}
+
+/** The first dollar amount a question names, from $1 up to the most an API takes. */
+function dollarsIn(q: string, most: number) {
+  const m = q.match(/\$\s?(\d[\d,]*(?:\.\d{1,2})?)(k)?\b/i);
+  const usd = m ? Number(m[1].replace(/,/g, "")) * (m[2] ? 1_000 : 1) : 0;
+  return usd >= 1 && usd <= most ? usd : null;
+}
+
+// One wallet's own trade: Trade Check prepares it, Sell Check says whether it can sell. Both need the wallet named as one
+// ("wallet 0x…") and the token beside it.
+const TRADE_WORDS = /\b(trade check|prepare|unsigned|to sign)\b/i;
+const SELL_WORDS = /\bsell check\b|\b(can|could|able to|would|what if)\b[^?!]{0,90}\b(sell|selling)\b/i;
+function walletTradeIn(q: string) {
+  const wallet = q.replace(TX_HASH, " ").match(/\bwallet\s+(0x[0-9a-fA-F]{40})(?![0-9a-fA-F])/i)?.[1].toLowerCase();
+  const token = wallet ? addressIn(q.replace(new RegExp(wallet, "gi"), " ")) : null;
+  return wallet && token ? { wallet, token: token.toLowerCase() } : null;
+}
+/** How much of a holding a question wants to sell: "25%", "half" or "sell 1,500". All of it when it names none. */
+function sizeOfSale(q: string) {
+  const pct = q.match(/\b(\d{1,3}(?:\.\d{1,2})?)\s?%/)?.[1] ?? (/\bhalf\b/i.test(q) ? "50" : null);
+  if (pct && Number(pct) > 0 && Number(pct) <= 100) return `&pct=${Number(pct)}`;
+  const amount = q.match(/\bsell(?:ing)?\s+(\d[\d,]*(?:\.\d{1,18})?)\b(?!\s?%)/i)?.[1].replace(/,/g, "");
+  return amount && Number(amount) > 0 ? `&amount=${amount}` : "";
+}
+function tradeIn(q: string) {
+  const at = TRADE_WORDS.test(q) ? walletTradeIn(q) : null;
+  if (!at) return null;
+  if (/\b(buy|buying)\b/i.test(q)) {
+    const usd = dollarsIn(q, 50_000);
+    return usd ? `/trade/buy/${at.token}?wallet=${at.wallet}&usd=${usd}` : null;
+  }
+  return /\b(sell|selling|sale)\b/i.test(q) ? `/trade/sell/${at.token}?wallet=${at.wallet}${sizeOfSale(q)}` : null;
+}
+function saleIn(q: string) {
+  const at = SELL_WORDS.test(q) && !tradeIn(q) ? walletTradeIn(q) : null;
+  return at ? `/sell-check/${at.token}?wallet=${at.wallet}${sizeOfSale(q)}` : null;
+}
+
 // What a transaction would do before it's sent. The question has to carry the transaction (previewIn).
 const PREVIEW_WORDS = /\b(previews?|previewing|simulat(e|es|ing|ion)|dry[- ]run|before (i|we|you) (sign|send)|would (this|it|that) revert)\b/i;
 const TRANSFER_IN_WORDS = /(0x[0-9a-fA-F]{40})\s+(?:sends?|sending|transfers?|transferring|to send)\s+(\d+(?:\.\d{1,18})?)\s*(usdg|usdc|eth)\s+to\s+(0x[0-9a-fA-F]{40})(?![0-9a-fA-F])/i;
@@ -293,6 +342,9 @@ const GATEWAY_PATHS: Record<string, (question: string) => string | null> = {
     const address = addressIn(q);
     return address && DEPTH_WORDS.test(q) ? `/depth/${address}${sizesIn(q)}` : null;
   },
+  "sell-check": saleIn,
+  "trade-check": tradeIn,
+  "token-compare": compareIn,
   "token-chart": (q) => {
     const address = addressIn(q);
     return address && CHART_WORDS.test(q) ? `/chart/${address}${chartQueryIn(q)}` : null;
@@ -387,6 +439,9 @@ export const GATEWAY_USAGE: Record<string, string> = {
   "address-profile": "/address/<any address> (optional: ?chain=base)",
   "stock-token-gap": "/gap?symbol=<ticker> or /gap/<Stock Token address> (Robinhood Chain only; optional: &explain=1 or ?explain=1)",
   "pool-depth": "/depth/<token contract address> (Robinhood Chain only; optional: ?sizes=<up to 6 dollar sizes, 10 to 50000, separated by commas>)",
+  "sell-check": "/sell-check/<token contract address>?wallet=<wallet address> (Robinhood Chain only; wallet is the one that holds the tokens; optional: &pct=<share of what it holds, 100 when left out> or &amount=<number of tokens>, &max_cost_pct=<loss in percent to flag, 5 when left out>)",
+  "trade-check": "/trade/buy/<token contract address>?wallet=<wallet address>&usd=<dollars> or /trade/sell/<token contract address>?wallet=<wallet address> (Robinhood Chain only; wallet is the one that will sign; optional on a buy: &pay=auto|eth|usdg; on a sale: &pct=<share> or &amount=<number of tokens>, &receive=auto|eth|usdg; on both: &slippage_bps=<1 to 500>, &max_cost_pct=<loss in percent to flag>; answers in up to 25 seconds)",
+  "token-compare": "/compare?tokens=<2 to 10 token contract addresses, separated by commas> (Robinhood Chain only; optional: &usd=<dollars to compare for, 1 to 10000, 100 when left out>)",
   "insider-check": "/insider/<token contract address> (the Robinhood Chain launchpad only; optional: ?depth=full adds twins; answers in up to 50 seconds; priced above the default per-call cap of 0.5 USDG)",
   "token-chart": "/chart/<token contract address> (Robinhood Chain only; optional: ?interval=1m|5m|15m|1h|4h|1d&limit=<1 to 500>&indicators=<up to 6 of sma<n>, ema<n>, rsi, macd, atr, vwap>)",
   "wallet-check": "/wallet-check/<wallet address> (optional: ?chain=base)",
@@ -415,6 +470,9 @@ export const MISSING_INPUT: Record<string, string> = {
   "address-profile": "an address",
   "stock-token-gap": "a ticker such as AAPL or a Stock Token's address, and the word gap",
   "pool-depth": "a token contract address, and the word depth or slippage",
+  "sell-check": "a token contract address, the word wallet with the address that holds it, and a question like can it sell",
+  "trade-check": "a token contract address, the word wallet with the address that will sign, the word prepare, and buy with a dollar amount or sell",
+  "token-compare": "2 to 10 token contract addresses, and the word compare",
   "token-chart": "a token contract address, and the word chart or candles",
   "insider-check": "a token contract address, and the word insiders or exempted",
   "wallet-check": "a wallet address, and a word like sanctions or approvals",
@@ -453,6 +511,10 @@ const EXAMPLE_QUESTIONS: Record<string, string> = {
   "address-profile": "What kind of address is 0x92a99FBD386F87277b6009BFF4C56728Ec5f7354?",
   "stock-token-gap": "What is the price gap on the AAPL stock token?",
   "pool-depth": "What is the pool depth of $AUTONOMO? What would a $100 buy lose to slippage?",
+  // The burn address stands in for a holder: its tokens never move. The buy is for the wallet that covers gas for payments.
+  "sell-check": "What would wallet 0x000000000000000000000000000000000000dEaD get if it could sell 10,000 $AUTONOMO now?",
+  "trade-check": "Check a $5 buy of $AUTONOMO for wallet 0x68aa21699247a5f0b90661c50004e426507fe9f8 and prepare it to sign",
+  "token-compare": "Compare $AUTONOMO and 0x39dbed3a2bd333467115de45665cc57f813c4571 for a $100 buy",
   "token-chart": "Show me the hourly chart of $AUTONOMO with RSI and EMA 20",
   "insider-check": "Who really controls $AUTONOMO's launch? Run an insider check",
   "wallet-check": "Is 0x098b716b8aaf21512996dc57eb0615e2383e2f96 on a sanctions list, and what approvals has it left open?",
@@ -510,6 +572,10 @@ export function intentKeywords(question: string) {
     const listOnly = SANCTION_WORDS.test(question) && !BEYOND_SANCTIONS.test(question);
     return [...extra, ...(listOnly ? ["ofac", "sanctions", "public", "data"] : ["wallet", "check", "sanctions", "approvals"])];
   }
+  // A comparison names two tokens or more; a wallet's own trade names the wallet too. Each has one API.
+  if (compareIn(question)) return [...extra, "token", "compare"];
+  if (tradeIn(question)) return [...extra, "trade", "check", "prepare"];
+  if (saleIn(question)) return [...extra, "sell", "check"];
   if (!hasAddress && MACRO_WORDS.test(question)) {
     const byDay = /\b\d{1,2}\s*(business |trading )?days?\b/i.test(question);
     return [...extra, ...(byDay ? ["treasury", "public", "data"] : ["macro", "inflation", "rates", "brief"])];
@@ -744,6 +810,49 @@ export function answerFrom(data: unknown): string {
       if (!d.coverage.complete) lines.push("Older trades are still being read: the first candles may miss some.");
       lines.push("Data, not financial advice.");
       return lines.join("\n");
+    }
+    // Sell Check and Trade Check: the verdict, what would arrive, then every check that isn't fine.
+    if (typeof d.verdict === "string" && Array.isArray(d.checks) && typeof d.wallet === "string" && d.token?.address) {
+      const name = d.token.symbol ? `$${d.token.symbol}` : "the token";
+      const pct = (n: unknown) => (typeof n === "number" ? `${n.toFixed(1)}%` : "?");
+      const many = (n: unknown) => (typeof n !== "number" ? "?" : n > 0 && n < 1 ? n.toPrecision(3) : amountText(n));
+      const worth = (n: unknown) => (typeof n === "number" ? ` (${compactUsd(n)})` : "");
+      const verdict = d.verdict.replace("_", " ");
+      const open = d.checks.filter((c: Record<string, any>) => c.status !== "ok").slice(0, 5).map((c: Record<string, any>) => `• ${c.text}`);
+      const lines: string[] = [];
+      if (d.side === "buy") {
+        lines.push(`Buying ${name} with ${many(d.pays?.amount)} ${d.pays?.in ?? ""}${worth(d.pays?.usd)}: ${verdict}.`);
+        if (d.receives) lines.push(`About ${many(d.receives.amount)} would arrive${worth(d.receives.usd)}.${d.sold_back ? ` Selling it right back would lose ${pct(d.sold_back.lost_pct)} in all.` : ""}`);
+      } else if (d.side === "sell") {
+        lines.push(`Selling ${many(d.sells?.amount)} ${name}: ${verdict}.`);
+        if (typeof d.receives?.amount === "number") lines.push(`About ${many(d.receives.amount)} ${d.receives.in} would arrive${worth(d.receives.usd)}, ${pct(d.receives.lost_pct)} under its value.`);
+      } else {
+        lines.push(`Can this wallet sell ${name} now? ${verdict[0].toUpperCase()}${verdict.slice(1)}.`);
+        if (d.simulated) lines.push(`Run in a simulator, ${many(d.simulated.sold)} would bring about ${many(d.simulated.receives)} ${d.simulated.in}${worth(d.simulated.receives_usd)}.`);
+        const parts = (Array.isArray(d.parts) ? d.parts : []).map((p: Record<string, any>) => `${p.pct}% ${p.fillable ? `loses ${pct(p.lost_pct)}` : "can't be filled"}`);
+        if (parts.length) lines.push(`By size: ${parts.join(" · ")}`);
+      }
+      lines.push(...open);
+      if (d.side) lines.push(d.transactions?.length ? "The unsigned transactions come with the API's own answer. Nothing was signed or sent." : "No transactions were prepared.");
+      lines.push(`True for block ${d.block}; the price isn't held. Data, not financial advice.`);
+      return lines.join("\n");
+    }
+    // Token Compare: a line for each token, in the order asked, then the order by cost. Never which one to buy.
+    if (Array.isArray(d.tokens) && Array.isArray(d.order?.cheapest_round_trip)) {
+      const test: Record<string, string> = { ok: "can be sold again", refused: "takes a buy and refuses the sale", buy_refused: "refuses the buy" };
+      const nameOf = (t: Record<string, any>) => (t.symbol ? `$${t.symbol}` : `${String(t.token).slice(0, 8)}…`);
+      const lines = d.tokens.map((t: Record<string, any>) =>
+        t.status === "ok" || typeof t.price_usd === "number"
+          ? `• ${nameOf(t)}: ${[
+              typeof t.price_usd === "number" ? usd(t.price_usd) : "",
+              typeof t.round_trip_loss_pct === "number" ? `a round trip loses ${t.round_trip_loss_pct}%` : "",
+              typeof t.money_to_sell_into_usd === "number" ? `${compactUsd(t.money_to_sell_into_usd)} to sell into` : "",
+              test[String(t.sell_test)] ?? "sell test: no answer",
+            ].filter(Boolean).join(" · ")}`
+          : `• ${nameOf(t)}: ${t.status === "not_found" ? "no pool found" : "couldn't be read just now"}`,
+      );
+      const cheapest = d.order.cheapest_round_trip.map(nameOf).join(", ");
+      return [`${d.tokens.length} tokens for $${d.usd}, all at block ${d.block}:`, ...lines, cheapest ? `By what a round trip costs, the least first: ${cheapest}.` : "", "That is about cost, not which one to buy. Data, not financial advice."].filter(Boolean).join("\n");
     }
     // Pool Depth: the cost of each size both ways, the largest sizes, then what stands out.
     if (d.max_size && Array.isArray(d.round_trip) && "transfer_tax_pct" in d) {

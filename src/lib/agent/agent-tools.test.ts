@@ -136,6 +136,12 @@ test("each new tool builds the address its API documents", async () => {
     ["wallet_check", { address: A }, `/wallet-check/${a}`],
     ["key_exposure", { address: A }, `/exposure/${a}`],
     ["trader_profile", { address: A }, `/trader/${a}`],
+    ["sell_check", { token: AUTONOMO, wallet: A }, `/sell-check/${AUTONOMO}?wallet=${a}`],
+    ["sell_check", { token: AUTONOMO, wallet: A, pct: 25 }, `/sell-check/${AUTONOMO}?wallet=${a}&pct=25`],
+    ["sell_check", { token: AUTONOMO, wallet: A, amount: "1500" }, `/sell-check/${AUTONOMO}?wallet=${a}&amount=1500`],
+    ["trade_check", { side: "buy", token: AUTONOMO, wallet: A, usd: 19.99, pay: "usdg" }, `/trade/buy/${AUTONOMO}?wallet=${a}&usd=19.99&pay=usdg`],
+    ["trade_check", { side: "sell", token: AUTONOMO, wallet: A, pct: 50, receive: "eth" }, `/trade/sell/${AUTONOMO}?wallet=${a}&pct=50&receive=eth`],
+    ["token_compare", { tokens: [AUTONOMO, A], usd: 250 }, `/compare?tokens=${AUTONOMO},${a}&usd=250`],
     ["kestrel", { address: A }, `/${a}`],
     ["paparazzi_news", {}, ""],
     ["paparazzi_news", { about: "stock tokens" }, "?q=stock%20tokens"],
@@ -156,11 +162,22 @@ test("inputs that could reach another address, spend on a wrong amount or carry 
     ["stoa_quote", { token_in: "ETH", token_out: A, amount: "-1" }],
     ["safe_swap", { token_in: "ETH", token_out: A, amount: "1" }],
     ["gpu_sizer", { model: "llama&hours=1" }],
+    ["sell_check", { token: A }],
+    ["sell_check", { token: A, wallet: `${B}&pct=1` }],
+    ["trade_check", { side: "buy", token: A, wallet: B, usd: 50_001 }],
+    ["trade_check", { side: "swap", token: A, wallet: B, usd: 5 }],
+    ["token_compare", { tokens: [A] }],
+    ["token_compare", { tokens: Array.from({ length: 11 }, () => A) }],
     ["tx_preview", { from: A, calls: [{ to: B, data: "0x123", value: "0" }] }],
   ];
   for (const [tool, input] of refused) assert.equal(AGENT_TOOLS[tool].input.safeParse(input).success, false, `${tool} ${JSON.stringify(input)}`);
   await assert.rejects(pathOf("stoa_quote", { token_in: "ETH", token_out: "ETH", amount: "1" }), ToolInputError);
   await assert.rejects(pathOf("safe_swap", { token_in: USDG, token_out: A, amount: "1.0000001", wallet: A }), /more decimals/);
+  await assert.rejects(pathOf("trade_check", { side: "buy", token: A, wallet: B }), /needs usd/);
+  await assert.rejects(pathOf("trade_check", { side: "buy", token: A, wallet: B, usd: 5, pct: 10 }), /for a sale/);
+  await assert.rejects(pathOf("trade_check", { side: "sell", token: A, wallet: B, usd: 5 }), /for a buy/);
+  await assert.rejects(pathOf("sell_check", { token: A, wallet: B, pct: 10, amount: "5" }), /not both/);
+  await assert.rejects(pathOf("token_compare", { tokens: [A, A.toLowerCase()] }), /two different/);
 });
 
 test("Tx Preview encodes a transfer itself, or passes on the call the reader gave, never both", async () => {
@@ -284,6 +301,9 @@ test("each new API's example question routes to that API, with the path it needs
     ["key-exposure", "exposure", "/exposure/0x92a99fbd386f87277b6009bff4c56728ec5f7354"],
     ["stock-company", "company", "/company?symbol=AAPL"],
     ["macro-brief", "macro", "/macro"],
+    ["sell-check", "sell", "/sell-check/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96?wallet=0x000000000000000000000000000000000000dead&amount=10000"],
+    ["trade-check", "trade", "/trade/buy/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96?wallet=0x68aa21699247a5f0b90661c50004e426507fe9f8&usd=5"],
+    ["token-compare", "compare", "/compare?tokens=0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96,0x39dbed3a2bd333467115de45665cc57f813c4571&usd=100"],
     ["public-data", "bls", "/data/bls?series=CUUR0000SA0,LNS14000000"],
   ];
   for (const [slug, keyword, path] of cases) {
@@ -465,6 +485,63 @@ test("what a trade would cost goes to Pool Depth, with the sizes the question na
   const stuck = answerFrom({ ...EXAMPLES["pool-depth"], sell: "unavailable", transfer_tax_pct: null });
   assert.match(stuck, /\nSell: unavailable\n/);
   assert.match(stuck, /Transfer tax: not checked\./);
+});
+
+test("a wallet's own sale or trade, and several tokens at once, each go to their own API", () => {
+  const [T, W, U] = [AUTONOMO, "0x92a99fbd386f87277b6009bff4c56728ec5f7354", "0x39dbed3a2bd333467115de45665cc57f813c4571"];
+  const asks: [string, string, string, string][] = [
+    ["sell-check", "sell", `Can wallet ${W} sell half of its ${T}?`, `/sell-check/${T}?wallet=${W}&pct=50`],
+    ["sell-check", "sell", `Could wallet ${W} sell 25% of ${T} now?`, `/sell-check/${T}?wallet=${W}&pct=25`],
+    ["sell-check", "sell", `Run a sell check on ${T} for wallet ${W}`, `/sell-check/${T}?wallet=${W}`],
+    ["trade-check", "trade", `Prepare a $1,000 buy of ${T} for wallet ${W}`, `/trade/buy/${T}?wallet=${W}&usd=1000`],
+    ["trade-check", "trade", `Can you prepare to sell 1,500 of ${T} from wallet ${W}?`, `/trade/sell/${T}?wallet=${W}&amount=1500`],
+    ["token-compare", "compare", `${T} vs ${U}: which costs less to trade?`, `/compare?tokens=${T},${U}`],
+    ["token-compare", "compare", `Compare ${U} and $AUTONOMO for $5k`, `/compare?tokens=${T},${U}&usd=5000`],
+  ];
+  for (const [slug, word, q, path] of asks) {
+    assert.ok(intentKeywords(q).includes(word), `"${q}" → ${intentKeywords(q).join(", ")}`);
+    assert.equal(gatewayPath(slug, q), path, q);
+  }
+  // Without the wallet, the amount or a second token there is nothing to call, and other questions keep their APIs.
+  assert.equal(gatewayPath("sell-check", `Can I sell ${T}?`), null);
+  assert.equal(gatewayPath("trade-check", `Prepare a buy of ${T} for wallet ${W}`), null);
+  assert.equal(gatewayPath("token-compare", `Compare ${T}`), null);
+  assert.equal(gatewayPath("token-compare", `Compare wallet ${W} and wallet ${U}`), null);
+  const others: [string, string][] = [
+    [`How much can I sell of ${T}?`, "depth"], [`Who is selling ${T}?`, "sellers"], [`What has wallet ${W} traded, and did it make money?`, "trader"],
+    [`Which approvals should wallet ${W} revoke before I sell?`, "approvals"], [`Price of ${T}`, "price"],
+  ];
+  for (const [q, word] of others) {
+    const words = intentKeywords(q);
+    assert.ok(words.includes(word) && !["sell", "trade", "compare"].some((w) => words.includes(w)), `${q} → ${words.join(", ")}`);
+  }
+});
+
+test("Sell Check, Trade Check and Token Compare answers give the verdict, the numbers and what isn't fine", () => {
+  const sell = EXAMPLES["sell-check"];
+  assert.match(answerFrom(sell), /^Can this wallet sell \$AUTONOMO now\? Clear\.\nRun in a simulator, 10,000 would bring about 0\.000637 ETH \(\$0\.99\)\.\nBy size: 25% loses 3\.0% · 50% loses 3\.0%\nTrue for block \d+; the price isn't held\. Data, not financial advice\.$/);
+  const stuck = answerFrom({ ...sell, verdict: "blocked", simulated: null, parts: [{ pct: 100, fillable: false }], checks: [{ code: "sale", status: "stop", text: "The sale was refused." }] });
+  assert.match(stuck, /now\? Blocked\.\nBy size: 100% can't be filled\n• The sale was refused\.\n/);
+  const trade = EXAMPLES["trade-check"];
+  const buy = answerFrom(trade);
+  assert.match(buy, /^Buying \$AUTONOMO with 0\.00\d+ ETH \(\$5\.00\): clear\.\nAbout [\d,.]+ would arrive \(\$4\.\d\d\)\. Selling it right back would lose \d\.\d% in all\.\nThe unsigned transactions come with the API's own answer\. Nothing was signed or sent\.\n/);
+  assert.ok(!/0x[0-9a-f]{8}/.test(buy), "no calldata in the answer");
+  assert.match(answerFrom({ ...trade, verdict: "look_first", transactions: [], checks: [{ code: "gas", status: "warn", text: "Little ETH left." }] }), /: look first\.\n.*\n• Little ETH left\.\nNo transactions were prepared\.\n/);
+  const sale = answerFrom({ ...trade, side: "sell", pays: undefined, sold_back: undefined, sells: { amount: 1000, usd: 0.1 }, receives: { amount: 0.0000637, in: "ETH", usd: 0.1, lost_pct: 3 } });
+  assert.match(sale, /^Selling 1,000 \$AUTONOMO: clear\.\nAbout 0\.0000637 ETH would arrive \(\$0\.10\), 3\.0% under its value\.\n/);
+  const compare = EXAMPLES["token-compare"];
+  const text = answerFrom(compare);
+  assert.match(text, /^2 tokens for \$100, all at block \d+:\n• \$AUTONOMO: .* · a round trip loses [\d.]+% · \$[\d.]+K to sell into · can be sold again\n• \$PONS: /);
+  assert.match(text, /\nBy what a round trip costs, the least first: \$PONS, \$AUTONOMO\.\nThat is about cost, not which one to buy\./);
+  const odd = answerFrom({ ...compare, tokens: [{ ...compare.tokens[0], sell_test: "refused" }, { token: "0x" + "ab".repeat(20), status: "unread" }], order: { cheapest_round_trip: [] } });
+  assert.match(odd, /takes a buy and refuses the sale\n• 0xababab…: couldn't be read just now\nThat is about cost/);
+});
+
+test("the AI never sees the transactions a Trade Check prepares", () => {
+  const seen = JSON.stringify(AGENT_TOOLS.trade_check.forModel!(EXAMPLES["trade-check"], {}));
+  assert.doesNotMatch(seen, /"transactions"|0x[0-9a-f]{8}…/);
+  assert.ok(EXAMPLES["trade-check"].transactions.length, "the API's own answer has them");
+  assert.match(seen, /"verdict":"clear"/);
 });
 
 test("a chart question goes to Token Chart with the candle length and indicators it names", () => {

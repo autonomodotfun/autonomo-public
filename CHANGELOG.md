@@ -3,6 +3,26 @@
 What shipped on [autonomo.fun](https://autonomo.fun), newest first. Development happens in a private repo; this
 repo gets a copy of each release.
 
+## December 26, 2026
+
+- **Sell Check: can this wallet sell the token now, and what would arrive?** A new official API at
+  `autonomo.fun/x/sell-check/sell-check/<token>?wallet=<wallet>`. It runs the sale in a simulator, from the wallet that
+  holds the tokens, and says `clear`, `look_first` or `blocked` with the reasons: what a quarter, half and all of it would
+  bring, fees and the token's own tax counted, and whether liquidity left the pool, the creator is selling or others are
+  selling heavily.
+
+- **Trade Check: one call that checks a trade and prepares it.** A new official API at
+  `autonomo.fun/x/trade-check/trade/buy/<token>?wallet=<wallet>&usd=50`, with `/trade/sell/<token>` for a sale. It checks
+  the token, runs the trade in a simulator from your wallet, and hands back the unsigned transactions. A buy is also sold
+  right back in the same run, so a pool that takes your buy and refuses the sale stops it. You sign: it never asks for a key.
+
+- **Token Compare: up to 10 tokens side by side.** A new official API at
+  `autonomo.fun/x/token-compare/compare?tokens=<token>,<token>`. At the same block and for the same dollars: price, what a
+  buy, a sale and a round trip cost, how much money there is to sell into, and whether each can be sold again. It orders
+  them by cost and by size, and doesn't say which to buy.
+
+- **The Playground can use all three.** Ask in your own words, with your wallet's address for the first two.
+
 ## December 25, 2026
 
 - **Pool Depth finds pools it used to miss.** Some launchers create their Uniswap v4 pools in a way we didn't look for. A
