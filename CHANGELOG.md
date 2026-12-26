@@ -5,6 +5,10 @@ repo gets a copy of each release.
 
 ## December 26, 2026
 
+- **The Agent keys page is quicker and clearer.** Your keys used to take many seconds to show, because your browser
+  searched the whole chain for them on every visit. The site now remembers where it left off and only looks at what is
+  new. The page has a new layout, says when it is still reading, and has a Disconnect button for your wallet.
+
 - **Sell Check: can this wallet sell the token now, and what would arrive?** A new official API at
   `autonomo.fun/x/sell-check/sell-check/<token>?wallet=<wallet>`. It runs the sale in a simulator, from the wallet that
   holds the tokens, and says `clear`, `look_first` or `blocked` with the reasons: what a quarter, half and all of it would

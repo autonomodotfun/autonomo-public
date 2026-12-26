@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import { PageHead } from "@/components/page-head";
 import { ALLOWANCE_AUDIT_REPORT, TOKEN } from "@/lib/constants";
 import { connectOn } from "@/lib/connect/http";
 import { getOfficialPayees, listAutonomoGateways } from "@/lib/directory/queries";
@@ -76,11 +75,6 @@ export default async function AllowancePage() {
   const [prices, names] = await Promise.all([todaysPrices(), payeeRule ? payeeNames() : {}]);
   return (
     <div className="mx-auto max-w-6xl px-4 pb-24 sm:px-6">
-      <PageHead label="Hosted MCP · Allowance" title="Agent keys" link={{ href: GUIDE, label: "How agents use the key" }}>
-        Keys with a spending limit, for agents on <span className="font-mono text-[0.95em] text-ink">autonomo.fun/mcp</span> with
-        no wallet. Their calls are paid from yours.
-      </PageHead>
-
       <AgentKeys
         contract={env.contract}
         payeeRule={payeeRule}

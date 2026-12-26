@@ -2,16 +2,22 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { createPublicClient, defineChain, encodeFunctionData, erc20Abi, formatUnits, http, keccak256, parseAbi, parseUnits, toHex, type Hex } from "viem";
+import { encodeFunctionData, erc20Abi, formatUnits, keccak256, parseUnits, toHex, type Hex } from "viem";
 import { onRobinhood } from "@/app/dashboard/bond-steps";
+import { Bone } from "@/components/skeleton";
 import { TOKEN } from "@/lib/constants";
 import { disconnectMessage } from "@/lib/connect/connect-messages";
 import { claudeCodeAddWithKey } from "@/lib/mcp/hosted-info";
+import {
+  ABI, FIRST_ABI, fundsOf, keyName, keysAndPayees, listedPayees, openAllowances, reader, send, short, show, TOKENS, USDG_PICKS, utcDate, walletError,
+  type Eip1193, type Open, type Payee, type Payees, type Pick, type TokenKey,
+} from "./keys";
 
 // Agent keys: each is an agent allowance (src/lib/mcp/allowance-rules.ts), opened from the developer's own browser
-// wallet. The page lists the wallet's open ones, with what each has left and a way to close it (with none, it shows how
-// a key works in three steps); "New agent key" opens a dialog that makes one, and "Connect wallet" beside it lists the
-// keys of a wallet that hasn't shown this site its account yet.
+// wallet. The page lists the wallet's open ones as cards, with what each has left and a way to close it. With none, it
+// offers the limits to pick from; a pick opens the dialog that makes the key, and so does "New agent key" over a list.
+// "Connect wallet" lists the keys of a wallet that hasn't shown this site its account yet, and "Disconnect" lets it go
+// again. What the chain knows is read in keys.ts.
 //
 // 1. A random secret is made here, in the browser. Only its hash goes on chain; the agent key is shown once and never
 //    leaves the page except to the clipboard. The list names each key by the end of that hash.
@@ -33,41 +39,6 @@ import { claudeCodeAddWithKey } from "@/lib/mcp/hosted-info";
 // when a moment was signed, and one still to come would accept whatever becomes payable by then. The first version
 // pays any payable payee, so there the page shows neither.
 
-export type Eip1193 = {
-  request(args: { method: string; params?: unknown[] }): Promise<unknown>;
-  on?(event: string, listener: (...args: unknown[]) => void): void;
-  removeListener?(event: string, listener: (...args: unknown[]) => void): void;
-};
-
-const robinhood = defineChain({
-  id: TOKEN.chainId,
-  name: TOKEN.chainName,
-  nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
-  rpcUrls: { default: { http: [TOKEN.rpcUrl] } },
-});
-export const reader = createPublicClient({ chain: robinhood, transport: http(TOKEN.rpcUrl) });
-
-export const ABI = parseAbi([
-  "function open(bytes32 keyHash, address token, uint128 totalCap, uint128 perCallCap, uint128 dailyCap, uint64 expiry, uint64 asOf) returns (bytes32)",
-  "function close(bytes32 id)",
-  "function acceptPayees(bytes32 id, uint64 asOf)",
-  "function allowanceOf(bytes32 id) view returns ((address owner, uint64 expiry, bool closed, address token, uint64 day, uint128 totalCap, uint128 spent, uint128 perCallCap, uint128 dailyCap, uint128 daySpent, uint64 payeesAsOf))",
-  "function maxTotalCap(address token) view returns (uint128)",
-  "event Opened(bytes32 indexed id, address indexed owner, bytes32 keyHash, address token, uint128 totalCap, uint128 perCallCap, uint128 dailyCap, uint64 expiry)",
-  "event PayeeSet(address indexed recipient, uint64 payableFrom)",
-]);
-/** The first version's own: open takes no moment, and an allowance is one field shorter, with no payeesAsOf. */
-export const FIRST_ABI = parseAbi([
-  "function open(bytes32 keyHash, address token, uint128 totalCap, uint128 perCallCap, uint128 dailyCap, uint64 expiry) returns (bytes32)",
-  "function allowanceOf(bytes32 id) view returns ((address owner, uint64 expiry, bool closed, address token, uint64 day, uint128 totalCap, uint128 spent, uint128 perCallCap, uint128 dailyCap, uint128 daySpent))",
-]);
-
-export const TOKENS = {
-  usdg: { symbol: "USDG", address: "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168" as Hex, decimals: 6 },
-  autonomo: { symbol: TOKEN.symbol, address: TOKEN.address as Hex, decimals: TOKEN.decimals },
-} as const;
-type TokenKey = keyof typeof TOKENS;
-
 /** No call costs less than this in USDG's 6 decimals: each charge is a transaction, and its gas costs about that much. */
 const CHEAPEST_USDG = 10_000n;
 
@@ -77,15 +48,6 @@ export type Prices = {
   autonomo: { report: string; perDollar: number } | null;
 };
 
-/** A size to pick, in the token's whole units. */
-export type Pick = { name: string; about: string; total: string; perCall: string; daily: string; days: string };
-
-/** The sizes in USDG. The middle one is what the dialog starts with. */
-export const USDG_PICKS: Pick[] = [
-  { name: "Try it", about: "A first test", total: "1", perCall: "0.2", daily: "1", days: "7" },
-  { name: "Small", about: "Light use", total: "5", perCall: "0.5", daily: "2", days: "30" },
-  { name: "Busy agent", about: "Steady use", total: "20", perCall: "0.5", daily: "5", days: "30" },
-];
 /** The choice that shows the four fields. */
 const OWN = "Your own limits";
 
@@ -108,107 +70,23 @@ function picksFor(token: TokenKey, prices: Prices, max: number): Pick[] {
   });
 }
 
-export type Open = {
-  id: Hex;
-  /** The hash of the key's secret; its last four characters name the key in the list. */
-  keyHash: Hex;
-  token: Hex;
-  left: bigint;
-  ends: Date;
-  totalCap: bigint;
-  perCallCap: bigint;
-  dailyCap: bigint;
-  /** The UTC day (unix time / 1 day) that daySpent counts. */
-  day: bigint;
-  daySpent: bigint;
-  /** AgentKeys: the moment (unix time) whose payees the key pays. Null on the first version, which pays any payable payee. */
-  payeesAsOf: bigint | null;
-};
-
-/** A payee listed on the contract, and when it can first be paid (unix time). */
-export type Payee = { address: Hex; from: bigint };
-/**
- * The contract's listed payees as of one block, with the moment a new key, or an include, is signed for: that block's
- * time less MOMENT_MARGIN. The payees payable by that moment are the ones the page names as paid.
- */
-export type Payees = { list: Payee[]; now: bigint };
-/**
- * How far before the block it read the page sets the moment it signs for, in seconds. The contract refuses a moment
- * later than the block a transaction runs in, and a wallet first tries a transaction on its own node, which can be a
- * few seconds behind the one this page reads from.
- */
-const MOMENT_MARGIN = 5n;
-
-/** The public RPC answers at most this many blocks of events at once (10M); the chain makes about 8.7 blocks a second. */
-const EVENT_RANGE = 9_000_000n;
-
-/**
- * Events from `fromBlock` to `latest`, read in pieces the RPC accepts, four at a time. Without `latest`, up to the
- * chain's newest block, asked for each time: the block number viem keeps for some seconds can be older than a change
- * made a moment ago outside the page.
- */
-async function inPieces<T>(fromBlock: bigint, read: (from: bigint, to: bigint) => Promise<T[]>, upTo?: bigint): Promise<T[]> {
-  const latest = upTo ?? (await reader.getBlockNumber({ cacheTime: 0 }));
-  const ranges: [bigint, bigint][] = [];
-  for (let from = fromBlock; from <= latest; from += EVENT_RANGE) ranges.push([from, from + EVENT_RANGE - 1n < latest ? from + EVENT_RANGE - 1n : latest]);
-  const out: T[] = [];
-  for (let i = 0; i < ranges.length; i += 4) out.push(...(await Promise.all(ranges.slice(i, i + 4).map(([from, to]) => read(from, to)))).flat());
-  return out;
-}
-
-/** The wallet's allowances that are still open, from its Opened events. */
-export async function openAllowances(contract: Hex, owner: Hex, fromBlock: bigint, payeeRule: boolean): Promise<Open[]> {
-  const logs = await inPieces(fromBlock, (from, to) => reader.getContractEvents({ address: contract, abi: ABI, eventName: "Opened", args: { owner }, fromBlock: from, toBlock: to }));
-  const now = Date.now() / 1000;
-  const rows = await Promise.all(
-    logs.map(async (l) => {
-      const id = l.args.id as Hex;
-      const keyHash = l.args.keyHash as Hex;
-      if (!payeeRule) return { id, keyHash, a: await reader.readContract({ address: contract, abi: FIRST_ABI, functionName: "allowanceOf", args: [id] }), payeesAsOf: null };
-      const a = await reader.readContract({ address: contract, abi: ABI, functionName: "allowanceOf", args: [id] });
-      return { id, keyHash, a, payeesAsOf: a.payeesAsOf };
-    }),
-  );
-  return rows
-    .filter(({ a }) => !a.closed && Number(a.expiry) > now)
-    .map(({ id, keyHash, a, payeesAsOf }) => ({
-      id,
-      keyHash,
-      token: a.token,
-      left: a.totalCap - a.spent,
-      ends: new Date(Number(a.expiry) * 1000),
-      totalCap: a.totalCap,
-      perCallCap: a.perCallCap,
-      dailyCap: a.dailyCap,
-      day: a.day,
-      daySpent: a.daySpent,
-      payeesAsOf,
-    }));
-}
-
-/**
- * The payees listed on the contract as of the chain's latest block, from its PayeeSet events up to that block in the
- * order they happened: a payee's latest event counts, and one that is payable from 0 took it off the list. With the
- * moment the page signs for (that block's time less MOMENT_MARGIN), which the contract compares a payee's start with.
- */
-export async function listedPayees(contract: Hex, fromBlock: bigint): Promise<Payees> {
-  const block = await reader.getBlock({ blockTag: "latest" });
-  const logs = await inPieces(fromBlock, (from, to) => reader.getContractEvents({ address: contract, abi: ABI, eventName: "PayeeSet", fromBlock: from, toBlock: to }), block.number);
-  const listed = new Map<string, Payee>();
-  for (const l of logs.sort((a, b) => (a.blockNumber === b.blockNumber ? a.logIndex - b.logIndex : a.blockNumber < b.blockNumber ? -1 : 1))) {
-    const address = l.args.recipient as Hex;
-    const from = BigInt(l.args.payableFrom ?? 0);
-    if (from === 0n) listed.delete(address.toLowerCase());
-    else listed.set(address.toLowerCase(), { address, from });
-  }
-  return { list: [...listed.values()].sort((a, b) => (a.from < b.from ? -1 : a.from > b.from ? 1 : 0)), now: block.timestamp - MOMENT_MARGIN };
-}
-
 /** The payees a key doesn't pay yet and would after acceptPayees: payable now, and only since after the key's moment. */
 const newerPayees = (o: Open, payees: Payees | null): Payee[] =>
   o.payeesAsOf === null || !payees ? [] : payees.list.filter((p) => p.from <= payees.now && p.from > o.payeesAsOf!);
 
 const wallet = () => (globalThis as { ethereum?: Eip1193 }).ethereum;
+
+/** Set by Disconnect: this page then leaves the wallet alone until Connect wallet, also where a wallet can't forget a site. */
+const LEFT_KEY = "autonomo-keys-disconnected";
+function walletLeft(set?: boolean): boolean {
+  try {
+    if (set === true) localStorage.setItem(LEFT_KEY, "1");
+    if (set === false) localStorage.removeItem(LEFT_KEY);
+    return localStorage.getItem(LEFT_KEY) !== null;
+  } catch {
+    return set ?? false; // Storage is blocked: it holds until the page is left.
+  }
+}
 
 /** The wallet and its account, on Robinhood Chain: for sending a transaction. */
 async function connect(): Promise<{ provider: Eip1193; account: Hex }> {
@@ -218,29 +96,6 @@ async function connect(): Promise<{ provider: Eip1193; account: Hex }> {
   if (!account) throw new Error("The wallet gave no account.");
   await onRobinhood(eth);
   return { provider: eth, account };
-}
-
-/**
- * What this wallet holds of the key's token, checked before anything is signed. Throws when a key would be no use (none
- * of the token) or can't be made (no ETH for the two transactions). A wallet with code can have its gas paid by
- * someone else, so its ETH isn't judged. Only a zero the chain gave stops anything: a read that failed (null) doesn't.
- */
-export async function fundsOf(account: Hex, t: (typeof TOKENS)[TokenKey]): Promise<bigint | null> {
-  const [held, eth, code] = await Promise.all([
-    reader.readContract({ address: t.address, abi: erc20Abi, functionName: "balanceOf", args: [account] }).catch(() => null),
-    reader.getBalance({ address: account }).catch(() => null),
-    reader.getCode({ address: account }).then((c) => c ?? "0x", () => null),
-  ]);
-  if (held === 0n) throw new Error(`This wallet (${short(account)}) has no ${t.symbol} on ${TOKEN.chainName}. A key pays from it, so add some first. Nothing was signed.`);
-  if (eth === 0n && code === "0x") throw new Error(`This wallet (${short(account)}) has no ETH on ${TOKEN.chainName} for the network fee of the two transactions. Add a little first. Nothing was signed.`);
-  return held;
-}
-
-export async function send(provider: Eip1193, from: Hex, to: Hex, data: Hex) {
-  const hash = (await provider.request({ method: "eth_sendTransaction", params: [{ from, to, data, value: "0x0" }] })) as Hex;
-  const receipt = await reader.waitForTransactionReceipt({ hash, timeout: 120_000 });
-  if (receipt.status !== "success") throw new Error("The transaction failed on-chain.");
-  return hash;
 }
 
 /** A typed amount in the token's units, or null when it isn't a positive number. */
@@ -254,40 +109,16 @@ function amount(value: string, decimals: number): bigint | null {
   }
 }
 
-/** A whole-token figure with thousands separators and at most `places` decimals. */
-export function show(v: bigint, decimals: number, places = 4) {
-  const [whole, frac = ""] = formatUnits(v, decimals).split(".");
-  const f = frac.slice(0, places).replace(/0+$/, "");
-  return BigInt(whole).toLocaleString("en-US") + (f ? `.${f}` : "");
-}
-
 /** A picked amount, shown with thousands separators. */
 const plain = (v: string) => (Number.isFinite(Number(v)) ? Number(v).toLocaleString("en-US", { maximumFractionDigits: 4 }) : v);
-
-export function utcDate(d: Date) {
-  return d.toLocaleDateString("en-US", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
-}
 
 /** A moment to the minute, in UTC: "Dec 22, 2026, 14:05 UTC". */
 function utcMinute(d: Date) {
   return `${d.toLocaleString("en-US", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "UTC" })} UTC`;
 }
 
-export const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
-
-/** How the list names a key: the end of its hash, which is on chain, so it's the same wherever it's read. */
-export const keyName = (keyHash: string) => `…${keyHash.slice(-4)}`;
-
-export function walletError(e: unknown) {
-  const code = (e as { code?: number }).code;
-  return code === 4001 ? "Rejected in your wallet." : e instanceof Error ? e.message : "That didn't work.";
-}
-
 type Phase = "idle" | "connect" | "read" | "approve" | "open" | "done";
 type FieldKey = "perCall" | "daily" | "total" | "days";
-
-/** The list's columns from md up: the header row and each key's row share them, so they line up. */
-const COLUMNS = "md:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)_minmax(0,1.2fr)_minmax(0,0.8fr)_minmax(0,1.2fr)_4.5rem]";
 
 export function AgentKeys({
   contract,
@@ -333,6 +164,8 @@ export function AgentKeys({
   const [copied, setCopied] = useState<"key" | "command" | null>(null);
   const [keyKept, setKeyKept] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
+  /** The connected wallet, and its open keys once they are read. */
+  const [account, setAccount] = useState<Hex | null>(null);
   const [mine, setMine] = useState<{ owner: Hex; list: Open[] } | null>(null);
   const [listBusy, setListBusy] = useState<string | null>(null);
   const [closing, setClosing] = useState<Hex | null>(null);
@@ -350,6 +183,8 @@ export function AgentKeys({
   const keysTitle = useRef<HTMLHeadingElement>(null);
   /** Connect wallet or Refresh was pressed: once the list is read, the focus they lost goes to the list's heading. */
   const refocus = useRef(false);
+  /** Counts the reads of the list, so a slow one for a wallet that was changed or let go since is dropped. */
+  const reads = useRef(0);
 
   const t = TOKENS[token];
   const busy = phase !== "idle" && phase !== "done";
@@ -392,13 +227,41 @@ export function AgentKeys({
   }
 
   async function load(owner: Hex) {
+    const turn = ++reads.current;
+    setAccount(owner);
+    // Another wallet's keys never stand under this one's address.
+    setMine((m) => (m?.owner === owner ? m : null));
     setListBusy("Reading your keys…");
     try {
-      const [list] = await Promise.all([openAllowances(contract, owner, BigInt(startBlock), payeeRule), loadPayees()]);
-      setMine({ owner, list });
+      const read = await keysAndPayees(contract, owner, BigInt(startBlock), payeeRule);
+      if (turn !== reads.current) return;
+      if (read.payees) setPayees(read.payees);
+      setMine({ owner, list: read.list });
+    } catch (e) {
+      if (turn === reads.current) throw e;
     } finally {
-      setListBusy(null);
+      if (turn === reads.current) setListBusy(null);
     }
+  }
+
+  /** Puts the page back to how it is without a wallet. */
+  function forget() {
+    reads.current++;
+    setAccount(null);
+    setMine(null);
+    setListBusy(null);
+    setListError(null);
+    setAppsNote(null);
+  }
+
+  /** Disconnect: the page lets the wallet go, and asks it to take this site off its list too. Not every wallet can. */
+  async function leave() {
+    walletLeft(true);
+    forget();
+    keysTitle.current?.focus();
+    await wallet()
+      ?.request({ method: "wallet_revokePermissions", params: [{ eth_accounts: {} }] })
+      .catch(() => {});
   }
 
   // The payees a new key would pay are shown in the dialog before any wallet is connected.
@@ -421,8 +284,9 @@ export function AgentKeys({
     if (!eth) return;
     let live = true;
     const read = (owner: Hex | undefined) => {
-      if (!live) return;
-      if (!owner) return setMine(null);
+      // After Disconnect the wallet may still name its account: only Connect wallet brings it back.
+      if (!live || walletLeft()) return;
+      if (!owner) return forget();
       setListError(null);
       load(owner).catch((e) => live && setListError(walletError(e)));
     };
@@ -457,8 +321,16 @@ export function AgentKeys({
     keyHeading.current?.focus();
   }, [agentKey]);
 
-  function openDialog() {
-    if (!busy && !agentKey) setError(null);
+  /** Opens the dialog, on a size picked on the page or on "Your own limits". While a key is being made it only shows it. */
+  function openDialog(size?: Pick | typeof OWN) {
+    if (!busy && !agentKey) {
+      setError(null);
+      if (size === OWN) setChoice(OWN);
+      else if (size) {
+        setToken("usdg");
+        pick(size);
+      }
+    }
     // A new key is signed for the reading the dialog shows, so the dialog starts from a fresh one: a page left open
     // would otherwise make a key that doesn't pay an API that became payable since.
     if (!busy && !agentKey && !dialog.current?.open) void loadPayees();
@@ -502,6 +374,7 @@ export function AgentKeys({
 
       setPhase("connect");
       const { provider, account } = await connect();
+      walletLeft(false);
       const held = await fundsOf(account, t);
       const secret = toHex(crypto.getRandomValues(new Uint8Array(32)));
       const keyHash = keccak256(secret);
@@ -555,6 +428,7 @@ export function AgentKeys({
       // Reading needs only the account: the keys are read from the chain here, so the wallet's network doesn't matter.
       const [account] = (await eth.request({ method: "eth_requestAccounts" })) as Hex[];
       if (!account) throw new Error("The wallet gave no account.");
+      walletLeft(false);
       await load(account);
     } catch (e) {
       setListError(walletError(e));
@@ -667,94 +541,106 @@ export function AgentKeys({
           : "2 of 2: create the key."
         : `Two transactions in your wallet: approve ${t.symbol}, then create the key.`;
   const rowsBusy = listBusy !== null || closing !== null || accepting !== null || busy;
+  /** The list was read: with keys in it, or with none. */
+  const has = mine !== null && mine.list.length > 0;
+  const none = mine !== null && mine.list.length === 0;
   // What a key made now would pay, and what it would only pay if made later: payees still in the day after their listing.
   const payable = payees ? payees.list.filter((p) => p.from <= payees.now) : [];
   const soon = payees ? payees.list.filter((p) => p.from > payees.now) : [];
 
   return (
     <>
-      <section id="yours" aria-labelledby="keys-title" className="max-w-4xl scroll-mt-24">
-        <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
-          <div className="min-w-0">
-            <h2 id="keys-title" ref={keysTitle} tabIndex={-1} className="heading text-2xl outline-none">
-              Your keys
-            </h2>
-            <p className="mt-1 text-sm text-muted" aria-live="polite">
-              {listBusy ??
-                (mine ? (
-                  <>
-                    Wallet <span className="font-mono text-ink">{short(mine.owner)}</span>
-                    <span aria-hidden className="px-2 text-faint">
-                      ·
-                    </span>
-                    <button
-                      type="button"
-                      onClick={showMine}
-                      disabled={rowsBusy}
-                      className="cursor-pointer underline decoration-faint underline-offset-2 hover:text-ink hover:decoration-ink disabled:cursor-not-allowed disabled:opacity-50"
-                    >
-                      Refresh
-                    </button>
-                  </>
-                ) : (
-                  "Connect your wallet to see your open keys."
-                ))}
-            </p>
-          </div>
-          {/* Side by side, or one above the other on a narrow phone. Connect wallet is marked unavailable rather than
-              disabled while the wallet answers, so a refusal leaves the focus on it. */}
-          <div className="flex w-full flex-wrap gap-3 sm:w-auto">
-            {!mine && (
-              <button
-                type="button"
-                onClick={showMine}
-                aria-disabled={listBusy !== null}
-                className="flex h-11 flex-1 cursor-pointer items-center justify-center whitespace-nowrap rounded-md border border-line px-5 text-xs font-semibold tracking-wide text-ink uppercase hover:border-faint aria-disabled:cursor-not-allowed aria-disabled:opacity-50 sm:flex-none"
-              >
-                Connect wallet
-              </button>
-            )}
+      <header className="flex flex-wrap items-end justify-between gap-x-10 gap-y-6 pt-12 pb-10 sm:pt-16 sm:pb-12">
+        <div className="min-w-0">
+          <h1 className="heading page-title">Agent keys</h1>
+          <p className="mt-4 max-w-xl text-lg leading-relaxed text-muted">Give your agent a key with a spending limit. It pays for its answers from your wallet.</p>
+        </div>
+        {account ? (
+          <div className="flex items-center gap-1 rounded-lg border border-line bg-surface py-1 pr-1 pl-4 text-sm">
+            <span aria-hidden className="mr-1.5 size-2 rounded-full bg-green-400" />
+            <span className="sr-only">Connected wallet </span>
+            <span className="font-mono text-ink">{short(account)}</span>
             <button
               type="button"
-              aria-haspopup="dialog"
-              onClick={openDialog}
-              className="btn-brand flex h-11 flex-1 cursor-pointer items-center justify-center gap-2 whitespace-nowrap px-5 text-xs sm:flex-none"
+              onClick={leave}
+              disabled={busy || closing !== null || accepting !== null}
+              className="ml-2 h-9 cursor-pointer rounded-md px-3 text-muted hover:bg-bg hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {busy ? (
-                "Creating key…"
-              ) : (
-                <>
-                  <Plus /> New agent key
-                </>
-              )}
+              Disconnect
             </button>
           </div>
-        </div>
-
-        {agentKey && !dialogOpen && (
-          <div role="status" className="mt-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-brand bg-accent-soft px-4 py-3 text-sm">
-            <span>
-              Your new key <span className="font-mono text-ink">{newKeyName}</span> isn&apos;t copied yet.
-            </span>
-            <button type="button" onClick={openDialog} className="cursor-pointer font-medium text-ink underline underline-offset-2">
-              Show the key
-            </button>
-          </div>
+        ) : (
+          // Marked unavailable rather than disabled while the wallet answers, so a refusal leaves the focus on it.
+          <button
+            type="button"
+            onClick={showMine}
+            aria-disabled={listBusy !== null}
+            className="h-11 cursor-pointer rounded-md border border-line px-5 text-sm font-medium text-ink hover:border-faint aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+          >
+            {listBusy ?? "Connect wallet"}
+          </button>
         )}
+      </header>
 
-        {mine && mine.list.length > 0 ? (
-          <div className="mt-6 overflow-hidden rounded-xl border border-line">
-            <div aria-hidden className={`hidden gap-4 border-b border-line bg-surface px-5 py-2.5 text-xs font-medium text-muted md:grid ${COLUMNS}`}>
-              <span>Key</span>
-              <span>Left</span>
-              <span>Today</span>
-              <span>Per call</span>
-              <span>Ends</span>
-              <span />
+      <div className="grid items-start gap-x-12 gap-y-14 lg:grid-cols-[minmax(0,1fr)_19rem]">
+        {/* The holiday robot stays off this part: it would stand on the keys and their limits. */}
+        <section id="yours" data-robot-off aria-labelledby="keys-title" className="min-w-0 scroll-mt-24">
+          <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-6 gap-y-3">
+            <h2 id="keys-title" ref={keysTitle} tabIndex={-1} className="heading text-2xl outline-none">
+              {account && !none ? "Your keys" : "Make a key"}
+            </h2>
+            {has && (
+              <div className="flex items-center gap-5">
+                <button
+                  type="button"
+                  onClick={showMine}
+                  aria-disabled={rowsBusy}
+                  className="cursor-pointer text-sm text-muted underline decoration-faint underline-offset-4 hover:text-ink aria-disabled:cursor-not-allowed aria-disabled:no-underline"
+                >
+                  {listBusy ? "Reading…" : "Refresh"}
+                </button>
+                <button type="button" aria-haspopup="dialog" onClick={() => openDialog()} className="btn-brand flex h-11 cursor-pointer items-center gap-2 px-5 text-xs whitespace-nowrap">
+                  {busy ? (
+                    "Creating key…"
+                  ) : (
+                    <>
+                      <Plus /> New agent key
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+          </div>
+          {/* What changed is said once, for screen readers: the cards and the bones below show it. */}
+          <p className="sr-only" role="status">
+            {account ? (listBusy ?? (mine ? (none ? "No open keys in this wallet." : `${mine.list.length} open ${mine.list.length === 1 ? "key" : "keys"}.`) : "")) : ""}
+          </p>
+
+          {agentKey && !dialogOpen && (
+            <div role="status" className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-brand bg-accent-soft px-4 py-3 text-sm">
+              <span>
+                Your new key <span className="font-mono text-ink">{newKeyName}</span> isn&apos;t copied yet.
+              </span>
+              <button type="button" onClick={() => openDialog()} className="cursor-pointer font-medium text-ink underline underline-offset-2">
+                Show the key
+              </button>
             </div>
-            <ul className="divide-y divide-line">
+          )}
+          {listError && (
+            <div role="alert" className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-surface px-4 py-3 text-sm text-warn">
+              <span className="min-w-0">{listError}</span>
+              {account && !mine && !listBusy && (
+                <button type="button" onClick={showMine} className="h-9 cursor-pointer rounded-md border border-line px-4 text-ink hover:border-faint">
+                  Try again
+                </button>
+              )}
+            </div>
+          )}
+
+          {has ? (
+            <ul className="mt-5 grid gap-4">
               {mine.list.map((o) => (
-                <KeyRow
+                <KeyCard
                   key={o.id}
                   o={o}
                   busy={rowsBusy}
@@ -767,68 +653,99 @@ export function AgentKeys({
                 />
               ))}
             </ul>
-          </div>
-        ) : (
-          // No keys to show: how a key works and a way to make the first one. The keys a wallet made before come up with
-          // Connect wallet, by New agent key; while they're read, the line under "Your keys" says so.
-          <div className="mt-6 rounded-xl border border-dashed border-line px-5 py-7 sm:px-7">
-            <p className="font-semibold text-ink">{mine ? "No keys yet. Here's how one works" : "How a key works"}</p>
-            <ol className="mt-5 grid gap-5 sm:grid-cols-3 sm:gap-6">
-              <Step n={1} title="Set a limit">
-                In all, per call, per day, and an end date.
-              </Step>
-              <Step n={2} title="Open it in your wallet">
-                Two transactions: approve, then create the key.
-              </Step>
-              <Step n={3} title="Give it to your agent">
-                It sends <code className="font-mono text-[0.9em] text-ink">Bearer &lt;key&gt;</code> to{" "}
-                <span className="font-mono text-[0.9em] text-ink">{mcpUrl.replace(/^https?:\/\//, "")}</span>.
-              </Step>
-            </ol>
-            <div className="mt-7 flex flex-wrap items-center gap-x-5 gap-y-3">
-              <button
-                type="button"
-                aria-haspopup="dialog"
-                onClick={openDialog}
-                className="cursor-pointer rounded-md border border-line px-4 py-2 text-sm text-ink hover:border-faint"
-              >
-                Create your first key
+          ) : account && listBusy ? (
+            <KeyBones />
+          ) : account && !mine ? null : (
+            // No keys to show: the limits to start with. A pick opens the dialog on it.
+            <>
+              <p className="mt-1.5 text-muted">{none ? "This wallet has no open keys. Pick a limit to make one." : "Pick a limit, or connect your wallet to see the keys you have."}</p>
+              <div className="mt-6 grid gap-4 sm:grid-cols-3">
+                {USDG_PICKS.map((p) => (
+                  <button
+                    key={p.name}
+                    type="button"
+                    aria-haspopup="dialog"
+                    onClick={() => openDialog(p)}
+                    className="group flex cursor-pointer items-center justify-between gap-4 rounded-xl border border-line bg-surface p-5 text-left transition-colors hover:border-brand sm:block"
+                  >
+                    <span className="block min-w-0">
+                      <span className="block text-sm text-muted">{p.name}</span>
+                      <span className="heading mt-1.5 block text-4xl leading-none sm:mt-3">
+                        {p.total} <span className="text-base font-medium tracking-normal text-muted">USDG</span>
+                      </span>
+                    </span>
+                    <span className="block shrink-0 text-right text-sm leading-relaxed text-muted sm:mt-5 sm:text-left">
+                      <span className="block">up to {p.perCall} a call</span>
+                      <span className="block">up to {p.daily} a day</span>
+                      <span className="block">lasts {p.days} days</span>
+                    </span>
+                    <span className="mt-5 hidden text-sm font-medium text-accent group-hover:text-ink sm:block">
+                      {busy ? "Creating key…" : "Make this key"} <span aria-hidden>→</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+              <button type="button" aria-haspopup="dialog" onClick={() => openDialog(OWN)} className="mt-4 cursor-pointer text-sm text-muted underline decoration-faint underline-offset-4 hover:text-ink">
+                Set your own limits, or pay in {TOKENS.autonomo.symbol}
               </button>
-              {mine && <p className="text-sm text-faint">Closed and ended keys aren&apos;t listed.</p>}
-            </div>
-          </div>
-        )}
-        {apps && (
-          <p className="mt-4 text-sm leading-relaxed text-muted" aria-live="polite">
-            Connected Claude, ChatGPT or another app?{" "}
-            <button type="button" onClick={disconnectApps} disabled={disconnecting} className="cursor-pointer text-ink underline underline-offset-2">
-              {disconnecting ? "Sign in your wallet…" : "Disconnect every app"}
-            </button>
-            {appsNote ? <span className="text-ink"> {appsNote}</span> : " with one free signature. Your keys stay open."}
-          </p>
-        )}
-        {listError && (
-          <p role="alert" className="mt-3 text-sm text-warn">
-            {listError}
-          </p>
-        )}
+              <ol className="mt-10 grid gap-6 border-t border-line pt-8 sm:grid-cols-3">
+                <Step n={1} title="Pick a limit">
+                  What it can spend in all, per call and per day.
+                </Step>
+                <Step n={2} title="Confirm in your wallet">
+                  Twice: allow the amount, then create the key.
+                </Step>
+                <Step n={3} title="Give it to your agent">
+                  It works on <span className="font-mono text-[0.92em] text-ink">{mcpUrl.replace(/^https?:\/\//, "")}</span>.
+                </Step>
+              </ol>
+            </>
+          )}
+        </section>
 
-        <p className="mt-6 flex gap-2.5 text-sm leading-relaxed text-muted">
-          <span aria-hidden className="mt-[7px] size-1.5 shrink-0 rounded-full bg-brand" />
-          <span>{auditNote}</span>
-        </p>
-        <ul className="mt-10 grid gap-x-8 gap-y-3 border-t border-line pt-6 text-sm leading-relaxed text-muted sm:grid-cols-3">
-          <li>
-            <span className="font-medium text-ink">Your money stays in your wallet.</span> Only answered calls are paid from it, each straight to its API.
-          </li>
-          <li>
-            <span className="font-medium text-ink">We never see a key.</span> It&apos;s made in your browser and shown once.
-          </li>
-          <li>
-            <span className="font-medium text-ink">Close a key any time.</span> It also stops on its end date.
-          </li>
-        </ul>
-      </section>
+        <aside className="grid gap-8 text-sm leading-relaxed text-muted sm:grid-cols-2 lg:grid-cols-1">
+          {apps && (
+            <div className="rounded-xl border border-line bg-surface p-5">
+              <h2 className="text-base font-semibold text-ink">Using Claude, ChatGPT, Grok or Cursor?</h2>
+              <p className="mt-2">You don&apos;t need a key. Add Autonomo with a button and pick a budget there.</p>
+              <Link href="/connect" className="mt-4 flex h-11 items-center justify-center rounded-md border border-line font-medium text-ink hover:border-faint">
+                Add to your AI app
+              </Link>
+              <p className="mt-4 border-t border-line pt-4" aria-live="polite">
+                {appsNote ? (
+                  <span className="text-ink">{appsNote} Your keys stay open.</span>
+                ) : (
+                  <>
+                    Connected one before?{" "}
+                    <button type="button" onClick={disconnectApps} disabled={disconnecting} className="cursor-pointer text-ink underline decoration-faint underline-offset-4 hover:decoration-ink">
+                      {disconnecting ? "Sign in your wallet…" : "Disconnect every app"}
+                    </button>{" "}
+                    with one free signature.
+                  </>
+                )}
+              </p>
+            </div>
+          )}
+          <div>
+            <h2 className="text-base font-semibold text-ink">Good to know</h2>
+            <ul className="mt-3 grid gap-3">
+              <li>
+                <span className="font-medium text-ink">Your money stays in your wallet.</span> Only answered calls are paid from it.
+              </li>
+              <li>
+                <span className="font-medium text-ink">We never see a key.</span> It&apos;s made in your browser and shown once.
+              </li>
+              <li>
+                <span className="font-medium text-ink">Close a key any time.</span> It also stops on its end date.
+              </li>
+            </ul>
+            <Link href={guide} className="mt-4 inline-block text-ink underline decoration-faint underline-offset-4 hover:decoration-ink">
+              How agents use the key
+            </Link>
+          </div>
+        </aside>
+      </div>
+      <p className="mt-14 max-w-3xl border-t border-line pt-6 text-sm leading-relaxed text-muted">{auditNote}</p>
 
       {/* A modal dialog, so the browser keeps focus inside it and Escape closes it. A sheet from the bottom on phones. */}
       <dialog
@@ -1024,12 +941,8 @@ export function AgentKeys({
   );
 }
 
-/**
- * One key: its name and token, what it has left, today's spend, its cap per call, its end date, and the button that
- * closes it. From md up the cells sit in the list's columns under the header row; below that they stack, each saying
- * what it is. The words a cell needs without the header ("left", "today") stay for screen readers on wide screens.
- */
-function KeyRow({
+/** One key: what it has left, as a figure and a bar, today's spend, its cap per call, its end date, and the button that closes it. */
+function KeyCard({
   o,
   busy,
   closing,
@@ -1053,51 +966,44 @@ function KeyRow({
   const today = BigInt(Math.floor(Date.now() / 86_400_000));
   const spentToday = o.day === today ? o.daySpent : 0n;
   const name = keyName(o.keyHash);
+  const part = o.totalCap > 0n ? Number((o.left * 1000n) / o.totalCap) / 10 : 0;
   return (
-    <li className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 px-4 py-3.5 text-sm md:gap-y-0 md:px-5 ${COLUMNS}`}>
-      <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-        <span className="sr-only">Key </span>
-        <span className="font-mono text-ink">{name}</span>
-        <span className="rounded border border-line px-1.5 font-mono text-[11px] leading-5 text-muted">{tk.symbol}</span>
-      </p>
-      <p className="text-muted">
-        <span className="font-semibold text-ink">{show(o.left, tk.decimals)}</span> of {show(o.totalCap, tk.decimals)}
-        <span className="md:sr-only"> left</span>
-      </p>
-      <div className="col-span-2 flex flex-wrap gap-x-2 text-xs leading-relaxed text-faint md:contents md:text-sm md:text-muted">
-        <p>
-          {show(spentToday, tk.decimals)} of {show(o.dailyCap, tk.decimals)}
-          <span className="md:sr-only"> today</span>
-        </p>
-        <span aria-hidden className="md:hidden">
-          ·
-        </span>
-        <p>
-          <span className="md:sr-only">up to </span>
-          {show(o.perCallCap, tk.decimals)}
-          <span className="md:sr-only"> a call</span>
-        </p>
-        <span aria-hidden className="md:hidden">
-          ·
-        </span>
-        <p>
-          <span className="md:sr-only">ends </span>
-          {utcDate(o.ends)}
-        </p>
+    <li className="rounded-xl border border-line bg-surface p-5 sm:p-6">
+      <div className="flex items-center justify-between gap-4">
+        <h3 className="text-sm text-muted">
+          Key <span className="font-mono text-ink">{name}</span>
+        </h3>
+        <button
+          type="button"
+          onClick={close}
+          disabled={busy}
+          aria-label={`Close key ${name}`}
+          className="-my-2 -mr-3 h-9 cursor-pointer rounded-md px-3 text-sm text-muted hover:bg-bg hover:text-warn disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          {closing ? "Closing…" : "Close key"}
+        </button>
       </div>
-      <button
-        type="button"
-        onClick={close}
-        disabled={busy}
-        aria-label={`Close key ${name}`}
-        className="cursor-pointer justify-self-end rounded-md border border-line px-3 py-1 text-xs text-muted hover:border-warn hover:text-warn disabled:cursor-not-allowed disabled:opacity-50 max-md:col-start-2 max-md:row-span-2 max-md:row-start-1"
-      >
-        {closing ? "Closing…" : "Close"}
-      </button>
+      <p className="mt-5 flex flex-wrap items-baseline gap-x-2 gap-y-1">
+        <span className="heading text-4xl leading-none">{show(o.left, tk.decimals)}</span>
+        <span className="text-muted">
+          of {show(o.totalCap, tk.decimals)} {tk.symbol} left
+        </span>
+      </p>
+      <div aria-hidden className="mt-4 h-1.5 overflow-hidden rounded-full bg-line">
+        <div className="h-full rounded-full bg-brand" style={{ width: `${part}%` }} />
+      </div>
+      <dl className="mt-5 grid grid-cols-3 gap-4 text-sm">
+        <Fact label="Spent today">
+          {show(spentToday, tk.decimals)} <span className="text-muted">of {show(o.dailyCap, tk.decimals)}</span>
+        </Fact>
+        <Fact label="Per call">
+          <span className="text-muted">up to</span> {show(o.perCallCap, tk.decimals)}
+        </Fact>
+        <Fact label="Ends">{utcDate(o.ends)}</Fact>
+      </dl>
       {newer.length > 0 && (
-        // Under the key's cells, across the row: what was listed since the key was made, and the button that lets the
-        // key pay it. Nothing else about the key changes.
-        <div className="col-span-full mt-2.5 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-md border border-line bg-surface px-3 py-2 text-xs leading-relaxed text-muted">
+        // What was listed since the key was made, and the button that lets the key pay it. Nothing else about it changes.
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 border-t border-line pt-4 text-sm leading-relaxed text-muted">
           <p className="min-w-0">
             <span className="font-medium text-ink">Doesn&apos;t pay yet:</span> <PayeeList payees={newer} names={names} />, added after this key was made.
           </p>
@@ -1106,13 +1012,48 @@ function KeyRow({
             onClick={accept}
             disabled={busy}
             aria-label={`Include newer APIs in key ${name}`}
-            className="cursor-pointer rounded-md border border-line px-3 py-1 font-medium whitespace-nowrap text-ink hover:border-faint disabled:cursor-not-allowed disabled:opacity-50"
+            className="h-9 cursor-pointer rounded-md border border-line px-3 font-medium whitespace-nowrap text-ink hover:border-faint disabled:cursor-not-allowed disabled:opacity-50"
           >
             {accepting ? "Confirm in your wallet…" : "Include newer APIs"}
           </button>
         </div>
       )}
     </li>
+  );
+}
+
+function Fact({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="min-w-0">
+      <dt className="text-xs text-faint">{label}</dt>
+      <dd className="mt-1 text-ink">{children}</dd>
+    </div>
+  );
+}
+
+/** A key's card while the keys are read, so the page never says "no keys" before it knows. */
+function KeyBones() {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setSlow(true), 5_000);
+    return () => clearTimeout(timer);
+  }, []);
+  return (
+    <>
+      <div aria-hidden className="mt-5 rounded-xl border border-line bg-surface p-5 sm:p-6">
+        <Bone className="h-4 w-24" />
+        <Bone className="mt-5 h-9 w-52 max-w-full" />
+        <Bone className="mt-4 h-1.5 w-full" />
+        <div className="mt-5 grid grid-cols-3 gap-4">
+          {[0, 1, 2].map((n) => (
+            <Bone key={n} className="h-9 w-4/5" />
+          ))}
+        </div>
+      </div>
+      <p role="status" className="mt-3 text-sm text-muted">
+        {slow ? `${TOKEN.chainName} is slow to answer right now. Still reading your keys…` : "Reading your keys…"}
+      </p>
+    </>
   );
 }
 

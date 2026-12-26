@@ -137,6 +137,8 @@ export function startLife(layer: HTMLElement, canvas: HTMLCanvasElement, bubble:
     const top = headerHeight() + 16 * cell;
     const found: Surface[] = [];
     const see = (el: Element, kind: Surface["kind"]) => {
+      // Parts of a page it stays off altogether, like someone's keys and their limits.
+      if (el.closest("[data-robot-off]")) return;
       const box = el.getBoundingClientRect();
       if (box.top < top - 20 || box.top > window.innerHeight - 12 || box.width < 60) return;
       const s = measure(el, kind);

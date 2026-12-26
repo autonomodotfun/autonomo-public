@@ -7,7 +7,7 @@ import { onRobinhood } from "@/app/dashboard/bond-steps";
 import {
   ABI, FIRST_ABI, fundsOf, keyName, listedPayees, openAllowances, reader, send, short, show, TOKENS, USDG_PICKS, utcDate, walletError,
   type Eip1193, type Open, type Payees,
-} from "@/app/mcp/allowance/allowance";
+} from "@/app/mcp/allowance/keys";
 import { approveMessage, disconnectMessage, type App } from "@/lib/connect/connect-messages";
 import { ALLOWANCE_AUDIT_REPORT, TOKEN } from "@/lib/constants";
 
