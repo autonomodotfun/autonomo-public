@@ -552,170 +552,190 @@ export function AgentKeys({
         )}
       </header>
 
-      <div className="grid items-start gap-x-12 gap-y-14 lg:grid-cols-[minmax(0,1fr)_19rem]">
+      {/* Side by side, both parts share two rows: the heading with its line, and what is under it. So the cards of both start
+          at one height, whatever the page shows. */}
+      <div className="grid gap-x-12 gap-y-14 lg:grid-cols-[minmax(0,1fr)_19rem] lg:grid-rows-[auto_auto] lg:gap-y-0">
         {/* The holiday robot stays off this part: it would stand on the keys and their limits. */}
-        <section id="yours" data-robot-off aria-labelledby="keys-title" className="min-w-0 scroll-mt-24">
-          <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-6 gap-y-3">
-            <h2 id="keys-title" ref={keysTitle} tabIndex={-1} className="heading text-2xl outline-none">
-              {account && !none ? "Your keys" : "Make a key"}
-            </h2>
-            {has && (
-              <div className="flex items-center gap-5">
-                <button
-                  type="button"
-                  onClick={showMine}
-                  aria-disabled={rowsBusy}
-                  className="cursor-pointer text-sm text-muted underline decoration-faint underline-offset-4 hover:text-ink aria-disabled:cursor-not-allowed aria-disabled:no-underline"
-                >
-                  {listBusy ? "Reading…" : "Refresh"}
-                </button>
-                <button type="button" aria-haspopup="dialog" onClick={() => openDialog()} className="btn-brand flex h-11 cursor-pointer items-center gap-2 px-5 text-xs whitespace-nowrap">
-                  {busy ? (
-                    "Creating key…"
-                  ) : (
-                    <>
-                      <Plus /> New agent key
-                    </>
-                  )}
+        <section id="yours" data-robot-off aria-labelledby="keys-title" className="min-w-0 scroll-mt-24 lg:row-span-2 lg:grid lg:grid-rows-subgrid">
+          <div className="min-w-0">
+            <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-6 gap-y-3">
+              <h2 id="keys-title" ref={keysTitle} tabIndex={-1} className="heading text-2xl outline-none">
+                {account && !none ? "Your keys" : "Make a key"}
+              </h2>
+              {has && (
+                <div className="flex items-center gap-5">
+                  <button
+                    type="button"
+                    onClick={showMine}
+                    aria-disabled={rowsBusy}
+                    className="cursor-pointer text-sm text-muted underline decoration-faint underline-offset-4 hover:text-ink aria-disabled:cursor-not-allowed aria-disabled:no-underline"
+                  >
+                    {listBusy ? "Reading…" : "Refresh"}
+                  </button>
+                  <button type="button" aria-haspopup="dialog" onClick={() => openDialog()} className="btn-brand flex h-11 cursor-pointer items-center gap-2 px-5 text-xs whitespace-nowrap">
+                    {busy ? (
+                      "Creating key…"
+                    ) : (
+                      <>
+                        <Plus /> New agent key
+                      </>
+                    )}
+                  </button>
+                </div>
+              )}
+            </div>
+            {/* Says what changed to screen readers as well. While the keys are read, KeyBones says it. */}
+            <p role="status" className="mt-1.5 text-muted">
+              {has
+                ? `${mine.list.length} open ${mine.list.length === 1 ? "key" : "keys"}, paid from this wallet.`
+                : none
+                  ? "This wallet has no open keys. Pick a limit to make one."
+                  : account
+                    ? ""
+                    : "Pick a limit, or connect your wallet to see the keys you have."}
+            </p>
+          </div>
+
+          <div className="min-w-0">
+            {agentKey && !dialogOpen && (
+              <div role="status" className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-brand bg-accent-soft px-4 py-3 text-sm">
+                <span>
+                  Your new key <span className="font-mono text-ink">{newKeyName}</span> isn&apos;t copied yet.
+                </span>
+                <button type="button" onClick={() => openDialog()} className="cursor-pointer font-medium text-ink underline underline-offset-2">
+                  Show the key
                 </button>
               </div>
             )}
-          </div>
-          {/* What changed is said once, for screen readers: the cards and the bones below show it. */}
-          <p className="sr-only" role="status">
-            {account ? (listBusy ?? (mine ? (none ? "No open keys in this wallet." : `${mine.list.length} open ${mine.list.length === 1 ? "key" : "keys"}.`) : "")) : ""}
-          </p>
-
-          {agentKey && !dialogOpen && (
-            <div role="status" className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-brand bg-accent-soft px-4 py-3 text-sm">
-              <span>
-                Your new key <span className="font-mono text-ink">{newKeyName}</span> isn&apos;t copied yet.
-              </span>
-              <button type="button" onClick={() => openDialog()} className="cursor-pointer font-medium text-ink underline underline-offset-2">
-                Show the key
-              </button>
-            </div>
-          )}
-          {listError && (
-            <div role="alert" className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-surface px-4 py-3 text-sm text-warn">
-              <span className="min-w-0">{listError}</span>
-              {account && !mine && !listBusy && (
-                <button type="button" onClick={showMine} className="h-9 cursor-pointer rounded-md border border-line px-4 text-ink hover:border-faint">
-                  Try again
-                </button>
-              )}
-            </div>
-          )}
-
-          {has ? (
-            <ul className="mt-5 grid gap-4">
-              {mine.list.map((o) => (
-                <KeyCard
-                  key={o.id}
-                  o={o}
-                  busy={rowsBusy}
-                  closing={closing === o.id}
-                  close={() => closeOne(o)}
-                  newer={newerPayees(o, payees)}
-                  names={payeeNames}
-                  accepting={accepting === o.id}
-                  accept={() => acceptOne(o)}
-                />
-              ))}
-            </ul>
-          ) : account && listBusy ? (
-            <KeyBones />
-          ) : account && !mine ? null : (
-            // No keys to show: the limits to start with. A pick opens the dialog on it.
-            <>
-              <p className="mt-1.5 text-muted">{none ? "This wallet has no open keys. Pick a limit to make one." : "Pick a limit, or connect your wallet to see the keys you have."}</p>
-              <div className="mt-6 grid gap-4 sm:grid-cols-3">
-                {USDG_PICKS.map((p) => (
-                  <button
-                    key={p.name}
-                    type="button"
-                    aria-haspopup="dialog"
-                    onClick={() => openDialog(p)}
-                    className="group flex cursor-pointer items-center justify-between gap-4 rounded-xl border border-line bg-surface p-5 text-left transition-colors hover:border-brand sm:block"
-                  >
-                    <span className="block min-w-0">
-                      <span className="block text-sm text-muted">{p.name}</span>
-                      <span className="heading mt-1.5 block text-4xl leading-none sm:mt-3">
-                        {p.total} <span className="text-base font-medium tracking-normal text-muted">USDG</span>
-                      </span>
-                    </span>
-                    <span className="block shrink-0 text-right text-sm leading-relaxed text-muted sm:mt-5 sm:text-left">
-                      <span className="block">up to {p.perCall} a call</span>
-                      <span className="block">up to {p.daily} a day</span>
-                      <span className="block">lasts {p.days} days</span>
-                    </span>
-                    <span className="mt-5 hidden text-sm font-medium text-accent group-hover:text-ink sm:block">
-                      {busy ? "Creating key…" : "Make this key"} <span aria-hidden>→</span>
-                    </span>
+            {listError && (
+              <div role="alert" className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-line bg-surface px-4 py-3 text-sm text-warn">
+                <span className="min-w-0">{listError}</span>
+                {account && !mine && !listBusy && (
+                  <button type="button" onClick={showMine} className="h-9 cursor-pointer rounded-md border border-line px-4 text-ink hover:border-faint">
+                    Try again
                   </button>
-                ))}
+                )}
               </div>
-              <button type="button" aria-haspopup="dialog" onClick={() => openDialog(OWN)} className="mt-4 cursor-pointer text-sm text-muted underline decoration-faint underline-offset-4 hover:text-ink">
-                Set your own limits, or pay in {TOKENS.autonomo.symbol}
-              </button>
-              <ol className="mt-10 grid gap-6 border-t border-line pt-8 sm:grid-cols-3">
-                <Step n={1} title="Pick a limit">
-                  What it can spend in all, per call and per day.
-                </Step>
-                <Step n={2} title="Confirm in your wallet">
-                  Twice: allow the amount, then create the key.
-                </Step>
-                <Step n={3} title="Give it to your agent">
-                  It works on <span className="font-mono text-[0.92em] text-ink">{mcpUrl.replace(/^https?:\/\//, "")}</span>.
-                </Step>
-              </ol>
-            </>
-          )}
+            )}
+
+            {has ? (
+              <ul className="mt-5 grid gap-4">
+                {mine.list.map((o) => (
+                  <KeyCard
+                    key={o.id}
+                    o={o}
+                    busy={rowsBusy}
+                    closing={closing === o.id}
+                    close={() => closeOne(o)}
+                    newer={newerPayees(o, payees)}
+                    names={payeeNames}
+                    accepting={accepting === o.id}
+                    accept={() => acceptOne(o)}
+                  />
+                ))}
+              </ul>
+            ) : account && listBusy ? (
+              <KeyBones />
+            ) : account && !mine ? null : (
+              // No keys to show: the limits to start with. A pick opens the dialog on it.
+              <>
+                <div className="mt-5 grid gap-4 sm:grid-cols-3">
+                  {USDG_PICKS.map((p) => (
+                    <button
+                      key={p.name}
+                      type="button"
+                      aria-haspopup="dialog"
+                      onClick={() => openDialog(p)}
+                      className="group flex cursor-pointer items-center justify-between gap-4 rounded-xl border border-line bg-surface p-5 text-left transition-colors hover:border-brand sm:block"
+                    >
+                      <span className="block min-w-0">
+                        <span className="block text-sm text-muted">{p.name}</span>
+                        <span className="heading mt-1.5 block text-4xl leading-none sm:mt-3">
+                          {p.total} <span className="text-base font-medium tracking-normal text-muted">USDG</span>
+                        </span>
+                      </span>
+                      <span className="block shrink-0 text-right text-sm leading-relaxed text-muted sm:mt-5 sm:text-left">
+                        <span className="block">up to {p.perCall} a call</span>
+                        <span className="block">up to {p.daily} a day</span>
+                        <span className="block">lasts {p.days} days</span>
+                      </span>
+                      <span className="mt-5 hidden text-sm font-medium text-accent group-hover:text-ink sm:block">
+                        {busy ? "Creating key…" : "Make this key"} <span aria-hidden>→</span>
+                      </span>
+                    </button>
+                  ))}
+                </div>
+                <button type="button" aria-haspopup="dialog" onClick={() => openDialog(OWN)} className="mt-4 cursor-pointer text-sm text-muted underline decoration-faint underline-offset-4 hover:text-ink">
+                  Set your own limits, or pay in {TOKENS.autonomo.symbol}
+                </button>
+                <ol className="mt-10 grid gap-6 border-t border-line pt-8 sm:grid-cols-3">
+                  <Step n={1} title="Pick a limit">
+                    What it can spend in all, per call and per day.
+                  </Step>
+                  <Step n={2} title="Confirm in your wallet">
+                    Twice: allow the amount, then create the key.
+                  </Step>
+                  <Step n={3} title="Give it to your agent">
+                    It works on <span className="font-mono text-[0.92em] text-ink">{mcpUrl.replace(/^https?:\/\//, "")}</span>.
+                  </Step>
+                </ol>
+              </>
+            )}
+          </div>
         </section>
 
-        <aside className="grid gap-8 text-sm leading-relaxed text-muted sm:grid-cols-2 lg:grid-cols-1">
-          {apps && (
-            <div className="rounded-xl border border-line bg-surface p-5">
-              <h2 className="text-base font-semibold text-ink">Using Claude, ChatGPT, Grok or Cursor?</h2>
-              <p className="mt-2">You don&apos;t need a key. Add Autonomo with a button and pick a budget there.</p>
-              <Link href="/connect" className="mt-4 flex h-11 items-center justify-center rounded-md border border-line font-medium text-ink hover:border-faint">
-                Add to your AI app
-              </Link>
-              <p className="mt-4 border-t border-line pt-4" aria-live="polite">
-                {appsNote ? (
-                  <span className="text-ink">{appsNote} Your keys stay open.</span>
-                ) : (
-                  <>
-                    Connected one before?{" "}
-                    <button type="button" onClick={disconnectApps} disabled={disconnecting} className="cursor-pointer text-ink underline decoration-faint underline-offset-4 hover:decoration-ink">
-                      {disconnecting ? "Sign in your wallet…" : "Disconnect every app"}
-                    </button>{" "}
-                    with one free signature.
-                  </>
-                )}
-              </p>
-            </div>
-          )}
+        <aside className="min-w-0 text-sm leading-relaxed text-muted lg:row-span-2 lg:grid lg:grid-rows-subgrid">
           <div>
-            <h2 className="text-base font-semibold text-ink">Good to know</h2>
-            <ul className="mt-3 grid gap-3">
-              <li>
-                <span className="font-medium text-ink">Your money stays in your wallet.</span> Only answered calls are paid from it.
-              </li>
-              <li>
-                <span className="font-medium text-ink">We never see a key.</span> It&apos;s made in your browser and shown once.
-              </li>
-              <li>
-                <span className="font-medium text-ink">Close a key any time.</span> It also stops on its end date.
-              </li>
-            </ul>
-            <Link href={guide} className="mt-4 inline-block text-ink underline decoration-faint underline-offset-4 hover:decoration-ink">
-              How agents use the key
-            </Link>
+            {apps && (
+              <>
+                <h2 className="heading flex min-h-11 items-center text-2xl text-ink">Use an AI app</h2>
+                <p className="mt-1.5 text-base leading-normal">Claude, ChatGPT, Grok or Cursor.</p>
+              </>
+            )}
+          </div>
+          <div className="mt-5 grid items-start gap-8 sm:grid-cols-2 lg:grid-cols-1 lg:content-start">
+            {apps && (
+              <div className="rounded-xl border border-line bg-surface p-5">
+                <p>You don&apos;t need a key. Add Autonomo with a button and pick a budget there.</p>
+                <Link href="/connect" className="mt-4 flex h-11 items-center justify-center rounded-md border border-line font-medium text-ink hover:border-faint">
+                  Add to your AI app
+                </Link>
+                <p className="mt-3 border-t border-line pt-3" aria-live="polite">
+                  {appsNote ? (
+                    <span className="text-ink">{appsNote} Your keys stay open.</span>
+                  ) : (
+                    <>
+                      Connected one before?{" "}
+                      <button type="button" onClick={disconnectApps} disabled={disconnecting} className="cursor-pointer text-ink underline decoration-faint underline-offset-4 hover:decoration-ink">
+                        {disconnecting ? "Sign in your wallet…" : "Disconnect every app"}
+                      </button>{" "}
+                      with one free signature.
+                    </>
+                  )}
+                </p>
+              </div>
+            )}
+            <div>
+              <h2 className="text-base font-semibold text-ink">Good to know</h2>
+              <ul className="mt-3 grid gap-3">
+                <li>
+                  <span className="font-medium text-ink">Your money stays in your wallet.</span> Only answered calls are paid from it.
+                </li>
+                <li>
+                  <span className="font-medium text-ink">We never see a key.</span> It&apos;s made in your browser and shown once.
+                </li>
+                <li>
+                  <span className="font-medium text-ink">Close a key any time.</span> It also stops on its end date.
+                </li>
+              </ul>
+              <Link href={guide} className="mt-4 inline-block text-ink underline decoration-faint underline-offset-4 hover:decoration-ink">
+                How agents use the key
+              </Link>
+            </div>
           </div>
         </aside>
       </div>
-      <p className="mt-14 max-w-3xl border-t border-line pt-6 text-sm leading-relaxed text-muted">{auditNote}</p>
+      <p className="mt-14 max-w-3xl lg:max-w-[calc(100%-22rem)] border-t border-line pt-6 text-sm leading-relaxed text-pretty text-muted">{auditNote}</p>
 
       {/* A modal dialog, so the browser keeps focus inside it and Escape closes it. A sheet from the bottom on phones. */}
       <dialog
