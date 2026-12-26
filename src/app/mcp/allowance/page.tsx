@@ -6,6 +6,7 @@ import { getOfficialPayees, listAutonomoGateways } from "@/lib/directory/queries
 import { allowanceEnv, hasPayeeRule } from "@/lib/mcp/allowance-rules";
 import { MCP_URL } from "@/lib/mcp/hosted-info";
 import { AgentKeys, type Prices } from "./allowance";
+import { MAX_TOTAL } from "./limits";
 
 // Agent keys for the hosted MCP server: each is an agent allowance (src/lib/mcp/allowance-rules.ts). An agent with no
 // wallet calls https://autonomo.fun/mcp with its key, and each paid call is charged from the developer's wallet. The
@@ -16,12 +17,7 @@ import { AgentKeys, type Prices } from "./allowance";
 // The contract is the one AGENT_ALLOWANCE_ADDRESS names: AgentKeys, or the first version before it. On AgentKeys a key
 // pays the payees that were payable when it was made, so the page says which those are and lets a key's owner include
 // the ones listed since (allowance.tsx).
-//
-// The caps named below are the contract's maxTotalCap as set at deploy, the same on both versions; the guide
-// (docs/mcp-hosted) names them too. If the owner changes them (MaxTotalCapSet), change MAX_TOTAL here and the guide's
-// text. Opening an allowance still reads the live cap from the contract, so a stale number here only misleads the hint,
-// never the check.
-const MAX_TOTAL = { usdg: "50", autonomo: "360000" } as const;
+
 const GUIDE = "/docs/mcp-hosted#allowance";
 
 // The title is only given while allowance mode is on, so the not-found page shown before that names nothing.

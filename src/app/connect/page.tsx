@@ -64,7 +64,7 @@ export default async function ConnectPage({ searchParams }: Props) {
     cancelUrl: cancelUrl(check.request.redirectUri, check.request.state),
   };
   return (
-    <Shell>
+    <div data-robot-off className="mx-auto max-w-5xl px-4 pt-10 pb-24 sm:px-6 sm:pt-14">
       {privyAppId ? (
         <Providers appId={privyAppId}>
           <ConnectPrivy {...props} />
@@ -72,7 +72,7 @@ export default async function ConnectPage({ searchParams }: Props) {
       ) : (
         <ConnectBrowser {...props} />
       )}
-    </Shell>
+    </div>
   );
 }
 

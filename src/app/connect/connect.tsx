@@ -2,12 +2,13 @@
 
 import { useEffect, useState } from "react";
 import { useConnectWallet, usePrivy, useWallets } from "@privy-io/react-auth";
-import { encodeFunctionData, erc20Abi, keccak256, parseUnits, toHex, type Hex } from "viem";
+import { encodeFunctionData, erc20Abi, keccak256, toHex, type Hex } from "viem";
 import { onRobinhood } from "@/app/dashboard/bond-steps";
 import {
   ABI, FIRST_ABI, fundsOf, keyName, listedPayees, openAllowances, reader, send, short, show, TOKENS, USDG_PICKS, utcDate, walletError,
   type Eip1193, type Open, type Payees,
 } from "@/app/mcp/allowance/keys";
+import { checkLimits, Field, MAX_TOTAL } from "@/app/mcp/allowance/limits";
 import { approveMessage, disconnectMessage, type App } from "@/lib/connect/connect-messages";
 import { ALLOWANCE_AUDIT_REPORT, TOKEN } from "@/lib/constants";
 
@@ -29,7 +30,12 @@ export type ConnectProps = {
 type Wallet = { address: Hex; provider: () => Promise<Eip1193> };
 type Made = { owner: Hex; keyHash: Hex; secret: Hex };
 
-type Link = { wallets: Wallet[]; ready: boolean; connect: () => Promise<void> };
+type Link = { wallets: Wallet[]; ready: boolean; connect: () => Promise<void>; leave: (w: Wallet) => Promise<void> };
+
+/** Asks the wallet to take this site off its list. Not every wallet can, so the page lets it go by itself as well. */
+const forgetSite = async (w: Wallet) => {
+  await (await w.provider()).request({ method: "wallet_revokePermissions", params: [{ eth_accounts: {} }] });
+};
 
 /**
  * With Privy: any wallet of the user's own, on a phone too. Not the wallet Privy makes for someone who signs in with an
@@ -38,11 +44,20 @@ type Link = { wallets: Wallet[]; ready: boolean; connect: () => Promise<void> };
 function usePrivyLink(): Link {
   const { ready } = usePrivy();
   const { wallets } = useWallets();
-  const { connectWallet } = useConnectWallet();
+  // The wallets disconnected on this page: some stay in Privy's list, so they are left out here until connected again.
+  const [gone, setGone] = useState<string[]>([]);
+  const { connectWallet } = useConnectWallet({ onSuccess: ({ wallet }) => setGone((g) => g.filter((a) => a !== wallet.address)) });
   return {
     ready,
     connect: async () => connectWallet(),
-    wallets: wallets.filter((w) => !w.walletClientType.startsWith("privy")).map((w) => ({ address: w.address as Hex, provider: async () => (await w.getEthereumProvider()) as Eip1193 })),
+    leave: async (w) => {
+      setGone((g) => [...g, w.address]);
+      await forgetSite(w).catch(() => {});
+      wallets.find((x) => x.address === w.address)?.disconnect();
+    },
+    wallets: wallets
+      .filter((w) => !w.walletClientType.startsWith("privy") && !gone.includes(w.address))
+      .map((w) => ({ address: w.address as Hex, provider: async () => (await w.getEthereumProvider()) as Eip1193 })),
   };
 }
 
@@ -56,7 +71,11 @@ function useBrowserLink(): Link {
     if (!account) throw new Error("The wallet gave no account.");
     setWallets([{ address: account, provider: async () => eth }]);
   }
-  return { wallets, ready: true, connect };
+  async function leave(w: Wallet) {
+    setWallets([]);
+    await forgetSite(w).catch(() => {});
+  }
+  return { wallets, ready: true, connect, leave };
 }
 
 export const ConnectPrivy = (props: ConnectProps) => <Connect {...props} {...usePrivyLink()} />;
@@ -68,7 +87,18 @@ export const AppsBrowser = (props: AppsProps) => <Apps {...props} {...useBrowser
 
 const usdg = TOKENS.usdg;
 
-function Connect({ app, request, challenge, contract, payeeRule, startBlock, officialPayees, cancelUrl, wallets, ready, connect }: ConnectProps & Link) {
+/** The choice where the user types the budget. */
+const OWN = "Your own";
+
+/** What goes with a typed budget until the user types these too, in the proportions of the sizes to pick. */
+function fitting(total: string): { perCall: string; daily: string } {
+  const t = Number(total);
+  if (!(t > 0)) return { perCall: "0.5", daily: "2" };
+  const cents = (n: number) => String(Math.max(0.01, Math.floor(n * 100) / 100));
+  return { perCall: cents(Math.min(t, 0.5)), daily: cents(Math.min(t, Math.max(2, t / 4))) };
+}
+
+function Connect({ app, request, challenge, contract, payeeRule, startBlock, officialPayees, cancelUrl, wallets, ready, connect, leave }: ConnectProps & Link) {
   const [address, setAddress] = useState<Hex | null>(null);
   const [keys, setKeys] = useState<{ owner: Hex; list: Open[] } | null>(null);
   const [payees, setPayees] = useState<Payees | null>(null);
@@ -77,7 +107,12 @@ function Connect({ app, request, challenge, contract, payeeRule, startBlock, off
   const [error, setError] = useState<string | null>(null);
   const [leaving, setLeaving] = useState(false);
   const [looks, setLooks] = useState(0);
-  const [copied, setCopied] = useState<Hex | null>(null);
+  const [held, setHeld] = useState<{ owner: Hex; usdg: bigint } | null>(null);
+  // A typed budget. The caps per answer and per day follow it until they are typed too.
+  const [total, setTotal] = useState("10");
+  const [perCall, setPerCall] = useState<string | null>(null);
+  const [daily, setDaily] = useState<string | null>(null);
+  const [days, setDays] = useState("30");
   // A budget opened on chain whose approval didn't reach the server yet: trying again must not open a second one.
   const [made, setMade] = useState<Made | null>(null);
 
@@ -85,8 +120,15 @@ function Connect({ app, request, challenge, contract, payeeRule, startBlock, off
   const owner = wallet?.address ?? null;
   const mine = keys && owner && keys.owner === owner ? keys.list : null;
   // Until the user picks: a key they already have, since it only takes a signature, or else the smallest budget.
-  const choice = picked ?? mine?.[0]?.id ?? USDG_PICKS[0].name;
+  const known = picked === OWN || USDG_PICKS.some((p) => p.name === picked) || mine?.some((o) => o.id === picked);
+  const choice = (known && picked) || mine?.[0]?.id || USDG_PICKS[0].name;
   const busy = status !== null || leaving;
+  const existing = mine?.find((o) => o.id === choice);
+  const limits = choice === OWN ? { total, days, ...fitting(total), ...(perCall !== null && { perCall }), ...(daily !== null && { daily }) } : (USDG_PICKS.find((p) => p.name === choice) ?? USDG_PICKS[0]);
+  const checked = checkLimits(limits, "usdg", MAX_TOTAL.usdg, "answer");
+  const problem = existing ? null : checked.problem;
+  // A key the wallet already has becomes the choice once it's read, so nothing is allowed on the old one until then.
+  const reading = wallet !== null && mine === null && !known;
 
   useEffect(() => {
     if (payeeRule) listedPayees(contract, BigInt(startBlock)).then(setPayees, () => {});
@@ -103,6 +145,24 @@ function Connect({ app, request, challenge, contract, payeeRule, startBlock, off
     return () => void (live = false);
   }, [owner, contract, startBlock, payeeRule, looks]);
 
+  // What the wallet holds, to pick a budget by, read again when the user comes back to the page: they may have just added
+  // some. If it can't be read, the page says nothing of it.
+  useEffect(() => {
+    if (!owner) return;
+    let live = true;
+    const read = () =>
+      reader.readContract({ address: usdg.address, abi: erc20Abi, functionName: "balanceOf", args: [owner] }).then(
+        (v) => live && setHeld({ owner, usdg: v }),
+        () => {},
+      );
+    void read();
+    window.addEventListener("focus", read);
+    return () => {
+      live = false;
+      window.removeEventListener("focus", read);
+    };
+  }, [owner, looks]);
+
   async function link() {
     setError(null);
     try {
@@ -114,13 +174,15 @@ function Connect({ app, request, challenge, contract, payeeRule, startBlock, off
 
   /** Opens a new budget: the same steps, amounts and checks as "New agent key" (allowance.tsx). */
   async function open(provider: Eip1193, account: Hex): Promise<Made> {
-    const p = USDG_PICKS.find((x) => x.name === choice)!;
-    const [total, perCall, daily] = [p.total, p.perCall, p.daily].map((v) => parseUnits(v, usdg.decimals));
+    const { totalCap, perCallCap, dailyCap, days: lasts } = checked;
+    if (totalCap === null || perCallCap === null || dailyCap === null || lasts === null) throw new Error("Check your budget first.");
     setStatus("Checking your wallet…");
+    const most = await reader.readContract({ address: contract, abi: ABI, functionName: "maxTotalCap", args: [usdg.address] });
+    if (totalCap > most) throw new Error(`The most a budget can hold for now is ${show(most, usdg.decimals)} USDG.`);
     await onRobinhood(provider);
     await fundsOf(account, usdg);
     const others = await openAllowances(contract, account, BigInt(startBlock), payeeRule);
-    const need = others.filter((o) => o.token.toLowerCase() === usdg.address.toLowerCase()).reduce((s, o) => s + o.left, 0n) + total;
+    const need = others.filter((o) => o.token.toLowerCase() === usdg.address.toLowerCase()).reduce((s, o) => s + o.left, 0n) + totalCap;
     const approved = await reader.readContract({ address: usdg.address, abi: erc20Abi, functionName: "allowance", args: [account, contract] });
     const asOf = payeeRule ? (payees ?? (await listedPayees(contract, BigInt(startBlock)))).now : null;
     if (approved < need) {
@@ -129,15 +191,15 @@ function Connect({ app, request, challenge, contract, payeeRule, startBlock, off
     }
     const secret = toHex(crypto.getRandomValues(new Uint8Array(32)));
     const keyHash = keccak256(secret);
-    const expiry = BigInt(Math.floor(Date.now() / 1000) + Number(p.days) * 86_400);
+    const expiry = BigInt(Math.floor(Date.now() / 1000) + lasts * 86_400);
     setStatus(approved < need ? "2 of 2: confirm your budget in your wallet…" : "Confirm your budget in your wallet…");
     await send(
       provider,
       account,
       contract,
       asOf === null
-        ? encodeFunctionData({ abi: FIRST_ABI, functionName: "open", args: [keyHash, usdg.address, total, perCall, daily, expiry] })
-        : encodeFunctionData({ abi: ABI, functionName: "open", args: [keyHash, usdg.address, total, perCall, daily, expiry, asOf] }),
+        ? encodeFunctionData({ abi: FIRST_ABI, functionName: "open", args: [keyHash, usdg.address, totalCap, perCallCap, dailyCap, expiry] })
+        : encodeFunctionData({ abi: ABI, functionName: "open", args: [keyHash, usdg.address, totalCap, perCallCap, dailyCap, expiry, asOf] }),
     );
     return { owner: account, keyHash, secret };
   }
@@ -159,11 +221,10 @@ function Connect({ app, request, challenge, contract, payeeRule, startBlock, off
   }
 
   async function allow() {
-    if (!wallet || busy) return;
+    if (!wallet || busy || reading || problem) return;
     setError(null);
     try {
       const provider = await wallet.provider();
-      const existing = mine?.find((o) => o.id === choice);
       if (made && made.owner === wallet.address) await approve({ ...made });
       else if (existing) {
         setStatus("Sign in your wallet. It's free…");
@@ -188,114 +249,151 @@ function Connect({ app, request, challenge, contract, payeeRule, startBlock, off
   const who = app.local ? "An app on this computer" : app.name;
   const listed = payees?.list.filter((p) => p.from <= payees.now) ?? [];
   const outside = listed.filter((p) => !officialPayees.includes(p.address.toLowerCase()));
-  const pick = USDG_PICKS.find((p) => p.name === choice);
+  const opened = made !== null && made.owner === owner;
+  const balance = held && held.owner === owner ? held.usdg : null;
+  const token = (o: Open) => Object.values(TOKENS).find((x) => x.address.toLowerCase() === o.token.toLowerCase())!;
 
   return (
-    <>
-      <p className="font-mono text-[11px] tracking-wide text-accent uppercase">Connect Autonomo</p>
-      <h1 className="heading mt-3 text-2xl sm:text-3xl">{who} wants to use Autonomo</h1>
-      <p className="mt-2 text-sm leading-relaxed text-muted">
-        {app.local ? "It is waiting at " : "You go back to "}
-        <span className="font-mono text-ink">{app.host}</span>. Continue only if you just pressed Connect there yourself.
-      </p>
+    <div className="grid overflow-hidden rounded-xl border border-line bg-surface lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)] lg:grid-rows-[1fr_auto]">
+      <div className="px-5 pt-7 pb-2 sm:px-8 sm:pt-9 lg:pb-8">
+        <h1 className="heading text-3xl sm:text-4xl">{who} wants to use Autonomo</h1>
+        <p className="mt-4 leading-relaxed text-muted">
+          {app.local ? "It is waiting at " : "You go back to "}
+          <span className="font-mono text-ink">{app.host}</span>. Continue only if you just pressed Connect there yourself.
+        </p>
+        <ul className="mt-7 space-y-4 leading-relaxed text-muted">
+          <Rule ok>
+            <span className="font-medium text-ink">It can</span> buy data from Autonomo&apos;s APIs, a few cents an answer, within your budget.
+          </Rule>
+          <Rule>
+            <span className="font-medium text-ink">It can&apos;t</span> send, swap or withdraw anything. Your money stays in your wallet until an answer arrives.
+          </Rule>
+        </ul>
+      </div>
 
-      <ul className="mt-6 space-y-2 text-sm leading-relaxed text-muted">
-        <li>
-          <span className="font-medium text-ink">It can</span> buy data from Autonomo&apos;s APIs, a few cents an answer, within your budget.
-        </li>
-        <li>
-          <span className="font-medium text-ink">It can&apos;t</span> send, swap or withdraw anything. Your money stays in your wallet until an answer arrives.
-        </li>
-      </ul>
-
-      {!wallet ? (
-        <div className="mt-8">
-          <button type="button" onClick={link} disabled={!ready} className="btn-brand h-12 w-full cursor-pointer text-sm">
-            {ready ? "Connect your wallet" : "Loading…"}
-          </button>
+      <div className="border-line px-5 pt-7 pb-7 sm:px-8 sm:pb-9 lg:row-span-2 lg:border-l lg:pt-9">
+        <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-6 gap-y-3">
+          <h2 className="heading text-2xl">Your budget</h2>
+          {wallet && <WalletChip wallet={wallet} wallets={wallets} busy={busy} choose={(a) => (setAddress(a), setChoice(null))} leave={() => (setChoice(null), setError(null), void leave(wallet))} />}
         </div>
-      ) : (
-        <>
-          <p className="mt-8 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted">
-            Wallet
-            {wallets.length > 1 ? (
-              <select value={wallet.address} disabled={busy} onChange={(e) => (setAddress(e.target.value as Hex), setChoice(null))} aria-label="Wallet" className="h-9 rounded-md border border-line bg-bg px-2 font-mono text-ink">
-                {wallets.map((w) => (
-                  <option key={w.address} value={w.address}>
-                    {short(w.address)}
-                  </option>
+
+        <fieldset disabled={busy || opened} className="mt-5 min-w-0">
+          <legend className="sr-only">Your budget</legend>
+          {mine && mine.length > 0 && (
+            <>
+              <div className="grid gap-2">
+                {mine.map((o) => (
+                  <label key={o.id} className={`${TILE} flex items-center justify-between gap-4 px-4 py-3`}>
+                    <input type="radio" name="budget" checked={choice === o.id} onChange={() => setChoice(o.id)} className="sr-only" />
+                    <span className="min-w-0">
+                      <span className="block font-medium text-ink">Use your key {keyName(o.keyHash)}</span>
+                      <span className="mt-0.5 block text-sm text-muted">
+                        Up to {show(o.perCallCap, token(o).decimals)} an answer and {show(o.dailyCap, token(o).decimals)} a day, until {utcDate(o.ends)}
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-right text-ink">
+                      {show(o.left, token(o).decimals)} {token(o).symbol} <span className="text-muted">left</span>
+                    </span>
+                  </label>
                 ))}
-              </select>
-            ) : (
-              <span className="font-mono text-ink">{short(wallet.address)}</span>
-            )}
-            {/* The whole address, to send it USDG and a little ETH. */}
-            <button
-              type="button"
-              onClick={() => navigator.clipboard.writeText(wallet.address).then(() => setCopied(wallet.address), () => {})}
-              className="cursor-pointer text-xs underline underline-offset-2 hover:text-ink"
-            >
-              {copied === wallet.address ? "Copied" : "Copy address"}
-            </button>
-          </p>
-          <fieldset disabled={busy || made?.owner === owner} className="mt-4">
-            <legend className="text-sm text-muted">Your budget</legend>
-            <div className="mt-2 grid gap-2">
-              {mine?.map((o) => {
-                const t = Object.values(TOKENS).find((x) => x.address.toLowerCase() === o.token.toLowerCase())!;
-                return <Choice key={o.id} on={choice === o.id} set={() => setChoice(o.id)} title={`Use your key ${keyName(o.keyHash)}`} about={`Until ${utcDate(o.ends)} · one free signature`} amount={`${show(o.left, t.decimals)} ${t.symbol} left`} />;
-              })}
-              {USDG_PICKS.map((p) => (
-                <Choice key={p.name} on={choice === p.name} set={() => setChoice(p.name)} title={p.name} about={`${p.about} · ${p.days} days`} amount={`${p.total} USDG`} />
-              ))}
+              </div>
+              <p className="mt-5 mb-2 text-sm text-muted">Or make a new one</p>
+            </>
+          )}
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {USDG_PICKS.map((p) => (
+              <Size key={p.name} on={choice === p.name} set={() => setChoice(p.name)} name={p.name} figure={p.total} unit="USDG" note={`${p.days} days`} />
+            ))}
+            <Size on={choice === OWN} set={() => setChoice(OWN)} name={OWN} figure="Any" note={`up to ${MAX_TOTAL.usdg} USDG`} />
+          </div>
+
+          {choice === OWN ? (
+            <div className="mt-5 grid grid-cols-2 gap-x-3 gap-y-5 sm:gap-x-4">
+              <Field id="budget-all" label="In all" hint={`At most ${MAX_TOTAL.usdg} for now.`} error={checked.errors.total} value={total} set={setTotal} unit="USDG" />
+              <Field id="budget-days" label="Lasts" hint="From 1 to 365 days." error={checked.errors.days} value={days} set={setDays} unit="days" mode="numeric" />
+              <Field id="budget-answer" label="Per answer" hint="It can't buy an answer that costs more." error={checked.errors.perCall} value={limits.perCall} set={setPerCall} unit="USDG" />
+              <Field id="budget-day" label="Per day" hint="Starts again at midnight UTC." error={checked.errors.daily} value={limits.daily} set={setDaily} unit="USDG" />
             </div>
-          </fieldset>
-          {pick && (
-            <p className="mt-4 text-sm leading-relaxed text-muted">
-              At most <strong className="font-semibold text-ink">{pick.total} USDG</strong> in all, {pick.perCall} an answer and {pick.daily} a day, for {pick.days} days. Your wallet asks twice, and needs a
-              little ETH on {TOKEN.chainName} for the network fee.
+          ) : (
+            !existing && (
+              <dl className="mt-5 grid grid-cols-3 gap-4 text-sm">
+                <Fact name="Per answer">up to {limits.perCall}</Fact>
+                <Fact name="Per day">up to {limits.daily}</Fact>
+                <Fact name="Ends">after {limits.days} days</Fact>
+              </dl>
+            )
+          )}
+        </fieldset>
+
+        <div className="mt-6 space-y-2 border-t border-line pt-5 text-sm leading-relaxed text-muted">
+          {balance !== null && !(existing && token(existing) !== usdg) && (
+            <p>
+              Your wallet holds <span className="text-ink">{show(balance, usdg.decimals, 2)} USDG</span>
+              {balance === 0n
+                ? `. Add some on ${TOKEN.chainName} first.`
+                : balance < (existing ? existing.left : (checked.totalCap ?? 0n))
+                  ? ", less than this budget. Answers stop when it runs out."
+                  : "."}
             </p>
           )}
+          <p>{existing || opened ? "Your wallet asks for one free signature. Nothing is sent." : `Your wallet asks twice, and needs a little ETH on ${TOKEN.chainName} for the network fee.`}</p>
           {outside.length > 0 && (
-            <p className="mt-3 text-sm leading-relaxed text-muted">
+            <p>
               Besides Autonomo&apos;s own APIs, it can pay: <span className="font-mono text-ink">{outside.map((p) => short(p.address)).join(", ")}</span>.
             </p>
           )}
-          <button type="button" onClick={allow} disabled={busy} aria-busy={busy} className="btn-brand mt-6 h-12 w-full cursor-pointer text-sm">
-            {leaving ? "Going back…" : busy ? "Working…" : made && made.owner === owner ? "Try again" : `Allow ${app.local ? "this app" : app.name}`}
-          </button>
-        </>
-      )}
-      <p className="mt-3 min-h-5 text-center text-sm text-muted" aria-live="polite">
-        {leaving ? `Connected. If nothing happens, go back to ${app.local || !app.host.includes(".") ? "your app" : app.name} yourself.` : status}
-      </p>
-      {error && (
-        <p role="alert" className="mt-1 text-sm leading-relaxed text-warn">
-          {error}
+        </div>
+
+        <div className="mt-6 flex flex-col gap-3 sm:flex-row">
+          {!wallet ? (
+            <button type="button" onClick={link} disabled={!ready} className="btn-brand h-12 cursor-pointer text-sm sm:flex-1">
+              {ready ? "Connect your wallet" : "Loading…"}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={allow}
+              disabled={busy}
+              aria-disabled={reading || problem !== null}
+              aria-busy={busy}
+              className="btn-brand h-12 cursor-pointer text-sm sm:flex-1 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
+            >
+              {leaving ? "Going back…" : busy ? "Working…" : reading ? "Reading your keys…" : opened ? "Try again" : `Allow ${app.local ? "this app" : app.name}`}
+            </button>
+          )}
+          {!busy && (
+            <a href={cancelUrl} className="flex h-12 items-center justify-center rounded-md border border-line px-6 text-sm text-ink hover:border-faint">
+              Cancel
+            </a>
+          )}
+        </div>
+        <p className="mt-3 text-sm text-ink empty:hidden" aria-live="polite">
+          {leaving ? `Connected. If nothing happens, go back to ${app.local || !app.host.includes(".") ? "your app" : app.name} yourself.` : status}
         </p>
-      )}
-      {!busy && (
-        <a href={cancelUrl} className="mt-2 block text-center text-sm text-muted underline underline-offset-2 hover:text-ink">
-          Cancel
-        </a>
-      )}
-      <p className="mt-7 border-t border-line pt-5 text-xs leading-relaxed text-faint">
+        {error && (
+          <p role="alert" className="mt-3 text-sm leading-relaxed text-warn">
+            {error}
+          </p>
+        )}
+      </div>
+
+      <p className="border-t border-line px-5 py-6 text-xs leading-relaxed text-faint sm:px-8 lg:border-t-0 lg:pb-9">
         Budgets run on a contract{" "}
         <a href={ALLOWANCE_AUDIT_REPORT} target="_blank" rel="noreferrer" className="underline underline-offset-2">
           audited by Kann Audits
         </a>
-        {payeeRule ? " (the report covers its first version)" : ""}. The audit doesn&apos;t cover this sign-in page, so keep budgets small. Stop at any time on{" "}
+        . Stop at any time on{" "}
         <a href="/connect/apps" target="_blank" rel="noreferrer" className="underline underline-offset-2">
           Connected apps
         </a>
         : disconnect them all, or close a budget for good.
       </p>
-    </>
+    </div>
   );
 }
 
 /** Where a budget is stopped, with the same wallets as the page that opens one. */
-function Apps({ contract, payeeRule, startBlock, wallets, ready, connect }: AppsProps & Link) {
+function Apps({ contract, payeeRule, startBlock, wallets, ready, connect, leave }: AppsProps & Link) {
   const [address, setAddress] = useState<Hex | null>(null);
   const [keys, setKeys] = useState<{ owner: Hex; list: Open[] } | null>(null);
   const [looks, setLooks] = useState(0);
@@ -361,20 +459,9 @@ function Apps({ contract, payeeRule, startBlock, wallets, ready, connect }: Apps
         </button>
       ) : (
         <>
-          <p className="mt-8 flex flex-wrap items-center gap-2 text-sm text-muted">
-            Wallet
-            {wallets.length > 1 ? (
-              <select value={wallet.address} disabled={busy} onChange={(e) => setAddress(e.target.value as Hex)} aria-label="Wallet" className="h-9 rounded-md border border-line bg-bg px-2 font-mono text-ink">
-                {wallets.map((w) => (
-                  <option key={w.address} value={w.address}>
-                    {short(w.address)}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <span className="font-mono text-ink">{short(wallet.address)}</span>
-            )}
-          </p>
+          <div className="mt-8 flex">
+            <WalletChip wallet={wallet} wallets={wallets} busy={busy} choose={setAddress} leave={() => (setNote(null), setError(null), void leave(wallet))} />
+          </div>
           <button type="button" onClick={() => disconnect(wallet)} disabled={busy} className="btn-brand mt-5 h-12 w-full cursor-pointer text-sm">
             Disconnect every app
           </button>
@@ -417,15 +504,70 @@ function Apps({ contract, payeeRule, startBlock, wallets, ready, connect }: Apps
   );
 }
 
-function Choice({ on, set, title, about, amount }: { on: boolean; set: () => void; title: string; about: string; amount: string }) {
+/** What can be picked as the budget: a key, or a size. */
+const TILE =
+  "cursor-pointer rounded-lg border border-line bg-bg transition-colors hover:border-faint has-[:checked]:border-brand has-[:checked]:bg-accent-soft has-[:disabled]:cursor-not-allowed has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-accent";
+
+function Size({ on, set, name, figure, unit, note }: { on: boolean; set: () => void; name: string; figure: string; unit?: string; note: string }) {
   return (
-    <label className="flex cursor-pointer items-center gap-3.5 rounded-lg border border-line bg-bg px-4 py-3 transition-colors hover:border-faint has-[:checked]:border-brand has-[:checked]:bg-accent-soft">
-      <input type="radio" name="budget" checked={on} onChange={set} className="accent-[var(--color-brand)]" />
-      <span className="min-w-0 flex-1">
-        <span className="block text-sm font-medium text-ink">{title}</span>
-        <span className="block text-xs text-muted">{about}</span>
+    <label className={`${TILE} block p-4`}>
+      <input type="radio" name="budget" checked={on} onChange={set} className="sr-only" />
+      <span className="block text-sm text-muted">{name}</span>
+      <span className="mt-1.5 flex flex-wrap items-baseline gap-x-1.5 text-sm text-muted">
+        <span className="heading text-3xl leading-none text-ink">{figure}</span> {unit}
       </span>
-      <span className="shrink-0 text-sm text-ink">{amount}</span>
+      <span className="mt-2 block text-xs text-muted">{note}</span>
     </label>
+  );
+}
+
+function Fact({ name, children }: { name: string; children: React.ReactNode }) {
+  return (
+    <div>
+      <dt className="text-xs text-muted">{name}</dt>
+      <dd className="mt-0.5 text-ink">{children}</dd>
+    </div>
+  );
+}
+
+function Rule({ ok = false, children }: { ok?: boolean; children: React.ReactNode }) {
+  return (
+    <li className="flex gap-3">
+      <svg viewBox="0 0 24 24" className={`mt-1 size-4 shrink-0 ${ok ? "text-accent" : "text-faint"}`} fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+        <path d={ok ? "M5 12.5l4.5 4.5L19 7.5" : "M6 6l12 12M18 6L6 18"} />
+      </svg>
+      <span>{children}</span>
+    </li>
+  );
+}
+
+/** The wallet in use, or a list when there are more, with its address to copy (to send it USDG and a little ETH) and Disconnect. */
+function WalletChip({ wallet, wallets, busy, choose, leave }: { wallet: Wallet; wallets: Wallet[]; busy: boolean; choose: (address: Hex) => void; leave: () => void }) {
+  const [copied, setCopied] = useState<Hex | null>(null);
+  const button = "h-9 cursor-pointer rounded-md px-2.5 text-muted hover:bg-bg hover:text-ink disabled:cursor-not-allowed disabled:opacity-50";
+  return (
+    <div className="flex flex-wrap items-center rounded-lg border border-line py-1 pr-1 pl-4 text-sm">
+      <span aria-hidden className="mr-2.5 size-2 rounded-full bg-green-400" />
+      {wallets.length > 1 ? (
+        <select value={wallet.address} disabled={busy} onChange={(e) => choose(e.target.value as Hex)} aria-label="Wallet" className="h-9 rounded-md bg-surface font-mono text-ink">
+          {wallets.map((w) => (
+            <option key={w.address} value={w.address}>
+              {short(w.address)}
+            </option>
+          ))}
+        </select>
+      ) : (
+        <>
+          <span className="sr-only">Connected wallet </span>
+          <span className="font-mono text-ink">{short(wallet.address)}</span>
+        </>
+      )}
+      <button type="button" onClick={() => navigator.clipboard.writeText(wallet.address).then(() => setCopied(wallet.address), () => {})} aria-label="Copy the wallet's address" className={`${button} ml-2`}>
+        {copied === wallet.address ? "Copied" : "Copy"}
+      </button>
+      <button type="button" onClick={leave} disabled={busy} className={button}>
+        Disconnect
+      </button>
+    </div>
   );
 }

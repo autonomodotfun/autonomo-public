@@ -5,6 +5,10 @@ repo gets a copy of each release.
 
 ## December 26, 2026
 
+- **Pick any budget when you connect an AI app.** The page that Claude, ChatGPT, Grok or Cursor sends you to now lets you
+  type your own budget, up to 50 USDG, with your own limits per answer and per day and how long it lasts. It's wider,
+  shows what your wallet holds, and has a Disconnect button for your wallet.
+
 - **The Agent keys page is quicker and clearer.** Your keys used to take many seconds to show, because your browser
   searched the whole chain for them on every visit. The site now remembers where it left off and only looks at what is
   new. The page has a new layout, says when it is still reading, and has a Disconnect button for your wallet.

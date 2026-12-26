@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
-import { encodeFunctionData, erc20Abi, formatUnits, keccak256, parseUnits, toHex, type Hex } from "viem";
+import { encodeFunctionData, erc20Abi, formatUnits, keccak256, toHex, type Hex } from "viem";
 import { onRobinhood } from "@/app/dashboard/bond-steps";
 import { Bone } from "@/components/skeleton";
 import { TOKEN } from "@/lib/constants";
@@ -12,6 +12,7 @@ import {
   ABI, FIRST_ABI, fundsOf, keyName, keysAndPayees, listedPayees, openAllowances, reader, send, short, show, TOKENS, USDG_PICKS, utcDate, walletError,
   type Eip1193, type Open, type Payee, type Payees, type Pick, type TokenKey,
 } from "./keys";
+import { checkLimits, Field } from "./limits";
 
 // Agent keys: each is an agent allowance (src/lib/mcp/allowance-rules.ts), opened from the developer's own browser
 // wallet. The page lists the wallet's open ones as cards, with what each has left and a way to close it. With none, it
@@ -38,9 +39,6 @@ import {
 // the page and no other, whenever the transaction runs. It is always a moment already past: the contract can't tell
 // when a moment was signed, and one still to come would accept whatever becomes payable by then. The first version
 // pays any payable payee, so there the page shows neither.
-
-/** No call costs less than this in USDG's 6 decimals: each charge is a transaction, and its gas costs about that much. */
-const CHEAPEST_USDG = 10_000n;
 
 /** Today's price of a Token Report, in whole tokens; in $AUTONOMO with how many pay for a dollar of calls, when known. */
 export type Prices = {
@@ -98,17 +96,6 @@ async function connect(): Promise<{ provider: Eip1193; account: Hex }> {
   return { provider: eth, account };
 }
 
-/** A typed amount in the token's units, or null when it isn't a positive number. */
-function amount(value: string, decimals: number): bigint | null {
-  if (!/^\d*\.?\d+$|^\d+\.$/.test(value.trim())) return null;
-  try {
-    const v = parseUnits(value.trim(), decimals);
-    return v > 0n ? v : null;
-  } catch {
-    return null;
-  }
-}
-
 /** A picked amount, shown with thousands separators. */
 const plain = (v: string) => (Number.isFinite(Number(v)) ? Number(v).toLocaleString("en-US", { maximumFractionDigits: 4 }) : v);
 
@@ -118,7 +105,6 @@ function utcMinute(d: Date) {
 }
 
 type Phase = "idle" | "connect" | "read" | "approve" | "open" | "done";
-type FieldKey = "perCall" | "daily" | "total" | "days";
 
 export function AgentKeys({
   contract,
@@ -191,24 +177,8 @@ export function AgentKeys({
   const picks = picksFor(token, prices, Number(maxTotal[token]));
   const own = choice === OWN;
 
-  // What the limits are now, checked as they're typed, so a mistake shows by its field before the wallet opens.
-  const totalCap = amount(total, t.decimals);
-  const perCallCap = amount(perCall, t.decimals);
-  const dailyCap = amount(daily, t.decimals);
-  const d = Number(days);
-  const daysOk = /^\d+$/.test(days.trim()) && d >= 1 && d <= 365;
-  const max = parseUnits(maxTotal[token], t.decimals);
-  const errors: Partial<Record<FieldKey, string>> = {};
-  if (perCallCap === null) errors.perCall = "Enter an amount, like 5 or 0.5.";
-  else if (token === "usdg" && perCallCap < CHEAPEST_USDG) errors.perCall = "At least 0.01 USDG: no call costs less.";
-  if (dailyCap === null) errors.daily = "Enter an amount, like 5 or 0.5.";
-  else if (perCallCap !== null && dailyCap < perCallCap) errors.daily = "At least the cap per call.";
-  if (totalCap === null) errors.total = "Enter an amount, like 5 or 0.5.";
-  else if (dailyCap !== null && totalCap < dailyCap) errors.total = "At least the cap per day.";
-  else if (totalCap > max) errors.total = `At most ${show(max, t.decimals)} ${t.symbol} for now.`;
-  if (!daysOk) errors.days = "A whole number of days, from 1 to 365.";
-  const problem = errors.total ?? errors.perCall ?? errors.daily ?? errors.days ?? null;
-  const ends = daysOk ? new Date(Date.now() + d * 86_400_000) : null;
+  const { totalCap, perCallCap, dailyCap, days: d, errors, problem } = checkLimits({ total, perCall, daily, days }, token, maxTotal[token]);
+  const ends = d ? new Date(Date.now() + d * 86_400_000) : null;
   const report = token === "usdg" ? `${Number(prices.usdg.report).toFixed(2)} USDG` : prices.autonomo ? `${plain(prices.autonomo.report)} today` : null;
 
   /** The contract's payees, read again whenever the keys are: a key's row compares itself with them. Kept if it can't be read. */
@@ -363,7 +333,7 @@ export function AgentKeys({
   }
 
   async function openOne() {
-    if (busy || problem || totalCap === null || perCallCap === null || dailyCap === null) return;
+    if (busy || problem || totalCap === null || perCallCap === null || dailyCap === null || d === null) return;
     setError(null);
     setAgentKey(null);
     setApproveSkipped(false);
@@ -1111,50 +1081,6 @@ function Choice({ name, note, checked, onChange, children }: { name: string; not
       </span>
       {children && <span className="font-mono text-sm whitespace-nowrap text-ink">{children}</span>}
     </label>
-  );
-}
-
-function Field({
-  id,
-  label,
-  hint,
-  error,
-  value,
-  set,
-  unit,
-  mode = "decimal",
-}: {
-  id: string;
-  label: string;
-  hint: string;
-  error?: string;
-  value: string;
-  set: (v: string) => void;
-  unit: string;
-  mode?: "decimal" | "numeric";
-}) {
-  return (
-    <div className="min-w-0 text-sm">
-      <label htmlFor={id} className="text-ink">
-        {label}
-      </label>
-      <span className="relative mt-1.5 block">
-        <input
-          id={id}
-          value={value}
-          onChange={(e) => set(e.target.value)}
-          inputMode={mode}
-          autoComplete="off"
-          aria-invalid={error ? true : undefined}
-          aria-describedby={`${id}-note`}
-          className="field h-11 bg-bg pr-24 font-mono text-base aria-[invalid=true]:border-warn"
-        />
-        <span className="pointer-events-none absolute inset-y-0 right-3 flex items-center text-xs text-faint">{unit}</span>
-      </span>
-      <span id={`${id}-note`} aria-live="polite" className={`mt-1.5 block text-xs leading-snug ${error ? "text-warn" : "text-faint"}`}>
-        {error ?? hint}
-      </span>
-    </div>
   );
 }
 
