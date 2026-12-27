@@ -16,9 +16,10 @@ import {
 } from "../api/_chart.js";
 import { runIndex } from "../api/_chartindex.js";
 import {
-  addPools, ensureSchema, getState, guardCursor, guardPool, pendingPools, poolsById, poolsOfToken, pruneCandles, raced, readChart, resetSchemaFlag,
-  retryPending, setFirstTrades, setState, settle, writeCandles,
+  addPools, discoveredAt, ensureSchema, getState, guardCursor, guardPool, pendingPools, poolsById, poolsOfToken, pruneCandles, raced, readChart, resetSchemaFlag,
+  retryPending, setDiscovered, setFirstTrades, setState, settle, writeCandles,
 } from "../api/_chartstore.js";
+import { coverNotes, coverOf, refusal, tooLittle, tradingOf } from "../api/_chartcover.js";
 import { LATE_MS, watchChartRun } from "../api/_chartwatch.js";
 import { poolId } from "../api/_depth.js";
 import { FACTORY, FACTORY_V3, USDG } from "../api/_lib.js";
@@ -414,6 +415,11 @@ const fakeChain = async (url, init) => {
   return new Response(JSON.stringify(Array.isArray(body) ? body.map(one) : one(body)), { status: 200, headers: { "content-type": "application/json" } });
 };
 
+/** A pool as DexScreener lists it. */
+const NVDA = "0xd0601ce1000000000000000000000000000000aa";
+const listed = (id, quote, symbol, volume, more = {}) => ({ dexId: "uniswap", labels: ["v4"], pairAddress: id, baseToken: { address: TOKEN }, quoteToken: { address: quote, symbol }, volume: { h24: volume }, liquidity: { usd: 100 }, ...more });
+const onlyHere = { pairs: [listed(P1, ETH, "ETH", 100)], pair: null };
+
 const realFetch = globalThis.fetch;
 afterEach(() => {
   globalThis.fetch = realFetch;
@@ -450,7 +456,7 @@ test("index, pending pool, backfill and chart, end to end on a fake chain", asyn
   near(g.volume_usd, 50, 1e-6, "P2 volume");
 
   // A chart of 4 hours: P1's older trades are read back for it, and the newest trade, after the cursor, is in.
-  const r = await chartFor(db, { token: TOKEN, interval: "1h", limit: 4, names: ["sma2"], now: NOW * 1000, discover: async () => [] });
+  const r = await chartFor(db, { token: TOKEN, interval: "1h", limit: 4, names: ["sma2"], now: NOW * 1000, discover: async () => [], trading: async () => onlyHere });
   assert.equal(r.status, 200);
   const b = r.body;
   assert.deepEqual([b.chain, b.block, b.interval, b.token.symbol, b.candles.length], ["robinhood", Number(L), "1h", "TOK", 4]);
@@ -463,11 +469,77 @@ test("index, pending pool, backfill and chart, end to end on a fake chain", asyn
   near(b.candles.reduce((s, c) => s + c.volume_usd, 0), 30 + 30 + 30 + 62 + 0.93 + 62 + 31, 1e-6, "all the volume");
   assert.deepEqual(b.pools, [{ pool: P1, venue: "uniswap-v4", paired_with: "ETH", volume_usd: b.pools[0].volume_usd, volume_share: 1 }]);
   assert.deepEqual(b.indicators.sma2.slice(0, 2), [null, 0.025]);
-  assert.equal(b.coverage.complete, true);
+  assert.deepEqual([b.coverage.complete, b.coverage.volume_read_percent, b.coverage.not_read, b.coverage.note], [true, 100, [], undefined]);
   assert.equal(b.coverage.first_trade, null); // the pool's history isn't read back to its creation
   const [after] = await poolsOfToken(db, TOKEN);
   assert.equal(after.createdBlock, 5_000_000);
   assert.ok(after.historyFrom < start);
+
+  // The same chart of a token that also trades elsewhere: the candles as before, never called complete.
+  const chart = (pairs, pair = null, limit = 4) => chartFor(db, { token: TOKEN, interval: "1h", limit, names: [], now: NOW * 1000, discover: async () => [], trading: async () => ({ pairs, pair }) });
+  const some = (await chart([listed(P1, ETH, "ETH", 30), listed("0xaa", USDG, "USDG", 970, { dexId: "aero", labels: [] })])).body;
+  assert.deepEqual(some.candles, b.candles);
+  assert.deepEqual([some.coverage.complete, some.coverage.volume_read_percent, some.coverage.first_trade], [false, 3, null]);
+  assert.deepEqual(some.coverage.not_read, [{ paired_with: "USDG", exchange: "aero", pools: 1, volume_24h_usd: 970 }]);
+  assert.match(some.coverage.note, /^This token also trades where Token Chart doesn't read \(not_read\)\. The candles hold 3% of its volume/);
+  // Its pools couldn't be listed: the chart stands, and doesn't say it is complete.
+  const blind = (await chart(null)).body.coverage;
+  assert.deepEqual([blind.complete, blind.volume_read_percent, blind.not_read], [false, null, null]);
+
+  // NI on Dec 27, 2026: all its trading against NVDA. No chart, and nothing is charged.
+  const ni = await chart([listed(P1, ETH, "ETH", 0), listed("0xbb", NVDA, "NVDA", 46_833)]);
+  assert.deepEqual([ni.status, ni.body.error, ni.body.not_read[0].paired_with], [404, "main_pool_unread", "NVDA"]);
+  assert.match(ni.body.message, /^TOK trades mainly against NVDA on uniswap v4, which Token Chart doesn't read\./);
+  // Its launch is paired with NVDA and still on the curve, which DexScreener doesn't list; and the same without the list.
+  assert.equal((await chart([listed(P1, ETH, "ETH", 5)], { address: NVDA, symbol: "NVDA" })).body.error, "main_pool_unread");
+  assert.equal((await chart(null, { address: NVDA, symbol: "NVDA" })).status, 503);
+  // Its main pool is one the index reads and doesn't have yet: later, and its pools are looked up again.
+  await db.tx([setDiscovered(TOKEN, NOW * 1000)]);
+  const soon = await chart([listed(P1, ETH, "ETH", 0), listed("0xcc", ETH, "ETH", 900)]);
+  assert.deepEqual([soon.status, await discoveredAt(db, TOKEN)], [503, 0]);
+});
+
+test("a token without a single trade isn't sold an empty chart", async () => {
+  globalThis.fetch = fakeChain;
+  const db = await memoryDb();
+  await db.tx([setState("start_block", L - 36_000n), setState("cursor", L - 1n)]);
+  await addPools(db, [{ id: word(99n), venue: "uniswap-v4", token: TOKEN, quote: ETH, tokenDecimals: 18, quoteDecimals: 18, tokenIs0: false, fee: 3000, hooks: ETH, createdBlock: Number(L) - 30_000, historyFrom: Number(L) - 36_000 }]);
+  const r = await chartFor(db, { token: TOKEN, interval: "1m", limit: 5, names: [], now: NOW * 1000, discover: async () => [], trading: async () => ({ pairs: [], pair: null }) });
+  assert.deepEqual([r.status, r.body.error], [404, "no_trades"]);
+  // Its older trades aren't read yet (no time for it here): that isn't "too little trading", whatever pool is the main one.
+  await db.query(`update chart_pools set history_from = $1`, [Number(L) - 10]);
+  for (const pairs of [[], [listed(word(99n), ETH, "ETH", 30), listed("0xaa", USDG, "USDG", 970)]]) {
+    const later = await chartFor(db, { token: TOKEN, interval: "1m", limit: 5, names: [], now: NOW * 1000, backfillMs: -1, discover: async () => [], trading: async () => ({ pairs, pair: null }) });
+    assert.deepEqual([later.status, later.body.error], [503, "source_unavailable"]);
+  }
+});
+
+test("what a chart covers: the share read, the rest by pair, and when that is too little", () => {
+  const read = new Set([P1]);
+  const cover = (pairs, pair) => coverOf({ pairs, pair }, TOKEN, read);
+  // PONS keeps its chart at 3%; under 1% there is none, unless the main pool is one that is read.
+  const pons = cover([listed(P1, ETH, "ETH", 30), listed("0xaa", USDG, "USDG", 970)]);
+  assert.deepEqual([pons.percent, tooLittle(pons), tooLittle(pons, 12), tooLittle(pons, 0)], [3, false, false, true]);
+  const thin = cover([listed(P1, ETH, "ETH", 5), listed("0xaa", USDG, "USDG", 995)]);
+  assert.deepEqual([thin.percent, tooLittle(thin)], [0.5, true]);
+  assert.match(refusal(thin, "ABC").body.message, /0\.5% of its volume/);
+  const many = cover([listed(P1, ETH, "ETH", 9), ...Array.from({ length: 200 }, (_, i) => listed(`0x${i}a`, USDG, "USDG", 8))]);
+  assert.deepEqual([many.percent < 1, many.main, tooLittle(many, 0)], [true, null, false], "its main pool is read");
+  // A quiet day: the deepest pool is the main one. Pools where the token is the other side say nothing of its trading.
+  const quiet = cover([listed(P1, ETH, "ETH", 0, { liquidity: { usd: 5 } }), listed("0xbb", NVDA, "NVDA", 0, { liquidity: { usd: 22_000 } }), { ...listed("0xdd", TOKEN, "TOK", 9e9), baseToken: { address: TOK2 } }]);
+  assert.deepEqual([quiet.percent, quiet.main.paired_with, quiet.notRead.length, tooLittle(quiet), tooLittle(quiet, 0), tooLittle(quiet, 3)], [null, "NVDA", 1, false, true, false]);
+  assert.equal(coverNotes(cover([]), true).length, 0);
+  assert.equal(coverNotes(quiet, false).length, 2);
+});
+
+test("where a token trades is asked once in five minutes, and again when it couldn't be listed", async () => {
+  let asked = 0;
+  const at = (now, pairs) => tradingOf("0xabc", { now, pairsOf: async () => (asked++, pairs), pairOf: async () => null });
+  assert.equal((await at(1_000, null)).pairs, null);
+  assert.deepEqual((await at(1_000, [])).pairs, []);
+  assert.deepEqual((await at(200_000, null)).pairs, []);
+  assert.equal(asked, 2);
+  assert.equal((await at(302_000, null)).pairs, null);
 });
 
 test("a run reads the pools of its own pages, never the whole list, and looks up no pool twice", async () => {

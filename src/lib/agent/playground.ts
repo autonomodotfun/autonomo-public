@@ -428,7 +428,7 @@ export const GATEWAY_USAGE: Record<string, string> = {
   "token-lookup": "/price/<token contract address>",
   "tx-explainer": "/tx/<transaction hash>",
   "wallet-portfolio": "/portfolio/<wallet address>",
-  "trader-profile": "/trader/<wallet address> (Robinhood Chain; the trades seen since the Smart Money index started, at most 30 days)",
+  "trader-profile": "/trader/<wallet address> (Robinhood Chain; the trades seen since the Smart Money index started, at most 30 days; optional: ?sort=size for the largest positions first)",
   "page-reader": "/page?url=<url-encoded https:// link>",
   "ostrapad-offer-finder": "/offers?q=<what you need done>",
   "tokyo-futuro-job-finder": "/jobs?q=<the work you're after> (optional: &min_reward=<ZENI>&max_reward=<ZENI>&sort=new|reward&limit=<1-20>&agent_id=<ERC-8004 id>)",
@@ -807,7 +807,11 @@ export function answerFrom(data: unknown): string {
         const share = (p: Record<string, any>) => (typeof p.volume_share === "number" ? ` ${Math.round(p.volume_share * 100)}%` : "");
         lines.push(`Pools: ${d.pools.map((p: Record<string, any>) => `${p.venue === "curve" ? "launchpad curve" : "Uniswap v4"} vs ${p.paired_with}${share(p)}`).join(" · ")}`);
       }
-      if (!d.coverage.complete) lines.push("Older trades are still being read: the first candles may miss some.");
+      // It also trades where the chart doesn't read: how much of it these candles hold. Otherwise older trades are missing.
+      const elsewhere = Array.isArray(d.coverage.not_read) ? (d.coverage.not_read as Record<string, any>[]).slice(0, 3).map((o) => `${o.paired_with} on ${o.exchange}`) : [];
+      const held = typeof d.coverage.volume_read_percent === "number" ? `These candles hold ${d.coverage.volume_read_percent}% of its last day's volume. ` : "";
+      if (elsewhere.length) lines.push(`${held}It also trades against ${elsewhere.join(", ")}, which isn't in here.`);
+      else if (!d.coverage.complete) lines.push("Older trades are still being read: the first candles may miss some.");
       lines.push("Data, not financial advice.");
       return lines.join("\n");
     }

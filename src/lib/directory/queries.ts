@@ -623,6 +623,8 @@ export const getAllSlugs = cachedRead(getAllSlugsFresh, "all-slugs", DAY, CATALO
 export const getProject = cache(cachedRead(getProjectFresh, "project", DAY, CATALOG_TAGS.directory));
 export const listAutonomoGateways = cachedRead(listAutonomoGatewaysFresh, "autonomo-gateways", 300, CATALOG_TAGS.gateways);
 export const getOfficialPayees = cachedRead(officialPayeesFresh, "official-payees", 300, CATALOG_TAGS.gateways);
+/** Every listed gateway with the wallet it pays: what a budget has to be able to pay (src/lib/mcp/payable.ts). */
+export const getGatewayPayees = cachedRead(listedHolders, "gateway-payees", 300, CATALOG_TAGS.gateways);
 /** Track records keyed by gateway slug, refreshed hourly so page views don't keep the database awake. */
 export const getTrackRecords = cachedRead(trackRecordsFresh, "track-records", 3600, CATALOG_TAGS.gateways);
 export const getThanks = cachedRead(thanksFresh, "thanks", 3600, CATALOG_TAGS.gateways);

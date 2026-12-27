@@ -5,6 +5,16 @@ repo gets a copy of each release.
 
 ## December 27, 2026
 
+- **Token Chart says what it leaves out, and no longer sells an empty chart.** It reads Uniswap v4 pools and launchpad
+  curves against ETH, WETH or USDG. A token that traded elsewhere, such as against a Stock Token, could get a chart
+  without a single candle, marked `complete`. That is now an error, and you're not charged. When a token trades in both
+  places, the chart says how much of the last day's volume it holds (`volume_read_percent`) and where else the token
+  trades (`not_read`), and it's never marked `complete`.
+- **Trader Profile warns about old amounts, and sorts by size.** Some trades from before December 23 counted another token
+  as ETH, which made a few totals far too high. We're reading those trades again to correct them, and until that's done
+  the profile of a wallet that traded back then says so. `?sort=size` puts the largest positions first.
+- **`find_apis` offers only what your budget can pay.** In a connected app, or with an agent key, APIs that can't be paid
+  from a budget are no longer in the list. They're named below it, so you know why they're missing.
 - **Token Compare follows a token through the one it's paid in.** Some tokens trade mostly against another token instead of
   USDG or ETH. Until now they were left out of the ranking, or had no figures at all. Token Compare now quotes the whole
   way, from USDG or ETH through the token in between and back, and runs it in the sell test too. The costs count only the

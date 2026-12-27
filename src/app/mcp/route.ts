@@ -5,6 +5,7 @@ import { allowancePayer } from "@/lib/mcp/allowance-mode";
 import { allowanceEnv, parseAgentKey } from "@/lib/mcp/allowance-rules";
 import { hostedServer } from "@/lib/mcp/hosted";
 import { mcpOverLimit } from "@/lib/mcp/limit";
+import { cantPay } from "@/lib/mcp/payable";
 
 // The hosted MCP server: https://autonomo.fun/mcp, for any MCP client that takes a URL (Streamable HTTP).
 // Free tools, and paid tools paid per call by x402 over MCP and passed through to the gateway (src/lib/mcp/hosted.ts).
@@ -63,7 +64,7 @@ async function handle(request: Request) {
   }
   try {
     const allowance = key ? withFeedback(allowancePayer({ key, origin, deps: allowanceDeps() }), key) : null;
-    const server = hostedServer({ origin, allowance, keys: keysOn ? { badKey: Boolean(authorization) && !key } : null, rate: rater(key) });
+    const server = hostedServer({ origin, allowance, keys: keysOn ? { badKey: Boolean(authorization) && !key } : null, rate: rater(key), cantPay: key ? () => cantPay(key.id) : null });
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     await server.connect(transport);
     return withCors(await transport.handleRequest(request, { parsedBody: body }));

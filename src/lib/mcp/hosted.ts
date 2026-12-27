@@ -4,7 +4,9 @@ import { z } from "zod";
 import { TOKEN } from "@/lib/constants";
 import { OFFICIAL_PATHS, officialPathsText, pathMatches } from "@/lib/gateway/official-paths";
 import { decodeHeader, fail, isPaymentRequired, PAYER_HEADER, passThrough, paymentFrom, Stop, text, type PaymentRequired, type ToolResult } from "./x402-pass";
+import { listedLater, MIN_CHARGE_USDG } from "./allowance-rules";
 import { ALLOWANCE_PAGE, unpaidNote } from "./hosted-info";
+import type { CantPay } from "./payable";
 import { SCOPE } from "@/lib/connect/connect-rules";
 
 // The hosted MCP server at /mcp: reachable by URL, nothing to install.
@@ -117,8 +119,11 @@ const APP_INSTRUCTIONS =
 export const FREE_TOOLS: ReadonlySet<string> = new Set(["find_apis", "get_price"]);
 const APP_PAID_NOTE = "Paid from the user's Autonomo budget, a few cents a call; get_price shows the price for free. Nothing is charged when the API fails.";
 
-/** `app`: this is /mcp/app (see src/lib/connect). `keys` is given while agent keys are on; its badKey says the request's Authorization header isn't one. */
-export function hostedServer({ origin, fetch: doFetch = fetch, allowance = null, keys = null, app = false, rate = null }: { origin: string; fetch?: typeof fetch; allowance?: AllowancePayer | null; keys?: { badKey: boolean } | null; app?: boolean; rate?: Rater | null }) {
+/**
+ * `app`: this is /mcp/app (see src/lib/connect). `keys` is given while agent keys are on; its badKey says the request's Authorization header isn't one.
+ * `cantPay` is given where calls are paid from a budget: the APIs it can't pay, which find_apis then doesn't offer.
+ */
+export function hostedServer({ origin, fetch: doFetch = fetch, allowance = null, keys = null, app = false, rate = null, cantPay = null }: { origin: string; fetch?: typeof fetch; allowance?: AllowancePayer | null; keys?: { badKey: boolean } | null; app?: boolean; rate?: Rater | null; cantPay?: (() => Promise<CantPay>) | null }) {
   const base = origin.replace(/\/+$/, "");
 
   async function getJson<T>(url: string): Promise<T> {
@@ -213,13 +218,21 @@ export function hostedServer({ origin, fetch: doFetch = fetch, allowance = null,
       annotations: { readOnlyHint: true, openWorldHint: true },
     },
     guard(async ({ query: q = "", include_directory = false }: { query?: string; include_directory?: boolean }) => {
-      const { data } = await getJson<{ data: Gateway[] }>(`${base}/api/v1/gateways`);
+      const [{ data: listed }, refused] = await Promise.all([getJson<{ data: Gateway[] }>(`${base}/api/v1/gateways`), cantPay?.() ?? null]);
+      // Paid from a budget: an API it can't pay is named below the list instead, so nobody picks it or thinks it's gone.
+      const left = (g: Gateway) => refused !== null && (refused.get(g.slug) === "unlisted" || (g.price.usdg !== null && g.price.usdg * 1e6 < Number(MIN_CHARGE_USDG)));
+      const data = listed.filter((g) => !left(g));
       const words = q.toLowerCase().split(/[^a-z0-9$]+/).filter((w) => w.length > 1);
       const score = (g: Gateway) => words.filter((w) => `${g.slug} ${g.name} ${g.description}`.toLowerCase().includes(w)).length;
       const matches = words.length ? data.map((g) => [score(g), g] as const).filter(([s]) => s > 0).sort((a, b) => b[0] - a[0]).map(([, g]) => g) : data;
+      const leftOut = listed.filter((g) => left(g) && (!words.length || score(g) > 0)).map((g) => g.slug);
       const result: Record<string, unknown> = {
-        apis: (matches.length ? matches : data).map(({ slug, name, description, usage, price, verified }) => ({ slug, name, description, path: usage, price, verified })),
-        note: !data.length ? "No Autonomo APIs are listed right now." : matches.length || !words.length ? undefined : "No close match, so every Autonomo API is listed.",
+        apis: (matches.length ? matches : data).map(({ slug, name, description, usage, price, verified }) => ({
+          slug, name, description, path: usage, price, verified,
+          ...(refused?.get(slug) === "later" ? { needs: listedLater(base + ALLOWANCE_PAGE) } : {}),
+        })),
+        ...(leftOut.length ? { not_offered: { apis: leftOut, why: "These can't be paid from a budget yet." } } : {}),
+        note: !listed.length ? "No Autonomo APIs are listed right now." : !data.length ? undefined : matches.length || !words.length ? undefined : "No close match, so every Autonomo API is listed.",
       };
       if (include_directory && q) {
         const dir = await getJson<{ data: DirectoryProject[] }>(`${base}/api/v1/projects?q=${encodeURIComponent(q)}&limit=8`);

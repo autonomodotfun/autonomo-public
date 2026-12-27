@@ -132,7 +132,7 @@ export const BAZAAR_LISTINGS: Record<keyof typeof EXAMPLES, Listing> = {
     pathParams: { wallet: "0x992fa058ee0285461c262491626ec9f2d897436e" },
     pathParamsSchema: { properties: { wallet: { ...ADDRESS, description: "The wallet address" } }, required: ["wallet"] },
     query: {},
-    querySchema: { properties: {} },
+    querySchema: { properties: { sort: { type: "string", enum: ["recent", "size"], description: "Optional: which 20 positions come first. recent, the newest trade, when left out; size, the most dollars bought or sold" } } },
   },
   "address-profile": {
     routeTemplate: "/x/address-profile/address/:address",
@@ -172,7 +172,7 @@ export const BAZAAR_LISTINGS: Record<keyof typeof EXAMPLES, Listing> = {
   "token-chart": {
     routeTemplate: "/x/token-chart/chart/:token",
     description:
-      "Price candles of a token on Robinhood Chain, built from its trades: open, high, low, close in dollars, volume and trade count for each 1m, 5m, 15m, 1h, 4h or 1d candle, up to 500. Every Uniswap v4 pool and launchpad curve against ETH, WETH or USDG is merged by volume, each with its share; ETH trades are valued at the ETH price of their time, and dust trades under $1 far from the price are left out. Optional indicators: SMA, EMA, RSI, MACD, ATR, VWAP. Says how far back the trades are complete.",
+      "Price candles of a token on Robinhood Chain, built from its trades: open, high, low, close in dollars, volume and trade count for each 1m, 5m, 15m, 1h, 4h or 1d candle, up to 500. The Uniswap v4 pools and launchpad curves against ETH, WETH or USDG are merged by volume, each with its share; ETH trades are valued at the ETH price of their time. Optional indicators: SMA, EMA, RSI, MACD, ATR, VWAP. Says how much of the token's volume the candles hold, and where else it trades.",
     tags: ["chart", "candles", "ohlc", "indicators", "robinhood-chain"],
     ...token("The"),
     query: { interval: "1h", limit: "3", indicators: "rsi,ema20" },

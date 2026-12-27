@@ -9,6 +9,7 @@ import { allowanceDeps } from "@/lib/mcp/allowance-chain";
 import { rater, withFeedback } from "@/lib/feedback/feedback-mcp";
 import { FREE_TOOLS, hostedServer, type AllowancePayer } from "@/lib/mcp/hosted";
 import { mcpOverLimit, noteKnownKey } from "@/lib/mcp/limit";
+import { cantPay } from "@/lib/mcp/payable";
 
 // The MCP server for people: https://autonomo.fun/mcp/app, added to Claude, ChatGPT, Grok or Cursor as it is, with
 // nothing to paste. The free tools work at once. The first paid call answers 401, the app shows its Connect button, the
@@ -108,7 +109,7 @@ export async function POST(request: Request) {
       }
       allowance = payer;
     }
-    const server = hostedServer({ origin: issuer(), allowance, app: true, rate: rater(key) });
+    const server = hostedServer({ origin: issuer(), allowance, app: true, rate: rater(key), cantPay: () => cantPay(key.id ? (key.id as Hex) : null) });
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     await server.connect(transport);
     return withCors(await transport.handleRequest(request, { parsedBody: body }));

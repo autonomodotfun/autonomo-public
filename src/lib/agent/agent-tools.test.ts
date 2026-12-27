@@ -571,6 +571,9 @@ test("a chart question goes to Token Chart with the candle length and indicators
   assert.match(answer, /Data, not financial advice\.$/);
   const empty = answerFrom({ ...EXAMPLES["token-chart"], candles: [], pools: [], indicators: { rsi: [] }, coverage: { first_trade: null, complete: false } });
   assert.match(empty, /\nNo trades in this window\.\nRSI needs more history\nOlder trades are still being read/);
+  const partly = answerFrom({ ...EXAMPLES["token-chart"], coverage: { first_trade: null, complete: false, volume_read_percent: 3, not_read: [{ paired_with: "USDG", exchange: "aero", pools: 2, volume_24h_usd: 4_000_000 }] } });
+  assert.match(partly, /\nThese candles hold 3% of its last day's volume\. It also trades against USDG on aero, which isn't in here\.\n/);
+  assert.doesNotMatch(partly, /still being read/);
 });
 
 test("the data APIs: a wallet's checks, a Stock Token's company, U.S. macro and agency data each go to their own API", () => {

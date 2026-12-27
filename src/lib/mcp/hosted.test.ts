@@ -7,6 +7,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { checkOfficialPath, gatewayUrl, hostedServer, PAY_TOKENS, type AllowancePayer } from "./hosted";
 import { claudeCodeAddWithKey, HOSTED_TOOLS } from "./hosted-info";
+import { cantPay, type CantPay } from "./payable";
 import { PAYMENT_META, PAYMENT_RESPONSE_META } from "./x402-pass";
 
 const ORIGIN = "https://autonomo.test";
@@ -67,9 +68,9 @@ function fakeSite({ upstream = 200, reject = false }: { upstream?: number; rejec
   return { asked, doFetch };
 }
 
-async function connect(doFetch: typeof fetch, allowance: AllowancePayer | null = null, keys: { badKey: boolean } | null = null) {
+async function connect(doFetch: typeof fetch, allowance: AllowancePayer | null = null, keys: { badKey: boolean } | null = null, cantPay: (() => Promise<CantPay>) | null = null) {
   const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-  await hostedServer({ origin: ORIGIN, fetch: doFetch, allowance, keys }).connect(serverSide);
+  await hostedServer({ origin: ORIGIN, fetch: doFetch, allowance, keys, cantPay }).connect(serverSide);
   const client = new Client({ name: "test", version: "1" });
   await client.connect(clientSide);
   return client;
@@ -132,6 +133,36 @@ test("find_apis ranks matches and falls back to the whole list", async () => {
   assert.match(miss.note, /No close match/);
   const wide = answer(await client.callTool({ name: "find_apis", arguments: { query: "weather", include_directory: true } }));
   assert.equal(wide.directory[0].page, `${ORIGIN}/projects/weather`);
+});
+
+test("find_apis for a budget: an API it can't pay is named, not offered", async () => {
+  const find = async (refused: [string, "later" | "unlisted"][], query = "") =>
+    answer(await (await connect(fakeSite().doFetch, null, null, async () => new Map(refused))).callTool({ name: "find_apis", arguments: { query } }));
+  // gas-now costs less than a budget's smallest charge, so it is never offered there.
+  const all = await find([]);
+  assert.deepEqual(all.apis.map((a: { slug: string }) => a.slug), ["token-risk"]);
+  assert.deepEqual(all.not_offered, { apis: ["gas-now"], why: "These can't be paid from a budget yet." });
+  // Asked for by name: said, and the rest offered.
+  const asked = await find([["token-risk", "unlisted"]], "is this token a rug");
+  assert.deepEqual([asked.apis.length, asked.not_offered.apis, asked.note], [0, ["token-risk"], undefined]);
+  assert.equal((await find([], "rug")).not_offered, undefined, "only those that fit the question");
+  const later = await find([["token-risk", "later"]]);
+  assert.match(later.apis[0].needs, /mcp\/allowance/);
+  // Paid by x402, with no budget: everything is offered, as before.
+  const open = answer(await (await connect(fakeSite().doFetch)).callTool({ name: "find_apis", arguments: {} }));
+  assert.deepEqual([open.apis.length, open.not_offered], [2, undefined]);
+});
+
+test("what a budget can't pay: asked once per payee, kept five minutes, and nothing when it can't be read", async () => {
+  const asked: string[] = [];
+  const rows = [{ slug: "a", holder: "0xAA" }, { slug: "b", holder: "0xaa" }, { slug: "c", holder: "0xbb" }, { slug: "d", holder: "0xcc" }];
+  const states = { "0xaa": "payable", "0xbb": "unlisted", "0xcc": "later" } as const;
+  const deps = (now: number, payees = async () => rows) => ({ payees, now: () => now, payee: async (_: string, r: string) => (asked.push(r), states[r as keyof typeof states]) });
+  assert.deepEqual([...(await cantPay("0x01", deps(0)))], [["c", "unlisted"], ["d", "later"]]);
+  assert.deepEqual([...(await cantPay("0x01", deps(1_000)))].length, 2);
+  assert.deepEqual(asked, ["0xaa", "0xbb", "0xcc"]);
+  assert.deepEqual([...(await cantPay(null, deps(0)))], [["c", "unlisted"]], "a new budget pays every listed payee");
+  assert.equal((await cantPay("0x02", deps(0, async () => Promise.reject(new Error("down"))))).size, 0);
 });
 
 test("get_price reads the 402 in whole tokens and sends no payment", async () => {

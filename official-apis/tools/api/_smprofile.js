@@ -23,6 +23,11 @@ export const WINDOW_DAYS = 30;
 export const MAX_POSITIONS = 20;
 export const MAX_TRADES = 20;
 export const MAX_EXEMPTIONS = 20;
+/** How `positions` can be ordered, and the 20 shown picked: the newest trade first, or the most dollars bought or sold. */
+export const SORTS = { recent: "last_trade_time desc", size: "greatest(bought_usd, sold_usd) desc, last_trade_time desc" };
+/** The last day on which a token on the way of a trade could be counted as ETH (fixed Dec 23, 2026, 05:57 UTC). The index
+ * built again since then (exchanges_since) has these trades right. */
+const WRONG_ETH_UNTIL = "2026-12-23";
 
 const DAY = 86_400;
 const low = (a) => String(a ?? "").toLowerCase();
@@ -110,9 +115,9 @@ export function staleAnswer(state, now) {
 
 /**
  * The profile of `wallet` at `now` (ms). Returns { status, body }: 200 with the profile, or 503 when the index hasn't
- * run yet or is more than STALE_SECONDS behind. `kindOf` and `facts` read the chain (stood in for by tests).
+ * run yet or is more than STALE_SECONDS behind. `sort` is one of SORTS. `kindOf` and `facts` read the chain (stood in for by tests).
  */
-export async function traderProfile(db, wallet, { now = Date.now(), kindOf = kindFromChain, facts = tokenFacts } = {}) {
+export async function traderProfile(db, wallet, { now = Date.now(), sort = "recent", kindOf = kindFromChain, facts = tokenFacts } = {}) {
   const w = low(wallet);
   const state = await indexState(db);
   const stale = staleAnswer(state, now);
@@ -126,7 +131,7 @@ export async function traderProfile(db, wallet, { now = Date.now(), kindOf = kin
     db.query(
       `select count(distinct token)::int as tokens, coalesce(sum(buys), 0)::int as buys, coalesce(sum(sells), 0)::int as sells,
          coalesce(sum(bought_usd), 0) as bought_usd, coalesce(sum(sold_usd), 0) as sold_usd, coalesce(sum(bought_eth), 0) as bought_eth,
-         coalesce(sum(sold_eth), 0) as sold_eth, count(distinct day)::int as active_days,
+         coalesce(sum(sold_eth), 0) as sold_eth, count(distinct day)::int as active_days, min(day)::text as first_day,
          coalesce(sum(realized_usd) filter (where ${NOT_EXEMPTED("d")}), 0) as realized_usd,
          coalesce(sum(realized_eth) filter (where ${NOT_EXEMPTED("d")}), 0) as realized_eth,
          coalesce(sum(realized_usd) filter (where not ${NOT_EXEMPTED("d")}), 0) as exempt_usd,
@@ -140,7 +145,7 @@ export async function traderProfile(db, wallet, { now = Date.now(), kindOf = kin
     db.query(
       `select token, bought_tokens, bought_usd, bought_eth, sold_tokens, sold_usd, sold_eth, realized_usd, realized_eth, open_tokens, open_cost_usd,
          open_cost_eth, sold_unbought_tokens, buys, sells, first_buy_time, last_trade_time, closed_time
-       from sm_positions where wallet = $1 and last_trade_time >= $2 order by last_trade_time desc limit $3`,
+       from sm_positions where wallet = $1 and last_trade_time >= $2 order by ${SORTS[sort] ?? SORTS.recent} limit $3`,
       [w, from, MAX_POSITIONS],
     ),
     db.query(
@@ -247,6 +252,9 @@ export async function traderProfile(db, wallet, { now = Date.now(), kindOf = kin
     },
     labels: state.launches && (insider ? [{ label: "launch_insider", since: iso(chosen[INSIDER_LAUNCHES - 1].time), launches: chosen.length }] : []),
     notes: [
+      ...(state.exchanges === null && t.first_day !== null && t.first_day <= WRONG_ETH_UNTIL
+        ? ["Dollar and ETH amounts from before Dec 23, 2026 can be far too high here: in some trades another token was counted as ETH. We are reading those trades again to correct them, and this note goes away once that is done."]
+        : []),
       `Covers ${iso(from).slice(0, 10)} on: the index starts on the day it was switched on and keeps at most ${WINDOW_DAYS} days of stats. Single trades are kept 7 days.`,
       "Gains count only tokens the index saw this wallet buy. Tokens that arrived another way, or were bought before indexed_since or on an exchange that isn't read, add nothing (sold_unbought_tokens).",
       readsNote(state),

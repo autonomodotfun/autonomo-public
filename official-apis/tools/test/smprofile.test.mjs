@@ -76,6 +76,26 @@ test("a wallet's record: totals, closed and open positions, recent trades", asyn
   assert.ok(body.notes.some((x) => /checked/.test(x)));
 });
 
+test("positions by size, and the note on amounts from before the fix, gone once the index is built again", async () => {
+  const db = await filled();
+  const read = async (sort) => (await traderProfile(db, ALICE, { now: NOW, sort, kindOf: noChain, facts })).body;
+  assert.deepEqual((await read("recent")).positions.map((p) => p.symbol), ["OTH", "TOK"]);
+  assert.deepEqual((await read("size")).positions.map((p) => p.symbol), ["TOK", "OTH"]);
+  const wrong = /another token was counted as ETH/;
+  assert.match((await read("recent")).notes[0], wrong);
+  await db.tx([setSmState("exchanges_since", DAY)]);
+  assert.ok(!(await read("recent")).notes.some((x) => wrong.test(x)));
+});
+
+test("a wallet that only traded since the fix has no note on wrong amounts", async () => {
+  const db = await memoryDb();
+  const later = 1_798_070_400; // 2026-12-24 00:00 UTC
+  await db.tx([...(await pageWrites(db, [trade({ time: later + 60 })])), setSmState("indexed_since", DAY), setSmState("indexed_to", later + 120)]);
+  const { body } = await traderProfile(db, ALICE, { now: (later + 180) * 1000, kindOf: async () => "wallet", facts });
+  assert.equal(body.stats.trades, 1);
+  assert.ok(!body.notes.some((x) => /counted as ETH/.test(x)));
+});
+
 test("a contract: its trades listed, no positions or stats", async () => {
   const db = await filled();
   const { status, body } = await traderProfile(db, CONTRACT, { now: NOW, kindOf: noChain, facts });

@@ -8,11 +8,15 @@
 // The candles come from Token Chart's own index of the chain's trades (_chartindex.js, kept by the cron in
 // chart-index.js), plus the blocks since its last run, read here, so the newest candle is current. A pool's older
 // trades are read back the first time a chart reaches that far; until they are all in, coverage.complete is false.
+// It is false too when the token trades in pools the index doesn't read: coverage.not_read names them, and
+// coverage.volume_read_percent says how much of the last 24 hours' volume the candles hold (_chartcover.js).
 //
 // Charged only when it answers: bad input is a 400 before any read; no token is a 404 `not_found`, a token with no pool
-// or curve a 404 `no_pool`; a source that can't be read is a 503 with Retry-After.
+// or curve a 404 `no_pool`, one whose main pool isn't read and that hardly trades in the others a 404 `main_pool_unread`,
+// one without a single candle a 404 `no_trades`; a source that can't be read is a 503 with Retry-After.
 
 import { addLater, bucket, candlesOf, indicatorsFor, indicatorsOf, intervalOf, INTERVALS, iso, limitOf, mergePools, rollUp, sig, TABLES, validFrom, warmUp } from "./_chart.js";
+import { coverNotes, coverOf, refusal, tooLittle, tradingOf } from "./_chartcover.js";
 import { backfill, launchPools, resolveV4, tail, withDecimals } from "./_chartindex.js";
 import { addPools, discoveredAt, ensureSchema, getState, neonDb, poolsOfToken, PRICED, readChart, retryPending, setDiscovered, want } from "./_chartstore.js";
 import { readToken, NOT_TOKENS } from "./_depth.js";
@@ -75,12 +79,25 @@ const whole = (p) => p.createdBlock !== null && p.historyFrom <= p.createdBlock;
 const covers = (p, block) => p.historyFrom <= block || whole(p);
 
 /** One chart: { status, body }. */
-export async function chartFor(db, { token, interval, limit, names, now = Date.now(), backfillMs = BACKFILL_MS, discover = discoverPools }) {
+export async function chartFor(db, { token, interval, limit, names, now = Date.now(), backfillMs = BACKFILL_MS, discover = discoverPools, trading = tradingOf }) {
   await ensureSchema(db);
-  const latest = await rh.getBlockNumber();
+  const [latest, traded] = await Promise.all([rh.getBlockNumber(), trading(token)]);
   const found = await poolsFor(db, token, latest, now, discover);
   if (!found.pools) return found;
   let { pools } = found;
+
+  // Refused before anything more is read when the token's trading is elsewhere.
+  const cover = coverOf(traded, token, new Set(pools.map((p) => p.id)));
+  const refuse = async () => {
+    // A later try may answer: with the list of its pools, or once its main one has been added.
+    if (traded.pairs === null) return unavailable("Couldn't read this token's pools right now. Try again in a moment.");
+    if (cover.main.coming) {
+      await db.query(...setDiscovered(token, 0));
+      return unavailable("Token Chart is still adding this token's main pool. Try again in a few minutes.");
+    }
+    return refusal(cover, (await tokenMeta(token)).symbol);
+  };
+  if (tooLittle(cover)) return refuse();
 
   const { seconds, table } = INTERVALS[interval];
   const nowSec = Math.floor(now / 1000);
@@ -119,7 +136,7 @@ export async function chartFor(db, { token, interval, limit, names, now = Date.n
 
   // Indicators over the whole series, warm-up included. When the series doesn't start at the token's first trade (older
   // history isn't all read yet), values without their full warm-up are left out: a longer history would change them.
-  const complete = pools.every((p) => covers(p, fromBlock));
+  const reached = pools.every((p) => covers(p, fromBlock));
   const fromTheStart = stored.seed === null && pools.every(whole);
   const all = indicatorsFor(names, series, seconds);
   if (!fromTheStart) {
@@ -130,6 +147,11 @@ export async function chartFor(db, { token, interval, limit, names, now = Date.n
   }
   const skip = Math.max(0, series.length - limit);
   const candles = series.slice(skip);
+  const trades = candles.reduce((n, c) => n + c.trades, 0);
+  // Not one trade to show: nothing is sold. While older ones are still being read, that says nothing about the token.
+  if (!trades && !reached) return unavailable("Token Chart is still reading this token's older trades. Try again in a few minutes.");
+  if (tooLittle(cover, trades)) return refuse();
+  if (!candles.length) return { status: 404, body: { error: "no_trades", message: "Token Chart hasn't seen a trade of this token in this window." } };
   const indicators = Object.fromEntries(names.map((name) => [name, all[name].slice(skip).map((v) => (v === null || typeof v === "number" ? sig(v) : { macd: sig(v.macd), signal: sig(v.signal), histogram: sig(v.histogram) }))]));
 
   const shown = candles.length ? candles[0].t : last;
@@ -138,6 +160,7 @@ export async function chartFor(db, { token, interval, limit, names, now = Date.n
   const total = [...volumes.values()].reduce((a, b) => a + b, 0);
   const info = await tokenMeta(token);
   const firsts = pools.map((p) => p.firstTrade).filter((t) => t !== null);
+  const notes = coverNotes(cover, reached);
 
   return {
     status: 200,
@@ -159,9 +182,12 @@ export async function chartFor(db, { token, interval, limit, names, now = Date.n
         .sort((a, b) => b.volume_usd - a.volume_usd),
       indicators,
       coverage: {
-        first_trade: pools.every(whole) && firsts.length ? iso(Math.min(...firsts)) : null,
-        complete,
-        ...(complete ? {} : { note: "Older trades of this token are still being read: the first candles may miss some. Ask again in a few minutes." }),
+        // The first trade of all is known only when no pool is left out.
+        first_trade: cover.notRead?.length === 0 && pools.every(whole) && firsts.length ? iso(Math.min(...firsts)) : null,
+        complete: !notes.length,
+        volume_read_percent: cover.percent,
+        not_read: cover.notRead,
+        ...(notes.length ? { note: notes.join(" ") } : {}),
       },
     },
   };
