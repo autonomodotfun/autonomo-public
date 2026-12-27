@@ -247,7 +247,8 @@ export const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 export const keyName = (keyHash: string) => `…${keyHash.slice(-4)}`;
 
 export function walletError(e: unknown) {
-  const code = (e as { code?: number }).code;
-  return code === 4001 ? "Rejected in your wallet." : e instanceof Error ? e.message : "That didn't work.";
+  // 5000: the same refusal, from a wallet connected through WalletConnect. Its errors aren't always an Error.
+  const { code, message } = (e ?? {}) as { code?: number; message?: unknown };
+  return code === 4001 || code === 5000 ? "Rejected in your wallet." : typeof message === "string" && message ? message : "That didn't work.";
 }
 

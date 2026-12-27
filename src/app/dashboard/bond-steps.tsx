@@ -7,6 +7,10 @@ import { formatUnits, parseUnits } from "viem";
 import { CopyButton } from "@/components/copy-button";
 import { cancelWithdrawCall, depositCalls, requestWithdrawCall, withdrawCall, withdrawReadyIfAsked, type BondCall } from "@/lib/trust/bond-rules";
 import { TOKEN } from "@/lib/constants";
+import { onRobinhood } from "@/lib/wallet-chain";
+
+// Other pages take it from here.
+export { onRobinhood };
 
 // The dashboard's bond actions. A Safe (or any wallet that isn't the sign-in wallet) gets the exact transactions to
 // send itself. A sign-in wallet that is also the paid wallet can send them from here: the wallet shows each one and
@@ -37,7 +41,6 @@ export type BondStepsProps = {
 };
 
 const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
-const CHAIN_HEX = `0x${TOKEN.chainId.toString(16)}`;
 
 /** For a paid wallet that can't send from this page: a Safe, or a wallet other than the sign-in wallet. */
 export function BondStepsManual(props: BondStepsProps & { safe: boolean }) {
@@ -69,27 +72,6 @@ export function BondStepsPrivy(props: BondStepsProps) {
     return { provider: eth, account };
   };
   return <BondSteps {...props} connect={connect} />;
-}
-
-export async function onRobinhood(provider: Eip1193) {
-  if (((await provider.request({ method: "eth_chainId" })) as string).toLowerCase() === CHAIN_HEX) return;
-  try {
-    await provider.request({ method: "wallet_switchEthereumChain", params: [{ chainId: CHAIN_HEX }] });
-  } catch (e) {
-    if ((e as { code?: number }).code !== 4902) throw e;
-    await provider.request({
-      method: "wallet_addEthereumChain",
-      params: [
-        {
-          chainId: CHAIN_HEX,
-          chainName: TOKEN.chainName,
-          nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
-          rpcUrls: [TOKEN.rpcUrl],
-          blockExplorerUrls: [TOKEN.explorer],
-        },
-      ],
-    });
-  }
 }
 
 /** Waits until a transaction is in a block, and throws if it failed. */

@@ -3,6 +3,12 @@
 What shipped on [autonomo.fun](https://autonomo.fun), newest first. Development happens in a private repo; this
 repo gets a copy of each release.
 
+## December 27, 2026
+
+- **Phone wallets work on the Connect page again.** With a wallet app linked through WalletConnect, such as Uniswap Wallet
+  on an iPhone, "Allow Claude" stopped with an error. Closing a budget and making an agent key had the same problem. A
+  wallet that was connected without Robinhood Chain now says what to do.
+
 ## December 26, 2026
 
 - **Pick any budget when you connect an AI app.** The page that Claude, ChatGPT, Grok or Cursor sends you to now lets you

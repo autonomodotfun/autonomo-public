@@ -4,6 +4,8 @@ import { useState } from "react";
 import { getAddress } from "viem";
 import { createSiweMessage, generateSiweNonce } from "viem/siwe";
 import { BOUNDS, DEFAULT_SETTINGS, STYLES, type Kind, type Settings, type StyleId } from "@/lib/arena/arena";
+import { TOKEN } from "@/lib/constants";
+import { walletChain } from "@/lib/wallet-chain";
 import { BuyPack } from "./buy-pack";
 
 type Eip1193 = { request(args: { method: string; params?: unknown[] }): Promise<unknown> };
@@ -66,7 +68,7 @@ export function EnterArena({ open, packs }: { open: boolean; packs: boolean }) {
     setError(null);
     setDone(null);
     try {
-      const chainId = parseInt((await eth.request({ method: "eth_chainId" })) as string, 16);
+      const chainId = (await walletChain(eth)) ?? TOKEN.chainId;
       const message = createSiweMessage({
         address: getAddress(account),
         chainId,

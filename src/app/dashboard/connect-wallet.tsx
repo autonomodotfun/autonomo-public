@@ -4,6 +4,8 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { getAddress } from "viem";
 import { createSiweMessage } from "viem/siwe";
+import { TOKEN } from "@/lib/constants";
+import { walletChain } from "@/lib/wallet-chain";
 
 type Eip1193 = { request(args: { method: string; params?: unknown[] }): Promise<unknown> };
 
@@ -27,7 +29,7 @@ export function ConnectWallet() {
     setError(null);
     try {
       const [account] = (await eth.request({ method: "eth_requestAccounts" })) as string[];
-      const chainId = parseInt((await eth.request({ method: "eth_chainId" })) as string, 16);
+      const chainId = (await walletChain(eth)) ?? TOKEN.chainId;
       const { nonce } = (await fetch("/api/auth/nonce", { cache: "no-store" }).then((r) => r.json())) as { nonce: string };
       const message = createSiweMessage({
         address: getAddress(account),
