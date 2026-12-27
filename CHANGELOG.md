@@ -8,6 +8,8 @@ repo gets a copy of each release.
 - **Phone wallets work on the Connect page again.** With a wallet app linked through WalletConnect, such as Uniswap Wallet
   on an iPhone, "Allow Claude" stopped with an error. Closing a budget and making an agent key had the same problem. A
   wallet that was connected without Robinhood Chain now says what to do.
+- **Holder quota: calls sent together are counted one by one.** A wallet's calls for the day now come to the same number
+  however many arrive at the same moment.
 
 ## December 26, 2026
 

@@ -1,4 +1,5 @@
-import { sql } from "drizzle-orm";
+import { sql, type SQL } from "drizzle-orm";
+import type { PgliteDatabase } from "drizzle-orm/pglite";
 import type { DB } from "@/db";
 import { QUOTA_MAX_AGENTS, type QuotaRefusal } from "@/lib/quota/quota-rules";
 
@@ -9,6 +10,27 @@ import { QUOTA_MAX_AGENTS, type QuotaRefusal } from "@/lib/quota/quota-rules";
 
 const rowsOf = <T>(result: unknown) => ("rows" in (result as object) ? (result as { rows: T[] }).rows : (result as T[]));
 
+/** How long a count waits for its turn. One takes some milliseconds. */
+const COUNT_WAIT = "5s";
+
+/**
+ * Runs a holder's count while no other count of this holder runs, on any server. Two statements that run in the same
+ * instant don't see each other's rows, so without this both could take the last call. The database holds the lock, for
+ * the length of one transaction: the count starts once the one before it is written, and nothing is left behind by one
+ * that fails. Throws when its turn doesn't come in COUNT_WAIT: then the call isn't served from the quota.
+ */
+async function countAlone(db: DB, holder: string, count: SQL): Promise<unknown> {
+  const wait = sql`select set_config('lock_timeout', ${COUNT_WAIT}, true)`;
+  const lock = sql`select pg_advisory_xact_lock(hashtextextended(${`quota_count:${holder}`}, 0))`;
+  // Neon takes a transaction as one request with all its statements; the local database has no batch.
+  if (typeof db.batch === "function") return (await db.batch([db.execute(wait), db.execute(lock), db.execute(count)]))[2];
+  return (db as unknown as PgliteDatabase).transaction(async (tx) => {
+    await tx.execute(wait);
+    await tx.execute(lock);
+    return tx.execute(count);
+  });
+}
+
 export type QuotaTake =
   | { ok: true; id: number; used: number }
   /** unlinked: the agent's link was removed since its pass was given; the pass no longer counts. */
@@ -17,9 +39,10 @@ export type QuotaTake =
 /**
  * Takes a call from a holder's quota for `day`, if the holder has as many calls left as it counts for (`weight`), the
  * day's pool has room for its price and, when `floatAtomic` is given, so does the float that pays for quota calls once
- * what it already owes is taken off. A `caller` other than the holder must still be one of its linked agents. One
- * statement counts and writes, so a burst of calls can't go past a limit by more than the calls that run in the very
- * same instant. `used` is the calls the holder used that day, this one's weight included when it was taken.
+ * what it already owes is taken off. A `caller` other than the holder must still be one of its linked agents. A holder's
+ * calls are counted one after the other (countAlone), so a burst can't go past its calls; the pool and the float, which
+ * all holders share, can be passed by the few calls of different holders that run in the very same instant. `used` is
+ * the calls the holder used that day, this one's weight included when it was taken.
  */
 export async function takeQuotaCall(
   db: DB,
@@ -41,7 +64,7 @@ export async function takeQuotaCall(
   const price = c.priceAtomic.toString();
   const float = c.floatAtomic == null ? null : c.floatAtomic.toString();
   const rows = rowsOf<{ id: number | null; used: number; linked: boolean; spent: string }>(
-    await db.execute(sql`
+    await countAlone(db, holder, sql`
       with counts as (
         select
           (select coalesce(sum(weight), 0)::int from quota_calls where day = ${c.day}::date and holder = ${holder}) as used,

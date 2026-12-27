@@ -6,6 +6,7 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { test } from "node:test";
+import { PgDialect } from "drizzle-orm/pg-core";
 import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { schema, type DB } from "@/db";
@@ -239,8 +240,8 @@ test("a dearer call takes as many calls as it counts for, if that many are left"
   );
 });
 
-// PGlite runs one statement at a time. On Neon, two calls in the very same instant can both see the last call free and
-// both take it: the overshoot is bounded by the calls that run in that instant, worth cents.
+// PGlite runs one statement at a time, so this holds here with or without the holder's lock: the test after it checks that
+// the lock is there. On a Postgres with many connections, only the lock makes it hold.
 test("calls sent together stop at the quota", async () => {
   const db = await testDb();
   const g = await gateway(db);
@@ -252,6 +253,38 @@ test("calls sent together stop at the quota", async () => {
   );
   assert.equal(results.filter((r) => r.ok).length, 10);
   assert.equal(await quotaUsed(db, holder, "2026-11-05"), 10);
+});
+
+test("a count first takes its holder's lock, in the same transaction, on the live database as on the local one", async () => {
+  const db = await testDb();
+  const g = await gateway(db);
+  const holder = wallet();
+  const written = (q: unknown) => new PgDialect().sqlToQuery(q as never);
+  const take = (on: unknown, who: string) => takeQuotaCall(on as DB, { gatewayId: g.id, holder: who, caller: who, day: "2026-11-06", priceAtomic: 5_000n, weight: 1, calls: 1, poolAtomic: 20_000_000n });
+  const check = (sent: ReturnType<typeof written>[], who: string) => {
+    assert.equal(sent.length, 3);
+    assert.match(sent[0].sql, /set_config\('lock_timeout'/);
+    assert.match(sent[1].sql, /pg_advisory_xact_lock/);
+    assert.deepEqual(sent[1].params, [`quota_count:${who.toLowerCase()}`], "the holder's own, however the address is written");
+    assert.match(sent[2].sql, /insert into quota_calls/);
+  };
+
+  // Neon: one batch, which it runs as one transaction, and the count's answer is read from it.
+  const batches: ReturnType<typeof written>[][] = [];
+  const neon = { execute: (q: unknown) => written(q), batch: async (all: ReturnType<typeof written>[]) => (batches.push(all), [{ rows: [] }, { rows: [] }, { rows: [{ id: 7, used: 0, linked: true, spent: "0" }] }]) };
+  assert.deepEqual(await take(neon, holder.toUpperCase().replace("0X", "0x")), { ok: true, id: 7, used: 1 });
+  assert.equal(batches.length, 1);
+  check(batches[0], holder);
+
+  // The local one: a transaction, with nothing outside it.
+  const inside: ReturnType<typeof written>[] = [];
+  const local = {
+    transaction: (run: (tx: unknown) => Promise<unknown>) =>
+      (db as unknown as { transaction(f: (tx: DB) => Promise<unknown>): Promise<unknown> }).transaction((tx) => run({ execute: (q: never) => (inside.push(written(q)), tx.execute(q)) })),
+  };
+  assert.deepEqual([(await take(local, holder)).ok, (await take(local, holder)).ok], [true, false]);
+  check(inside.slice(0, 3), holder);
+  assert.equal(inside.length, 6);
 });
 
 // ---------- a call through the gateway's quota step ----------
