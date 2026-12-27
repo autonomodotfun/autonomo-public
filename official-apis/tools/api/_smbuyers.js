@@ -30,6 +30,7 @@ import { multicall } from "./_chartindex.js";
 import { FACTORY, FACTORY_V3, USDG, WETH } from "./_lib.js";
 import { ETH, fetchPairs } from "./_pools.js";
 import { smClient } from "./_smindex.js";
+import { READ_EXCHANGES } from "./_smpools.js";
 import { amount, eth, indexState, iso, readsNote, staleAnswer, stocksAmong, unpricedNote, usd } from "./_smprofile.js";
 import { INSIDER_LAUNCHES } from "./_smstore.js";
 
@@ -54,12 +55,12 @@ const parsed = (v) => (typeof v === "string" ? JSON.parse(v) : v);
 const share = (part, all) => (all > 0 ? Math.round((1000 * part) / all) / 10 : null);
 
 /**
- * Which of a token's pools the index reads, from DexScreener's list (`pairs`, up to 30 pools): Uniswap v4 pools against ETH,
- * WETH, USDG or a Stock Token (`stocks`, addresses). Returns { volume_percent, not_read }: the share of the listed pools'
+ * Which of a token's pools the index reads, from DexScreener's list (`pairs`, up to 30 pools): those against ETH, WETH, USDG
+ * or a Stock Token (`stocks`, addresses) on Uniswap v4, and on the exchanges of _smpools.js when it reads them (`exchanges`). Returns { volume_percent, not_read }: the share of the listed pools'
  * last 24 hours of volume that is read (null when they had none), and the others by exchange, busiest first. Null when
  * DexScreener didn't answer: unknown, never "all read".
  */
-export function poolsRead(pairs, token, stocks = new Set()) {
+export function poolsRead(pairs, token, stocks = new Set(), exchanges = false) {
   if (!Array.isArray(pairs)) return null;
   const others = new Map();
   let [all, read] = [0, 0];
@@ -70,12 +71,12 @@ export function poolsRead(pairs, token, stocks = new Set()) {
     const volume = Number(p.volume?.h24) || 0;
     all += volume;
     const version = (p.labels ?? []).find((l) => /^v\d+$/.test(l)) ?? null;
-    if (p.dexId === "uniswap" && version === "v4" && (paid === ETH || paid === WETH || paid === USDG || stocks.has(paid))) {
+    // An exchange DexScreener has no name for comes with its factory's address.
+    const exchange = [p.dexId, version].filter(Boolean).join(" ") || "unknown";
+    if ((exchange === "uniswap v4" || (exchanges && READ_EXCHANGES.has(low(exchange)))) && (paid === ETH || paid === WETH || paid === USDG || stocks.has(paid))) {
       read += volume;
       continue;
     }
-    // An exchange DexScreener has no name for comes with its factory's address.
-    const exchange = [p.dexId, version].filter(Boolean).join(" ") || "unknown";
     const o = others.get(exchange) ?? { exchange, pools: 0, volume_24h_usd: 0 };
     others.set(exchange, { ...o, pools: o.pools + 1, volume_24h_usd: o.volume_24h_usd + volume });
   }
@@ -177,7 +178,8 @@ const WINDOW_SQL = `
     select wallet, bool_and(trader_kind = 'contract') as is_contract,
       case when bool_or(trader_kind = 'smart_wallet') then 'smart_wallet' else max(trader_kind) end as kind,
       count(*) filter (where side = 1)::int as buys, count(*) filter (where side = -1)::int as sells,
-      coalesce(sum(token_amount) filter (where side = 1), 0) as bought_tokens, coalesce(sum(token_amount) filter (where side = -1), 0) as sold_tokens,
+      coalesce(sum(coalesce(wallet_amount, token_amount)) filter (where side = 1), 0) as bought_tokens,
+      coalesce(sum(coalesce(wallet_amount, token_amount)) filter (where side = -1), 0) as sold_tokens,
       coalesce(sum(usd) filter (where side = 1), 0) as bought_usd, coalesce(sum(usd) filter (where side = -1), 0) as sold_usd,
       coalesce(sum(eth) filter (where side = 1), 0) as bought_eth, coalesce(sum(eth) filter (where side = -1), 0) as sold_eth,
       min(time) as first_trade, max(time) as last_trade
@@ -219,13 +221,14 @@ export async function buyersAndSellers(db, token, { window = DEFAULT_WINDOW, now
   const stale = staleAnswer(state, now);
   if (stale) return stale;
   const listing = Promise.resolve(pairsOf(t)).catch(() => null); // asked alongside, never waited for on its own
-  const { paired, also } = await stockPaired(db, state, t);
+  // Only while such trades are read since a later day than the others: a rebuilt index reads both since its first block.
+  const { paired, also } = state.stocks > state.since ? await stockPaired(db, state, t) : { paired: null, also: null };
   const since = paired ? Math.max(state.since, state.stocks) : state.since;
   // The window ends at the last block the index has read, not now, so an hour is always a full hour.
   const from = Math.max(since, state.to - WINDOWS[window]);
   const fromHour = from - (from % 3600);
 
-  const [[seen], [got], [hours], [launch], [{ n: unpriced }]] = await Promise.all([
+  const [[seen], [got], [hours], [launch], [{ n: unpriced, paid_out, received }]] = await Promise.all([
     db.query(`select exists (select 1 from sm_token_hourly where token = $1) or exists (select 1 from sm_positions where token = $1) as yes`, [t]),
     db.query(WINDOW_SQL, [t, from, MAX_LISTED, INSIDER_LAUNCHES, MAX_CHECKED]),
     db.query(
@@ -235,7 +238,12 @@ export async function buyersAndSellers(db, token, { window = DEFAULT_WINDOW, now
       [t, fromHour],
     ),
     db.query(`select min(time) as time, min(tx) as tx, count(*) filter (where chosen)::int as chosen, count(*) filter (where not chosen)::int as own from sm_exemptions where token = $1`, [t]),
-    db.query(`select count(*)::int as n from sm_trades where token = $1 and time >= $2 and usd is null`, [t, from]),
+    db.query(
+      `select count(*) filter (where usd is null)::int as n, coalesce(sum(token_amount) filter (where side = 1), 0) as paid_out,
+         coalesce(sum(coalesce(wallet_amount, token_amount)) filter (where side = 1), 0) as received
+       from sm_trades where token = $1 and time >= $2`,
+      [t, from],
+    ),
   ]);
   if (!seen.yes) {
     const pair = await pairOf(t);
@@ -280,10 +288,11 @@ export async function buyersAndSellers(db, token, { window = DEFAULT_WINDOW, now
         )[0]
       : null;
 
+  const keptOnBuys = Number(paid_out) > 0 ? Math.round((1 - Number(received) / Number(paid_out)) * 1_000) / 10 : 0;
   // Has everything this token traded been read? Only when its launch was, and every pool it has is one the index reads.
   const pairs = await listing;
   const quoted = await stocksAmong(db, state, [...new Set((pairs ?? []).flatMap((p) => [p.baseToken?.address, p.quoteToken?.address]).map(low))].filter((a) => a !== t));
-  const pools = poolsRead(pairs, t, new Set(quoted.keys()));
+  const pools = poolsRead(pairs, t, new Set(quoted.keys()), state.exchanges !== null);
   // Against a Stock Token trades are read since a later day, whatever else the token trades against.
   const allSince = also || quoted.size ? Math.max(since, state.stocks) : since;
   const unread = [
@@ -410,6 +419,7 @@ export async function buyersAndSellers(db, token, { window = DEFAULT_WINDOW, now
       ...(paired ? [`This token is paired with ${paired.symbol}, a Stock Token, so indexed_since here is the day such trades began to be read.`] : []),
       ...(also ? [`It also trades against ${also.symbol}, a Stock Token: those trades are read only since ${iso(state.stocks)}.`] : []),
       ...(unpriced ? [unpricedNote(unpriced, "in this window")] : []),
+      ...(keptOnBuys >= 0.1 ? [`About ${keptOnBuys}% of what the pools paid out on buys didn't reach the buyers: the token's pool, or a router, keeps a part of each buy. Token amounts here are what the wallets got and gave.`] : []),
       "Trades are read, transfers aren't followed. new_buyer means the first buy the index saw by that wallet, since indexed_since.",
       ...(whole ? [] : [`new_buyer, new_buyers and sold_unbought_tokens are null where they can't be known: ${unread.join("; ")}. A wallet may have bought earlier, or there.`]),
       held

@@ -7,8 +7,10 @@
 //    made every trade in it. With several, each trade goes to the account that received (a buy) or paid (a sell) the token.
 // 2. Otherwise whoever ended the transaction with the token (a buy) or without it (a sell), as the Tx Explainer reads it
 //    (v4Trades), passing over pools and routers on the way.
-// 3. That address must hold at least 90% of what the pool paid out or took in; otherwise the trade has no trader and
-//    counts in the token's volume only.
+// 3. That address must hold at least 90% of what the pool paid out or took in (all the token's pools together, when the
+//    transaction traded in several); otherwise the trade has no trader and counts in the token's volume only.
+// 4. A trader's own amount is what it ended up with or parted with (`walletAmount`), split over the pools by what each
+//    traded: a pool's hook or a router may keep a part. The pool's amount stays the trade's, for its price and volume.
 // Trades are against ETH, WETH, USDG or one of Robinhood's Stock Tokens (`stocks`). A pool with ETH, WETH or USDG on both
 // sides isn't a token trade, and neither is one between two Stock Tokens. A Stock Token against ETH or USDG is a trade
 // of the Stock Token. Bought only to pay for something else in the same transaction, it is a step on the way: it counts
@@ -16,6 +18,7 @@
 
 import { CURVE_BUY, CURVE_SELL, POOL_MANAGER } from "./_chart.js";
 import { addr, TRANSFER, USDG, WETH, words } from "./_lib.js";
+import { poolsHere, poolTrades } from "./_smpools.js";
 import { isBurnAddress, v4Trades } from "./_txfacts.js";
 
 /** UserOperationEvent(bytes32 indexed userOpHash, address indexed sender, address indexed paymaster, …) */
@@ -63,12 +66,12 @@ const share = (part, whole) => (whole > 0n ? Number((part * 10_000n) / whole) / 
 
 /**
  * The trades of one transaction. `logs` are its logs that matter here: the PoolManager's Swap events, the curves' Buy and
- * Sell events, Transfer events and UserOperationEvents. `curves` maps a launchpad curve to { token, quote } (only curves
+ * Sell events, the other exchanges' (_smpools.js), Transfer events and UserOperationEvents. `curves` maps a launchpad curve to { token, quote } (only curves
  * the factory lists). `skip` holds addresses known to be pools or routers. `stocks` (a Map or Set) holds the Stock Tokens,
  * `pools` the currencies of the v4 pools that are known (v4Trades).
  *
  * Returns { trades, candidates }: one row per pool traded, { tx, block, index, venue, pool, token, side, tokenAmount,
- * quote, quoteAmount, wallet, via }, amounts in base units, `wallet` null when nobody holds 90% of the flow, `via`
+ * quote, quoteAmount, wallet, via, walletAmount }, amounts in base units, `walletAmount` null when it is the pool's, `wallet` null when nobody holds 90% of the flow, `via`
  * "userop" or "flow"; and `candidates`, the addresses taken as traders, for the index to check (a pool among them
  * means reading the transaction again with it skipped).
  */
@@ -78,7 +81,7 @@ export function tradesOfTx(logs, { curves = new Map(), skip = new Set(), stocks 
   const block = Number(logs[0].blockNumber);
   // A curve traded in this transaction is where a step's Stock Token ends up, never a trader.
   const curvesHere = logs.filter((l) => l.topics?.[0] === CURVE_BUY || l.topics?.[0] === CURVE_SELL).map((l) => low(l.address));
-  const passOver = new Set([...ROUTERS, ...skip, ...curvesHere.filter((a) => curves.has(a))]);
+  const passOver = new Set([...ROUTERS, ...skip, ...curvesHere.filter((a) => curves.has(a)), ...poolsHere(logs)]);
   const net = netFlows(logs);
   const rows = [];
 
@@ -110,6 +113,23 @@ export function tradesOfTx(logs, { curves = new Map(), skip = new Set(), stocks 
     rows.push({
       tx, block, index: firstIndex.get(low(t.pool)) ?? 0, venue: "v4", pool: low(t.pool), token: tokenSide.asset, side: t.kind,
       tokenAmount: tokenSide.amount, quote, quoteAmount: quoteSide.amount, wallet: enough ? t.trader : null, via: enough ? "flow" : null,
+    });
+  }
+
+  // The other exchanges: one row per pool, the same rules.
+  for (const { venue, pool, index, gave, got } of poolTrades(logs)) {
+    const [paid, sold] = [quoteOf(gave.asset), quoteOf(got.asset)];
+    if (paid && sold) continue;
+    // Against ETH or USDG, or else against a Stock Token when exactly one side is one.
+    const buy = paid ? true : sold ? false : stocks.has(gave.asset);
+    const [tokenSide, quoteSide] = buy ? [got, gave] : [gave, got];
+    const quote = paid ?? sold ?? (stocks.has(quoteSide.asset) && !stocks.has(tokenSide.asset) ? quoteSide.asset : null);
+    if (!quote) continue;
+    const top = topHolder(net, tokenSide.asset, buy ? 1 : -1, passOver);
+    const enough = top && share(top.amount, tokenSide.amount) >= MIN_SHARE;
+    rows.push({
+      tx, block, index, venue, pool, token: tokenSide.asset, side: buy ? "buy" : "sell",
+      tokenAmount: tokenSide.amount, quote, quoteAmount: quoteSide.amount, wallet: enough ? top.address : null, via: enough ? "flow" : null,
     });
   }
 
@@ -165,7 +185,42 @@ export function tradesOfTx(logs, { curves = new Map(), skip = new Set(), stocks 
   }
 
   rows.sort((a, b) => a.index - b.index);
+  ownAmounts(rows, net);
   return { trades: rows, candidates: [...new Set(rows.filter((r) => r.via === "flow").map((r) => r.wallet))] };
+}
+
+/**
+ * Gives each trade its `walletAmount`: the wallet's own change in the token over the transaction, split over the pools it
+ * traded in by what each one traded, or null when that is what the pools say. A buy never counts more than the pools
+ * paid out, and a sale never more than a tenth above what they took in: beyond that the tokens went elsewhere. A wallet
+ * taken by the flow rule that has less than 90% of all of it isn't the trader: two buyers can share a transaction.
+ */
+function ownAmounts(rows, net) {
+  const groups = new Map();
+  for (const r of rows) {
+    r.walletAmount = null;
+    if (!r.wallet) continue;
+    const key = `${r.wallet}|${r.token}`;
+    groups.set(key, [...(groups.get(key) ?? []), r]);
+  }
+  for (const group of groups.values()) {
+    const [{ wallet, token, side }] = group;
+    if (group.some((r) => r.side !== side)) continue; // bought and sold in one transaction: only the difference shows
+    const pools = group.reduce((n, r) => n + r.tokenAmount, 0n);
+    const change = net.get(token)?.get(wallet) ?? 0n;
+    const own = side === "buy" ? change : -change;
+    if (own <= 0n || share(own, pools) < MIN_SHARE) {
+      for (const r of group) if (r.via === "flow") Object.assign(r, { wallet: null, via: null });
+      continue;
+    }
+    const counted = side === "buy" ? (own < pools ? own : pools) : share(pools, own) < MIN_SHARE ? pools : own;
+    if (counted === pools) continue;
+    let left = counted;
+    group.forEach((r, i) => {
+      r.walletAmount = i === group.length - 1 ? left : (counted * r.tokenAmount) / pools;
+      left -= r.walletAmount;
+    });
+  }
 }
 
 /** Groups logs by transaction, in block order. */

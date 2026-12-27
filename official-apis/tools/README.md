@@ -518,6 +518,15 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
     on the chain, at least 49 had bought in a swap. Buyers & Sellers gives `sold_unbought_tokens` above 0 and `new_buyer`
     true only for a token read since its launch in every pool DexScreener lists for it, and null otherwise;
     `coverage.volume_read_percent`, `not_read` and `whole_history` say how much is read.
+  - **The other exchanges, and the rebuild.** `api/_smpools.js` reads the exchanges that work like Uniswap v2 and v3 (they
+    share their events) and Metric. An event counts only when the tokens' own transfers in the same transaction bear it
+    out, since anyone can announce trades that never happened. A position counts what the wallet itself got or gave
+    (`wallet_amount`), not what the pool paid out: some pools keep 1% of each buy in tokens, and those positions never
+    closed. Trades missed can't be added to a position afterwards, so the index has to be built again from its first block:
+    `api/sm-rebuild.js`, a cron every five minutes, does that in tables of its own (`smr_`) beside the live ones, then puts
+    them in their place in one transaction and keeps the old ones as `smo_`. Until then the live index reads what it
+    always did (`exchanges_since` in its state isn't set). `GET /api/sm-rebuild` with the APIs' key says how far it is,
+    `SM_REBUILD=off` stops it.
   - **A pool's currencies** (`sm_v4pools`). A token that goes from one v4 pool straight into the next has no Transfer
     event and used to be taken for ETH: on Dec 23, 2026, 175 of 1,649 sides, some of them millions of a token. Each
     pool's two currencies are now read once: from its Initialize event as it is made, from the PositionManager, or by a

@@ -977,8 +977,9 @@ export function answerFrom(data: unknown): string {
         x
           ? `• ${label}: ${String(x.wallet).slice(0, 8)}…, ${signed(x.net_usd)} net${typeof x.net_percent_of_supply === "number" ? ` (${Math.abs(x.net_percent_of_supply)}% of the supply)` : ""}` +
             `${x.exempted_at_launch ? ", let in early by the launch" : ""}${some(x.moved_away_tokens) ? (some(x.holds_now) ? ", moved part of it away since" : ", holds none of it now") : ""}` +
-            // Null when the index hasn't read all of the token's trades: then nothing is said.
-            `${some(x.sold_unbought_tokens) ? ", sold tokens it wasn't seen buying" : ""}`
+            // Null when the index hasn't read all of the token's trades: then nothing is said, nor for a sliver, which is
+            // what a route through a pool we don't price leaves.
+            `${Number(x.sold_unbought_tokens) > 0.05 * Math.abs(Number(x.net_tokens)) ? ", sold tokens it wasn't seen buying" : ""}`
           : "";
       const early = d.launch?.early_buyers;
       const letIn = d.launch?.exempted_trading;
@@ -997,7 +998,7 @@ export function answerFrom(data: unknown): string {
         row("Biggest seller", d.top_sellers[0]),
         early ? `• First-hour buyers: ${early.sold_all} of ${early.wallets} have sold everything${early.moved_away ? `, ${early.moved_away} more moved tokens away` : ""}` : "",
         letIn?.trading ? `• Wallets its launch let in early: ${letIn.trading} traded, ${letIn.selling} selling` : "",
-        `${typeof d.coverage?.volume_read_percent === "number" && d.coverage.volume_read_percent < 99 ? `Only about ${Math.round(d.coverage.volume_read_percent)}% of its trading is on the exchanges we read: Uniswap v4 and the launchpad's curves.` : "Trades on Uniswap v4 and the launchpad's curves."} Data, not financial advice.`,
+        `${typeof d.coverage?.volume_read_percent === "number" && d.coverage.volume_read_percent < 99 ? `Only about ${Math.round(d.coverage.volume_read_percent)}% of its trading is on the exchanges we read. ` : ""}Data, not financial advice.`,
       ].filter(Boolean).join("\n");
     }
     // Trader Profile: the record in one line, then the positions with the most realized either way.

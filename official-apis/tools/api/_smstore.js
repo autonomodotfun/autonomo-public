@@ -2,7 +2,8 @@
 //
 // Tables (created by ensureSmSchema, so a new database needs nothing run by hand):
 //   sm_trades        one row per trade with a trader, kept 7 days (TRADE_DAYS). Contracts' trades are kept too, marked
-//                    trader_kind = 'contract'; they get no positions or daily rows
+//                    trader_kind = 'contract'; they get no positions or daily rows. token_amount is the pool's, for the
+//                    price; wallet_amount what the wallet got or gave, when that differs
 //   sm_positions     one row per wallet and token, kept for good: running totals and gains at average cost
 //   sm_daily         one row per wallet, token and UTC day, kept 35 days: what the 30-day stats and labels are made of
 //                    once the trades themselves are gone
@@ -31,6 +32,13 @@ export const TRADE_DAYS = 7;
 export const DAILY_DAYS = 35;
 const HOURLY_DAYS = 8;
 
+/** A column that came later (both on Dec 27, 2026). Asked for first: altering a table waits for everyone reading it. */
+const added = (table, column, type) => `do $$ begin
+    if not exists (select 1 from information_schema.columns where table_schema = current_schema() and table_name = '${table}' and column_name = '${column}') then
+      alter table ${table} add column if not exists ${column} ${type};
+    end if;
+  end $$`;
+
 export const SM_SCHEMA = [
   `create table if not exists sm_state (name text primary key, value text not null)`,
   `create table if not exists sm_trades (
@@ -50,8 +58,10 @@ export const SM_SCHEMA = [
     eth double precision,
     trader_kind text not null,
     via text not null,
+    wallet_amount numeric,
     primary key (tx, pool, wallet, side)
   )`,
+  added("sm_trades", "wallet_amount", "numeric"),
   `create index if not exists sm_trades_wallet on sm_trades (wallet, time desc)`,
   `create index if not exists sm_trades_token on sm_trades (token, time desc)`,
   `create index if not exists sm_trades_time on sm_trades (time)`,
@@ -76,8 +86,10 @@ export const SM_SCHEMA = [
     first_buy_block bigint,
     last_trade_time bigint not null,
     closed_time bigint,
+    unpriced_tokens numeric not null default 0,
     primary key (wallet, token)
   )`,
+  added("sm_positions", "unpriced_tokens", "numeric not null default 0"),
   `create index if not exists sm_positions_token on sm_positions (token)`,
   `create table if not exists sm_daily (
     wallet text not null,
@@ -142,18 +154,21 @@ export const SM_SCHEMA = [
   `create table if not exists sm_first_transfers (token text primary key, time bigint not null)`,
 ];
 
-let ready = null;
+const ready = new Map(); // the index's tables, and a rebuild's (`db.tables`, _smrebuild.js)
 /** The tables, created once per instance. */
 export function ensureSmSchema(db) {
-  ready ??= (async () => {
-    for (const statement of SM_SCHEMA) await db.query(statement);
-  })().catch((e) => {
-    ready = null;
-    throw e;
-  });
-  return ready;
+  const which = db.tables ?? "sm";
+  if (!ready.has(which)) {
+    ready.set(which, (async () => {
+      for (const statement of SM_SCHEMA) await db.query(statement);
+    })().catch((e) => {
+      ready.delete(which);
+      throw e;
+    }));
+  }
+  return ready.get(which);
 }
-export const resetSmSchemaFlag = () => (ready = null);
+export const resetSmSchemaFlag = () => ready.clear();
 
 // ---------------------------------------------------------------- state, lock and cursor
 
@@ -201,6 +216,8 @@ export async function knownPools(db) {
 
 export function writeKinds(kinds, now) {
   if (!kinds.size) return null;
+  // In one order everywhere: two runs that store the same addresses the other way round would wait for each other.
+  kinds = new Map([...kinds].sort(([a], [b]) => (a < b ? -1 : 1)));
   return [
     `insert into sm_kinds (address, kind, checked_at) select * from unnest($1::text[], $2::text[], $3::bigint[])
      on conflict (address) do update set kind = excluded.kind, checked_at = excluded.checked_at`,
@@ -208,14 +225,16 @@ export function writeKinds(kinds, now) {
   ];
 }
 
-/** The curves already looked up. Rows saying 'other' are from before Dec 23, 2026, when a curve paired with a Stock
+/** Of these curves, the ones already looked up. Rows saying 'other' are from before Dec 23, 2026, when a curve paired with a Stock
  * Token was stored like a contract that isn't a curve at all: they are left out, to be looked up once more. */
-export async function knownVenues(db) {
-  const rows = await db.query(`select id, venue, token, quote from sm_venues where venue <> 'other'`);
+export async function knownVenues(db, ids) {
+  if (!ids.length) return new Map();
+  const rows = await db.query(`select id, venue, token, quote from sm_venues where id = any($1::text[]) and venue <> 'other'`, [ids]);
   return new Map(rows.map((r) => [r.id, r]));
 }
 export function writeVenues(venues) {
   if (!venues.length) return null;
+  venues = [...venues].sort((a, b) => (a.id < b.id ? -1 : 1));
   return [
     `insert into sm_venues (id, venue, token, quote) select * from unnest($1::text[], $2::text[], $3::text[], $4::text[])
      on conflict (id) do update set venue = excluded.venue, token = excluded.token, quote = excluded.quote`,
@@ -230,7 +249,7 @@ export async function knownV4Pools(db, ids) {
   return new Map(rows.map((r) => [r.id, [r.currency0, r.currency1]]));
 }
 export function writeV4Pools(pools) {
-  const list = [...pools];
+  const list = [...pools].sort(([a], [b]) => (a < b ? -1 : 1));
   if (!list.length) return null;
   return [
     `insert into sm_v4pools (id, currency0, currency1) select * from unnest($1::text[], $2::text[], $3::text[]) on conflict (id) do nothing`,
@@ -283,15 +302,16 @@ const col = (rows, f) => rows.map(f);
 export function writeTrades(trades) {
   if (!trades.length) return null;
   return [
-    `insert into sm_trades (tx, pool, wallet, side, block, idx, time, venue, token, token_amount, quote, quote_amount, usd, eth, trader_kind, via)
+    `insert into sm_trades (tx, pool, wallet, side, block, idx, time, venue, token, token_amount, quote, quote_amount, usd, eth, trader_kind, via, wallet_amount)
      select * from unnest($1::text[], $2::text[], $3::text[], $4::smallint[], $5::bigint[], $6::int[], $7::bigint[], $8::text[], $9::text[],
-       $10::numeric[], $11::text[], $12::numeric[], $13::float8[], $14::float8[], $15::text[], $16::text[])
+       $10::numeric[], $11::text[], $12::numeric[], $13::float8[], $14::float8[], $15::text[], $16::text[], $17::numeric[])
      on conflict (tx, pool, wallet, side) do nothing`,
     [
       col(trades, (t) => t.tx), col(trades, (t) => t.pool), col(trades, (t) => t.wallet), col(trades, (t) => (t.side === "buy" ? 1 : -1)),
       col(trades, (t) => t.block), col(trades, (t) => t.index), col(trades, (t) => t.time), col(trades, (t) => t.venue), col(trades, (t) => t.token),
       col(trades, (t) => String(t.tokenAmount)), col(trades, (t) => t.quote), col(trades, (t) => String(t.quoteAmount)), col(trades, (t) => t.usd),
       col(trades, (t) => t.eth), col(trades, (t) => t.kind), col(trades, (t) => t.via),
+      col(trades, (t) => (t.walletAmount == null ? null : String(t.walletAmount))),
     ],
   ];
 }
@@ -299,7 +319,7 @@ export function writeTrades(trades) {
 // ---------------------------------------------------------------- positions and gains
 
 const POSITION_FIELDS = `wallet, token, bought_tokens, bought_usd, bought_eth, sold_tokens, sold_usd, sold_eth, realized_usd, realized_eth,
-  open_tokens, open_cost_usd, open_cost_eth, sold_unbought_tokens, buys, sells, first_buy_time, first_buy_block, last_trade_time, closed_time`;
+  open_tokens, open_cost_usd, open_cost_eth, sold_unbought_tokens, buys, sells, first_buy_time, first_buy_block, last_trade_time, closed_time, unpriced_tokens`;
 const big = (v) => BigInt(String(v ?? 0).split(".")[0]);
 const opt = (v) => (v === null || v === undefined ? null : Number(v));
 export const positionRow = (r) => ({
@@ -310,6 +330,7 @@ export const positionRow = (r) => ({
   openTokens: big(r.open_tokens), openCostUsd: Number(r.open_cost_usd), openCostEth: Number(r.open_cost_eth),
   soldUnboughtTokens: big(r.sold_unbought_tokens), buys: Number(r.buys), sells: Number(r.sells),
   firstBuyTime: opt(r.first_buy_time), firstBuyBlock: opt(r.first_buy_block), lastTradeTime: Number(r.last_trade_time), closedTime: opt(r.closed_time),
+  unpricedTokens: big(r.unpriced_tokens),
 });
 
 /** The stored positions of these wallet-token pairs: Map("wallet|token" -> position). */
@@ -325,7 +346,11 @@ export async function positionsOf(db, pairs) {
 export const emptyPosition = (wallet, token) => ({
   wallet, token, boughtTokens: 0n, boughtUsd: 0, boughtEth: 0, soldTokens: 0n, soldUsd: 0, soldEth: 0, realizedUsd: 0, realizedEth: 0,
   openTokens: 0n, openCostUsd: 0, openCostEth: 0, soldUnboughtTokens: 0n, buys: 0, sells: 0, firstBuyTime: null, firstBuyBlock: null, lastTradeTime: 0, closedTime: null,
+  unpricedTokens: 0n,
 });
+
+/** The tokens a trade gave or took from its wallet: the pool's amount unless the wallet's differs (_smtrades.js). */
+export const walletOwn = (t) => t.walletAmount ?? t.tokenAmount;
 
 /** A share of a whole, for bigints: part / whole as a number. */
 const ratio = (part, whole) => (whole > 0n ? Number(part) / Number(whole) : 0);
@@ -337,11 +362,16 @@ const ratio = (part, whole) => (whole > 0n ? Number(part) / Number(whole) : 0);
  * sold beyond them (tokens that arrived by plain transfer, or were bought before the index started) goes to
  * sold_unbought_tokens and counts for nothing. The position is closed when nothing bought is left.
  *
- * A trade without a dollar value (`usd` null) never makes a gain: tokens bought for an unknown price count as not bought,
- * since a cost of 0 would turn their sale into pure profit, and a sale for an unknown price takes the tokens and their
+ * A trade without a dollar value (`usd` null) never makes a gain. Tokens bought for an unknown price are kept apart
+ * (`unpricedTokens`): a cost of 0 would turn their sale into pure profit, and calling them not bought would be untrue. They
+ * are sold after the others, for no gain. A sale for an unknown price takes the tokens and their
  * cost out without realizing anything, nor counting as a closed position.
+ *
+ * The tokens are the wallet's own (walletOwn), not the pool's: a hook that keeps 1% of each buy would otherwise leave 1% of
+ * every position open for good.
  */
-export function applyTrade(p, t) {
+export function applyTrade(p, trade) {
+  const t = { ...trade, tokenAmount: walletOwn(trade) };
   const unpriced = t.usd === null || t.usd === undefined;
   p.lastTradeTime = Math.max(p.lastTradeTime, t.time);
   if (t.side === "buy") {
@@ -349,7 +379,7 @@ export function applyTrade(p, t) {
     p.boughtTokens += t.tokenAmount;
     p.boughtUsd += t.usd ?? 0;
     p.boughtEth += t.eth ?? 0;
-    p.openTokens += unpriced ? 0n : t.tokenAmount;
+    p[unpriced ? "unpricedTokens" : "openTokens"] += t.tokenAmount;
     p.openCostUsd += t.usd ?? 0;
     p.openCostEth += t.eth ?? 0;
     if (p.firstBuyTime === null) [p.firstBuyTime, p.firstBuyBlock] = [t.time, t.block];
@@ -361,7 +391,10 @@ export function applyTrade(p, t) {
   p.soldUsd += t.usd ?? 0;
   p.soldEth += t.eth ?? 0;
   const matched = t.tokenAmount < p.openTokens ? t.tokenAmount : p.openTokens;
-  p.soldUnboughtTokens += t.tokenAmount - matched;
+  const rest = t.tokenAmount - matched;
+  const fromUnpriced = rest < p.unpricedTokens ? rest : p.unpricedTokens;
+  p.unpricedTokens -= fromUnpriced;
+  p.soldUnboughtTokens += rest - fromUnpriced;
   if (matched === 0n) return { usd: 0, eth: 0, closed: false };
   const ofSale = ratio(matched, t.tokenAmount);
   const ofOpen = ratio(matched, p.openTokens);
@@ -386,7 +419,7 @@ export function writePositions(positions) {
   return [
     `insert into sm_positions (${POSITION_FIELDS})
      select * from unnest($1::text[], $2::text[], $3::numeric[], $4::float8[], $5::float8[], $6::numeric[], $7::float8[], $8::float8[], $9::float8[], $10::float8[],
-       $11::numeric[], $12::float8[], $13::float8[], $14::numeric[], $15::int[], $16::int[], $17::bigint[], $18::bigint[], $19::bigint[], $20::bigint[])
+       $11::numeric[], $12::float8[], $13::float8[], $14::numeric[], $15::int[], $16::int[], $17::bigint[], $18::bigint[], $19::bigint[], $20::bigint[], $21::numeric[])
      on conflict (wallet, token) do update set
        bought_tokens = excluded.bought_tokens, bought_usd = excluded.bought_usd, bought_eth = excluded.bought_eth,
        sold_tokens = excluded.sold_tokens, sold_usd = excluded.sold_usd, sold_eth = excluded.sold_eth,
@@ -394,13 +427,13 @@ export function writePositions(positions) {
        open_tokens = excluded.open_tokens, open_cost_usd = excluded.open_cost_usd, open_cost_eth = excluded.open_cost_eth,
        sold_unbought_tokens = excluded.sold_unbought_tokens, buys = excluded.buys, sells = excluded.sells,
        first_buy_time = excluded.first_buy_time, first_buy_block = excluded.first_buy_block,
-       last_trade_time = excluded.last_trade_time, closed_time = excluded.closed_time`,
+       last_trade_time = excluded.last_trade_time, closed_time = excluded.closed_time, unpriced_tokens = excluded.unpriced_tokens`,
     [
       col(list, (p) => p.wallet), col(list, (p) => p.token), s((p) => p.boughtTokens), col(list, (p) => p.boughtUsd), col(list, (p) => p.boughtEth),
       s((p) => p.soldTokens), col(list, (p) => p.soldUsd), col(list, (p) => p.soldEth), col(list, (p) => p.realizedUsd), col(list, (p) => p.realizedEth),
       s((p) => p.openTokens), col(list, (p) => p.openCostUsd), col(list, (p) => p.openCostEth), s((p) => p.soldUnboughtTokens),
       col(list, (p) => p.buys), col(list, (p) => p.sells), col(list, (p) => p.firstBuyTime), col(list, (p) => p.firstBuyBlock),
-      col(list, (p) => p.lastTradeTime), col(list, (p) => p.closedTime),
+      col(list, (p) => p.lastTradeTime), col(list, (p) => p.closedTime), s((p) => p.unpricedTokens),
     ],
   ];
 }
@@ -451,10 +484,16 @@ export function writeHourly(hours) {
 
 /** What is old enough to go: trades after 7 days, daily rows after 35, token hours after 8. `now` in ms. */
 export function pruneSm(now) {
-  const sec = Math.floor(now / 1000);
+  const old = tooOld(now);
   return [
-    [`delete from sm_trades where time < $1`, [sec - TRADE_DAYS * 86_400]],
-    [`delete from sm_daily where day < (to_timestamp($1) at time zone 'UTC')::date`, [sec - DAILY_DAYS * 86_400]],
-    [`delete from sm_token_hourly where hour < $1`, [sec - HOURLY_DAYS * 86_400]],
+    [`delete from sm_trades where time < $1`, [old.trades]],
+    [`delete from sm_daily where day < (to_timestamp($1) at time zone 'UTC')::date`, [old.daily]],
+    [`delete from sm_token_hourly where hour < $1`, [old.hourly]],
   ];
+}
+
+/** The time (seconds) before which trades, daily rows and token hours aren't kept. */
+export function tooOld(now) {
+  const sec = Math.floor(now / 1000);
+  return { trades: sec - TRADE_DAYS * 86_400, daily: sec - DAILY_DAYS * 86_400, hourly: sec - HOURLY_DAYS * 86_400 };
 }

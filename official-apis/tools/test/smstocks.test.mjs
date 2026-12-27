@@ -183,7 +183,9 @@ test("a trade without a dollar value never makes a gain", () => {
   const p = emptyPosition(ALICE, TOKEN);
   applyTrade(p, trade("buy", 100, null));
   assert.deepEqual(applyTrade(p, trade("sell", 100, 50)), { usd: 0, eth: 0, closed: false }, "bought for an unknown price: its sale is no $50 profit");
-  assert.deepEqual([p.buys, p.boughtTokens, p.soldUnboughtTokens], [1, 100n * E18, 100n * E18]);
+  assert.deepEqual([p.buys, p.boughtTokens, p.soldUnboughtTokens, p.unpricedTokens], [1, 100n * E18, 0n, 0n], "bought all the same: not sold without a buy");
+  applyTrade(p, trade("sell", 5, 10));
+  assert.equal(p.soldUnboughtTokens, 5n * E18, "beyond all it bought");
   const q = emptyPosition(ALICE, TOKEN);
   applyTrade(q, trade("buy", 100, 40));
   assert.deepEqual(applyTrade(q, trade("sell", 100, null)), { usd: 0, eth: 0, closed: false }, "sold for an unknown price: no $40 loss either");
@@ -225,7 +227,7 @@ const tokenFacts = async () => ({ symbol: "TOK", decimals: 18, supply: 10_000n *
 test("a page: the trades are priced and stored, and the curve is remembered with its pair", async () => {
   const { db, trades } = await filled();
   assert.deepEqual(trades.map((t) => [t.side, t.wallet, t.kind, t.quote, t.usd]), [["buy", ALICE, "wallet", SPCX, 300], ["sell", ALICE, "wallet", SPCX, 225]]);
-  assert.deepEqual((await knownVenues(db)).get(CURVE), { id: CURVE, venue: "curve", token: TOKEN, quote: SPCX });
+  assert.deepEqual((await knownVenues(db, [CURVE])).get(CURVE), { id: CURVE, venue: "curve", token: TOKEN, quote: SPCX });
   const [p] = await db.query(`select realized_usd from sm_positions`);
   assert.equal(p.realized_usd, 75, "half of a $300 cost sold for $225");
 });
@@ -316,4 +318,12 @@ test("naming pools never holds a page up: after its time it answers with what it
   const got = await currenciesOf([POOL_A, POOL_B, slow, broken], 100n, { keys, init, ms: 100 });
   assert.deepEqual(got, new Map([[POOL_A, [who(0), TOKEN]], [POOL_B, [SPCX, TOKEN]]]));
   assert.ok(Date.now() - began < 1_000);
+});
+
+test("a price from weeks ago: a stock may have moved a lot since, a pool at twice the price is still off", () => {
+  const stock = (usd) => ({ ref: { usd: 157.88, t: DAY + 18 * 86_400 }, points: [{ t: DAY, usd }] });
+  assert.equal(stockPriceAt(stock(111.65), DAY + 60), 111.65, "ANT on Dec 9, 2026, against its price on Dec 27");
+  assert.equal(stockPriceAt(stock(2 * 157.88), DAY + 60), null);
+  // A few hours apart, as when the index catches up, the rule stays tight.
+  assert.equal(stockPriceAt({ ...stock(111.65), ref: { usd: 157.88, t: DAY + 6 * 3_600 } }, DAY + 60), null);
 });

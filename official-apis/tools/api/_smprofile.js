@@ -68,13 +68,14 @@ export async function tokenFacts(tokens) {
 /** Where the index stands: { since, to } in seconds, with the stretch whose launches have been read (`launches`, null
  * until the first has been), or null before its first run. */
 export async function indexState(db) {
-  const rows = await db.query(`select name, value from sm_state where name in ('indexed_since', 'indexed_to', 'cursor', 'launches_from_time', 'launches_to_time', 'stocks_since')`);
+  const rows = await db.query(`select name, value from sm_state where name in ('indexed_since', 'indexed_to', 'cursor', 'launches_from_time', 'launches_to_time', 'stocks_since', 'exchanges_since')`);
   const state = Object.fromEntries(rows.map((r) => [r.name, Number(r.value)]));
   if (!state.indexed_since || !state.indexed_to) return null;
   const launches = state.launches_from_time && state.launches_to_time ? { from: state.launches_from_time, to: state.launches_to_time } : null;
   // block: the last block read, the one indexed_to is the time of. Null in a database that never stored it.
   // stocks: since when trades against Stock Tokens are read. Null until the index has read its first page with them.
-  return { since: state.indexed_since, to: state.indexed_to, block: state.cursor ?? null, launches, stocks: state.stocks_since ?? null };
+  // exchanges: since when every exchange is read. Null in an index that reads Uniswap v4 and the curves alone.
+  return { since: state.indexed_since, to: state.indexed_to, block: state.cursor ?? null, launches, stocks: state.stocks_since ?? null, exchanges: state.exchanges_since ?? null };
 }
 
 /** The Stock Tokens among these addresses, as the index knows them: Map(address -> { symbol, decimals }). `state` is
@@ -87,7 +88,9 @@ export async function stocksAmong(db, state, addresses) {
 
 /** What the index reads, for an answer's notes. */
 export const readsNote = (state) =>
-  state.stocks
+  state.exchanges
+    ? "Trades on Uniswap v2, v3 and v4, the launchpad's curves and the other exchanges built like them are read, against ETH, WETH, USDG or one of Robinhood's Stock Tokens. A trade against any other token isn't in here."
+    : state.stocks
     ? `Only trades on Uniswap v4 and the launchpad's curves are read, against ETH, WETH, USDG or one of Robinhood's Stock Tokens, those against Stock Tokens since ${iso(state.stocks)}. Trades on Uniswap v3, v2 and other exchanges, or against any other token, aren't in here.`
     : "Only trades on Uniswap v4 and the launchpad's curves are read, against ETH, WETH or USDG. Trades on Uniswap v3, v2 and other exchanges, or against another token, such as a Stock Token, aren't in here.";
 /** What a trade without a dollar value means, for an answer's notes. `when`: "in the last 7 days". */
@@ -141,7 +144,7 @@ export async function traderProfile(db, wallet, { now = Date.now(), kindOf = kin
       [w, from, MAX_POSITIONS],
     ),
     db.query(
-      `select tx, token, side, time, venue, token_amount, quote, quote_amount, usd, eth from sm_trades where wallet = $1 order by time desc, idx desc limit $2`,
+      `select tx, token, side, time, venue, coalesce(wallet_amount, token_amount) as token_amount, quote, quote_amount, usd, eth from sm_trades where wallet = $1 order by time desc, idx desc limit $2`,
       [w, MAX_TRADES],
     ),
     db.query(

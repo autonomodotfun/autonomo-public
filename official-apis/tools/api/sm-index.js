@@ -38,7 +38,7 @@ async function watch(db, outcome) {
   }
 }
 
-function fromCron(req) {
+export function fromCron(req) {
   const secret = process.env.CRON_SECRET;
   if (!secret) return false;
   const given = Buffer.from(String(req.headers.authorization ?? ""));

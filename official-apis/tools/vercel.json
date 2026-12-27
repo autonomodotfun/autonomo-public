@@ -19,6 +19,9 @@
     "api/sm-index.js": {
       "maxDuration": 60
     },
+    "api/sm-rebuild.js": {
+      "maxDuration": 300
+    },
     "api/dev.js": {
       "maxDuration": 60
     },
@@ -191,6 +194,10 @@
     {
       "path": "/api/sm-index",
       "schedule": "* * * * *"
+    },
+    {
+      "path": "/api/sm-rebuild",
+      "schedule": "*/5 * * * *"
     }
   ]
 }

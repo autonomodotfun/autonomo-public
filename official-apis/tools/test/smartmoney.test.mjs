@@ -13,6 +13,7 @@ import { codesOf, nextSpan, PAGE, pageWrites, readPage, startSpan, tradesOfPage 
 import {
   applyTrade, emptyPosition, ensureSmSchema, getSmState, guardSmCursor, positionsOf, pruneSm, resetSmSchemaFlag, setSmState, smLock, smRaced,
 } from "../api/_smstore.js";
+import { V3_SWAP } from "../api/_smpools.js";
 import { tradesOfTx, USER_OP } from "../api/_smtrades.js";
 import { emptyDb } from "./pg.mjs";
 
@@ -259,10 +260,17 @@ test("a range too big for one answer is read in halves, down to one block for th
   assert.deepEqual(logs.map((l) => Number(l.blockNumber)), [100, 101, 102, 103, 104, 105, 106, 107, 108, 109], "every block, in order");
   // Other callers keep their floor: under 500 blocks the error is theirs.
   await assert.rejects(logsBetween({ topics: [TRANSFER] }, 100n, 109n, chain), /exceeded the size limit/);
-  // The index asks for that floor of one block on all four of its reads.
+  // The index asks for that floor of one block on both of its reads.
   const spans = [];
   await readPage(100n, 109n, async (filter, a, b, c, opts) => (spans.push(opts.minSpan), []));
-  assert.deepEqual(spans, [1n, 1n, 1n, 1n]);
+  assert.deepEqual(spans, [1n, 1n]);
+  // An index that hasn't been rebuilt with the other exchanges doesn't ask for them.
+  const asks = async (exchanges) => {
+    const topics = [];
+    await readPage(100n, 109n, async (filter) => (topics.push(...filter.topics[0]), []), { exchanges });
+    return topics.includes(V3_SWAP);
+  };
+  assert.deepEqual([await asks(true), await asks(false)], [true, false]);
 });
 
 test("the code probe's answer reads back as each address's kind", async () => {

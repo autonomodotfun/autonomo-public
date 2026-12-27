@@ -425,3 +425,16 @@ test("a token launched before the index, or whose launch isn't known, never has 
   assert.equal(unknown.top_buyers[0].new_buyer, null);
   assert.match(unknown.notes.join("\n"), /its launch isn't among those the index has read/);
 });
+
+test("a rebuilt index: the other exchanges count as read, and what a pool keeps of each buy is said", async () => {
+  const db = await filled();
+  await db.tx([setSmState("exchanges_since", DAY)]);
+  await db.tx(await pageWrites(db, [trade({ wallet: FRANK, time: TO - 200, venue: "v3", tokenAmount: 10_000n * E18, walletAmount: 9_900n * E18, usd: 1_100, eth: 0.5 })]));
+  const { body } = await ask(db, TOKEN, { pairsOf: async () => [pool({ labels: ["v3"] }), pool({ dexId: "aero", labels: undefined }), pool({ dexId: "metric", labels: undefined })] });
+  assert.deepEqual([body.coverage.volume_read_percent, body.coverage.not_read, body.coverage.whole_history], [100, [], true]);
+  assert.equal(body.top_buyers.find((b) => b.wallet === FRANK).net_tokens, "9900");
+  assert.match(body.notes.join("\n"), /Trades on Uniswap v2, v3 and v4, the launchpad's curves and the other exchanges/);
+  assert.match(body.notes.join("\n"), /About [\d.]+% of what the pools paid out on buys didn't reach the buyers/);
+  const odd = await ask(db, TOKEN, { pairsOf: async () => [pool({ dexId: "robinswap", labels: ["v3"] })] });
+  assert.deepEqual([odd.body.coverage.volume_read_percent, odd.body.coverage.whole_history], [0, false]);
+});

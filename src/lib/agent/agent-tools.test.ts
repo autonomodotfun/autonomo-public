@@ -373,7 +373,7 @@ test("a Buyers & Sellers answer says both sides, who no longer holds what they b
   // Where the index can't know, nothing is said about the seller, and the reader hears how much of the trading is read.
   const partly = answerFrom({ ...example, top_sellers: [{ ...example.top_sellers[0], sold_unbought_tokens: null }], coverage: { ...example.coverage, volume_read_percent: 3.2 } });
   assert.ok(!/wasn't seen buying/.test(partly));
-  assert.match(partly, /Only about 3% of its trading is on the exchanges we read: Uniswap v4 and the launchpad's curves\. Data, not financial advice\.$/);
+  assert.match(partly, /Only about 3% of its trading is on the exchanges we read\. Data, not financial advice\.$/);
   const quiet = answerFrom({ ...example, top_buyers: [], top_sellers: [], wallets: { ...example.wallets, trading: 0 } });
   assert.equal(quiet, "No wallet traded $VELA on Robinhood Chain in the last 24 hours.");
   // Buyers who hold what they bought: no such line. Balances unread: it says it couldn't check, never that they hold.

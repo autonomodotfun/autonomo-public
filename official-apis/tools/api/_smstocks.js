@@ -27,9 +27,11 @@ export const POINTS = 5;
 /** A pool trade smaller than this says little about the price. */
 export const MIN_POINT_USD = 1;
 /** How far from the reference a pool trade may be, in percent; more when the reference isn't of the same hour, as when
- * the index is catching up. */
+ * the index is catching up, and more again when it is days away, as in a rebuild: ANT rose by over a third in the 18 days
+ * to Dec 27, 2026, and with 25% none of its trades of Dec 9 had a price. 60% still leaves out a pool at twice the price. */
 export const OFF_PCT = 10;
 export const OFF_PCT_OLD = 25;
+export const OFF_PCT_DAYS = 60;
 /** A reference is read again after this long. */
 export const REFERENCE_SECONDS = 600;
 /** A feed silent for longer than a long weekend says nothing. */
@@ -108,20 +110,23 @@ export async function refreshReferences(stocks, addresses, { read = readReferenc
   for (const [address, ref] of await read(old)) Object.assign(stocks.get(address), { ref: { ...ref, t: now }, changed: true });
 }
 
-/** Keeps a Stock Token's own trade against ETH or USDG as a price point, unless a reference of the same hour already says
- * it is off: a pool trading at odd prices would push the good ones out (Dec 23, 2026: AMZN at twice its price in one
+/** Keeps a Stock Token's own trade against ETH or USDG as a price point, unless the reference already says it is off (by
+ * more when the reference isn't of the same hour, as in stockPriceAt): a pool trading at odd prices would push the good ones out (Dec 23, 2026: AMZN at twice its price in one
  * pool, PLTR at $3 billion in another). */
 export function addPoint(stock, { t, usd }) {
-  if (stock.ref && Math.abs(t - stock.ref.t) <= FRESH_SECONDS && Math.abs(usd / stock.ref.usd - 1) * 100 > OFF_PCT) return;
+  if (stock.ref && Math.abs(usd / stock.ref.usd - 1) * 100 > offPct(stock.ref, t)) return;
   stock.points = [...stock.points, { t, usd }].slice(-POINTS);
   stock.changed = true;
 }
 
+const isNear = (ref, t) => Math.abs(t - ref.t) <= FRESH_SECONDS;
+const offPct = (ref, t) => (isNear(ref, t) ? OFF_PCT : Math.abs(t - ref.t) <= 2 * 86_400 ? OFF_PCT_OLD : OFF_PCT_DAYS);
+
 /** What one Stock Token was worth at time `t` (seconds), in dollars, or null when nothing says. */
 export function stockPriceAt(stock, t) {
   if (!stock?.ref) return null;
-  const near = Math.abs(t - stock.ref.t) <= FRESH_SECONDS;
-  const off = near ? OFF_PCT : OFF_PCT_OLD;
+  const near = isNear(stock.ref, t);
+  const off = offPct(stock.ref, t);
   const good = stock.points
     .filter((p) => p.t <= t && t - p.t <= FRESH_SECONDS && Math.abs(p.usd / stock.ref.usd - 1) * 100 <= off)
     .map((p) => p.usd)
