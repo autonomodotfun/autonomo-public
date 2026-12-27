@@ -181,10 +181,17 @@ test("a rebuild that lost rows never takes the live index's place, and one never
   assert.match((await runRebuild(again, { now: NOW, run: () => assert.fail("held"), tools })).skipped, /earlier turn/);
   await runRebuild(again, { now: NOW + 2_000, run: async () => ({ behindSeconds: 90_000 }), tools });
   assert.deepEqual([await getSmState(own, "cursor"), (await own.query("select * from sm_trades")).length, (await again.query("select * from sm_trades")).length], ["999", 0, 1]);
-  // The node refused to the end of the turn: no fault, and the next turn goes on.
+  // A page the node refused: the run begins again within the turn, from where it was. A mistake of ours doesn't.
   const refused = await live();
-  assert.match((await runRebuild(refused, { now: NOW, run: async () => { throw Object.assign(new Error("x"), { shortMessage: "It kept refusing.", gaveUp: true }); }, tools })).skipped, /refusing/);
-  await assert.rejects(runRebuild(refused, { now: NOW, run: async () => { throw new Error("ours"); }, tools }), /ours/);
+  const [tries, waits] = [[], []];
+  const told = await runRebuild(refused, { now: NOW, budgetMs: 200_000, tools, wait: async (ms) => void waits.push(ms), run: async (_db, { budgetMs }) => {
+    tries.push(budgetMs);
+    if (tries.length < 3) throw Object.assign(new Error("Too Many Requests"), { status: 429 });
+    return { behindSeconds: 90_000 };
+  } });
+  assert.deepEqual([told.again, waits, tries.length, tries.every((ms) => ms > 190_000 && ms <= 200_000)], [2, [5_000, 5_000], 3, true]);
+  await assert.rejects(runRebuild(refused, { now: NOW, budgetMs: 40_000, tools, wait: () => assert.fail("too late in the turn"), run: async () => { throw Object.assign(new Error("Too Many Requests"), { status: 429 }); } }), /Too Many/);
+  await assert.rejects(runRebuild(refused, { now: NOW, run: async () => { throw new Error("ours"); }, tools, wait: () => assert.fail("no second try") }), /ours/);
   const behind = await live();
   assert.match((await runRebuild(behind, { now: NOW + 3_600_000, run: () => assert.fail("waits"), tools })).skipped, /live index is behind/);
 });

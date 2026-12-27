@@ -15,7 +15,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createPublicClient, defineChain, http } from "viem";
 import { alertTeam } from "./_alert.js";
-import { limited } from "./_lib.js";
 
 const PUBLIC_RPC = "https://rpc.mainnet.chain.robinhood.com";
 
@@ -28,15 +27,15 @@ export const DAILY_UNITS = 1_500_000;
 export const RESERVED = 5_000;
 
 const fromUsual = new WeakSet(); // errors the usual node answered with
-const reading = new AsyncLocalStorage(); // the client of a run that has one of its own: the backup's, or a paced one
+const reading = new AsyncLocalStorage(); // the backup's client, inside a run that reads through it
 
-/** The client of the run this is called in when it has one of its own (withBackup, withPace), or null. */
+/** The client of the run this is called in when it reads through the backup, or null. */
 export const backupClient = () => reading.getStore() ?? null;
 
 /** A connection to Robinhood Chain for an index. One request per call: the public RPC refuses batches of several (429).
  * 20 s, not viem's 10: a busy page's Transfer events can take 10 s and more to arrive. */
-function connect(url, { onFetchRequest, before, failed, retryCount, turn = (ask) => ask() } = {}) {
-  const base = http(url, { timeout: 20_000, onFetchRequest, retryCount });
+function connect(url, { onFetchRequest, before, failed } = {}) {
+  const base = http(url, { timeout: 20_000, onFetchRequest });
   return createPublicClient({
     chain: defineChain({ id: 4663, name: "Robinhood Chain", nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 }, rpcUrls: { default: { http: [url] } } }),
     transport: (config) => {
@@ -46,7 +45,7 @@ function connect(url, { onFetchRequest, before, failed, retryCount, turn = (ask)
         request: async (...args) => {
           before?.();
           try {
-            return await turn(() => t.request(...args), args[0]);
+            return await t.request(...args);
           } catch (e) {
             failed?.(e);
             throw e;
@@ -149,68 +148,5 @@ export async function withBackup(store, { name, own, after, retry, now = Date.no
         `The backup bills each read: at most ${limit} units a day. The usual node is tried again after every ${retry} runs.`,
       ]);
     }
-  }
-}
-
-/** The pause after a refusal: a second, twice as long with each refusal in a row, and never longer than this. */
-const LONGEST_PAUSE = 15_000;
-/** After this many answers in a row one more read goes out at once. */
-const WIDEN_AFTER = 10;
-/** Worth asking again: the node didn't answer, or something broke on its side. */
-const broke = (e) => e?.name === "TimeoutError" || (e?.name === "HttpRequestError" && !(e.status < 500)) || e?.code === -32603;
-
-/**
- * Does `work` on the index's usual node (`own`, or the public RPC) at the pace the node takes, for a job with hours of
- * reading to do (the Smart Money rebuild): `most` reads at a time while it answers, half as many after a refusal, one
- * more again as it goes well. A refusal makes every read wait before it is tried again. Without that, on Dec 27, 2026,
- * some of the rebuild's turns went well and others ended within half a minute: each refused search was repeated within
- * milliseconds, beside all the others, and the node refused nine of ten. `work` gets { refused }, the refusals so far.
- *
- * The searches through every contract's events are the pages read ahead: other reads, which the page being worked out
- * needs, go before them. A read that is still waiting at `until`, or when `work` has ended (a page read ahead), fails with `gaveUp` set.
- */
-export async function withPace({ own, until, most = 8, clock = Date.now, wait = (ms) => new Promise((r) => setTimeout(r, ms)) }, work) {
-  const queue = [];
-  const pace = { refused: 0 };
-  let [running, width, answers, refusals, quiet, over] = [0, most, 0, 0, 0, false];
-  const giveUp = () => {
-    const said = "The node kept refusing until the turn was over."; // no "limit" in it: logsBetween would split the range
-    return Object.assign(new Error(said), { shortMessage: said, gaveUp: true });
-  };
-  const turn = async (ask, { method, params } = {}) => {
-    const ahead = method === "eth_getLogs" && !params[0].address;
-    while (running >= width) await new Promise((go) => (ahead ? queue.push(go) : queue.unshift(go)));
-    running++;
-    try {
-      for (let broken = 0; ; ) {
-        while (!over && quiet < until && clock() < quiet) await wait(quiet - clock());
-        if (over || quiet >= until || clock() >= until) throw giveUp();
-        try {
-          const got = await ask();
-          refusals = 0;
-          if (++answers >= WIDEN_AFTER && width < most) {
-            [answers, width] = [0, width + 1];
-            queue.shift()?.();
-          }
-          return got;
-        } catch (e) {
-          const refused = limited(e);
-          if (!refused && !(broke(e) && broken++ < 3)) throw e;
-          if (refused) pace.refused++;
-          answers = 0;
-          if (clock() < quiet) continue; // refused together with another: one pause for both
-          quiet = clock() + Math.min(LONGEST_PAUSE, 1_000 * 2 ** (refused ? refusals++ : 0));
-          if (refused) width = Math.max(1, width >> 1);
-        }
-      }
-    } finally {
-      running--;
-      queue.shift()?.();
-    }
-  };
-  try {
-    return await reading.run(connect(own?.trim() || PUBLIC_RPC, { retryCount: 0, turn }), () => work(pace));
-  } finally {
-    over = true;
   }
 }

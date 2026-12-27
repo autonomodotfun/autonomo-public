@@ -13,8 +13,9 @@
 // When it has caught up it takes the live index's lock, reads the last minutes, checks that nothing went missing and
 // renames the tables in one transaction. The old ones stay as smo_ until someone drops them: that is the way back.
 
-import { withPace } from "./_backup.js";
+import { nodeFailed } from "./_backup.js";
 import { latestRound, roundsById } from "./_chartindex.js";
+import { limited } from "./_lib.js";
 import { runSmIndex } from "./_smindex.js";
 import { ensureSmSchema, getSmState, setSmState, smLock, smUnlock, writeRounds } from "./_smstore.js";
 
@@ -28,11 +29,11 @@ export const EDITION = "2";
 const LIVE_BEHIND = 300;
 /** How far behind (seconds) the rebuild may be to take the live one's place: a minute's reading or so. */
 const CLOSE_ENOUGH = 300;
-/** The pages read ahead, so that the node always has something to answer. How many reads go out at once is withPace's. */
-const AHEAD = 3;
-/** Pages three times as long as the live index's, twice as full: the node counts requests more than what they hold (on Dec
- * 27, 2026, while it was refusing, it took about two a second from one caller, small or large). 12,000 Transfer events are some 7.5 MB, below viem's 10 MB answer cap. */
-export const SIZES = { most: 3_000n, moves: 12_000 };
+/** The pages read ahead. The public RPC refuses some requests however slowly they come, so more at once is quicker: on Dec
+ * 27, 2026 six at a time read three times as many pages as one at a time. */
+const AHEAD = 4;
+/** After a page the node refused to the end, the run begins again this much later (ms), while the turn has this much left. */
+const [AGAIN_AFTER, AGAIN_NEEDS] = [5_000, 45_000];
 /** The share of the live index's rows the rebuilt one must have at least. It reads more, so it should have more. */
 const ENOUGH_ROWS = 0.9;
 
@@ -81,16 +82,21 @@ async function beginAgain(db, own, now) {
   return true;
 }
 
-/** The index's run, its reads paced and given up at `ms` from now. A node that refused to the end is no fault: the pages
- * before that are kept, and the next turn goes on from there. */
-const turnOf = (run, own, { budgetMs, now, ms }) =>
-  withPace({ own: process.env.SM_RPC_URL, until: Date.now() + ms }, async (pace) => {
-    const did = await run(own, { budgetMs, now, ahead: AHEAD, sizes: SIZES });
-    return { ...did, refused: pace.refused };
-  }).catch((e) => {
-    if (e?.gaveUp) return { skipped: e.shortMessage };
-    throw e;
-  });
+/** The index's run for `budgetMs`, begun again from its last page when the node refuses one: some of the first turns ended
+ * within half a minute that way (Dec 27, 2026), and the next turn got through. Waiting longer between the tries, for all
+ * reads together, was tried the same day and was far slower: a turn wrote 1 page where others wrote 150. */
+async function keepOn(run, own, { budgetMs, now, wait }) {
+  const until = Date.now() + budgetMs;
+  for (let again = 0; ; again++) {
+    try {
+      const did = await run(own, { budgetMs: again ? until - Date.now() : budgetMs, now: again ? Date.now() : now, ahead: AHEAD });
+      return again ? { ...did, again } : did;
+    } catch (e) {
+      if (!(limited(e) || nodeFailed(e)) || until - Date.now() < AGAIN_NEEDS) throw e;
+      await wait(AGAIN_AFTER);
+    }
+  }
+}
 
 const rows = async (db, table) => Number((await db.query(`select count(*) as n from ${table}`))[0].n);
 
@@ -126,7 +132,7 @@ export async function takeOver(db, now) {
  * One run of the rebuild: pages for `budgetMs`, and the change of place once it has caught up. Returns what it did, or
  * { skipped } with the reason. `run` is the index's (stood in for by tests), `tools` what backfillRounds reads with.
  */
-export async function runRebuild(db, { budgetMs = 265_000, now = Date.now(), run = runSmIndex, tools, wait = 2_000 } = {}) {
+export async function runRebuild(db, { budgetMs = 265_000, now = Date.now(), run = runSmIndex, tools, wait = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
   const started = Date.now();
   await ensureSmSchema(db);
   const [rebuilt, stopped, liveTo] = await Promise.all([getSmState(db, "rebuilt_at"), getSmState(db, "rebuild_stopped"), getSmState(db, "indexed_to")]);
@@ -141,7 +147,7 @@ export async function runRebuild(db, { budgetMs = 265_000, now = Date.now(), run
   await ensureSmSchema(own);
   if (!(await beginAgain(db, own, now))) return { skipped: "An earlier turn still holds the rebuild." };
   if ((await getSmState(own, "cursor")) === null && !(await begin(db, own, tools))) return { skipped: "There is no index to rebuild yet." };
-  const did = await turnOf(run, own, { budgetMs, now, ms: budgetMs + 15_000 });
+  const did = await keepOn(run, own, { budgetMs, now, wait });
   if (did.skipped || did.behindSeconds > CLOSE_ENOUGH) return did;
   // Changing places takes up to two minutes of the function's five: a run that used its time leaves it to the next.
   if (Date.now() - started > 150_000) return { ...did, waiting: "Caught up. The next run takes over." };
@@ -150,10 +156,10 @@ export async function runRebuild(db, { budgetMs = 265_000, now = Date.now(), run
   const until = Date.now() + 45_000;
   while (!(await smLock(db, Date.now() + 75_000, Date.now()))) {
     if (Date.now() > until) return { ...did, waiting: "The live index was busy." };
-    await new Promise((r) => setTimeout(r, wait));
+    await wait(2_000);
   }
   try {
-    const last = await turnOf(run, own, { budgetMs: 25_000, now: Date.now(), ms: 35_000 });
+    const last = await run(own, { budgetMs: 25_000, now: Date.now(), ahead: AHEAD });
     if (last.skipped || last.behindSeconds > 60) return { ...did, waiting: "It was still behind." };
     return { ...did, ...(await takeOver(db, now)) };
   } finally {

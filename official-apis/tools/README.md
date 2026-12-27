@@ -526,8 +526,8 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
     `api/sm-rebuild.js`, a cron every five minutes, does that in tables of its own (`smr_`) beside the live ones, then puts
     them in their place in one transaction and keeps the old ones as `smo_`. Until then the live index reads what it
     always did (`exchanges_since` in its state isn't set). `GET /api/sm-rebuild` with the APIs' key says how far it is,
-    `SM_REBUILD=off` stops it. It reads at the pace the node takes (`withPace`): when it is refused it
-    waits, and a turn refused to its end keeps its pages. `EDITION` in `_smrebuild.js` goes up when it has to begin again.
+    `SM_REBUILD=off` stops it. When the node refuses a page it begins again from there, within
+    the same turn. `EDITION` in `_smrebuild.js` goes up when it has to begin again.
   - **Several wallets in one transaction** (`splitSwaps`). A swap whose amount is exactly what one wallet was sent and
     kept, or sent in, is that wallet's trade. Swaps that fit nobody count in the token's volume only.
   - **A pool's currencies** (`sm_v4pools`). A token that goes from one v4 pool straight into the next has no Transfer

@@ -61,11 +61,10 @@ export const PAGE_TRANSFERS = 6_000;
 const smaller = (...xs) => xs.reduce((m, x) => (x < m ? x : m));
 /** The next page's size after a page of `blocks` blocks held `transfers` Transfer events: at once down to what a
  * stretch this busy fits in PAGE_TRANSFERS, back up by doubling, never above PAGE or below one block. During Dec 7,
- * 2026's burst (77 Transfer events a block, against 3 to 6 usually) a page of 1,000 blocks took 25 to 50 s. A rebuild
- * has its own `most` blocks and Transfer events (`moves`). */
-export function nextSpan(span, blocks, transfers, { most = PAGE, moves = PAGE_TRANSFERS } = {}) {
-  const fit = transfers > 0 ? (BigInt(blocks) * BigInt(moves)) / BigInt(transfers) : most;
-  const n = smaller(most, span * 2n, fit);
+ * 2026's burst (77 Transfer events a block, against 3 to 6 usually) a page of 1,000 blocks took 25 to 50 s. */
+export function nextSpan(span, blocks, transfers) {
+  const fit = transfers > 0 ? (BigInt(blocks) * BigInt(PAGE_TRANSFERS)) / BigInt(transfers) : PAGE;
+  const n = smaller(PAGE, span * 2n, fit);
   return n < 1n ? 1n : n;
 }
 
@@ -354,9 +353,9 @@ export async function pageWrites(db, trades, keep = { trades: 0, daily: 0, hourl
  * One run of the index: pages from the cursor on, until the newest block or the time is up. Each trade gets ETH's price
  * of its own time, from the rounds the run stores first (_smeth.js). Returns what it did. `ahead` reads
  * that many pages while the ones before them are still being worked out, for a rebuild (_smrebuild.js), which is far behind
- * on purpose. `sizes` are its pages' own (nextSpan).
+ * on purpose.
  */
-export async function runSmIndex(db, { budgetMs = 45_000, now = Date.now(), read, stocks: known = null, ahead = 0, sizes } = {}) {
+export async function runSmIndex(db, { budgetMs = 45_000, now = Date.now(), read, stocks: known = null, ahead = 0 } = {}) {
   const summary = { pages: 0, trades: 0, withTrader: 0, from: null, to: null, behindSeconds: null };
   await ensureSmSchema(db);
   if (!(await smLock(db, now + budgetMs + 15_000, now))) return { ...summary, skipped: "Another run holds the lock." };
@@ -400,7 +399,7 @@ export async function runSmIndex(db, { budgetMs = 45_000, now = Date.now(), read
         const [ta, tb] = [timer(a), timer(b)];
         const ethAt = await smPricer(db, ta - 60, tb, round);
         const { trades, kinds, venues } = await tradesOfPage(db, page, { now, timer, ethAt, stocks, skip, kindsAt: ahead ? 0 : now, read });
-        const next = nextSpan(span, b - a + 1n, page.transfers, sizes);
+        const next = nextSpan(span, b - a + 1n, page.transfers);
         const writes = [
           ...guardSmCursor(at),
           ...[writeKinds(kinds, now), writeVenues(venues), writeStocks(stocks)].filter(Boolean),
