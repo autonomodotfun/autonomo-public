@@ -315,33 +315,10 @@ export const AGENT_TOOLS: Record<string, ToolSpec<z.ZodObject>> = {
       `/chart/${address.toLowerCase()}?interval=${interval ?? "1h"}&limit=${limit ?? 48}${indicators?.length ? `&indicators=${indicators.join(",")}` : ""}`,
     forModel: chartForModel,
   }),
-  stoa_safety: spec({
-    slug: "stoa-safety",
-    description:
-      "Can a Robinhood Chain token be sold again? Stoa, another team's API, simulates a real buy and sell through its router: buy and sell tax, round-trip cost and a verdict. For questions on honeypots, taxes and whether a token can be sold.",
-    input: z.strictObject({ address: address.describe("Token contract address") }),
-    path: ({ address }) => `/${address.toLowerCase()}`,
-  }),
-  stoa_quote: spec({
-    slug: "stoa-quote",
-    description:
-      "What a swap on Robinhood Chain would give right now, from Stoa, another team's router that compares the venues. A price only: it needs no wallet and nothing is traded.",
-    input: z.strictObject({
-      token_in: swapToken.describe(`The token paid with: ETH, or its address (USDG is ${USDG.address})`),
-      token_out: swapToken.describe("The token bought: ETH, or its address"),
-      amount: decimalAmount.describe("How much of token_in, in whole tokens such as 0.5"),
-    }),
-    path: async ({ token_in, token_out, amount }) => {
-      const side = (t: string) => (t === ETH_AS_TOKEN ? "native" : t.toLowerCase());
-      if (side(token_in) === side(token_out)) throw new ToolInputError("token_in and token_out are the same.");
-      return `/quote?chain=robinhood&sellToken=${side(token_in)}&buyToken=${side(token_out)}&amount=${await smallestUnits(amount, token_in)}`;
-    },
-    forModel: swapForModel([["amountOut", "amount_out_in_whole_tokens"], ["minOut", "min_out_in_whole_tokens"]]),
-  }),
   safe_swap: spec({
     slug: "safe-swap",
     description:
-      "A swap quote on Robinhood Chain with the token checked first: ok, caution or block, with the reasons, what comes out and what a round trip loses. You only quote: you never trade, and you don't hand out transactions. It needs the wallet that would swap; without one, use stoa_quote for the amount or pool_depth for the cost.",
+      "A swap quote on Robinhood Chain with the token checked first: ok, caution or block, with the reasons, what comes out and what a round trip loses. You only quote: you never trade, and you don't hand out transactions. It needs the wallet that would swap; without one, use pool_depth for what it would cost.",
     input: z.strictObject({
       token_in: swapToken.describe(`The token paid with: ETH, or its address (USDG is ${USDG.address})`),
       token_out: swapToken.describe("The token bought: ETH, or its address"),
@@ -358,7 +335,7 @@ export const AGENT_TOOLS: Record<string, ToolSpec<z.ZodObject>> = {
   sell_check: spec({
     slug: "sell-check",
     description:
-      "Can this wallet sell a Robinhood Chain token right now, and what would really arrive? The sale is run in a simulator from the wallet that holds the tokens: clear, look_first or blocked with the reasons, what a quarter, half and all of it would bring, and whether liquidity left, the creator is selling or others are selling heavily. It needs the wallet; without one, use stoa_safety. Clear means the sale would work now, never that the token is safe.",
+      "Can this wallet sell a Robinhood Chain token right now, and what would really arrive? The sale is run in a simulator from the wallet that holds the tokens: clear, look_first or blocked with the reasons, what a quarter, half and all of it would bring, and whether liquidity left, the creator is selling or others are selling heavily. It needs the wallet; without one, use pool_depth. Clear means the sale would work now, never that the token is safe.",
     input: z.strictObject({
       token: address.describe("Token contract address"),
       wallet: address.describe("The wallet that holds the tokens, as the reader gave it. Never one you chose"),
@@ -537,10 +514,10 @@ export const AGENT_TOOLS: Record<string, ToolSpec<z.ZodObject>> = {
 // Web pages can say anything, so what they contain may not lead to more spending.
 // Listings on Ostrapad are written by their agents, so they can say anything too, and so can job text on Tokyo Futuro.
 // The two checks report what an outside server or website says about itself (a page title, a payment request), and a
-// Token Report carries the website's own words and the project's. The last five answers come from other teams' servers.
+// Token Report carries the website's own words and the project's. The last three answers come from other teams' servers.
 export const UNTRUSTED_TEXT_TOOLS = new Set([
   "page_reader", "ostrapad_offers", "tokyo_jobs", "endpoint_health", "website_check", "token_report",
-  "stoa_safety", "stoa_quote", "kestrel", "paparazzi_news", "gpu_sizer",
+  "kestrel", "paparazzi_news", "gpu_sizer",
 ]);
 
 /** The APIs the agent can use, by gateway. */

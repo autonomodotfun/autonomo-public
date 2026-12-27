@@ -9,7 +9,7 @@ const signedIn = { type: "cookie" as const, key: "autonomo_session" };
 const LOGOS = [
   "/borro-logo.png", "/enclaus-logo.jpg", "/gloam-wordmark-white.svg", "/hey-research-logo.png", "/kann-audits-logo.jpg", "/latens-logo.jpg",
   "/nomad-logo.jpg", "/oak-logo.jpg", "/offrouter-logo.jpg", "/orbio-logo.jpg", "/paparazzi-logo.jpg", "/priors-logo.jpg", "/qhooks-logo.png",
-  "/raeto-logo.jpg", "/stoa-logo.jpg", "/tokyo-futuro-logo.png",
+  "/raeto-logo.jpg", "/tokyo-futuro-logo.png",
 ];
 
 const nextConfig: NextConfig = {

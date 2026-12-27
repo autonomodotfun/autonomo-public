@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chartForModel, gpuSizeForModel, newsForModel, shorten, swapForModel } from "@/lib/agent/agent-answers";
+import { chartForModel, ETH_AS_TOKEN, gpuSizeForModel, newsForModel, shorten, swapForModel } from "@/lib/agent/agent-answers";
 import { AGENT_SLUGS, AGENT_TOOLS, ToolInputError, toolDefinitions, UNTRUSTED_TEXT_TOOLS } from "@/lib/agent/agent-tools";
 import { answerFrom, exampleQuestion, gatewayPath, intentKeywords } from "@/lib/agent/playground";
 import EXAMPLES from "@/lib/gateway/bazaar-examples.json";
@@ -90,13 +90,13 @@ test("a page's long lists are cut for the model, with a count of what was left o
 const LISTED = [
   "new-launches", "token-lookup", "token-risk", "holders-bundles", "buyers-sellers", "token-report", "insider-check", "safe-swap", "pool-depth", "token-chart",
   "stock-token-gap", "stock-company", "address-profile", "wallet-check", "wallet-portfolio", "trader-profile", "dev-wallet", "tx-preview", "tx-explainer",
-  "payment-check", "gas-now", "endpoint-health", "website-check", "page-reader", "tokyo-futuro-job-finder", "stoa-safety", "stoa-quote", "paparazzi", "latens-size", "kestrel",
+  "payment-check", "gas-now", "endpoint-health", "website-check", "page-reader", "tokyo-futuro-job-finder", "paparazzi", "latens-size", "kestrel",
 ];
 
-test("the agent has a tool for all 30 listed APIs, and the model is only offered the ones that are live", () => {
-  assert.equal(LISTED.length, 30);
+test("the agent has a tool for all 28 listed APIs, and the model is only offered the ones that are live", () => {
+  assert.equal(LISTED.length, 28);
   assert.deepEqual(LISTED.filter((slug) => !AGENT_SLUGS.has(slug)), []);
-  assert.equal(toolDefinitions(new Set(LISTED)).length, 30);
+  assert.equal(toolDefinitions(new Set(LISTED)).length, 28);
   assert.deepEqual(toolDefinitions(new Set(["kestrel", "gas-now"])).map((t) => t.name), ["gas_now", "kestrel"]);
   for (const name of Object.keys(AGENT_TOOLS)) assert.match(name, /^[a-z_]{1,64}$/);
 });
@@ -125,8 +125,7 @@ test("each new tool builds the address its API documents", async () => {
     ["pool_depth", { address: A, sizes: [100, 2500] }, `/depth/${a}?sizes=100,2500`],
     ["token_chart", { address: A }, `/chart/${a}?interval=1h&limit=48`],
     ["token_chart", { address: A, interval: "4h", limit: 30, indicators: ["rsi", "ema20"] }, `/chart/${a}?interval=4h&limit=30&indicators=rsi,ema20`],
-    ["stoa_safety", { address: A }, `/${a}`],
-    ["stoa_quote", { token_in: "ETH", token_out: AUTONOMO, amount: "0.5" }, `/quote?chain=robinhood&sellToken=native&buyToken=${AUTONOMO}&amount=500000000000000000`],
+    ["safe_swap", { token_in: "ETH", token_out: AUTONOMO, amount: "0.5", wallet: A }, `/swap/quote?token_in=${ETH_AS_TOKEN}&token_out=${AUTONOMO}&amount_in=500000000000000000&taker=${a}`],
     ["safe_swap", { token_in: USDG, token_out: AUTONOMO, amount: "10", wallet: A }, `/swap/quote?token_in=${USDG}&token_out=${AUTONOMO}&amount_in=10000000&taker=${a}`],
     ["stock_token_gap", { stock: "aapl" }, "/gap?symbol=AAPL"],
     ["stock_token_gap", { stock: A }, `/gap/${a}`],
@@ -158,8 +157,8 @@ test("inputs that could reach another address, spend on a wrong amount or carry 
     ["token_chart", { address: A, indicators: ["ema1"] }],
     ["token_chart", { address: A, indicators: ["rsi&limit=500"] }],
     ["stock_company", { stock: "AAPL&x=1" }],
-    ["stoa_quote", { token_in: "ETH", token_out: A, amount: "0" }],
-    ["stoa_quote", { token_in: "ETH", token_out: A, amount: "-1" }],
+    ["safe_swap", { token_in: "ETH", token_out: A, amount: "0", wallet: A }],
+    ["safe_swap", { token_in: "ETH", token_out: A, amount: "-1", wallet: A }],
     ["safe_swap", { token_in: "ETH", token_out: A, amount: "1" }],
     ["gpu_sizer", { model: "llama&hours=1" }],
     ["sell_check", { token: A }],
@@ -171,7 +170,7 @@ test("inputs that could reach another address, spend on a wrong amount or carry 
     ["tx_preview", { from: A, calls: [{ to: B, data: "0x123", value: "0" }] }],
   ];
   for (const [tool, input] of refused) assert.equal(AGENT_TOOLS[tool].input.safeParse(input).success, false, `${tool} ${JSON.stringify(input)}`);
-  await assert.rejects(pathOf("stoa_quote", { token_in: "ETH", token_out: "ETH", amount: "1" }), ToolInputError);
+  await assert.rejects(pathOf("safe_swap", { token_in: "ETH", token_out: "ETH", amount: "1", wallet: A }), ToolInputError);
   await assert.rejects(pathOf("safe_swap", { token_in: USDG, token_out: A, amount: "1.0000001", wallet: A }), /more decimals/);
   await assert.rejects(pathOf("trade_check", { side: "buy", token: A, wallet: B }), /needs usd/);
   await assert.rejects(pathOf("trade_check", { side: "buy", token: A, wallet: B, usd: 5, pct: 10 }), /for a sale/);
@@ -245,7 +244,7 @@ test("a swap's amount out is given in whole tokens, never guessed when the token
   const fields: [string, string][] = [["expected_out", "out"], ["min_out", "least"]];
   const short = (await swapForModel(fields, async () => 6)(quote, { token_out: USDG })) as Record<string, unknown>;
   assert.deepEqual([short.out, short.least, short.quote_id, short.next], ["1.5", "1.485", undefined, undefined]);
-  // Stoa may nest its quote one level down.
+  // An answer may nest its quote one level down.
   assert.equal(((await swapForModel([["amountOut", "out"]], async () => 18)({ quote: { amountOut: "2000000000000000000" } }, { token_out: A })) as { out: string }).out, "2");
   const unread = (await swapForModel(fields, async () => Promise.reject(new Error("rpc")))(quote, { token_out: A })) as Record<string, unknown>;
   assert.equal(unread.out, undefined);
@@ -275,7 +274,7 @@ test("news is cut to the newest stories, wherever the answer keeps them", () => 
 });
 
 test("text from outside websites and from other teams' servers is treated as untrusted", () => {
-  for (const name of ["endpoint_health", "website_check", "token_report", "stoa_safety", "stoa_quote", "kestrel", "paparazzi_news", "gpu_sizer"]) assert.ok(UNTRUSTED_TEXT_TOOLS.has(name), name);
+  for (const name of ["endpoint_health", "website_check", "token_report", "kestrel", "paparazzi_news", "gpu_sizer"]) assert.ok(UNTRUSTED_TEXT_TOOLS.has(name), name);
   for (const name of UNTRUSTED_TEXT_TOOLS) assert.ok(AGENT_TOOLS[name], name);
 });
 

@@ -122,8 +122,6 @@ const INFO: Record<string, Info> = {
     icon: "M4 21h16M6 21V5h8v16M14 9h4v12M9 8h2M9 12h2M9 16h2",
     show: ["token.symbol", "company.name", "flags", "filings.latestAnnual.form", "filings.latestAnnual.filed", "insiders.openMarket.sells.valueUsd"],
   },
-  "stoa-quote": { job: "sign", line: "A swap quote from Stoa's router, across every venue it reads.", icon: "M4 20h16M6 20V9M10 20V9M14 20V9M18 20V9M3 9h18l-9-5z" },
-  "stoa-safety": { job: "sign", line: "A buy and a sell-back simulated through Stoa's router before you buy.", icon: "M4 20h16M6 20V9M18 20V9M3 9h18l-9-5zM9.5 14l2 2 3.5-4" },
   "address-profile": {
     job: "address",
     line: "What an address is before you pay it, approve it or trust it.",

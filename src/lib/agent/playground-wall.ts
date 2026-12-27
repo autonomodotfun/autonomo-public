@@ -36,8 +36,6 @@ export const TILES: Record<string, TileText> = {
   "website-check": { question: "Is autonomo.fun safe?" },
   "page-reader": { question: "What does this page say?" },
   "tokyo-futuro-job-finder": { label: "Tokyo Futuro Jobs", question: "Any jobs counting payouts?" },
-  "stoa-safety": { label: "Stoa Safety", question: "Can $AUTONOMO be sold?" },
-  "stoa-quote": { label: "Stoa Quote", question: "What would 10 USDG buy?" },
   paparazzi: { question: "What's in the news?" },
   "latens-size": { label: "Latens GPU Sizer", question: "Which GPU does Llama need?" },
   kestrel: { question: "Does a known exploit work?" },

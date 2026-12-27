@@ -238,7 +238,7 @@ test("Insider Check is paid once in a question, beside an ordinary call, with mo
 });
 
 test("an input that can't become a call is explained to the model, and nothing is paid", async () => {
-  const { deps, results, paid } = spender([["stoa_quote", { token_in: "ETH", token_out: "ETH", amount: "1" }]], { "stoa-quote": "71" });
+  const { deps, results, paid } = spender([["safe_swap", { token_in: "ETH", token_out: "ETH", amount: "1", wallet: ADDRESS }]], { "safe-swap": "160" });
   const { events, send } = collect();
   await runAiAgent("Swap ETH to ETH", send, {}, deps);
   assert.equal(paid.length, 0);
