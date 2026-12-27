@@ -5,6 +5,10 @@ repo gets a copy of each release.
 
 ## December 27, 2026
 
+- **The Token page says what the 2% creator tax pays for.** [autonomo.fun/token](https://autonomo.fun/token) opens with
+  six cards: buybacks, audits, servers, project development, what came back and team payment. Press one to see only its
+  lines, or read everything by date, with links to the chain and the audit reports. The token's uses are one short list,
+  now with the holder calls and without the Agent Arena, which ended on December 13. Burns are counted on their own.
 - **Phone wallets work on the Connect page again.** With a wallet app linked through WalletConnect, such as Uniswap Wallet
   on an iPhone, "Allow Claude" stopped with an error. Closing a budget and making an agent key had the same problem. A
   wallet that was connected without Robinhood Chain now says what to do.

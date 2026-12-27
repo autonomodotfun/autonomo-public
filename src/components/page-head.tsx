@@ -13,6 +13,7 @@ export function PageHead({
   action,
   link,
   live,
+  aside,
   below,
 }: {
   /** Where the visitor is, in a few words. */
@@ -24,6 +25,8 @@ export function PageHead({
   link?: Go;
   /** One number that shows the place is real and busy, with what it counts in a few words. */
   live?: { kicker: string; value: string; note: ReactNode };
+  /** Something else for that place, in a box of its own: the token's address. */
+  aside?: ReactNode;
   /** Something to use right away, under the sentence: a search box. */
   below?: ReactNode;
 }) {
@@ -59,6 +62,7 @@ export function PageHead({
           <p className="mt-3 text-[15px] leading-snug text-muted">{live.note}</p>
         </div>
       )}
+      {aside && <div className="min-w-0 lg:w-[29.5rem]">{aside}</div>}
     </header>
   );
 }

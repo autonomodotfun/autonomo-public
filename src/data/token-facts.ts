@@ -7,7 +7,7 @@
 // Amounts are whole tokens, to two decimals. token-facts.test.ts checks the totals. When a team wallet buys or burns
 // again, add its row here and move CHECKED_ON.
 
-export const CHECKED_ON = "2026-12-13";
+export const CHECKED_ON = "2026-12-27";
 
 /** The team's wallets named on /token, all on Robinhood Chain. */
 export const TOKEN_WALLETS = {
