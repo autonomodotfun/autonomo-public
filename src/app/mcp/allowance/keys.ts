@@ -42,14 +42,14 @@ export const TOKENS = {
 } as const;
 export type TokenKey = keyof typeof TOKENS;
 
-/** A size to pick, in the token's whole units. */
-export type Pick = { name: string; about: string; total: string; perCall: string; daily: string; days: string };
+/** A size to pick, in the token's whole units. None has a daily limit: the user types one when they want it. */
+export type Pick = { name: string; about: string; total: string; perCall: string; days: string };
 
 /** The sizes in USDG. The middle one is what the dialog starts with. */
 export const USDG_PICKS: Pick[] = [
-  { name: "Try it", about: "A first test", total: "1", perCall: "0.2", daily: "1", days: "7" },
-  { name: "Small", about: "Light use", total: "5", perCall: "0.5", daily: "2", days: "30" },
-  { name: "Busy agent", about: "Steady use", total: "20", perCall: "0.5", daily: "5", days: "30" },
+  { name: "Try it", about: "A first test", total: "1", perCall: "0.2", days: "7" },
+  { name: "Small", about: "Light use", total: "5", perCall: "0.5", days: "30" },
+  { name: "Busy agent", about: "Steady use", total: "20", perCall: "0.5", days: "30" },
 ];
 export type Open = {
   id: Hex;
@@ -67,6 +67,9 @@ export type Open = {
   /** AgentKeys: the moment (unix time) whose payees the key pays. Null on the first version, which pays any payable payee. */
   payeesAsOf: bigint | null;
 };
+
+/** Whether a key has a daily limit. The contract always holds a cap per day; one as high as the total limits nothing. */
+export const dailyLimited = (o: { dailyCap: bigint; totalCap: bigint }) => o.dailyCap < o.totalCap;
 
 /** A payee listed on the contract, and when it can first be paid (unix time). */
 export type Payee = { address: Hex; from: bigint };

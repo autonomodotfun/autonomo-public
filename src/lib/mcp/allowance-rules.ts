@@ -206,6 +206,9 @@ export function over(a: Allowance, now: Date): string | null {
   return null;
 }
 
+/** The day's cap is reached. What to do about it follows: here for a key's owner, in connect/app-payer.ts for a person in an app. */
+export const DAILY_REACHED = "Today's cap of the allowance is reached. It resets at 00:00 UTC.";
+
 /**
  * Why an allowance can't pay this call, or null when it can. `chargeable` is the contract's own answer, `payee` what
  * the contract says of the API's payee for this allowance, and `page` the Agent keys page, named to a key that has to
@@ -221,7 +224,7 @@ export function refusal(a: Allowance | null, chargeable: bigint, price: bigint, 
   if (price > a.perCallCap) return "This call costs more than the allowance's cap per call.";
   if (price > a.totalCap - a.spent) return "What is left of the allowance doesn't cover this call.";
   const today = BigInt(Math.floor(now.getTime() / 86_400_000));
-  if (price > a.dailyCap - (a.day === today ? a.daySpent : 0n)) return "Today's cap of the allowance is reached. It resets at 00:00 UTC.";
+  if (price > a.dailyCap - (a.day === today ? a.daySpent : 0n)) return `${DAILY_REACHED} An allowance's caps can't be changed: for a higher one or none, the key's owner makes a new key at ${page}.`;
   if (chargeable < price) return "The wallet behind the allowance can't cover this call: its balance or its approval is too low, or allowances are paused.";
   return null;
 }

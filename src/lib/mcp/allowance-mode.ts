@@ -508,14 +508,17 @@ export function allowancePayer({ key, origin, deps }: { key: AgentKey; origin: s
     }
     const today = BigInt(Math.floor(now.getTime() / 86_400_000));
     const spentToday = a.day === today ? a.daySpent : 0n;
+    // A key with no daily limit has a day's cap as high as its total, so the day never has more left than the key.
+    const left = a.totalCap - a.spent;
+    const leftToday = a.dailyCap - spentToday;
     return {
       open: isOpen,
       owner: a.owner,
       token: tokenOf(a.token).symbol,
-      left: formatUnits(a.totalCap - a.spent, tokenOf(a.token).decimals),
+      left: formatUnits(left, tokenOf(a.token).decimals),
       totalCap: formatUnits(a.totalCap, tokenOf(a.token).decimals),
       perCallCap: formatUnits(a.perCallCap, tokenOf(a.token).decimals),
-      leftToday: formatUnits(a.dailyCap - spentToday, tokenOf(a.token).decimals),
+      leftToday: formatUnits(leftToday < left ? leftToday : left, tokenOf(a.token).decimals),
       dailyCap: formatUnits(a.dailyCap, tokenOf(a.token).decimals),
       nextCallUpTo: formatUnits(chargeable, tokenOf(a.token).decimals),
       ends: new Date(Number(a.expiry) * 1000).toISOString(),

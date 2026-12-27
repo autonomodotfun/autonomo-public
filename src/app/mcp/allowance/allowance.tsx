@@ -9,10 +9,10 @@ import { TOKEN } from "@/lib/constants";
 import { disconnectMessage } from "@/lib/connect/connect-messages";
 import { claudeCodeAddWithKey } from "@/lib/mcp/hosted-info";
 import {
-  ABI, FIRST_ABI, fundsOf, keyName, keysAndPayees, listedPayees, openAllowances, reader, send, short, show, TOKENS, USDG_PICKS, utcDate, walletError,
+  ABI, dailyLimited, FIRST_ABI, fundsOf, keyName, keysAndPayees, listedPayees, openAllowances, reader, send, short, show, TOKENS, USDG_PICKS, utcDate, walletError,
   type Eip1193, type Open, type Payee, type Payees, type Pick, type TokenKey,
 } from "./keys";
-import { checkLimits, Field } from "./limits";
+import { checkLimits, DailyField, Field } from "./limits";
 
 // Agent keys: each is an agent allowance (src/lib/mcp/allowance-rules.ts), opened from the developer's own browser
 // wallet. The page lists the wallet's open ones as cards, with what each has left and a way to close it. With none, it
@@ -62,9 +62,8 @@ function picksFor(token: TokenKey, prices: Prices, max: number): Pick[] {
   if (!rate || !(rate > 0)) return [];
   return USDG_PICKS.map((p) => {
     const total = Math.min(roundUp(Number(p.total) * rate), max);
-    const daily = Math.min(roundUp(Number(p.daily) * rate), total);
-    const perCall = Math.min(roundUp(Number(p.perCall) * rate), daily);
-    return { ...p, total: String(total), daily: String(daily), perCall: String(perCall) };
+    const perCall = Math.min(roundUp(Number(p.perCall) * rate), total);
+    return { ...p, total: String(total), perCall: String(perCall) };
   });
 }
 
@@ -138,7 +137,8 @@ export function AgentKeys({
   const [choice, setChoice] = useState<string>(USDG_PICKS[1].name);
   const [total, setTotal] = useState<string>(USDG_PICKS[1].total);
   const [perCall, setPerCall] = useState<string>(USDG_PICKS[1].perCall);
-  const [daily, setDaily] = useState<string>(USDG_PICKS[1].daily);
+  /** Empty until someone types one: no daily limit. */
+  const [daily, setDaily] = useState("");
   const [days, setDays] = useState<string>(USDG_PICKS[1].days);
   const [phase, setPhase] = useState<Phase>("idle");
   const [approveSkipped, setApproveSkipped] = useState(false);
@@ -177,7 +177,7 @@ export function AgentKeys({
   const picks = picksFor(token, prices, Number(maxTotal[token]));
   const own = choice === OWN;
 
-  const { totalCap, perCallCap, dailyCap, days: d, errors, problem } = checkLimits({ total, perCall, daily, days }, token, maxTotal[token]);
+  const { totalCap, perCallCap, dailyCap, limited, days: d, errors, problem } = checkLimits({ total, perCall, daily, days }, token, maxTotal[token]);
   const ends = d ? new Date(Date.now() + d * 86_400_000) : null;
   const report = token === "usdg" ? `${Number(prices.usdg.report).toFixed(2)} USDG` : prices.autonomo ? `${plain(prices.autonomo.report)} today` : null;
 
@@ -371,7 +371,7 @@ export function AgentKeys({
           : encodeFunctionData({ abi: ABI, functionName: "open", args: [keyHash, t.address, totalCap, perCallCap, dailyCap, expiry, asOf] });
       await send(provider, account, contract, openData);
       setOpened(
-        `${show(totalCap, t.decimals)} ${t.symbol} in all, at most ${show(perCallCap, t.decimals)} a call and ${show(dailyCap, t.decimals)} a UTC day, until ${utcDate(new Date(Number(expiry) * 1000))} UTC.${
+        `${show(totalCap, t.decimals)} ${t.symbol} in all, at most ${show(perCallCap, t.decimals)} a call${limited ? ` and ${show(dailyCap, t.decimals)} a UTC day` : ", no daily limit"}, until ${utcDate(new Date(Number(expiry) * 1000))} UTC.${
           held !== null && held < totalCap ? ` Your wallet holds ${show(held, t.decimals)} ${t.symbol} now, less than that: calls stop when it runs out.` : ""
         }`,
       );
@@ -467,7 +467,7 @@ export function AgentKeys({
     setChoice(p.name);
     setTotal(p.total);
     setPerCall(p.perCall);
-    setDaily(p.daily);
+    setDaily("");
     setDays(p.days);
   }
 
@@ -656,7 +656,7 @@ export function AgentKeys({
                       </span>
                       <span className="block shrink-0 text-right text-sm leading-relaxed text-muted sm:mt-5 sm:text-left">
                         <span className="block">up to {p.perCall} a call</span>
-                        <span className="block">up to {p.daily} a day</span>
+                        <span className="block">no daily limit</span>
                         <span className="block">lasts {p.days} days</span>
                       </span>
                       <span className="mt-5 hidden text-sm font-medium text-accent group-hover:text-ink sm:block">
@@ -670,7 +670,7 @@ export function AgentKeys({
                 </button>
                 <ol className="mt-10 grid gap-6 border-t border-line pt-8 sm:grid-cols-3">
                   <Step n={1} title="Pick a limit">
-                    What it can spend in all, per call and per day.
+                    What it can spend in all and per call. A daily limit if you want one.
                   </Step>
                   <Step n={2} title="Confirm in your wallet">
                     Twice: allow the amount, then create the key.
@@ -852,7 +852,7 @@ export function AgentKeys({
                     set={setPerCall}
                     unit={t.symbol}
                   />
-                  <Field id="cap-day" label="Per UTC day" hint="Starts again at midnight UTC." error={errors.daily} value={daily} set={setDaily} unit={t.symbol} />
+                  <DailyField id="cap-day" label="Per UTC day" error={errors.daily} value={daily} set={setDaily} unit={t.symbol} />
                   <Field id="ends" label="Ends after" hint="From 1 to 365 days." error={errors.days} value={days} set={setDays} unit="days" mode="numeric" />
                 </fieldset>
               )}
@@ -866,7 +866,8 @@ export function AgentKeys({
                     <strong className="font-semibold text-ink">
                       {show(totalCap, t.decimals)} {t.symbol}
                     </strong>
-                    , at most {show(perCallCap, t.decimals)} a call and {show(dailyCap, t.decimals)} a UTC day, until {utcDate(ends)} UTC.
+                    , at most {show(perCallCap, t.decimals)} a call{limited && ` and ${show(dailyCap, t.decimals)} a UTC day`}, until {utcDate(ends)} UTC.
+                    {!limited && " With no daily limit, it can spend all of it in one day."} These limits can&apos;t be changed later, but you can close the key at any time.
                   </>
                 )}
               </p>
@@ -984,7 +985,8 @@ function KeyCard({
       </div>
       <dl className="mt-5 grid grid-cols-3 gap-4 text-sm">
         <Fact label="Spent today">
-          {show(spentToday, tk.decimals)} <span className="text-muted">of {show(o.dailyCap, tk.decimals)}</span>
+          {show(spentToday, tk.decimals)}
+          <span className="text-muted">{dailyLimited(o) ? ` of ${show(o.dailyCap, tk.decimals)}` : ", no limit"}</span>
         </Fact>
         <Fact label="Per call">
           <span className="text-muted">up to</span> {show(o.perCallCap, tk.decimals)}

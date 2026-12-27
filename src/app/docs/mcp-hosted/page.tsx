@@ -148,7 +148,8 @@ export default function HostedMcpPage() {
           </p>
           <AppButtons />
           <p>
-            The app can only buy data within that budget. It never gets your key and can&apos;t send, swap or withdraw anything, and
+            The app can only buy data within that budget. There is no daily limit unless you set one, so the whole budget can be
+            spent in one day. It never gets your key and can&apos;t send, swap or withdraw anything, and
             the money stays in your wallet until an answer arrives. Each paid answer says what it cost and what is left. To
             stop, disconnect your apps or close the budget on <PageLink href="/connect/apps">Connected apps</PageLink>.
           </p>
@@ -195,8 +196,8 @@ export default function HostedMcpPage() {
           <p>
             When the AI provider&apos;s servers call this server (the Grok API, OpenAI, Claude), there is no wallet to sign
             with. Open an allowance on the <PageLink href={ALLOWANCE_PAGE}>allowance page</PageLink> instead: you set a
-            total, a cap per call, a cap per day and an end date, and the money stays in your wallet. You get an agent
-            key, shown once.
+            total, a cap per call and an end date, and a cap per day if you want one. The money stays in your wallet. You
+            get an agent key, shown once.
           </p>
           <p>
             Give the provider this server&apos;s address and the agent key, as below. Each paid call that answers is

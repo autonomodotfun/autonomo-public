@@ -241,7 +241,11 @@ test("refusals: closed, ended, unlisted payee, caps per call, total and day, and
   assert.match(ok(open(), 500_000n, 30_000n, "unlisted")!, /can't be paid from an allowance/);
   assert.match(ok(open(), 500_000n, 600_000n)!, /cap per call/);
   assert.match(ok(open({ spent: 4_990_000n }))!, /left of the allowance/);
-  assert.match(ok(open({ day: TODAY, daySpent: 1_990_000n }))!, /Today's cap/);
+  assert.match(ok(open({ day: TODAY, daySpent: 1_990_000n }))!, /^Today's cap.*resets at 00:00 UTC.*makes a new key at https:\/\/autonomo\.test\/mcp\/allowance\.$/);
+  // No daily limit is a day's cap as high as the total: a day can take all of it, and then it is the total that stops it.
+  const free = { dailyCap: 5_000_000n, day: TODAY };
+  assert.equal(ok(open({ ...free, spent: 4_970_000n, daySpent: 4_970_000n })), null);
+  assert.match(ok(open({ ...free, spent: 4_980_000n, daySpent: 4_980_000n }))!, /left of the allowance/);
   assert.equal(ok(open({ day: TODAY - 1n, daySpent: 2_000_000n })), null, "yesterday's spending doesn't count today");
   assert.match(ok(open(), 10_000n)!, /balance or its approval/);
 });
@@ -1003,6 +1007,20 @@ test("allowance status: what is left, today and in all, and the last charges", a
   assert.equal(s.leftToday, "1.5");
   assert.equal(s.perCallCap, "0.5");
   assert.deepEqual(s.lastCharges, [{ amount: "0.03", to: SAFE, transaction: "0xtx1" }]);
+
+  // No daily limit, and some spent on an earlier day: today has what the key has, not its whole total again.
+  const free = fakes({ allowance: open({ dailyCap: 5_000_000n, spent: 3_000_000n, day: TODAY - 1n, daySpent: 3_000_000n }) });
+  const f2 = (await allowancePayer({ key, origin: ORIGIN, deps: free.deps }).status()) as Record<string, unknown>;
+  assert.deepEqual([f2.left, f2.leftToday], ["2", "2"]);
+});
+
+test("an app's budget at its daily limit: its user is told when it starts again and how to have other limits", async () => {
+  const f = fakes({ allowance: open({ spent: 1_990_000n, day: TODAY, daySpent: 1_990_000n }) });
+  const r = await appPayer({ key, origin: ORIGIN, deps: f.deps }).call("token-risk", "/risk/0xabc");
+  assert.equal(r.isError, true);
+  assert.match(textOf(r), /daily limit is reached.*00:00 UTC.*connect it again and make a new budget.*Nothing was charged/);
+  assert.doesNotMatch(JSON.stringify(r.content), /agent key|\/mcp\/allowance/);
+  assert.ok(!f.log.some((l) => l.startsWith("forward") || l.startsWith("charge ")), "neither served nor charged");
 });
 
 // ---------- AgentKeys: a key pays the payees that were payable when its owner made it, or last accepted the payees

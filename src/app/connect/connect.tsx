@@ -5,10 +5,10 @@ import { useConnectWallet, usePrivy, useWallets } from "@privy-io/react-auth";
 import { encodeFunctionData, erc20Abi, keccak256, toHex, type Hex } from "viem";
 import { onRobinhood } from "@/app/dashboard/bond-steps";
 import {
-  ABI, FIRST_ABI, fundsOf, keyName, listedPayees, openAllowances, reader, send, short, show, TOKENS, USDG_PICKS, utcDate, walletError,
+  ABI, dailyLimited, FIRST_ABI, fundsOf, keyName, listedPayees, openAllowances, reader, send, short, show, TOKENS, USDG_PICKS, utcDate, walletError,
   type Eip1193, type Open, type Payees,
 } from "@/app/mcp/allowance/keys";
-import { checkLimits, Field, MAX_TOTAL } from "@/app/mcp/allowance/limits";
+import { checkLimits, DailyField, Field, MAX_TOTAL } from "@/app/mcp/allowance/limits";
 import { approveMessage, disconnectMessage, type App } from "@/lib/connect/connect-messages";
 import { ALLOWANCE_AUDIT_REPORT, TOKEN } from "@/lib/constants";
 
@@ -90,12 +90,10 @@ const usdg = TOKENS.usdg;
 /** The choice where the user types the budget. */
 const OWN = "Your own";
 
-/** What goes with a typed budget until the user types these too, in the proportions of the sizes to pick. */
-function fitting(total: string): { perCall: string; daily: string } {
+/** The cap per answer that goes with a typed budget until the user types one too, as in the sizes to pick. */
+function fitting(total: string): string {
   const t = Number(total);
-  if (!(t > 0)) return { perCall: "0.5", daily: "2" };
-  const cents = (n: number) => String(Math.max(0.01, Math.floor(n * 100) / 100));
-  return { perCall: cents(Math.min(t, 0.5)), daily: cents(Math.min(t, Math.max(2, t / 4))) };
+  return t > 0 ? String(Math.max(0.01, Math.floor(Math.min(t, 0.5) * 100) / 100)) : "0.5";
 }
 
 function Connect({ app, request, challenge, contract, payeeRule, startBlock, officialPayees, cancelUrl, wallets, ready, connect, leave }: ConnectProps & Link) {
@@ -108,10 +106,10 @@ function Connect({ app, request, challenge, contract, payeeRule, startBlock, off
   const [leaving, setLeaving] = useState(false);
   const [looks, setLooks] = useState(0);
   const [held, setHeld] = useState<{ owner: Hex; usdg: bigint } | null>(null);
-  // A typed budget. The caps per answer and per day follow it until they are typed too.
+  // A typed budget. The cap per answer follows it until it is typed too. No daily limit until one is typed.
   const [total, setTotal] = useState("10");
   const [perCall, setPerCall] = useState<string | null>(null);
-  const [daily, setDaily] = useState<string | null>(null);
+  const [daily, setDaily] = useState("");
   const [days, setDays] = useState("30");
   // A budget opened on chain whose approval didn't reach the server yet: trying again must not open a second one.
   const [made, setMade] = useState<Made | null>(null);
@@ -124,7 +122,7 @@ function Connect({ app, request, challenge, contract, payeeRule, startBlock, off
   const choice = (known && picked) || mine?.[0]?.id || USDG_PICKS[0].name;
   const busy = status !== null || leaving;
   const existing = mine?.find((o) => o.id === choice);
-  const limits = choice === OWN ? { total, days, ...fitting(total), ...(perCall !== null && { perCall }), ...(daily !== null && { daily }) } : (USDG_PICKS.find((p) => p.name === choice) ?? USDG_PICKS[0]);
+  const limits = choice === OWN ? { total, days, perCall: perCall ?? fitting(total), daily } : { ...(USDG_PICKS.find((p) => p.name === choice) ?? USDG_PICKS[0]), daily: "" };
   const checked = checkLimits(limits, "usdg", MAX_TOTAL.usdg, "answer");
   const problem = existing ? null : checked.problem;
   // A key the wallet already has becomes the choice once it's read, so nothing is allowed on the old one until then.
@@ -288,7 +286,7 @@ function Connect({ app, request, challenge, contract, payeeRule, startBlock, off
                     <span className="min-w-0">
                       <span className="block font-medium text-ink">Use your key {keyName(o.keyHash)}</span>
                       <span className="mt-0.5 block text-sm text-muted">
-                        Up to {show(o.perCallCap, token(o).decimals)} an answer and {show(o.dailyCap, token(o).decimals)} a day, until {utcDate(o.ends)}
+                        Up to {show(o.perCallCap, token(o).decimals)} an answer{dailyLimited(o) ? ` and ${show(o.dailyCap, token(o).decimals)} a day` : ", no daily limit"}, until {utcDate(o.ends)}
                       </span>
                     </span>
                     <span className="shrink-0 text-right text-ink">
@@ -312,13 +310,13 @@ function Connect({ app, request, challenge, contract, payeeRule, startBlock, off
               <Field id="budget-all" label="In all" hint={`At most ${MAX_TOTAL.usdg} for now.`} error={checked.errors.total} value={total} set={setTotal} unit="USDG" />
               <Field id="budget-days" label="Lasts" hint="From 1 to 365 days." error={checked.errors.days} value={days} set={setDays} unit="days" mode="numeric" />
               <Field id="budget-answer" label="Per answer" hint="It can't buy an answer that costs more." error={checked.errors.perCall} value={limits.perCall} set={setPerCall} unit="USDG" />
-              <Field id="budget-day" label="Per day" hint="Starts again at midnight UTC." error={checked.errors.daily} value={limits.daily} set={setDaily} unit="USDG" />
+              <DailyField id="budget-day" label="Per day" error={checked.errors.daily} value={limits.daily} set={setDaily} unit="USDG" />
             </div>
           ) : (
             !existing && (
               <dl className="mt-5 grid grid-cols-3 gap-4 text-sm">
                 <Fact name="Per answer">up to {limits.perCall}</Fact>
-                <Fact name="Per day">up to {limits.daily}</Fact>
+                <Fact name="Per day">no limit</Fact>
                 <Fact name="Ends">after {limits.days} days</Fact>
               </dl>
             )
@@ -334,6 +332,12 @@ function Connect({ app, request, challenge, contract, payeeRule, startBlock, off
                 : balance < (existing ? existing.left : (checked.totalCap ?? 0n))
                   ? ", less than this budget. Answers stop when it runs out."
                   : "."}
+            </p>
+          )}
+          {!existing && !opened && checked.totalCap !== null && !problem && (
+            <p>
+              {!checked.limited && `With no daily limit, all ${show(checked.totalCap, usdg.decimals)} USDG can be spent in one day. `}
+              These limits can&apos;t be changed later, but you can close the budget at any time.
             </p>
           )}
           <p>{existing || opened ? "Your wallet asks for one free signature. Nothing is sent." : `Your wallet asks twice, and needs a little ETH on ${TOKEN.chainName} for the network fee.`}</p>

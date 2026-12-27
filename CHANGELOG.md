@@ -5,6 +5,10 @@ repo gets a copy of each release.
 
 ## December 27, 2026
 
+- **No daily limit unless you set one.** A new budget for Claude, ChatGPT, Grok or Cursor, and a new agent key, no longer
+  come with a limit per day. The most it can spend in all, the most per answer and the end date are as before, and you can
+  still type a daily limit. Before you confirm, the page says that the whole amount can be spent in one day, and that
+  limits can't be changed later. Budgets and keys you already have keep their limits.
 - **Buyers & Sellers and Trader Profile say what they don't see.** Both read trades on Uniswap v4 and the launchpad's
   curves, not on Uniswap v3 or other exchanges, and that wasn't clear. A wallet that had bought elsewhere could look as if
   it sold tokens it never bought. `sold_unbought_tokens` and `new_buyer` are now null when we can't know, with the reason,

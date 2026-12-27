@@ -1,5 +1,5 @@
 import { allowancePayer, amountText, CHARGE_META, NO_ALLOWANCE, type AllowanceDeps } from "@/lib/mcp/allowance-mode";
-import { over, type AgentKey, type Allowance } from "@/lib/mcp/allowance-rules";
+import { DAILY_REACHED, over, type AgentKey, type Allowance } from "@/lib/mcp/allowance-rules";
 import type { AllowancePayer } from "@/lib/mcp/hosted";
 import { text } from "@/lib/mcp/x402-pass";
 
@@ -34,6 +34,7 @@ export function appPayer(p: { key: AgentKey; origin: string; deps: AllowanceDeps
     async call(slug, path) {
       const result = await inner.call(slug, path);
       if (result.isError && result.content[0]?.text === NO_ALLOWANCE) return text(BEHIND, true);
+      if (result.isError && result.content[0]?.text.startsWith(DAILY_REACHED)) return text(DAY_USED, true);
       const charged = (result._meta?.[CHARGE_META] as { charged?: string | null } | undefined)?.charged;
       if (!charged) {
         // Refused while little is left: the way to a new budget from an app is to connect again.
@@ -44,6 +45,10 @@ export function appPayer(p: { key: AgentKey; origin: string; deps: AllowanceDeps
     },
   };
 }
+
+/** In place of the agent key's own words: here the way to other limits is to connect again, and the page offers the old budget first. */
+const DAY_USED =
+  "Your budget's daily limit is reached. It starts again at 00:00 UTC. A budget's limits can't be changed: for one without a daily limit, disconnect Autonomo in your app's settings, connect it again and make a new budget. Nothing was charged.";
 
 const lowLine = (a: Allowance) =>
   `Only ${amountText(a.totalCap - a.spent, a.token)} is left in this budget. For a new one, disconnect Autonomo in your app's settings and connect it again.`;
