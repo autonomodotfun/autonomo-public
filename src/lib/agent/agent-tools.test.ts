@@ -524,6 +524,8 @@ test("a wallet's own sale or trade, and several tokens at once, each go to their
 test("Sell Check, Trade Check and Token Compare answers give the verdict, the numbers and what isn't fine", () => {
   const sell = EXAMPLES["sell-check"];
   assert.match(answerFrom(sell), /^Can this wallet sell \$AUTONOMO now\? Clear\.\nRun in a simulator, 10,000 would bring about 0\.000637 ETH \(\$0\.99\)\.\nBy size: 25% loses 3\.0% · 50% loses 3\.0%\nTrue for block \d+; the price isn't held\. Data, not financial advice\.$/);
+  const twice = answerFrom({ ...sell, simulated: { sold: 4_884_333, receives: 14_834.655, in: "AI", receives_usd: 435.16, then: { sold: 14_834.655, of: "AI", receives: 435.16, in: "USDG", receives_usd: 435.16 } } });
+  assert.match(twice, /AI, and that sold on 435(\.\d+)? USDG \(\$435/);
   const stuck = answerFrom({ ...sell, verdict: "blocked", simulated: null, parts: [{ pct: 100, fillable: false }], checks: [{ code: "sale", status: "stop", text: "The sale was refused." }] });
   assert.match(stuck, /now\? Blocked\.\nBy size: 100% can't be filled\n• The sale was refused\.\n/);
   const trade = EXAMPLES["trade-check"];

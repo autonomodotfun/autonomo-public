@@ -1,5 +1,6 @@
 // A token whose main pool is paid in another normal token (on Dec 27, 2026 DECLAWDE's in AI, with 99% of its trading): the whole way, from USDG or
-// ETH through that token in the middle, and back. Used by Token Compare (_tokencompare.js), and only when the main pool would otherwise go unread.
+// ETH through that token in the middle, and back. Used by Token Compare (_tokencompare.js) and Sell Check (_sellcheck.js), and only when the main pool
+// would otherwise go unread. Trade Check doesn't use it: its sales are transactions to sign, and stay as they are.
 //
 // Anyone can open a pool against a token of their own and put any price on it, so no such price is taken on trust. Dollars go in as USDG or ETH, in
 // the middle token's own Uniswap pools, and count again only once they are out as USDG or ETH there. The money there is to sell into is what those pools
@@ -8,13 +9,16 @@
 //
 // One token in the middle, never two, and never a Stock Token: those have a price of their own to check (_stockpaid.js).
 
-import { amountOf, quoterFor, readPools, readToken, units } from "./_depth.js";
+import { amountOf, leftOut, quoterFor, rankOf, readPools, readToken, units } from "./_depth.js";
 import { allPools, poolsFrom, QUOTE_DECIMALS } from "./_pools.js";
 import { MIN_EXIT_USD } from "./_stockpaid.js";
+import { stockTokens } from "./_stocks.js";
 
 const MIDDLE_POOLS = 4; // of the middle token's own, the largest first
 const OWN_POOLS = 2; // of the token's, paid in the middle one
 const PARTS = 8; // sizes tried for what is paid for all of it: each a third of the one before
+const LIST_MS = 3_000;
+const MISSED_WARN = 0.5; // of the day's trading in pools that weren't read
 
 const low = (a) => String(a ?? "").toLowerCase();
 
@@ -23,6 +27,23 @@ const low = (a) => String(a ?? "").toLowerCase();
 export function heldUsd(p) {
   const x = (p.liquidity?.quote ?? 0) * (Number(p.priceUsd) / Number(p.priceNative));
   return Number.isFinite(x) ? x : 0;
+}
+
+/**
+ * The token's main pool, when it isn't among those read: { id, symbol, dex }, or null. Over half of the day's trading is then in pools that
+ * weren't read, and one of them holds more to sell into than all of those read together. Trading alone isn't enough: on Dec 27, 2026 94% of PONS's was
+ * in other DEXs' pools, and those read held $890,000. Neither is the size a pool is listed with, which counts the token itself. What an unread pool
+ * holds is valued at DexScreener's own prices and only to tell which is larger: no figure in the answer comes from it. The pool a token was launched
+ * in counts as larger when it couldn't be read and nobody lists it. Pure.
+ */
+export function mainMissed({ pairs, address, pools, missed, skipped = [], launchPair = null }) {
+  const ids = new Set(pools.map((p) => p.id));
+  const own = (pairs ?? []).filter((p) => low(p.baseToken?.address) === address);
+  if (launchPair && skipped.some((s) => s.quote === launchPair) && !own.some((p) => low(p.quoteToken?.address) === launchPair)) return { id: null, symbol: null, dex: null };
+  if (!(missed?.share > MISSED_WARN)) return null;
+  const [top] = own.filter((p) => !ids.has(low(p.pairAddress))).sort((a, b) => heldUsd(b) - heldUsd(a));
+  const read = pools.reduce((s, p) => s + (p.exitLiquidityUsd ?? 0), 0);
+  return top && heldUsd(top) > read ? { id: low(top.pairAddress), symbol: top.quoteToken?.symbol ?? null, dex: top.dexId ?? null } : null;
 }
 
 /**
@@ -99,4 +120,38 @@ export async function poolsThrough(token, middle, { pairs, ethPrice, client, sto
   if (!(held > 0)) return read;
   const cash = Math.min(held, await cashBehind(middle, held / middle.usd, { block: token.block, client }));
   return read.map((p) => ({ ...p, exitLiquidityUsd: p.exitLiquidityUsd === null ? null : (p.exitLiquidityUsd / held) * cash }));
+}
+
+/** Robinhood's list of Stock Tokens, or null when it isn't there soon. */
+export const listOf = ({ list = stockTokens } = {}) => Promise.race([list().catch(() => null), new Promise((resolve) => setTimeout(() => resolve(null), LIST_MS).unref?.())]);
+
+/**
+ * The market with the pools paid in another normal token added, or as it was: when its main pool wasn't read, or none could be. `middles` reads a middle
+ * token, and `list` gives Robinhood's list, asked for only when it matters. Nothing is added without it, since that token could then be a Stock Token
+ * without a price, nor to a Stock Token's own market. `halfway` says that a second try could find it, and `failed` that a read didn't come through.
+ */
+export async function withMiddle(token, market, { pairs, ethPrice, client, list, middles }) {
+  const none = market.refusal?.status === 404;
+  if (market.refusal && !none) return market;
+  const launchPair = low(token.launch?.pairToken) || null;
+  const lost = none ? null : mainMissed({ pairs, address: token.address, pools: market.pools, missed: leftOut(market.listed, market.pools), skipped: market.skipped, launchPair });
+  if ((!none && !lost) || ethPrice === null) return market;
+  const known = await list();
+  if (!known || known.byAddress.has(token.address)) return market;
+  const address = middleOf({ pairs, address: token.address, lost, launchPair, not: known.byAddress });
+  if (!address) return market;
+  try {
+    const middle = await middles(address);
+    if (!middle.middle) return middle.failed ? { ...market, halfway: true, failed: true } : market;
+    const { pools = [], stocks = new Map(), skipped = [] } = market;
+    const more = await poolsThrough(token, middle, { pairs, ethPrice, client, stocks });
+    if (!more.length) return { ...market, halfway: true };
+    const ids = new Set(more.map((p) => p.id));
+    const all = [...more, ...pools.filter((p) => !ids.has(p.id))].sort((a, b) => Number(b.active) - Number(a.active) || rankOf(b) - rankOf(a));
+    const paid = new Map([...stocks, [address, middle]]);
+    return { pools: all, listed: allPools(pairs, token.address, ethPrice, paid), stocks: paid, skipped, middle };
+  } catch (e) {
+    console.error("token in the middle:", e?.shortMessage ?? e?.name ?? "error"); // never the RPC's address
+    return { ...market, halfway: true, failed: true };
+  }
 }

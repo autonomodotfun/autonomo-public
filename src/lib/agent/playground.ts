@@ -832,7 +832,7 @@ export function answerFrom(data: unknown): string {
         if (typeof d.receives?.amount === "number") lines.push(`About ${many(d.receives.amount)} ${d.receives.in} would arrive${worth(d.receives.usd)}, ${pct(d.receives.lost_pct)} under its value.`);
       } else {
         lines.push(`Can this wallet sell ${name} now? ${verdict[0].toUpperCase()}${verdict.slice(1)}.`);
-        if (d.simulated) lines.push(`Run in a simulator, ${many(d.simulated.sold)} would bring about ${many(d.simulated.receives)} ${d.simulated.in}${worth(d.simulated.receives_usd)}.`);
+        if (d.simulated) lines.push(`Run in a simulator, ${many(d.simulated.sold)} would bring about ${many(d.simulated.receives)} ${d.simulated.in}${d.simulated.then ? `, and that sold on ${many(d.simulated.then.receives)} ${d.simulated.then.in}${worth(d.simulated.then.receives_usd)}` : worth(d.simulated.receives_usd)}.`);
         const parts = (Array.isArray(d.parts) ? d.parts : []).map((p: Record<string, any>) => `${p.pct}% ${p.fillable ? `loses ${pct(p.lost_pct)}` : "can't be filled"}`);
         if (parts.length) lines.push(`By size: ${parts.join(" · ")}`);
       }

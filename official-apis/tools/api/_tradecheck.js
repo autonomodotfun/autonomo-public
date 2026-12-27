@@ -469,7 +469,7 @@ export async function prepareSale({ token: address, wallet, pct = 100, amount = 
     const to = wanted ?? settled(pools[0]);
     return { to, ...(await within(kyberFor({ from: token.address, to, amount: raw, wallet, slippageBps, client }), left(KYBER_MS), slow)) };
   };
-  const exit = await checkExit(address, { wallet, pct, amount, maxCostPct }, { ...deps, client, alongside });
+  const exit = await checkExit(address, { wallet, pct, amount, maxCostPct }, { ...deps, client, alongside, routes: false }); // two sales through a token nobody vouches for aren't handed out to sign
   if (exit.status !== 200) return exit;
   const { work, body } = exit;
   const { token, sale, stock, onward, ethPrice, request } = work;

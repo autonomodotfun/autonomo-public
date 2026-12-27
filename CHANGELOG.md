@@ -5,6 +5,10 @@ repo gets a copy of each release.
 
 ## December 27, 2026
 
+- **Sell Check follows a sale to the end.** When a token trades mostly against another token, Sell Check used to answer
+  from a small side pool, or not at all. It now runs both sales from the holder's wallet, the token and then what it was
+  paid in, and counts only the USDG or ETH that comes out. If that second sale is refused, it says so and shows what
+  another pool would pay. The check is called `paid_in_token`. Trade Check doesn't do this.
 - **Token Chart says what it leaves out, and no longer sells an empty chart.** It reads Uniswap v4 pools and launchpad
   curves against ETH, WETH or USDG. A token that traded elsewhere, such as against a Stock Token, could get a chart
   without a single candle, marked `complete`. That is now an error, and you're not charged. When a token trades in both

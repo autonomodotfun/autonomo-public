@@ -15,12 +15,12 @@
 
 import { randomBytes } from "node:crypto";
 import { decodeFunctionResult, encodeAbiParameters, keccak256, parseAbi, toFunctionSelector, toHex } from "viem";
-import { amountOf, ELIGIBILITY, leftOut, quoterFor, rankOf, readToken, units } from "./_depth.js";
+import { amountOf, ELIGIBILITY, leftOut, quoterFor, readToken, units } from "./_depth.js";
 import { balanceOf, marketFor, skippedText } from "./_sellcheck.js";
 import { CHAINS, codeClient, erc20, ethUsd, USDG } from "./_lib.js";
-import { heldUsd, middleFor, middleOf, middleSold, poolsThrough, readMiddle } from "./_middle.js";
+import { listOf, mainMissed, middleFor, middleSold, readMiddle, withMiddle } from "./_middle.js";
 import { APPROVALS, buyCalls, saleCalls, takesEth } from "./_orders.js";
-import { allPools, dayTotals, ETH, fetchPairs } from "./_pools.js";
+import { dayTotals, ETH, fetchPairs } from "./_pools.js";
 import { decodeRevert, GAS_CAP } from "./_preview.js";
 import { iso } from "./_smprofile.js";
 import { stockTokens } from "./_stocks.js";
@@ -37,7 +37,6 @@ const AGAIN_MS = 6_000; // a second try needs this much of it
 const RUN_MS = 6_000;
 const ROUNDS = 3; // pools that refuse and are put aside, before the token is said to refuse
 const MORE_MS = 8_000; // no further round is begun after this
-const LIST_MS = 3_000;
 const KEEPS_WARN_PCT = 0.5;
 const OWN_MONEY = 0.5; // under this share of the amount could be got back from the money in the pools now
 const MISSED_WARN = 0.5;
@@ -220,23 +219,6 @@ export async function tradeOf({ pools, usd, quotes, run, now = Date.now, began =
   return { ...first, refused: [] };
 }
 
-/**
- * The token's main pool, when it isn't among those read: { id, symbol, dex }, or null. Over half of the day's trading is then in pools that
- * weren't read, and one of them holds more to sell into than all of those read together. Trading alone isn't enough: on Dec 27, 2026 94% of PONS's was
- * in other DEXs' pools, and those read held $890,000. Neither is the size a pool is listed with, which counts the token itself. What an unread pool
- * holds is valued at DexScreener's own prices and only to tell which is larger: no figure in the answer comes from it. The pool a token was launched
- * in counts as larger when it couldn't be read and nobody lists it. Pure.
- */
-export function mainMissed({ pairs, address, pools, missed, skipped = [], launchPair = null }) {
-  const ids = new Set(pools.map((p) => p.id));
-  const own = (pairs ?? []).filter((p) => low(p.baseToken?.address) === address);
-  if (launchPair && skipped.some((s) => s.quote === launchPair) && !own.some((p) => low(p.quoteToken?.address) === launchPair)) return { id: null, symbol: null, dex: null };
-  if (!(missed?.share > MISSED_WARN)) return null;
-  const [top] = own.filter((p) => !ids.has(low(p.pairAddress))).sort((a, b) => heldUsd(b) - heldUsd(a));
-  const read = pools.reduce((s, p) => s + (p.exitLiquidityUsd ?? 0), 0);
-  return top && heldUsd(top) > read ? { id: low(top.pairAddress), symbol: top.quoteToken?.symbol ?? null, dex: top.dexId ?? null } : null;
-}
-
 /** What stands out in one token, for an agent that reads the row and nothing else. `lost` is its main pool when that wasn't read (mainMissed), and
  * `filled` whether any pool read here takes the buy. Pure. */
 export function flagsOf({ usd, test, kept, backUsd, disagree, missed, symbol, refused = [], main = null, paid, lost = null, skipped = [], unlisted = false, filled = true, middle = null }) {
@@ -286,35 +268,6 @@ export const inTheEnd = (sale, then) => (!sale ? null : then === undefined ? sal
 /** Whether another pool with money in it shows a price more than 2% away from the first one's. Pure. */
 export const apart = (pools) => pools.slice(1).some((x) => x.active && (x.exitLiquidityUsd ?? 0) >= 1_000 && Math.abs(x.priceUsd / pools[0].priceUsd - 1) > APART_WARN);
 
-/**
- * The market with the pools paid in another normal token added, or as it was: when its main pool wasn't read, or none could be. `middles` reads a middle
- * token, once for the whole answer. Nothing is added without Robinhood's list, since that token could then be a Stock Token without a price, nor to a
- * Stock Token's own market. `halfway` says that a second try could find it.
- */
-async function withMiddle(token, market, { pairs, ethPrice, client, list, middles, block }) {
-  const none = market.refusal?.status === 404;
-  if (market.refusal && !none) return market;
-  const launchPair = low(token.launch?.pairToken) || null;
-  const lost = none ? null : mainMissed({ pairs, address: token.address, pools: market.pools, missed: leftOut(market.listed, market.pools), skipped: market.skipped, launchPair });
-  if ((!none && !lost) || !list || list.byAddress.has(token.address)) return market;
-  const address = middleOf({ pairs, address: token.address, lost, launchPair, not: list.byAddress });
-  if (!address) return market;
-  try {
-    const middle = await middles(address);
-    if (!middle.middle) return middle.failed ? { ...market, halfway: true } : market;
-    const { pools = [], stocks = new Map(), skipped = [] } = market;
-    const more = await poolsThrough(token, middle, { pairs, ethPrice, client, stocks });
-    if (!more.length) return { ...market, halfway: true };
-    const known = new Set(more.map((p) => p.id));
-    const all = [...more, ...pools.filter((p) => !known.has(p.id))].sort((a, b) => Number(b.active) - Number(a.active) || rankOf(b) - rankOf(a));
-    const paid = new Map([...stocks, [address, middle]]);
-    return { pools: all, listed: allPools(pairs, token.address, ethPrice, paid), stocks: paid, skipped, middle };
-  } catch (e) {
-    quiet("the token in the middle", e);
-    return { ...market, halfway: true };
-  }
-}
-
 async function rowFor(address, { usd, block, ethPrice, client, pairsOf, paidOf, middles, stockDeps, wallet }) {
   const began = Date.now();
   const [pairs, token, supply] = await Promise.all([
@@ -324,7 +277,7 @@ async function rowFor(address, { usd, block, ethPrice, client, pairsOf, paidOf, 
   if (!token) return { token: address, status: "not_found", message: "No token found at this address on Robinhood Chain." };
   const who = { token: address, symbol: token.symbol, name: token.name };
   const [direct, list] = await Promise.all([marketFor(token, { pairs, ethPrice, client, stockDeps, most: POOLS_EACH, paidOf, partial: true }), listOf(stockDeps)]);
-  const market = await withMiddle(token, direct, { pairs, ethPrice, client, list, middles, block });
+  const market = await withMiddle(token, direct, { pairs, ethPrice, client, list: async () => list, middles });
   if (market.refusal) return tellHalfway({ ...who, status: market.refusal.status === 404 ? "no_pool" : "unread", message: market.refusal.body.message }, market);
   const { listed, stocks, skipped, middle = null } = market;
   const at = { block, client };
@@ -388,8 +341,6 @@ const tellHalfway = (row, market) => (market.halfway && halfway.add(row), row);
 
 /** How much of a row is missing because something didn't answer: 3 all of it, 2 the sell test, 1 some of its pools, 0 nothing. */
 const missingIn = (row) => (row.status === "unread" ? 3 : untested.has(row) ? 2 : halfway.has(row) || (row.flags ?? []).some((f) => f.code === "stock_pool_skipped" || f.code === "pools_not_listed") ? 1 : 0);
-
-const listOf = ({ list = stockTokens }) => within(list().catch(() => null), LIST_MS, null);
 
 /** What a sale paid in a Stock Token is worth once that is sold for USDG or ETH: dollars, null when nobody takes it, and undefined when
  * the sale pays in USDG or ETH already. */

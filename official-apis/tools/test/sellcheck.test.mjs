@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { afterEach, test } from "node:test";
 import { createPublicClient, custom, decodeAbiParameters, decodeFunctionData, defineChain, encodeAbiParameters, encodeErrorResult, keccak256, parseAbi, toHex } from "viem";
-import { canSend, checkExit, checksOf, comparedTo, drainOf, flowsOf, partRow, quoteParts, rawOf, rowsOf, runSale, trySale, verdictOf } from "../api/_sellcheck.js";
+import { canSend, checkExit, checksOf, comparedTo, drainOf, flowsOf, largestThrough, partRow, quoteParts, rawOf, rowsOf, runSale, trySale, verdictOf } from "../api/_sellcheck.js";
 import { APPROVALS, saleCalls, UNIVERSAL_ROUTER } from "../api/_orders.js";
 import { USDG, WETH } from "../api/_lib.js";
 import { ETH, UNISWAP } from "../api/_pools.js";
@@ -23,12 +23,16 @@ const [TOKEN, WALLET, CREATOR, OTHER] = [who(0xaa1), who(0x71), who(0xc1), who(0
 const word = (n) => toHex(n, { size: 32 });
 const REC = JSON.parse(readFileSync(new URL("./fixtures/sell-check-autonomo.json", import.meta.url), "utf8"));
 
-/** A client that answers only what was recorded. */
-const replay = (change = (_, r) => r) => {
+const MID = JSON.parse(readFileSync(new URL("./fixtures/sell-check-middle.json", import.meta.url), "utf8"));
+
+/** A client that answers only what was recorded, or what `instead` says. */
+const replay = (change = (_, r) => r, rec = REC, instead = () => null) => {
   const missed = [];
   const request = async ({ method, params }) => {
     const key = method + JSON.stringify(params ?? [], (_, v) => (typeof v === "bigint" ? `0x${v.toString(16)}` : v));
-    const r = REC.rpc[createHash("sha256").update(key).digest("hex").slice(0, 16)];
+    const r = rec.rpc[createHash("sha256").update(key).digest("hex").slice(0, 16)];
+    const other = instead(method, params, r !== undefined);
+    if (other) return other;
     if (r === undefined) throw (missed.push(key.slice(0, 120)), new Error(`not recorded: ${key.slice(0, 120)}`));
     if (r?.error) throw Object.assign(new Error(r.error.message), r.error);
     return change(method, structuredClone(r), params);
@@ -302,6 +306,85 @@ test("who else sells: without this wallet, without bots, over the hour and the d
     top: { wallet: OTHER, net_sold_usd: 200 }, creator: { sold: 400n, bought: 0n, soldUsd: 40 },
   });
   assert.equal((await flowsOf(db, { token: TOKEN, wallet: WALLET, creator: null, to: T })).creator, null);
+});
+
+// ---------------------------------------------------------------- paid in another normal token
+
+const midDeps = (o = {}, instead = undefined) => ({
+  client: replay(undefined, MID, instead), pairsOf: async (a) => MID.lists[a] ?? [], ethPriceOf: async () => MID.ethPrice, launcherOf: async () => ({ known: true, creator: null }), db: null,
+  stockDeps: { list: async () => ({ byAddress: new Map() }) }, ...o,
+});
+const middle = (o, instead) => { const d = midDeps(o, instead); return checkExit(MID.token, { wallet: MID.wallet }, d).then((r) => ({ ...r, missed: d.client.missed })); };
+const inAi = (x) => [x.baseToken.address, x.quoteToken.address].some((t) => t.toLowerCase() === MID.middle);
+/** Every run in which the wallet also approves AI, to sell it on, fails at its last call, whichever pool it goes to. */
+const refuseOnward = (seen) => (method, params, known) => {
+  const calls = method === "eth_simulateV1" ? params[0].blockStateCalls[0].calls : [];
+  if (!calls.some((c) => c.to.toLowerCase() === MID.middle && (c.data ?? c.input).startsWith("0x095ea7b3"))) {
+    // What the wallet holds of ETH or another pool's money, which the recording didn't need.
+    return calls.length && !known && calls.every((c) => (c.data ?? c.input).startsWith("0x70a08231")) ? [{ calls: calls.map(() => ({ status: "0x1", gasUsed: "0x5208", returnData: word(1n), logs: [] })) }] : null;
+  }
+  seen.push(calls.length);
+  // The calls before the refused one are then run again, with the balances read after them.
+  if (params[0].blockStateCalls.length > 1) return params[0].blockStateCalls.map((b) => ({ calls: b.calls.map(() => ({ status: "0x1", gasUsed: "0x5208", returnData: word(1n), logs: [] })) }));
+  return [{ calls: calls.map((_, i) => ({ gasUsed: "0x5208", returnData: "0x", logs: [], ...(i < calls.length - 1 ? { status: "0x1" } : { status: "0x0", error: { message: "execution reverted" } }) })) }];
+};
+
+test("a DECLAWDE holder's sale, replayed: run through AI, and counted in the USDG at the end", async () => {
+  const { status, body, missed } = await middle();
+  assert.deepEqual([status, missed], [200, []]);
+  assert.deepEqual([body.parts, body.simulated], [MID.parts, MID.simulated]);
+  const [whole, run] = [body.parts.at(-1), body.simulated];
+  assert.deepEqual([run.in, run.then.of, run.then.in, run.pct], ["AI", "AI", "USDG", 100]);
+  // What the run brought is what the parts promise, and more than its side pool pays.
+  assert.ok(Math.abs(run.then.receives_usd / whole.receives_usd - 1) < 0.001);
+  assert.equal(run.receives_usd, run.then.receives_usd);
+  assert.ok(whole.receives_usd > MID.side * 1.4);
+  assert.deepEqual([byCode(body).sale.status, byCode(body).paid_in_token.status, byCode(body).stock_token], ["ok", "ok", undefined]);
+  assert.deepEqual([body.paid_in_token.address, body.paid_in_stock, body.eligibility], [MID.middle, undefined, undefined]);
+  assert.match(body.next.path, new RegExp(`token_out=${USDG}`));
+});
+
+test("Trade Check's sales stay out of it: without routes, its side pool answers and says what it doesn't see", async () => {
+  const { status, body } = await middle({ routes: false });
+  assert.deepEqual([status, body.parts.at(-1).receives_usd, body.simulated.in, body.paid_in_token], [200, MID.side, "USDG", undefined]);
+  assert.equal(byCode(body).other_pools.status, "unknown");
+});
+
+test("the token in the middle can't be sold on: another pool's sale is shown, never the dollars it would have brought", async () => {
+  const seen = [];
+  const { status, body } = await middle({}, refuseOnward(seen));
+  assert.equal(status, 200);
+  assert.ok(seen.length > 0);
+  assert.deepEqual([body.simulated?.in, body.simulated?.then, body.paid_in_token], ["USDG", undefined, undefined]);
+  assert.ok(body.parts.every((x) => x.in !== "AI"));
+  assert.ok(body.parts.at(-1).receives_usd <= MID.side * 1.01);
+});
+
+test("and with no other pool, the sale is stopped", async () => {
+  const pairsOf = async (a) => (a === MID.token ? MID.lists[a].filter(inAi) : (MID.lists[a] ?? []));
+  const { status, body } = await middle({ pairsOf }, refuseOnward([]));
+  assert.equal(status, 200);
+  assert.deepEqual([body.verdict, byCode(body).sale.status, body.simulated], ["blocked", "stop", null]);
+  assert.match(byCode(body).sale.text, /pays in AI, and selling that on for USDG or ETH reverts from this wallet/);
+});
+
+test("the token in the middle can't be read: asked for twice, then the side pool's answer, or a refusal that says to try again", async () => {
+  let asked = 0;
+  const only = (keep) => async (a) => (a === MID.middle ? (asked++, null) : MID.lists[a].filter(keep));
+  const side = await middle({ pairsOf: only(() => true) });
+  assert.deepEqual([side.status, side.body.parts.at(-1).receives_usd, byCode(side.body).other_pools.status, asked], [200, MID.side, "unknown", 2]);
+  const alone = await middle({ pairsOf: only(inAi) });
+  assert.deepEqual([alone.status, alone.body.error], [503, "source_unavailable"]);
+});
+
+test("the largest sale through two pools: where the loss of both together passes the limit", async () => {
+  // Each pool alone takes 1% off a $1,000 sale, in step with the size.
+  const kept = (usd) => 1 - usd / 100_000;
+  const quoteMany = async (asks) => asks.map((a) => { const usd = Number(a.amountIn) / 1e6; return BigInt(Math.round(usd * kept(usd) * 1e6)); });
+  const soldFor = async (outs) => outs.map((o) => { const usd = Number(o) / 1e6; return { usd: usd * kept(usd) }; });
+  const size = await largestThrough({ pool: {}, upTo: 2_000, price: 1, decimals: 6, quoteMany, soldFor });
+  assert.ok(size > 700 && size <= 1_010, String(size));
+  assert.equal(await largestThrough({ pool: {}, upTo: 2_000, price: 1, decimals: 6, quoteMany, soldFor: async (outs) => outs.map(() => null) }), null);
 });
 
 // ---------------------------------------------------------------- the checks
