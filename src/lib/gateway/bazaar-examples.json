@@ -1499,8 +1499,8 @@
   },
   "token-chart": {
     "chain": "robinhood",
-    "block": 129762279,
-    "as_of": "2026-12-04T10:47:07Z",
+    "block": 147753393,
+    "as_of": "2026-12-27T15:38:29Z",
     "token": {
       "address": "0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96",
       "symbol": "AUTONOMO",
@@ -1510,31 +1510,31 @@
     "interval": "1h",
     "candles": [
       {
-        "time": "2026-12-04T08:00:00Z",
-        "open": 0.000100565,
-        "high": 0.000109718,
-        "low": 0.0000910895,
-        "close": 0.000092725,
-        "volume_usd": 3176.96,
-        "trades": 22
+        "time": "2026-12-27T13:00:00Z",
+        "open": 0.000104137,
+        "high": 0.000104137,
+        "low": 0.000104137,
+        "close": 0.000104137,
+        "volume_usd": 103.7,
+        "trades": 1
       },
       {
-        "time": "2026-12-04T09:00:00Z",
-        "open": 0.0000972187,
-        "high": 0.0000972187,
-        "low": 0.0000915262,
-        "close": 0.000094317,
-        "volume_usd": 1740.2,
-        "trades": 9
+        "time": "2026-12-27T14:00:00Z",
+        "open": 0.000101542,
+        "high": 0.000101542,
+        "low": 0.000100832,
+        "close": 0.000100832,
+        "volume_usd": 151.87,
+        "trades": 2
       },
       {
-        "time": "2026-12-04T10:00:00Z",
-        "open": 0.0000958612,
-        "high": 0.0000969142,
-        "low": 0.0000958612,
-        "close": 0.0000961861,
-        "volume_usd": 91.29,
-        "trades": 3
+        "time": "2026-12-27T15:00:00Z",
+        "open": 0.000100832,
+        "high": 0.000100832,
+        "low": 0.000100832,
+        "close": 0.000100832,
+        "volume_usd": 0,
+        "trades": 0
       }
     ],
     "pools": [
@@ -1542,15 +1542,15 @@
         "pool": "0x0785dca2d20352f173f88dd63a0d052ce017a7ba729f5d2a78fdb77a535f7195",
         "venue": "uniswap-v4",
         "paired_with": "ETH",
-        "volume_usd": 4725.12,
-        "volume_share": 0.943
+        "volume_usd": 255.57,
+        "volume_share": 1
       },
       {
         "pool": "0x140a586465c280c995bb56c211733f68bacd4ee8a60bb0690fb507a1d4b0201c",
         "venue": "uniswap-v4",
         "paired_with": "USDG",
-        "volume_usd": 283.33,
-        "volume_share": 0.057
+        "volume_usd": 0,
+        "volume_share": 0
       },
       {
         "pool": "0x28b4bb34f4d84552a0f4aac4355da9c3fa929d65",
@@ -1562,19 +1562,21 @@
     ],
     "indicators": {
       "rsi": [
-        34.7986,
-        35.7053,
-        36.8162
+        59.1393,
+        54.3676,
+        54.3676
       ],
       "ema20": [
-        0.000122153,
-        0.000119502,
-        0.000117281
+        0.0000972771,
+        0.0000976157,
+        0.0000979219
       ]
     },
     "coverage": {
       "first_trade": null,
-      "complete": true
+      "complete": true,
+      "volume_read_percent": 100,
+      "not_read": []
     }
   },
   "insider-check": {
