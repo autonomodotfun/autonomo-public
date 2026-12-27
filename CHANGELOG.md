@@ -5,6 +5,8 @@ repo gets a copy of each release.
 
 ## December 27, 2026
 
+- **Insider Check costs $0.30 a call.** It was $1. Token holders still pay half. The SDKs and the MCP server allow up to
+  0.5 USDG a call unless you change it, so they can now call it without a higher limit.
 - **Bigger budgets.** A budget for Claude, ChatGPT, Grok or Cursor, or an agent key, can now hold up to 1,000 USDG instead
   of 50, or 10,000,000 $AUTONOMO for a key. The ready-made sizes are 5, 25 and 100 USDG, and you can still type any amount
   up to that. The largest one allows up to 1 USDG an answer, so it covers every official API. The money still stays in

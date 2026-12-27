@@ -23,7 +23,7 @@ import { OFFICIAL_OWNER } from "@/lib/directory/track-record";
 // this site's /x/ gateways, and a daily budget counted from the gateway payment log. Two kinds of API have their own:
 //   - An API another team runs. Its team sets the price and is paid, so it could ask the agent for its own API all day
 //     at a price it raised first. At most 3,000 per payment, and 8,000 in 24 hours over all of them together.
-//   - An official API priced above the ordinary limit (Insider Check). Paid only when the caller says it may be
+//   - An official API priced above the ordinary limit (Insider Check, while it cost $1). Paid only when the caller says it may be
 //     (`costly`), and only a few times a day for everyone together (AGENT_COSTLY_DAILY, agent-limits.ts).
 
 const WHOLE = 10n ** 18n;

@@ -22,7 +22,7 @@ import { freeDaily } from "@/lib/agent/telegram";
 //   LISTING_FREE_DAILY   Optional: how many APIs a day the AI on "List your API" reads for one account (default 20).
 //   LISTING_SITE_DAILY   Optional: the same for everyone together (default 200).
 //   AGENT_COSTLY_DAILY   Optional: how many times a day, for everyone together, the agent may pay for an API priced above
-//                        its ordinary payment limit, such as Insider Check (default 3).
+//                        its ordinary payment limit (default 3). None is since Insider Check went from $1 to $0.30.
 //   ORBIO_PLAYGROUND_DAILY  Optional: questions and reports a day for one Orbio account once its free ones are used,
 //                        paid from its Orbio balance (default 30). The agent's wallet still pays the APIs.
 //   ORBIO_SITE_DAILY     Optional: the same for every Orbio account together (default 300).

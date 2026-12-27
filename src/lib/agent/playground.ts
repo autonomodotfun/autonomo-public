@@ -442,7 +442,7 @@ export const GATEWAY_USAGE: Record<string, string> = {
   "sell-check": "/sell-check/<token contract address>?wallet=<wallet address> (Robinhood Chain only; wallet is the one that holds the tokens; optional: &pct=<share of what it holds, 100 when left out> or &amount=<number of tokens>, &max_cost_pct=<loss in percent to flag, 5 when left out>)",
   "trade-check": "/trade/buy/<token contract address>?wallet=<wallet address>&usd=<dollars> or /trade/sell/<token contract address>?wallet=<wallet address> (Robinhood Chain only; wallet is the one that will sign; optional on a buy: &pay=auto|eth|usdg; on a sale: &pct=<share> or &amount=<number of tokens>, &receive=auto|eth|usdg; on both: &slippage_bps=<1 to 500>, &max_cost_pct=<loss in percent to flag>; answers in up to 25 seconds)",
   "token-compare": "/compare?tokens=<2 to 10 token contract addresses, separated by commas> (Robinhood Chain only; optional: &usd=<dollars to compare for, 1 to 10000, 100 when left out>)",
-  "insider-check": "/insider/<token contract address> (the Robinhood Chain launchpad only; optional: ?depth=full adds twins; answers in up to 50 seconds; priced above the default per-call cap of 0.5 USDG)",
+  "insider-check": "/insider/<token contract address> (the Robinhood Chain launchpad only; optional: ?depth=full adds twins; answers in up to 50 seconds)",
   "token-chart": "/chart/<token contract address> (Robinhood Chain only; optional: ?interval=1m|5m|15m|1h|4h|1d&limit=<1 to 500>&indicators=<up to 6 of sma<n>, ema<n>, rsi, macd, atr, vwap>)",
   "wallet-check": "/wallet-check/<wallet address> (optional: ?chain=base)",
   "key-exposure": "/exposure/<wallet or Safe address>",

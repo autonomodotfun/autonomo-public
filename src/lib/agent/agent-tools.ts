@@ -261,7 +261,7 @@ export const AGENT_TOOLS: Record<string, ToolSpec<z.ZodObject>> = {
   insider_check: spec({
     slug: "insider-check",
     description:
-      "Who really controls the launch of a Robinhood Chain launchpad token: the wallets the launch exempted from the anti-snipe tax, bundled buys, where insiders cash out, and other launches by the same people, each proven, probable or possible. By far the most expensive call and it takes up to a minute, so only when the question is about insiders, who is behind a launch or a serial launcher. Never for a plain safety question.",
+      "Who really controls the launch of a Robinhood Chain launchpad token: the wallets the launch exempted from the anti-snipe tax, bundled buys, where insiders cash out, and other launches by the same people, each proven, probable or possible. The most expensive call, and it takes up to a minute, so only when the question is about insiders, who is behind a launch or a serial launcher. Never for a plain safety question.",
     input: z.strictObject({
       address: address.describe("Token contract address"),
       twins: z.boolean().optional().describe("Also look for wallets that claim and bridge at the same moments. Slower; only when asked for a deeper look"),
