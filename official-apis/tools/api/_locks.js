@@ -85,6 +85,25 @@ export async function readLocks(chain, lockers, token) {
 /** A lock opening later than this counts in the token's favour; sooner, it is only shown. */
 export const LOCK_GOOD_DAYS = 30;
 
+/**
+ * The part of a token's supply that known time locks hold for LOCK_GOOD_DAYS or more, whoever owns the locks: nobody can sell it, so
+ * it isn't one large wallet's. `held` is what each locker holds now (Map(address -> raw)), and a lock never counts for more than that.
+ * A vesting lock counts from its first date. { byLocker: Map(address -> raw), total, list: [{ locker, name, raw, unlocksAt }] }. Pure.
+ */
+export function lockedAway(locks, held, now = Date.now()) {
+  const from = now / 1000 + LOCK_GOOD_DAYS * 86_400;
+  const byLocker = new Map();
+  const list = [];
+  for (const [locker, group] of Map.groupBy((locks ?? []).filter((l) => l.unlocksAt >= from), (l) => l.locker)) {
+    const sum = group.reduce((s, l) => s + l.amount, 0n);
+    const raw = sum < (held.get(locker) ?? 0n) ? sum : (held.get(locker) ?? 0n);
+    if (raw <= 0n) continue;
+    byLocker.set(locker, raw);
+    list.push({ locker, name: group[0].lockerName, raw, unlocksAt: Math.min(...group.map((l) => l.unlocksAt)) });
+  }
+  return { byLocker, total: [...byLocker.values()].reduce((s, v) => s + v, 0n), list };
+}
+
 const day = (unix) => new Date(unix * 1000).toISOString().slice(0, 10);
 
 /**

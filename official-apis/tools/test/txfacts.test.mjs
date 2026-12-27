@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { pad, toEventSelector, toHex } from "viem";
+import { perWallet } from "../api/_smtrades.js";
 import { controlEvents, methodOf, mintsAndBurns, v4Trades } from "../api/_txfacts.js";
 
 const real = JSON.parse(readFileSync(new URL("./fixtures/tx-logs.json", import.meta.url), "utf8"));
@@ -181,4 +182,18 @@ test("only functions that change how a contract behaves count as settings", () =
   for (const name of ["setFee", "enableTrading", "pause", "blacklist", "excludeFromFees", "transferOwnership", "upgradeToAndCall", "grantRole"]) assert.equal(settings(name), true, name);
   for (const name of ["sweepPoolWithFloor", "settle", "swap", "buy", "transfer", "claim", "updatePrice", "openPosition", "mint", "setup"]) assert.equal(settings(name), false, name);
   assert.equal(methodOf("0xa9059cbb", "not a function name").name, "transfer", "an unreadable reading from the explorer falls back to the common name");
+});
+
+test("a buy made for several wallets is one buy each, with what each one paid", () => {
+  const C = "0x00000000000000000000000000000000000000e5";
+  const at = (logs) => logs.map((l, i) => ({ ...l, logIndex: i }));
+  const split = (logs) => v4Trades(logs, PM).flatMap((t) => perWallet(t, logs, PM)).map((t) => [t.trader, t.gave.amount, t.got.amount, t.traderAmount, t.kept.length, Boolean(t.rest)]);
+  const grouped = at([swapped("0x0a", -120n, 480n), moved(TOKEN, PM, A, 480n), swapped("0x0a", -100n, 360n), moved(TOKEN, PM, B, 360n), swapped("0x0a", -90n, 330n), moved(TOKEN, PM, C, 330n)]);
+  assert.deepEqual(split(grouped), [[A, 120n, 480n, 480n, 0, false], [B, 100n, 360n, 360n, 0, false], [C, 90n, 330n, 330n, 0, false]]);
+  // One of them can't be told: it comes last, and is nobody's.
+  const partly = at([swapped("0x0a", -100n, 360n), moved(TOKEN, PM, B, 300n), moved(TOKEN, PM, C, 60n), swapped("0x0a", -120n, 480n), moved(TOKEN, PM, A, 480n), swapped("0x0a", -90n, 330n), moved(TOKEN, PM, WETH, 330n)]);
+  assert.deepEqual(split(partly).at(-1), [null, 100n, 360n, null, 0, true]);
+  // One wallet's buy in two swaps stays one buy, and so does a single swap.
+  assert.equal(split(at([swapped("0x0a", -100n, 40n), moved(TOKEN, PM, A, 40n), swapped("0x0a", -200n, 60n), moved(TOKEN, PM, A, 60n)])).length, 1);
+  assert.equal(split(at([swapped("0x0a", -100n, 40n), moved(TOKEN, PM, A, 40n)])).length, 1);
 });

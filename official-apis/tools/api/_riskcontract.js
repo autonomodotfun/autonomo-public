@@ -31,6 +31,8 @@ import { addressKinds, blockscout, CHAINS, erc20, ethUsd, tokenMeta } from "./_l
 import { allPools, dayTotals, fetchPairs, poolsFrom } from "./_pools.js";
 import { kindOf, sortListed } from "./_riskbase.js";
 import { liquidityFlag, meaningOf, NOTHING_FOUND } from "./_riskscore.js";
+import { copyOf } from "./_stockrules.js";
+import { stockTokens } from "./_stocks.js";
 
 const ZERO = "0x0000000000000000000000000000000000000000";
 const DEAD = "0x000000000000000000000000000000000000dead";
@@ -154,13 +156,14 @@ export async function checkContractRisk(token) {
 
   const read = (functionName) => client.readContract({ address: token, abi: control, functionName }).catch(() => null);
   const failed = Symbol("failed");
-  const [about, page, pairs, ethPrice, owner, paused] = await Promise.all([
+  const [about, page, pairs, ethPrice, owner, paused, stocks] = await Promise.all([
     blockscout(`/api/v2/addresses/${token}`, {}, chain, BS).catch(() => failed),
     blockscout(`/api/v2/tokens/${token}/holders`, {}, chain, BS).catch(() => failed),
     fetchPairs(token),
     ethUsd().catch(() => null),
     read("owner"),
     read("paused"),
+    stockTokens(),
   ]);
   const unread = { status: 503, body: { error: "explorer_unavailable", message: "This token wasn't launched on the launchpad, so its contract and holders are read from Blockscout, which didn't answer. Try again in a minute." } };
   if (about === failed || page === failed) return unread;
@@ -241,18 +244,26 @@ export async function checkContractRisk(token) {
   // A reserve contract is named for what it is; a wallet is a wallet.
   const reserve = holders[0] && listedAs.get(holders[0][0])?.is_contract && OWNED.test(listedAs.get(holders[0][0])?.name ?? "") ? listedAs.get(holders[0][0]).name : null;
   const one = reserve ? `One contract, ${reserve},` : "One wallet";
-  if (largest >= 30) flag(3, `${one} holds ${largest.toFixed(1)}% of circulating supply`);
-  else if (largest >= 15) flag(2, `${reserve ? one : "The largest wallet"} holds ${largest.toFixed(1)}% of circulating supply`);
-  if (top10Share >= 70) flag(3, `Top 10 holders hold ${top10Share.toFixed(1)}% of circulating supply`);
-  else if (top10Share >= 45) flag(2, `Top 10 holders hold ${top10Share.toFixed(1)}% of circulating supply`);
-  if (creatorShare >= 10) flag(3, `The creator still holds ${creatorShare.toFixed(1)}% of total supply`);
-  else if (creatorShare >= 3) flag(1, `The creator holds ${creatorShare.toFixed(1)}% of total supply`);
-  if (holderCount === 0) flag(2, "No wallet holds this token outside its pools and launch contracts");
-  else if (holderCount !== null && holderCount < 20) flag(2, `Only ${holderCount} holders so far`);
-  if (unnamedShare >= 40) flag(2, `Unnamed contracts hold ${unnamedShare.toFixed(1)}% of circulating supply: what they are can't be told`);
-  else if (unnamedShare >= 20) flag(1, `Unnamed contracts hold ${unnamedShare.toFixed(1)}% of circulating supply`);
-  if (sells24h !== null && buys24h !== null && sells24h > buys24h * 1.5 && sells24h >= 10) flag(1, "More sells than buys in the last 24 hours");
-  for (const [points, text] of contractFlags(contract)) flag(points, text);
+  // One of Robinhood's Stock Tokens: large holders are common and its issuer controls it, so neither is a sign of a scam.
+  const stock = Boolean(stocks?.byAddress.has(token));
+  const copy = stock ? null : copyOf({ address: token, symbol: meta.symbol, name: meta.name }, stocks);
+  if (copy) flag(copy.level === "block" ? 6 : 1, copy.message);
+  if (stock) flag(0, "This is one of Robinhood's own Stock Tokens. The rules about large holders, made for new tokens, aren't applied to it");
+  else {
+    if (largest >= 30) flag(3, `${one} holds ${largest.toFixed(1)}% of circulating supply`);
+    else if (largest >= 15) flag(2, `${reserve ? one : "The largest wallet"} holds ${largest.toFixed(1)}% of circulating supply`);
+    if (top10Share >= 70) flag(3, `Top 10 holders hold ${top10Share.toFixed(1)}% of circulating supply`);
+    else if (top10Share >= 45) flag(2, `Top 10 holders hold ${top10Share.toFixed(1)}% of circulating supply`);
+    if (creatorShare >= 10) flag(3, `The creator still holds ${creatorShare.toFixed(1)}% of total supply`);
+    else if (creatorShare >= 3) flag(1, `The creator holds ${creatorShare.toFixed(1)}% of total supply`);
+    if (holderCount === 0) flag(2, "No wallet holds this token outside its pools and launch contracts");
+    else if (holderCount !== null && holderCount < 20) flag(2, `Only ${holderCount} holders so far`);
+    if (unnamedShare >= 40) flag(2, `Unnamed contracts hold ${unnamedShare.toFixed(1)}% of circulating supply: what they are can't be told`);
+    else if (unnamedShare >= 20) flag(1, `Unnamed contracts hold ${unnamedShare.toFixed(1)}% of circulating supply`);
+    if (sells24h !== null && buys24h !== null && sells24h > buys24h * 1.5 && sells24h >= 10) flag(1, "More sells than buys in the last 24 hours");
+  }
+  // A Stock Token's upgradeable contract and its owner are said, and weigh nothing; a pause still does.
+  for (const [points, text] of contractFlags(contract)) flag(stock && points <= 1 ? 0 : points, text);
   // What a seller could get out: the same rule as for a graduated launchpad token (_riskscore.js). With no pool
   // listed and none of the token in the PoolManager, there's nowhere to sell; a pool against another token is unjudged.
   const thin = main ? liquidityFlag({ exitUsd: main.exitLiquidityUsd, quoteSymbol: main.quoteSymbol }) : null;
@@ -262,10 +273,10 @@ export async function checkContractRisk(token) {
   if (!flags.some((f) => f.severity !== "info")) flags.unshift({ severity: "info", text: NOTHING_FOUND });
   const level = score >= 6 ? "high" : score >= 3 ? "medium" : "low";
   const liquidityRan = Boolean(main) || noPool;
-  const sellsRan = sells24h !== null && buys24h !== null;
+  const sellsRan = !stock && sells24h !== null && buys24h !== null;
   const checks = {
-    ran: ["holderConcentration", "creatorHoldings", ...(holderCount !== null ? ["holderCount"] : []), ...(sellsRan ? ["sells24h"] : []), "contract", ...(liquidityRan ? ["liquidity"] : [])],
-    notRun: ["creatorSales", "launchBlockBuyers", "botVolume", ...(holderCount !== null ? [] : ["holderCount"]), ...(sellsRan ? [] : ["sells24h"]), ...(liquidityRan ? [] : ["liquidity"])],
+    ran: [...(stock ? [] : ["holderConcentration", "creatorHoldings"]), ...(!stock && holderCount !== null ? ["holderCount"] : []), ...(sellsRan ? ["sells24h"] : []), "contract", ...(liquidityRan ? ["liquidity"] : [])],
+    notRun: [...(stock ? ["holderConcentration", "creatorHoldings"] : []), "creatorSales", "launchBlockBuyers", "botVolume", ...(!stock && holderCount !== null ? [] : ["holderCount"]), ...(sellsRan ? [] : ["sells24h"]), ...(liquidityRan ? [] : ["liquidity"])],
   };
 
   const unit = 10 ** meta.decimals;

@@ -25,6 +25,8 @@ import { authorized, rh, sendJson, USDG, WETH } from "./_lib.js";
 import devHandler from "./dev.js";
 import holdersHandler from "./holders.js";
 import riskHandler from "./risk.js";
+import { copyOf, stockState } from "./_stockrules.js";
+import { stockTokens } from "./_stocks.js";
 
 export const CHAIN_ID = 4663;
 const KYBER = "https://aggregator-api.kyberswap.com/robinhood/api/v1";
@@ -91,8 +93,11 @@ const pct = (v) => `${Number(v).toFixed(1)}%`;
  * Flags on the token being bought, from the three reports ({ status, body } each, as their handlers answer).
  * Returns { flags, reports } or { notFound } when the token doesn't exist on Robinhood Chain, or { failed } when a
  * check couldn't run: then nothing is quoted, since buying blind is what this API exists to prevent.
+ *
+ * `stocks` is Robinhood's list of Stock Tokens (_stocks.js): one that is on it is spared the rules made for new memecoins (_stockrules.js),
+ * and one that copies its symbol is said to. Left out or null, every token gets the usual rules.
  */
-export function assessToken({ holders, dev, risk }, now = Date.now()) {
+export function assessToken({ holders, dev, risk }, now = Date.now(), stocks = null) {
   if (holders.status === 404 && holders.body?.error === "not_found") return { notFound: true };
   if (holders.status !== 200) return { failed: "holders" };
   // Dev Wallet Tracker answers 404 both when it found no creator (shown below) and when its reads failed (fatal).
@@ -103,26 +108,36 @@ export function assessToken({ holders, dev, risk }, now = Date.now()) {
   const flags = [];
   const flag = (lvl, code, message) => lvl && flags.push({ level: lvl, code, message });
 
+  const token = holders.body.token ?? {};
+  const here = (holders.body.chain ?? "robinhood") === "robinhood";
+  const stock = here && Boolean(stocks?.byAddress.has(String(token.address ?? "").toLowerCase()));
+  const copy = here && !stock ? copyOf(token, stocks) : null;
+  if (copy) flag(copy.level, copy.code, copy.message);
+
   const s = holders.body.summary;
-  flag(level(s.largestWalletPercent, "largestWallet"), "whale", `One wallet holds ${pct(s.largestWalletPercent)} of the supply.`);
-  flag(level(s.top10WalletsPercent, "top10Wallets"), "concentrated", `The ten largest wallets hold ${pct(s.top10WalletsPercent)}.`);
-  flag(level(s.linkedGroupsPercent, "linkedGroups"), "linked_wallets", `Wallets funded by the same source hold ${pct(s.linkedGroupsPercent)}: probably one owner, not proven.`);
-  flag(level(s.snipersStillHoldPercent, "snipersStillHold"), "snipers", `Wallets that bought in the first seconds still hold ${pct(s.snipersStillHoldPercent)}.`);
-  flag(level(s.unknownContractsPercent, "unknownContracts"), "unknown_contracts", `Unnamed contracts hold ${pct(s.unknownContractsPercent)}.`);
   const count = holders.body.token?.holders;
-  if (Number.isFinite(count) && count < MIN_HOLDERS) flag("caution", "few_holders", `Only ${count} holders.`);
+  if (!stock) {
+    flag(level(s.largestWalletPercent, "largestWallet"), "whale", `One wallet holds ${pct(s.largestWalletPercent)} of the supply.`);
+    flag(level(s.top10WalletsPercent, "top10Wallets"), "concentrated", `The ten largest wallets hold ${pct(s.top10WalletsPercent)}.`);
+    flag(level(s.linkedGroupsPercent, "linkedGroups"), "linked_wallets", `Wallets funded by the same source hold ${pct(s.linkedGroupsPercent)}: probably one owner, not proven.`);
+    flag(level(s.snipersStillHoldPercent, "snipersStillHold"), "snipers", `Wallets that bought in the first seconds still hold ${pct(s.snipersStillHoldPercent)}.`);
+    flag(level(s.unknownContractsPercent, "unknownContracts"), "unknown_contracts", `Unnamed contracts hold ${pct(s.unknownContractsPercent)}.`);
+    if (Number.isFinite(count) && count < MIN_HOLDERS) flag("caution", "few_holders", `Only ${count} holders.`);
+  }
 
   if (risk.status === 200) {
     const r = risk.body.risk;
     if (r?.level === "high") flag("block", "risk_high", `The Risk Checker scores this token high risk: ${r.flags.map((f) => f.text).join("; ")}.`);
     else if (r?.level === "medium") flag("caution", "risk_medium", `The Risk Checker scores this token medium risk: ${r.flags.map((f) => f.text).join("; ")}.`);
     const launched = Date.parse(risk.body.launch?.launchedAt ?? "");
-    if (Number.isFinite(launched) && now - launched < MIN_AGE_SEC * 1000) flag("caution", "very_new", "The token is less than an hour old.");
-  } else {
+    if (!stock && Number.isFinite(launched) && now - launched < MIN_AGE_SEC * 1000) flag("caution", "very_new", "The token is less than an hour old.");
+  } else if (!stock) {
     flag("caution", "not_launchpad", "Not a Robinhood Chain launchpad token, so the Risk Checker couldn't score it.");
   }
 
-  if (dev.status === 200) {
+  if (stock) {
+    // Its issuer mints and moves it: that says nothing about the token.
+  } else if (dev.status === 200) {
     const d = dev.body.supply ?? {};
     const bought = d.boughtPercent ?? 0;
     const moved = (d.soldPercent ?? 0) + (d.sentPercent ?? 0); // burned, locked and pooled don't count
@@ -370,7 +385,7 @@ async function wayBack(there, tokenOut, tokenIn, taker) {
   }
 }
 
-export async function quote(query, now = Date.now(), checksFor = runChecks) {
+export async function quote(query, now = Date.now(), checksFor = runChecks, { list = stockTokens, stateOf = stockState } = {}) {
   const tokenIn = normalizeToken(query.token_in);
   const tokenOut = normalizeToken(query.token_out);
   const taker = String(query.taker ?? "").trim().toLowerCase();
@@ -391,14 +406,17 @@ export async function quote(query, now = Date.now(), checksFor = runChecks) {
   // the route says how much there would be to sell.
   const routing = route(tokenIn, tokenOut, amountIn, taker).then((r) => ({ r }), (e) => ({ e }));
   const returning = buying ? routing.then(({ r }) => wayBack(r, tokenOut, tokenIn, taker)) : null;
-  const [checks, routed, returned] = await Promise.all([buying ? checksFor(tokenOut) : null, routing, returning]);
+  // A real Stock Token is judged by its price against the share's, not by who holds it.
+  const stocks = buying ? await list() : null;
+  const stock = stocks?.byAddress.get(tokenOut) ?? null;
+  const [checks, state, routed, returned] = await Promise.all([buying && !stock ? checksFor(tokenOut) : null, stock ? stateOf(stock) : null, routing, returning]);
   if (checks?.late) {
     return {
       ...fail(503, "checks_slow", "The token checks are taking longer than usual. Try again in a minute: they'll be ready.", { retry_after_seconds: CHECKS_RETRY_SEC }),
       retryAfter: CHECKS_RETRY_SEC,
     };
   }
-  const assessed = checks ? assessToken(checks, now) : { flags: [], reports: null };
+  const assessed = checks ? assessToken(checks, now, stocks) : { flags: state?.flags ?? [], reports: stock ? { holders: null, dev: null, risk: null, stock_token: state.report } : null };
   if (assessed.notFound) return fail(404, "not_found", "No token found at token_out on Robinhood Chain.");
   if (assessed.failed) return fail(503, "checks_failed", `The ${assessed.failed} check couldn't run right now, and a token isn't quoted unchecked. Try again shortly.`);
   if (routed.e instanceof KyberError) return fail(404, "no_route", `KyberSwap found no route for this swap: ${routed.e.message}.`);

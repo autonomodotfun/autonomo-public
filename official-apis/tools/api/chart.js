@@ -16,7 +16,7 @@
 // one without a single candle a 404 `no_trades`; a source that can't be read is a 503 with Retry-After.
 
 import { addLater, bucket, candlesOf, indicatorsFor, indicatorsOf, intervalOf, INTERVALS, iso, limitOf, mergePools, rollUp, sig, TABLES, validFrom, warmUp } from "./_chart.js";
-import { coverNotes, coverOf, refusal, tooLittle, tradingOf } from "./_chartcover.js";
+import { coverNotes, coverOf, frozen, frozenRefusal, offMain, refusal, tooLittle, tradingOf } from "./_chartcover.js";
 import { backfill, launchPools, resolveV4, tail, withDecimals } from "./_chartindex.js";
 import { addPools, discoveredAt, ensureSchema, getState, neonDb, poolsOfToken, PRICED, readChart, retryPending, setDiscovered, want } from "./_chartstore.js";
 import { readToken, NOT_TOKENS } from "./_depth.js";
@@ -152,6 +152,8 @@ export async function chartFor(db, { token, interval, limit, names, now = Date.n
   if (!trades && !reached) return unavailable("Token Chart is still reading this token's older trades. Try again in a few minutes.");
   if (tooLittle(cover, trades)) return refuse();
   if (!candles.length) return { status: 404, body: { error: "no_trades", message: "Token Chart hasn't seen a trade of this token in this window." } };
+  const close = candles.at(-1).close;
+  if (frozen(cover, candles, seconds, nowSec)) return frozenRefusal(cover, (await tokenMeta(token)).symbol, close);
   const indicators = Object.fromEntries(names.map((name) => [name, all[name].slice(skip).map((v) => (v === null || typeof v === "number" ? sig(v) : { macd: sig(v.macd), signal: sig(v.signal), histogram: sig(v.histogram) }))]));
 
   const shown = candles.length ? candles[0].t : last;
@@ -160,7 +162,8 @@ export async function chartFor(db, { token, interval, limit, names, now = Date.n
   const total = [...volumes.values()].reduce((a, b) => a + b, 0);
   const info = await tokenMeta(token);
   const firsts = pools.map((p) => p.firstTrade).filter((t) => t !== null);
-  const notes = coverNotes(cover, reached);
+  const notes = coverNotes(cover, reached, offMain(cover, close));
+  const busy = pools.filter((p) => volumes.get(p.n) > 0);
 
   return {
     status: 200,
@@ -171,7 +174,8 @@ export async function chartFor(db, { token, interval, limit, names, now = Date.n
       token: { address: token, symbol: info.symbol, name: info.name, decimals: info.decimals },
       interval,
       candles: candles.map((c) => ({ time: iso(c.t), open: sig(c.open), high: sig(c.high), low: sig(c.low), close: sig(c.close), volume_usd: Math.round(c.volume * 100) / 100, trades: c.trades })),
-      pools: pools
+      // Those that traded in the candles shown: a token can have over a hundred, nearly all empty.
+      pools: (busy.length ? busy : pools.slice(0, 1))
         .map((p) => ({
           pool: p.id,
           venue: p.venue,
@@ -187,6 +191,7 @@ export async function chartFor(db, { token, interval, limit, names, now = Date.n
         complete: !notes.length,
         volume_read_percent: cover.percent,
         not_read: cover.notRead,
+        ...(cover.main?.priceUsd ? { main_pool_price_usd: sig(cover.main.priceUsd) } : {}),
         ...(notes.length ? { note: notes.join(" ") } : {}),
       },
     },

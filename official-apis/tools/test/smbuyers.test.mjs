@@ -398,13 +398,16 @@ test("a seller who may have bought where the index doesn't look isn't said to ha
     const { body } = await ask(db, TOKEN, over);
     const frank = body.top_sellers.find((s) => s.wallet === FRANK);
     const dave = body.top_sellers.find((s) => s.wallet === DAVE);
-    return { frank: frank.sold_unbought_tokens, dave: [dave.sold_unbought_tokens, dave.new_buyer], alice: body.top_buyers[0].new_buyer, all: body.wallets.new_buyers, coverage: body.coverage, notes: body.notes.join("\n") };
+    return { frank: frank.sold_unbought_tokens, dave: [dave.sold_unbought_tokens, dave.new_buyer], alice: body.top_buyers[0].new_buyer, all: body.wallets.new_buyers, coverage: body.coverage, notes: body.notes.join("\n"), warning: body.warning };
   };
   const read = await said({});
   assert.deepEqual([read.frank, read.alice, read.all, read.coverage.whole_history], ["400", true, 2, true]);
   assert.ok(!/can't be known/.test(read.notes));
   const v3 = await said({ pairsOf: async () => [pool(), pool({ labels: ["v3"], volume: { h24: 300 } })] });
   assert.deepEqual([v3.frank, v3.alice, v3.all, v3.coverage.whole_history, v3.coverage.volume_read_percent], [null, null, null, false, 25]);
+  // Less than half of its trading is read: said at the top, and only then.
+  assert.match(v3.warning, /^Only 25% of this token's trading/);
+  assert.equal(read.warning, undefined);
   // What it did see stays certain: Dave sold only tokens it watched him buy, and had bought before.
   assert.deepEqual(v3.dave, ["0", false]);
   assert.match(v3.notes, /null where they can't be known: it also trades where the index doesn't read \(uniswap v3\)\./);

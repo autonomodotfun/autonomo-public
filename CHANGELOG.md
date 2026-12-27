@@ -5,6 +5,19 @@ repo gets a copy of each release.
 
 ## December 27, 2026
 
+- **Stock Tokens are judged as Stock Tokens.** Safe Swap, Token Report and Risk Checker used the rules made for new tokens,
+  and could block a real Robinhood Stock Token because one holder is large. They now look at how its price compares with
+  the share's, how old that price is, and how much money there is to sell into. Trade Check warns when the share's price
+  is old, such as at the weekend, and says from when it is.
+- **Copies of Stock Tokens are named.** A token with the symbol of a Stock Token and Robinhood in its name, at another
+  address, is now blocked as a copy. A token that only shares the ticker gets a warning. Selling is never blocked.
+- **Token Lookup prices a token from its deepest pool, also against a Stock Token.** It could use a pool with a few dollars
+  in it. When the main pool can't be priced, you get an error and pay nothing.
+- **Token Chart refuses a chart that stands still.** When a token's main pool isn't one we read and the others have been
+  quiet for an hour at another price, that's an error that isn't charged. Empty pools are no longer listed.
+- **Buyers and locks are counted right.** New Launches finds the wallet behind a buy made through a router, Tx Explainer
+  gives each wallet its own part of a grouped buy, and Risk Checker no longer takes a time lock for a large holder:
+  it shows what is locked and until when. Buyers & Sellers says at the top when it reads less than half of the trading.
 - **Sell Check follows a sale to the end.** When a token trades mostly against another token, Sell Check used to answer
   from a small side pool, or not at all. It now runs both sales from the holder's wallet, the token and then what it was
   paid in, and counts only the USDG or ETH that comes out. If that second sale is refused, it says so and shows what

@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { CHAINS } from "../api/_lib.js";
 import { classify } from "../api/dev.js";
-import { LOCK_GOOD_DAYS, lockFacts, lockFlags, readLocks, timeLockAt } from "../api/_locks.js";
+import { LOCK_GOOD_DAYS, lockedAway, lockFacts, lockFlags, readLocks, timeLockAt } from "../api/_locks.js";
 
 const DEV = "0x00000000000000000000000000000000000000d1";
 const OTHER = "0x00000000000000000000000000000000000000a1";
@@ -140,4 +140,17 @@ test("reading the lockers: each in its own way, withdrawn locks left out, an emp
   // A locker that can't be read fails the whole read: "couldn't read" is never taken for "no locks".
   const down = { key: "robinhood", client: { async readContract() { throw new Error("rpc down"); } } };
   await assert.rejects(readLocks(down, [SIMPLE], TOKEN));
+});
+
+test("what a time lock holds for 30 days or more is set apart; the rest still counts as held", () => {
+  const list = [
+    lock({ locker: PINK, lockerName: "PinkLock02", amount: 177_000n, unlocksAt: sec(44), owner: OTHER }),
+    lock({ locker: PINK, lockerName: "PinkLock02", amount: 1_000n, unlocksAt: sec(-27) }), // open already
+    lock({ locker: PINK, lockerName: "PinkLock02", amount: 5_000n, unlocksAt: sec(1) }), // opens tomorrow
+  ];
+  const away = lockedAway(list, new Map([[PINK, 183_000n]]), NOW);
+  assert.deepEqual([away.total, away.byLocker.get(PINK)], [177_000n, 177_000n]);
+  assert.deepEqual(away.list, [{ locker: PINK, name: "PinkLock02", raw: 177_000n, unlocksAt: sec(44) }]);
+  assert.equal(lockedAway(list, new Map([[PINK, 90_000n]]), NOW).total, 90_000n, "never more than the locker holds");
+  assert.deepEqual([lockedAway(null, new Map([[PINK, 1n]]), NOW).total, lockedAway([], new Map(), NOW).total], [0n, 0n], "dates that couldn't be read set nothing apart");
 });

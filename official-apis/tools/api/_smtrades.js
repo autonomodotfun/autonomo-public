@@ -199,8 +199,8 @@ export function tradesOfTx(logs, { curves = new Map(), skip = new Set(), stocks 
  * them (a sell). Swaps of the same amount are taken in the order of the logs, and only when there are as many transfers.
  * What fits nobody stays one row without a wallet, so the row's amounts always add up to the pool's.
  */
-function splitSwaps(row, logs, net, passOver, accounts) {
-  const swaps = logs.filter((l) => (row.venue === "v4" ? l.topics?.[0] === V4_SWAP && low(l.address) === POOL_MANAGER && low(l.topics[1]) === row.pool : POOL_SWAPS.includes(l.topics?.[0]) && low(l.address) === row.pool));
+function splitSwaps(row, logs, net, passOver, accounts, manager = POOL_MANAGER) {
+  const swaps = logs.filter((l) => (row.venue === "v4" ? l.topics?.[0] === V4_SWAP && low(l.address) === manager && low(l.topics[1]) === row.pool : POOL_SWAPS.includes(l.topics?.[0]) && low(l.address) === row.pool));
   // What went into the pool of its two tokens, by swap. Uniswap v4 says it from the trader's side.
   const amounts = swaps.map((l) => (row.venue === "v4" ? words(l.data).slice(0, 2).map((w) => -BigInt.asIntN(256, w)) : amountsOf(l.topics[0], l.data)));
   if (amounts.length < 2 || amounts.some((x) => !x)) return [row]; // one swap, or Metric's, which says no amounts
@@ -234,6 +234,24 @@ function splitSwaps(row, logs, net, passOver, accounts) {
     ...row, index: list[0].index, wallet, via: wallet ? (accounts.includes(wallet) ? "userop" : "flow") : null,
     tokenAmount: total(list.map((p) => p.tokenAmount)), quoteAmount: total(list.map((p) => p.quoteAmount)),
   }));
+}
+
+/**
+ * One of v4Trades's rows as one per wallet when its swaps were made for several, in the same shape, for the Tx Explainer: on Dec 27, 2026
+ * it gave one wallet a whole buy that three had made together. What fits none of them comes last, with `trader` null and `rest` true.
+ */
+export function perWallet(trade, logs, manager = POOL_MANAGER) {
+  const buy = trade.kind === "buy";
+  const [mine, paid] = buy ? [trade.got, trade.gave] : [trade.gave, trade.got];
+  if (trade.kind === "swap" || !/^0x/.test(mine.asset)) return [trade];
+  const pm = low(manager);
+  const row = { venue: "v4", pool: low(trade.pool), side: trade.kind, token: mine.asset, tokenAmount: mine.amount, quoteAmount: paid.amount, wallet: trade.trader };
+  const rows = splitSwaps(row, logs, netFlows(logs), new Set([...ROUTERS, pm, ...poolsHere(logs)]), [], pm);
+  if (rows.length < 2) return [trade];
+  const sides = (r) => { const [t, q] = [{ ...mine, amount: r.tokenAmount }, { ...paid, amount: r.quoteAmount }]; return buy ? { gave: q, got: t } : { gave: t, got: q }; };
+  return rows
+    .map((r) => ({ ...trade, ...sides(r), trader: r.wallet, traderAmount: r.wallet ? r.tokenAmount : null, kept: [], ...(r.wallet ? {} : { rest: true }) }))
+    .sort((a, b) => Number(Boolean(a.rest)) - Number(Boolean(b.rest)));
 }
 
 /**

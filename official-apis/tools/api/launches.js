@@ -149,9 +149,36 @@ async function since(launches, latest, filterOf) {
   return (await Promise.all(searches)).flat();
 }
 
+/** What each address was left with at the end of each transaction, by "token|hash": Map(address -> raw), from the tokens' transfers. */
+export function leftWith(transfers) {
+  const nets = new Map();
+  for (const t of transfers) {
+    if (t.topics.length !== 3) continue;
+    const key = `${t.address.toLowerCase()}|${t.transactionHash}`;
+    if (!nets.has(key)) nets.set(key, new Map());
+    const net = nets.get(key);
+    const [from, to, value] = [lowAddr(t.topics[1]), lowAddr(t.topics[2]), BigInt(t.data === "0x" ? 0 : t.data)];
+    net.set(from, (net.get(from) ?? 0n) - value);
+    net.set(to, (net.get(to) ?? 0n) + value);
+  }
+  return nets;
+}
+
+/**
+ * Who a curve's buy was for. Its event names the recipient, and often that is a router that passes the tokens on in the same
+ * transaction: on Dec 27, 2026 five of REVKEY's six buys named one, and its three holders were counted as none. So a recipient that
+ * kept nothing gives way to the wallet that ended with exactly the tokens bought, else with the most. `net` is that transaction's
+ * leftWith (without one, the event is believed), `taken` the wallets already found for another buy in it. Null when nobody kept any.
+ */
+export function boughtFor(named, tokens, net, curve, taken = new Set()) {
+  if (!net || (net.get(named) ?? 0n) > 0n) return named;
+  const kept = [...net].filter(([a, v]) => v > 0n && a !== curve && a !== POOL_MANAGER && !PLUMBING_V3.has(a) && !/^0x0{40}$|dead$/.test(a)).sort((x, y) => (y[1] > x[1] ? 1 : y[1] < x[1] ? -1 : 0));
+  return (kept.find(([a, v]) => v === tokens && !taken.has(a)) ?? kept.find(([a]) => !taken.has(a)) ?? kept[0])?.[0] ?? null;
+}
+
 /** The trades of these launches (newest first) since each launched, by token: { list, bought }. `list` has every trade,
  * oldest first: { buy, paid, tokens, wallet } in raw units. `bought` has each buyer's total: { tokens, paid }.
- * The first launchpad's come from its curves' own events. V3's come from its pools' swaps, which don't name the buyer:
+ * The first launchpad's come from its curves' own events, and the buyer from the tokens' transfers (boughtFor). V3's come from its pools' swaps, which don't name the buyer:
  * that is read from the tokens' transfers out of the pool, and `wallet` is null when it couldn't be told. With `minBuys`
  * the buyers are only read for tokens bought at least that many times. */
 async function tradesOf(launches, latest, minBuys = 0) {
@@ -180,19 +207,35 @@ async function tradesOf(launches, latest, minBuys = 0) {
     for (const s of swaps) if (s.buy) buys.set(s.l, (buys.get(s.l) ?? 0) + 1);
     return onPools.filter((l) => buys.get(l) >= minBuys);
   };
-  const [curveLogs, swaps, transfers] = await Promise.all([
-    since(onCurves, latest, (some) => ({ address: some.map((l) => l.curve), topics: [[BUY, SELL]] })),
+  const curveRead = since(onCurves, latest, (some) => ({ address: some.map((l) => l.curve), topics: [[BUY, SELL]] }));
+  // The transfers of a curve's token are read only when somebody besides its creator bought it.
+  const soldToOthers = (logs) => {
+    const buys = new Map(); // curve -> { all, others }
+    for (const t of logs) {
+      if (t.topics[0] !== BUY) continue;
+      const l = curves.get(t.address.toLowerCase());
+      const n = buys.get(l) ?? { all: 0, others: 0 };
+      buys.set(l, { all: n.all + 1, others: n.others + (lowAddr(t.topics[2]) === l?.creator ? 0 : 1) });
+    }
+    return onCurves.filter((l) => buys.get(l)?.others > 0 && buys.get(l).all >= minBuys);
+  };
+  const [curveLogs, passedOn, swaps, transfers] = await Promise.all([
+    curveRead,
+    curveRead.then((logs) => transfersOf(soldToOthers(logs))).then(leftWith),
     swapsRead,
     minBuys ? swapsRead.then((read) => transfersOf(boughtEnough(read))) : transfersOf(onPools),
   ]);
+  const taken = new Map(); // "token|hash" -> the wallets its buys were for
   for (const t of curveLogs) {
     const l = curves.get(t.address.toLowerCase());
     if (!l) continue;
     const w = words(t.data);
     const buy = t.topics[0] === BUY;
-    const wallet = lowAddr(t.topics[2]);
+    const key = `${l.token}|${t.transactionHash}`;
+    const wallet = buy ? boughtFor(lowAddr(t.topics[2]), w[1], passedOn.get(key), l.curve, taken.get(key)) : lowAddr(t.topics[2]);
+    if (buy && wallet) taken.set(key, new Set([...(taken.get(key) ?? []), wallet]));
     byToken.get(l.token).list.push({ buy, paid: buy ? w[0] : w[1], tokens: buy ? w[1] : w[0], wallet });
-    if (buy) add(l, wallet, w[1], w[0]);
+    if (buy && wallet) add(l, wallet, w[1], w[0]);
   }
   const buyers = new Map(); // "token|hash" -> who ended up with the most tokens
   const rows = new Map(); // token -> its transfers

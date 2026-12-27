@@ -1,7 +1,8 @@
 // GET /v1/price/<token address>  (header: x-api-key)
 // Live price of a Robinhood Chain token. A launchpad token's is read on chain, from the latest trade on its bonding curve
 // or in its Uniswap v4 pool. USDG is always $1 and WETH tracks ETH. Any other token (CASHCAT, PONS, a Stock Token) is priced
-// from its deepest pool against USDG, WETH or ETH on DexScreener, with the same fields as a Base token.
+// from its deepest pool against USDG, WETH, ETH or one of Robinhood's Stock Tokens on DexScreener, with the same fields as a
+// Base token. When only a thin pool can be priced and the token trades more in another, there is no price: 404, not charged.
 //
 // ?chain=base prices a Base token from its deepest pool on DexScreener, with its market cap and what the pool holds
 // in ETH or USDC; USDC is $1 and WETH tracks ETH. Left out, the chain is Robinhood Chain, or Base when the token
@@ -12,8 +13,10 @@ import {
   AUTONOMO, authorized, badChain, chainNotReady, chainReady, chainRequest, CHAINS, checkOnChain, erc20, ethUsd, EXPLORER, findLaunch,
   launchPrice, QUOTES, rh, sendJson, tokenMeta, USDG, WETH,
 } from "./_lib.js";
-import { dayTotals, fetchPairs, poolsFrom } from "./_pools.js";
+import { allPools, dayTotals, fetchPairs, QUOTE_DECIMALS } from "./_pools.js";
 import { dexPools } from "./_riskbase.js";
+import { readReferences } from "./_smstocks.js";
+import { stockTokens } from "./_stocks.js";
 
 const USDC_BASE = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";
 const WETH_BASE = "0x4200000000000000000000000000000000000006";
@@ -89,6 +92,44 @@ async function price(token) {
 
 const THIN_USD = 1_000; // a pool with less ETH or dollars in it than this can show a price nobody could sell at
 
+const OFF_REFERENCE = 0.1; // a pool that values its Stock Token further than this from the share's price isn't believed
+const STOCKS_MS = 5_000;
+
+/**
+ * The Stock Tokens this token's pools are paid in: Map(address -> { decimals, usd, symbol }), at the share's reference price.
+ * Only Robinhood's own list counts: anyone can name a token NVDA. One without a reference is left out, and so is one whose
+ * pool values it more than 10% away from it, since DexScreener's dollar price of the token rests on that value. Never throws.
+ */
+export async function stocksIn(pairs, token, { list = stockTokens, referencesOf = readReferences } = {}) {
+  const low = (a) => String(a ?? "").toLowerCase();
+  const own = (pairs ?? []).filter((p) => low(p.baseToken?.address) === token);
+  const quotes = [...new Set(own.map((p) => low(p.quoteToken?.address)))].filter((q) => QUOTE_DECIMALS[q] === undefined);
+  if (!quotes.length) return new Map();
+  const read = async () => {
+    const known = await list();
+    if (!known || known.byAddress.has(token)) return new Map();
+    const stocks = quotes.map((q) => known.byAddress.get(q)).filter(Boolean);
+    const refs = stocks.length ? await referencesOf(stocks) : new Map();
+    return new Map(
+      stocks.flatMap((s) => {
+        const usd = refs.get(s.address)?.usd;
+        const valued = own.filter((p) => low(p.quoteToken?.address) === s.address).map((p) => Number(p.priceUsd) / Number(p.priceNative));
+        const off = !(usd > 0) || valued.some((v) => !(Math.abs(v / usd - 1) <= OFF_REFERENCE));
+        return off ? [] : [[s.address, { decimals: s.decimals ?? 18, usd, symbol: s.symbol }]];
+      }),
+    );
+  };
+  return Promise.race([read().catch(() => new Map()), new Promise((resolve) => setTimeout(() => resolve(new Map()), STOCKS_MS).unref?.())]);
+}
+
+/** The pool a token trades in more than in `main`, when that one is too thin to show its price: Dec 27, 2026, NI was priced 45%
+ * too high from a pool holding $5, while it traded against NVDA in one holding $22,000. Null when `main` will do. */
+export function busierThan(main, pools) {
+  if (main.exitLiquidityUsd >= THIN_USD) return null;
+  const [day, held] = [(p) => p.volume24hUsd ?? 0, (p) => p.liquidityUsd ?? 0];
+  return pools.filter((p) => p.exitLiquidityUsd === null && day(p) > day(main) && held(p) > held(main)).sort((a, b) => day(b) - day(a))[0] ?? null;
+}
+
 /**
  * The price of a Robinhood Chain token the launchpad didn't launch, from its deepest pool. Deepest is what a seller could
  * take out: a pool of a worthless token against itself says nothing. Its own "not found" keeps the look on Base going.
@@ -100,8 +141,21 @@ async function poolPrice(token, meta, eth) {
   ]);
   if (meta.symbol === null || supply === null) return { status: 404, body: { error: "not_found", message: "No token found at this address on Robinhood Chain." } };
   if (pairs === null) return { status: 503, body: { error: "source_unavailable", message: "This token wasn't launched on the launchpad, so its price comes from DexScreener, which didn't answer. Try again in a moment." } };
-  const main = poolsFrom(pairs, token, eth).find((p) => p.listedUsd > 0) ?? null;
-  if (!main) return { status: 404, body: { error: "not_found", message: "This token wasn't launched on the Robinhood Chain launchpad, and no pool against USDG, WETH or ETH gives it a price." } };
+  const pools = allPools(pairs, token, eth, await stocksIn(pairs, token));
+  const main = pools.find((p) => p.exitLiquidityUsd !== null && p.listedUsd > 0) ?? null;
+  if (!main) return { status: 404, body: { error: "not_found", message: "This token wasn't launched on the Robinhood Chain launchpad, and no pool against USDG, WETH or ETH, or against a Stock Token with a known price, gives it a price." } };
+  const busier = busierThan(main, pools);
+  if (busier) {
+    const where = `${busier.quoteSymbol ?? "another token"} on ${[busier.dex, busier.version].filter(Boolean).join(" ") || "another exchange"}`;
+    return {
+      status: 404,
+      body: {
+        error: "main_pool_unread",
+        message: `${meta.symbol} trades mainly against ${where}, a pool that can't be priced here. The only one that can holds about $${main.exitLiquidityUsd.toFixed(2)} for a seller, so its price could be far off: no price is given.`,
+        main_pool: { pair: busier.id, quote: busier.quoteSymbol, dex: busier.dex, liquidityUsd: busier.liquidityUsd, volume24hUsd: busier.volume24hUsd },
+      },
+    };
+  }
   const raw = pairs.find((p) => String(p.pairAddress ?? "").toLowerCase() === main.id);
   const day = dayTotals(pairs, token);
   return {
@@ -123,7 +177,7 @@ async function poolPrice(token, meta, eth) {
       thinPool: main.exitLiquidityUsd < THIN_USD,
       explorer: `${EXPLORER}/token/${token}`,
       venue: "dexscreener",
-      source: "Not a launchpad token: the price of its deepest pool against USDG, WETH or ETH on Robinhood Chain, as DexScreener reports it; ETH/USD from Chainlink on Base.",
+      source: "Not a launchpad token: the price of its deepest pool against USDG, WETH, ETH or a Robinhood Stock Token on Robinhood Chain, as DexScreener reports it; ETH/USD from Chainlink on Base.",
       updatedAt: new Date().toISOString(),
     },
   };

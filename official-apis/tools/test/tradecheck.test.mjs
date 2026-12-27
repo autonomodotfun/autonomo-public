@@ -395,6 +395,22 @@ test("the checks on a buy, one by one", () => {
   assert.deepEqual(found({ lostPct: 24.9, back: { status: "unread", why: "Slow." } }), ["way_out:unknown", "cost:warn"]);
   assert.deepEqual([found({ back: { status: "ok", usd: 98, others: 49 } }), found({ back: { status: "ok", usd: 98, others: null } })], [[], []]); // half, or not known
   assert.deepEqual(found({ reference: { pct: -9 } }), []); // under the share's price: said, not a warning
+  // A share's price that has stopped moving is a warning whatever the gap, with its date when Chainlink gave one.
+  const old = buyChecks({ ...fine, reference: { pct: 0.4, stale: true, at: Date.UTC(2026, 11, 24, 18, 4) / 1000 } }).find((c) => c.code === "reference");
+  assert.equal(old.status, "warn");
+  assert.match(old.text, /it last moved on 2026-12-24 at 18:04 UTC\. This Stock Token trades 0\.4% above it/);
+  assert.match(buyChecks({ ...fine, reference: { pct: -1, stale: true, at: null } }).find((c) => c.code === "reference").text, /US trading is closed\. This Stock Token trades 1% under it/);
+  // Trading in pools that aren't read is only a note on a Stock Token whose buy and sale back were run at a fresh, fair price.
+  const elsewhere = { missed: { share: 0.8, dexes: ["aero"] } };
+  const sound = { ...elsewhere, reference: { pct: 0.5, stale: false, at: null } };
+  assert.deepEqual(found(sound), []);
+  assert.match(buyChecks({ ...fine, ...sound }).find((c) => c.code === "other_pools").text, /^80% of its trading today is in pools that aren't read here \(aero\)\./);
+  for (const [o, want] of [
+    [{ reference: { pct: 0.5, stale: true, at: null } }, ["reference:warn", "other_pools:unknown"]],
+    [{ reference: { pct: 2.1, stale: false, at: null } }, ["reference:warn", "other_pools:unknown"]],
+    [{ back: { status: "unread", why: "Slow." } }, ["way_out:unknown", "other_pools:unknown"]],
+    [{ lostPct: 5.1 }, ["cost:warn", "other_pools:unknown"]],
+  ]) assert.deepEqual(found({ ...sound, ...o }).sort(), want.sort());
   // One caution is shown and doesn't stop anything, as in Safe Swap. A buy that reverts leaves nothing else to say.
   assert.deepEqual(found({ assessed: { flags: [{ level: "caution", message: "x" }] } }), []);
   assert.deepEqual(status(buyChecks({ ...fine, chosen: { run: { status: "reverts", reason: "No." } } })), { token: "ok", buy: "stop" });

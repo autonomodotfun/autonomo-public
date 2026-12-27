@@ -38,6 +38,8 @@ import { dayOf, fetchPairs } from "./_pools.js";
 import pageHandler from "./page.js";
 import riskHandler from "./risk.js";
 import siteHandler from "./site.js";
+import { stockState } from "./_stockrules.js";
+import { stockTokens } from "./_stocks.js";
 import { assessToken, level, roundTrip } from "./swap.js";
 
 // The gateway waits 25 s; past this the report answers 503 instead of timing out. The checks then carry on (waitUntil,
@@ -435,8 +437,8 @@ export function costOf(cost, price = null) {
  * ETH price, the measured round trip (null when it couldn't be measured) and HEY Research Lab's card (heyCard's answer). Returns { status, body }, or
  * { status: 503, retry } when a check couldn't run.
  */
-export function buildReport({ token, risk, holders, dev, site, siteUrl, page = null, pairs, every = null, ethPrice, cost = null, hey = null, since = null, now = Date.now() }) {
-  const assessed = assessToken({ holders, dev, risk }, now);
+export function buildReport({ token, risk, holders, dev, site, siteUrl, page = null, pairs, every = null, ethPrice, cost = null, hey = null, since = null, stocks = null, stockNow = null, now = Date.now() }) {
+  const assessed = assessToken({ holders, dev, risk }, now, stocks);
   if (assessed.notFound) return { status: 404, body: { error: "not_found", message: holders.body?.message ?? "No token found at this address." } };
   if (assessed.failed) {
     return {
@@ -494,8 +496,8 @@ export function buildReport({ token, risk, holders, dev, site, siteUrl, page = n
   const siteNote = siteOk ? null : siteUrl ? "The website the token lists couldn't be checked." : "No website found: the token's DexScreener pools list none.";
 
   // The verdict: Safe Swap's flags, then the report's own.
-  const flags = [...assessed.flags];
-  if (price?.exitLiquidityUsd !== null && price?.exitLiquidityUsd !== undefined && price.exitLiquidityUsd < THIN_EXIT_USD) {
+  const flags = [...assessed.flags, ...(stockNow?.flags ?? [])];
+  if (!flags.some((f) => f.code === "thin_liquidity") && price?.exitLiquidityUsd !== null && price?.exitLiquidityUsd !== undefined && price.exitLiquidityUsd < THIN_EXIT_USD) {
     flags.push({ level: "caution", code: "thin_liquidity", message: `A seller can get only about ${usd(price.exitLiquidityUsd)} out of ${exitFrom(price)}.` });
   }
   if (price?.change24hPercent !== null && price?.change24hPercent !== undefined && price.change24hPercent <= CRASH_24H_PERCENT) {
@@ -655,6 +657,9 @@ export default async function handler(req, res) {
     const first = market(asked.chain.key);
     const firstCost = measureCost(asked.chain.key, token);
     const firstHey = heyCard(asked.chain.key, token);
+    // One of Robinhood's Stock Tokens is also held against the share's price. Neither read throws.
+    const listing = stockTokens();
+    const stocking = listing.then((l) => (l?.byAddress.has(token) ? stockState(l.byAddress.get(token)) : null));
     // Past the deadline nobody awaits these any more; a late failure mustn't become an unhandled rejection.
     checks.catch(() => {});
     first.catch(() => {});
@@ -676,13 +681,15 @@ export default async function handler(req, res) {
     const chainKey = holders.status === 200 ? holders.body.chain ?? "robinhood" : asked.chain.key;
     const left = Math.max(0, REPORT_DEADLINE_MS - (Date.now() - started));
     const same = chainKey === asked.chain.key;
-    const [found, cost, hey] = await Promise.all([
+    const [found, cost, hey, stocks, stockNow] = await Promise.all([
       Promise.race([same ? first : market(chainKey), late(left)]),
       Promise.race([same ? firstCost : measureCost(chainKey, token), late(left)]),
       Promise.race([same ? firstHey : heyCard(chainKey, token), late(left)]),
+      chainKey === "robinhood" ? Promise.race([listing, late(left)]) : null,
+      chainKey === "robinhood" ? Promise.race([stocking, late(left)]) : null,
     ]);
     const m = found ?? { pairs: null, siteUrl: null, site: null, page: null };
-    const result = buildReport({ token, risk, holders, dev, site: m.site, siteUrl: m.siteUrl, page: m.page, pairs: m.pairs, every: m.every, ethPrice, cost, hey, since: since.since });
+    const result = buildReport({ token, risk, holders, dev, site: m.site, siteUrl: m.siteUrl, page: m.page, pairs: m.pairs, every: m.every, ethPrice, cost, hey, since: since.since, stocks: stocks || null, stockNow: stockNow || null });
     if (result.retry) {
       const failed = { risk, holders, dev }[result.failed];
       logFailure({ outcome: "failed", token, chain: chainKey, check: result.failed, status: failed?.status ?? null, error: failed?.body?.error ?? null, took });

@@ -25,6 +25,7 @@ import { decodeRevert, GAS_CAP } from "./_preview.js";
 import { iso } from "./_smprofile.js";
 import { stockTokens } from "./_stocks.js";
 import { soldOn, stocksPaid } from "./_stockpaid.js";
+import { copyOf } from "./_stockrules.js";
 
 export const MAX_TOKENS = 10;
 export const DEFAULT_USD = 100;
@@ -278,7 +279,10 @@ async function rowFor(address, { usd, block, ethPrice, client, pairsOf, paidOf, 
   const who = { token: address, symbol: token.symbol, name: token.name };
   const [direct, list] = await Promise.all([marketFor(token, { pairs, ethPrice, client, stockDeps, most: POOLS_EACH, paidOf, partial: true }), listOf(stockDeps)]);
   const market = await withMiddle(token, direct, { pairs, ethPrice, client, list: async () => list, middles });
-  if (market.refusal) return tellHalfway({ ...who, status: market.refusal.status === 404 ? "no_pool" : "unread", message: market.refusal.body.message }, market);
+  // A copy of a real token is said to be one on every row, also when it has no pool to quote.
+  const copy = list?.byAddress.has(address) ? null : copyOf({ address, symbol: token.symbol, name: token.name }, list);
+  const copied = copy ? [{ code: copy.code, text: copy.message }] : [];
+  if (market.refusal) return tellHalfway({ ...who, status: market.refusal.status === 404 ? "no_pool" : "unread", message: market.refusal.body.message, ...(copy ? { flags: copied } : {}) }, market);
   const { listed, stocks, skipped, middle = null } = market;
   const at = { block, client };
   // A pool paid in a Stock Token, or in a token in the middle, takes a purchase first and a sale last: both are counted.
@@ -322,11 +326,11 @@ async function rowFor(address, { usd, block, ethPrice, client, pairsOf, paidOf, 
     sell_test: test.status,
     money_to_sell_into_usd: exits.length && exits.every((x) => x === null || x === undefined) ? null : round(exits.reduce((s, x) => s + (x ?? 0), 0), 0),
     ...(paidIn ? { traded_against: paidIn.symbol } : {}),
-    flags: flagsOf({
+    flags: [...copied, ...flagsOf({
       usd, test, kept, backUsd, symbol: token.symbol ?? "it", missed, skipped, unlisted: pairs === null, filled: !!buy,
       disagree: apart(pools), refused, main: market.pools[0], paid, middle: middle && market.pools[0].quote === middle.address ? middle.symbol ?? "a token" : null,
       lost: mainMissed({ pairs, address, pools: market.pools, missed, skipped, launchPair: low(token.launch?.pairToken) || null }),
-    }),
+    })],
     reported_24h: { volume_usd: round(day.volumeUsd, 0), buys: day.buys, sells: day.sells, price_change_pct: round(Number(largest?.priceChange?.h24 ?? NaN)) },
   };
   if (test.down) untested.add(row);
@@ -357,7 +361,7 @@ async function sellOn(sale, stocks, { block, client }) {
 export function orderOf(rows) {
   const why = (r) => {
     if (r.status !== "ok") return r.status;
-    const bad = r.flags.find((f) => ["cant_sell", "cant_buy", "sell_untested", "main_pool_refuses", "main_pool_unread", "heavy_tax", "no_exit_money"].includes(f.code));
+    const bad = r.flags.find((f) => ["stock_copy", "cant_sell", "cant_buy", "sell_untested", "main_pool_refuses", "main_pool_unread", "heavy_tax", "no_exit_money"].includes(f.code));
     return bad?.code ?? (r.round_trip_loss_pct === null ? "no_quote" : null);
   };
   const fine = rows.filter((r) => why(r) === null);

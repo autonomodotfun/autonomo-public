@@ -9,7 +9,7 @@ import { decodeFunctionData, encodeFunctionResult, erc20Abi, multicall3Abi, pad,
 process.env.ROBINHOOD_RPC_URL = "https://provider.example/robinhood";
 process.env.BASE_RPC_URL = "https://base.example/";
 process.env.TOOLS_API_KEY = "test-key";
-const { default: handler } = await import("../api/launches.js");
+const { boughtFor, default: handler, leftWith } = await import("../api/launches.js");
 
 const FACTORY = "0x7ed598bcef8bd9edd8c97a195c6d13f40801ec7e";
 const LAUNCHED = "0x8d4aad4953d0ca700d468f3753aa14432d1b35b43ec6409f051fb6aa43a89607";
@@ -120,7 +120,7 @@ async function call(limit, query = {}) {
   return res;
 }
 
-test("three launches take one launch search a launchpad, one trade search a window and two multicalls", async (t) => {
+test("three launches take one launch search a launchpad, one trade and one transfer search a window and two multicalls", async (t) => {
   const chain = fakeChain({ stamped: true });
   t.mock.method(globalThis, "fetch", chain.fetch);
   const res = await call(3);
@@ -133,6 +133,9 @@ test("three launches take one launch search a launchpad, one trade search a wind
       [false, 348_001], // the launches: one search over the last ~10 hours on each launchpad
       [false, 348_001],
       [true, 90_000], // every curve's trades since the oldest launch, three windows
+      [true, 90_000],
+      [true, 20_001],
+      [true, 90_000], // and the transfers of the two tokens somebody bought, for who got them
       [true, 90_000],
       [true, 20_001],
     ],
@@ -243,4 +246,22 @@ test("two bursts apart from each other aren't marked as one batch", async (t) =>
   t.mock.method(globalThis, "fetch", fakeChain({ stamped: true, launches: apart, trades: [], balances: {} }).fetch);
   const res = await call(8);
   assert.deepEqual(res.body.bursts.map((b) => [b.creator, b.count, b.possibleBatch]), [[SPAM1, 3, false], [SPAM2, 3, false]]);
+});
+
+test("a buy through a router is the wallet's that ends with the tokens, never the router's", () => {
+  const [TOKEN, CURVE, ROUTER, A, B, HOOK] = [0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6].map(address);
+  const TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+  const moved = (hash, from, to, value) => ({ address: TOKEN, transactionHash: hash, topics: [TRANSFER, pad(from), pad(to)], data: `0x${word(value)}` });
+  const nets = leftWith([
+    moved("0x1", CURVE, ROUTER, 100n), moved("0x1", ROUTER, A, 99n), moved("0x1", ROUTER, HOOK, 1n), // passed on, less a cut
+    moved("0x2", CURVE, B, 50n), // straight to the buyer
+    moved("0x3", CURVE, ROUTER, 30n), moved("0x3", ROUTER, A, 30n), moved("0x3", CURVE, ROUTER, 70n), moved("0x3", ROUTER, B, 70n), // for two wallets
+    moved("0x4", CURVE, ROUTER, 10n), moved("0x4", ROUTER, CURVE, 10n), // sold straight back
+  ]);
+  const of = (hash) => nets.get(`${TOKEN}|${hash}`);
+  assert.equal(boughtFor(ROUTER, 100n, of("0x1"), CURVE), A);
+  assert.equal(boughtFor(B, 50n, of("0x2"), CURVE), B);
+  assert.deepEqual([boughtFor(ROUTER, 30n, of("0x3"), CURVE), boughtFor(ROUTER, 70n, of("0x3"), CURVE, new Set([A]))], [A, B]);
+  assert.equal(boughtFor(ROUTER, 10n, of("0x4"), CURVE), null, "nobody kept any");
+  assert.equal(boughtFor(ROUTER, 10n, undefined, CURVE), ROUTER, "without its transfers the event is all there is");
 });

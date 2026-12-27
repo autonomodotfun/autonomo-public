@@ -29,14 +29,17 @@ import { timingSafeEqual } from "node:crypto";
 import { createPublicClient, defineChain, http, isAddress, parseAbi, toHex } from "viem";
 import { base } from "viem/chains";
 import {
-  addressKinds, badChain, blockscout, chainNotReady, chainReady, chainRequest, checkOnChain, findLaunch, findPool, findsOldLaunches, hasBlockscout, isWalletKind, PLUMBING_V3, poolMoves, quoteInV3Pool,
+  addressKinds, badChain, blockscout, CHAINS, chainNotReady, chainReady, chainRequest, checkOnChain, findLaunch, findPool, findsOldLaunches, hasBlockscout, isWalletKind, PLUMBING_V3, poolMoves, quoteInV3Pool,
   quotePerToken, QUOTES, toEth,
 } from "./_lib.js";
+import { lockedAway, readLocks, TIME_LOCKS } from "./_locks.js";
 import { UNISWAP } from "./_pools.js";
 import { fetchPairs, poolsFrom } from "./_pools.js";
 import { checkBaseRisk } from "./_riskbase.js";
 import { checkContractRisk } from "./_riskcontract.js";
 import { liquidityFlag, meaningOf, NOTHING_FOUND } from "./_riskscore.js";
+import { copyOf } from "./_stockrules.js";
+import { stockTokens } from "./_stocks.js";
 
 const TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 const BUY = "0xec36bf571f136799e8dc0b0b8bea4b04d8bd3d43de838aab0d5fc21d4cbfc455"; // data: ethIn, tokensOut, fee, fee
@@ -364,7 +367,8 @@ async function check(token) {
 
   // A busy token's balances for the addresses that matter, read from the chain in one request (exact, like the replay).
   const infra = new Set([curve, POOL_MANAGER, LOCKER, DEAD, ZERO, ...(v3 ? PLUMBING_V3 : [])].filter(Boolean));
-  const read = big ? await balancesOf(token, [curve ?? ZERO, POOL_MANAGER, LOCKER, DEAD, creator, ...(v3 ? PLUMBING_V3 : []), ...launchBlockBuyers]) : null;
+  const lockers = Object.keys(TIME_LOCKS.robinhood);
+  const read = big ? await balancesOf(token, [curve ?? ZERO, POOL_MANAGER, LOCKER, DEAD, creator, ...lockers, ...(v3 ? PLUMBING_V3 : []), ...launchBlockBuyers]) : null;
   const held = (a) => (big ? read.get(a) ?? 0n : balances.get(a) ?? 0n);
 
   const inCurve = curve ? held(curve) : 0n;
@@ -374,10 +378,17 @@ async function check(token) {
   const burned = zeroBurned + deadHeld;
   const inPool = held(POOL_MANAGER);
   const locked = held(LOCKER) + (v3 ? [...PLUMBING_V3].reduce((s, a) => s + held(a), 0n) : 0n); // V3's: rounding dust
-  const circulating = supply - inCurve - inPool - deadHeld - locked;
-  const holders = big
-    ? listedHolders(listed.items, infra)
-    : [...balances.entries()].filter(([a, b]) => b > 0n && !infra.has(a)).sort((x, y) => (y[1] > x[1] ? 1 : y[1] < x[1] ? -1 : 0));
+  // What a known time lock holds for 30 days or more can't be sold, so it isn't a large wallet and doesn't circulate: DARWIN's lock was
+  // "the largest wallet" with 21% (Dec 27, 2026). What it holds for less long, or when its dates can't be read, still counts as a holder.
+  const inLocks = new Map(lockers.map((a) => [a, held(a)]).filter(([, b]) => b > 0n));
+  const locks = inLocks.size ? await readLocks(CHAINS.robinhood, [...inLocks.keys()], token).catch(() => null) : [];
+  const away = lockedAway(locks, inLocks);
+  const bySize = (x, y) => (y[1] > x[1] ? 1 : y[1] < x[1] ? -1 : 0);
+  const circulating = supply - inCurve - inPool - deadHeld - locked - away.total;
+  const holders = (big ? listedHolders(listed.items, infra) : [...balances.entries()].filter(([a, b]) => b > 0n && !infra.has(a)))
+    .map(([a, b]) => [a, b - (away.byLocker.get(a) ?? 0n)])
+    .filter(([, b]) => b > 0n)
+    .sort(bySize);
   // Blockscout counts every address with a balance, the curve, pool and locker among them.
   const holderCount = big ? holderCountOf(counters, [inCurve, inPool, locked, deadHeld]) : holders.length;
   const top10 = holders.slice(0, 10).reduce((s, [, b]) => s + b, 0n);
@@ -421,8 +432,10 @@ async function check(token) {
   const creatorShare = pct(creatorHolds, supply);
   const bundleShare = pct(bundleHolds, circulating);
 
-  if (largest >= 30) flag(3, `One wallet holds ${largest.toFixed(1)}% of circulating supply`);
-  else if (largest >= 15) flag(2, `The largest wallet holds ${largest.toFixed(1)}% of circulating supply`);
+  const lockName = holders[0] && TIME_LOCKS.robinhood[holders[0][0]]?.name;
+  const [one, biggest] = lockName ? Array(2).fill(`A time lock (${lockName}) ${locks ? "that opens within 30 days, or is already open," : "whose dates couldn't be read"}`) : ["One wallet", "The largest wallet"];
+  if (largest >= 30) flag(3, `${one} holds ${largest.toFixed(1)}% of circulating supply`);
+  else if (largest >= 15) flag(2, `${biggest} holds ${largest.toFixed(1)}% of circulating supply`);
   if (top10Share >= 70) flag(3, `Top 10 wallets hold ${top10Share.toFixed(1)}% of circulating supply`);
   else if (top10Share >= 45) flag(2, `Top 10 wallets hold ${top10Share.toFixed(1)}% of circulating supply`);
   if (creatorShare >= 10) flag(3, `The creator still holds ${creatorShare.toFixed(1)}% of total supply`);
@@ -455,6 +468,8 @@ async function check(token) {
     : graduationEth > 0 && { usd: Math.max(0, netEth) * ethPrice, quoteSymbol: QUOTES[quote].symbol, from: "bonding curve" };
   const thin = exit ? liquidityFlag({ exitUsd: exit.usd, quoteSymbol: exit.quoteSymbol, onCurve: !pool, launchPool: v3 }) : null;
   if (thin) flag(thin.points, thin.text);
+  const copy = copyOf({ address: token, symbol, name }, await stockTokens());
+  if (copy) flag(copy.level === "block" ? 6 : 1, copy.message);
   if (!flags.length) flags.push({ severity: "info", text: NOTHING_FOUND });
   const level = score >= 6 ? "high" : score >= 3 ? "medium" : "low";
   const noSales = opened !== null && !opened.creatorSales;
@@ -498,6 +513,9 @@ async function check(token) {
         burnedPercent: pct(burned, supply + zeroBurned), // of the supply before any burns
         lockedPercent: pct(locked, supply),
         lockedNote: locked > 0n && !v3 ? "Held by the Pons launch locker. Graduation sends it a fixed amount, about 8.16% of the original supply, and it has no way to send tokens out. The percentage reads higher if holders have burned tokens. It's a launchpad rule, not a choice by the team, and it isn't part of the liquidity pool." : null,
+        // Held by known time locks for 30 days or more, so left out of circulating supply. Null when their dates couldn't be read.
+        timeLockedPercent: locks === null ? null : pct(away.total, supply),
+        timeLocks: away.list.map((l) => ({ locker: l.locker, name: l.name, percent: pct(l.raw, supply), unlocksAt: new Date(l.unlocksAt * 1000).toISOString() })),
         creatorPercent: creatorShare,
         launchBlockBuyers: launchBlockBuyers.size,
         launchBlockBuyersPercent: bundleShare,

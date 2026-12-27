@@ -13,7 +13,7 @@
 // kept without a dollar value and counts for no gain (applyTrade in _smstore.js): never a guess.
 
 import { multicall } from "./_chartindex.js";
-import { fetchQuote, marketOpen, pickReference } from "./_gap.js";
+import { fetchQuote, isStale, marketOpen, pickReference } from "./_gap.js";
 import { patient } from "./_lib.js";
 import { smClient } from "./_smindex.js";
 import { STOCK_FEEDS } from "./_stockfeeds.js";
@@ -75,7 +75,8 @@ export function writeStocks(stocks) {
   ];
 }
 
-/** The references of these Stock Tokens, from the chain and Robinhood: Map(address -> { usd, source }). One that can't be
+/** The references of these Stock Tokens, from the chain and Robinhood: Map(address -> { usd, source, stale, at }), `stale` when it has
+ * stopped moving (the weekend, say) and `at` when Chainlink last moved it, in seconds, null for Robinhood's quote. One that can't be
  * read is left out. Never throws. */
 export async function readReferences(list, { client = smClient(), quote = fetchQuote, now = Date.now() } = {}) {
   const out = new Map();
@@ -90,14 +91,14 @@ export async function readReferences(list, { client = smClient(), quote = fetchQ
     const r = rounds[i];
     // Every feed in _stockfeeds.js answers in 8 decimals.
     if (!r || !(r[1] > 0n) || now / 1000 - Number(r[3]) > FEED_MAX_AGE) return;
-    feeds.set(c.stock, { ...feeds.get(c.stock), [c.is247 ? "feed247" : "feed"]: { priceUsd: Number(r[1]) / 1e8 } });
+    feeds.set(c.stock, { ...feeds.get(c.stock), [c.is247 ? "feed247" : "feed"]: { priceUsd: Number(r[1]) / 1e8, updatedAt: Number(r[3]) } });
   });
   await Promise.all(
     list.map(async (s) => {
       const f = feeds.get(s.address);
       const chain = { feed: f?.feed ?? f?.feed247 ?? null, feed247: f?.feed247 ?? null };
       const ref = pickReference(chain, chain.feed ? null : await quote(s), open);
-      if (ref) out.set(s.address, { usd: ref.priceUsd, source: ref.kind === "feed" ? "chainlink" : "robinhood" });
+      if (ref) out.set(s.address, { usd: ref.priceUsd, source: ref.kind === "feed" ? "chainlink" : "robinhood", stale: isStale(ref, open, now / 1000), at: ref.updatedAt ?? null });
     }),
   );
   return out;

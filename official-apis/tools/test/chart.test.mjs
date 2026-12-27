@@ -19,7 +19,7 @@ import {
   addPools, discoveredAt, ensureSchema, getState, guardCursor, guardPool, pendingPools, poolsById, poolsOfToken, pruneCandles, raced, readChart, resetSchemaFlag,
   retryPending, setDiscovered, setFirstTrades, setState, settle, writeCandles,
 } from "../api/_chartstore.js";
-import { coverNotes, coverOf, refusal, tooLittle, tradingOf } from "../api/_chartcover.js";
+import { coverNotes, coverOf, frozen, frozenRefusal, offMain, refusal, tooLittle, tradingOf } from "../api/_chartcover.js";
 import { LATE_MS, watchChartRun } from "../api/_chartwatch.js";
 import { poolId } from "../api/_depth.js";
 import { FACTORY, FACTORY_V3, USDG } from "../api/_lib.js";
@@ -512,6 +512,20 @@ test("a token without a single trade isn't sold an empty chart", async () => {
     const later = await chartFor(db, { token: TOKEN, interval: "1m", limit: 5, names: [], now: NOW * 1000, backfillMs: -1, discover: async () => [], trading: async () => ({ pairs, pair: null }) });
     assert.deepEqual([later.status, later.body.error], [503, "source_unavailable"]);
   }
+});
+
+test("a chart that stands still while the token moves in a pool that isn't read is refused", () => {
+  // CLAWDE on Dec 27, 2026: four hours at one price here, while its pool against ANT traded lower.
+  const own = (over = {}) => coverOf({ pairs: [listed(P1, ETH, "ETH", 300), { ...listed("0xbb", NVDA, "ANT", 9_000), priceUsd: "0.0012", ...over }], pair: null }, TOKEN, new Set([P1]));
+  const candles = (quiet) => [{ t: NOW - (quiet + 1) * 3_600, close: 0.00125653, trades: 3 }, ...Array.from({ length: quiet }, (_, i) => ({ t: NOW - (quiet - i) * 3_600, close: 0.00125653, trades: 0 }))];
+  assert.equal(offMain(own(), 0.00125653), 4.7);
+  assert.equal(frozen(own(), candles(4), 3_600, NOW), true);
+  assert.equal(frozen(own(), candles(0), 3_600, NOW), false, "it traded within the hour");
+  assert.equal(frozen(own({ priceUsd: "0.00125" }), candles(4), 3_600, NOW), false, "quiet, at the main pool's price");
+  assert.equal(frozen(own({ priceUsd: null }), candles(4), 3_600, NOW), false, "the main pool's price isn't known");
+  const { status, body } = frozenRefusal(own(), "CLAWDE", 0.00125653);
+  assert.deepEqual([status, body.error, body.main_pool_price_usd], [404, "main_pool_unread", 0.0012]);
+  assert.match(body.message, /^CLAWDE trades mainly against ANT .* last price is 4\.7% above the main pool's/);
 });
 
 test("what a chart covers: the share read, the rest by pair, and when that is too little", () => {

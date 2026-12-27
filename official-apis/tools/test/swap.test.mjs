@@ -352,14 +352,14 @@ test("buying a healthy token is ok, with the round trip measured", async () => {
   assert.equal(r.body.round_trip_loss_pct, 4);
 });
 
-test("Safe Swap reads only the summary and the holder count from Holders: depth=basic may leave the rest out", async () => {
+test("Safe Swap reads only the summary, the holder count and which token it is from Holders: depth=basic may leave the rest out", async () => {
   const only = (name, target, allowed) => new Proxy(target, { get: (t, k) => {
     assert.ok(typeof k === "symbol" || allowed.includes(k), `${name}.${String(k)} is read`);
     return t[k];
   } });
   const full = holders();
-  const token = only("token", full.body.token, ["holders"]);
-  const pinned = { status: 200, body: only("body", { ...full.body, token }, ["summary", "token"]) };
+  const token = only("token", full.body.token, ["holders", "address", "symbol", "name"]);
+  const pinned = { status: 200, body: only("body", { ...full.body, token }, ["summary", "token", "chain"]) };
   assert.equal(assessToken({ holders: pinned, dev: dev(), risk: risk() }, NOW * 1000).failed, undefined);
 });
 

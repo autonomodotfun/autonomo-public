@@ -194,7 +194,9 @@ export function buyChecks({ assessed, reference, chosen, taken, back, lostPct, r
     else add("token", "ok", text || "Its holders, its creator and its launch show no scam pattern. That isn't proof that it is safe.", { flags: assessed.flags });
   }
   if (reference) {
+    const beside = reference.pct === null ? "" : reference.pct < 0 ? `${-reference.pct}% under` : `${reference.pct}% above`;
     if (reference.pct === null) add("reference", "unknown", "The share's own price couldn't be read, so whether this Stock Token is fairly priced isn't known.");
+    else if (reference.stale) add("reference", "warn", `The share's price is old: ${reference.at ? `it last moved on ${new Date(reference.at * 1000).toISOString().slice(0, 16).replace("T", " at ")} UTC` : "US trading is closed"}. This Stock Token trades ${beside} it, and whether that is a fair price now isn't known.`);
     else if (reference.pct > REFERENCE_WARN_PCT) add("reference", "warn", `This Stock Token trades ${reference.pct}% above the share's reference price.`);
     else add("reference", "ok", reference.pct < 0 ? `This Stock Token trades ${-reference.pct}% under the share's reference price.` : `This Stock Token trades within ${REFERENCE_WARN_PCT}% of the share's reference price.`);
   }
@@ -231,7 +233,10 @@ export function buyChecks({ assessed, reference, chosen, taken, back, lostPct, r
     const text = `Buying ${symbol} then selling it right away would lose ${roundTripPct}%.`;
     add("round_trip", lvl === "block" ? "stop" : lvl === "caution" ? "warn" : "ok", text);
   }
-  if (missed?.share > MISSED_WARN) add("other_pools", "unknown", `${Math.round(missed.share * 100)}% of this token's trading today is in pools that couldn't be read here${missed.dexes.length ? ` (${missed.dexes.join(", ")})` : ""}, so its price here may be off.`);
+  // A Stock Token's price is held to the share's, so trading elsewhere leaves nothing open once the way in and out were run at a fair price.
+  const sound = reference && reference.pct !== null && !reference.stale && Math.abs(reference.pct) <= REFERENCE_WARN_PCT && back.status === "ok" && !back.trap && lostPct <= maxCostPct && level(roundTripPct, "roundTripLoss") === null;
+  if (missed?.share > MISSED_WARN && sound) add("other_pools", "ok", `${Math.round(missed.share * 100)}% of its trading today is in pools that aren't read here${missed.dexes.length ? ` (${missed.dexes.join(", ")})` : ""}. The buy and the sale back were run, and the price is close to the share's, so nothing hangs on them.`);
+  else if (missed?.share > MISSED_WARN) add("other_pools", "unknown", `${Math.round(missed.share * 100)}% of this token's trading today is in pools that couldn't be read here${missed.dexes.length ? ` (${missed.dexes.join(", ")})` : ""}, so its price here may be off.`);
   if (disagree) add("pools_disagree", "warn", "This token's deepest pools show prices more than 2% apart, so its current price is uncertain.");
   gasCheck(add, gas);
   return out;
@@ -287,7 +292,8 @@ export async function prepareBuy({ token: address, wallet, usd, pay = "auto", sl
   const { client = codeClient(CHAINS.robinhood), pairsOf = fetchPairs, ethPriceOf = ethUsd, checksFor = runChecks, kyberFor = kyberWay, stockDeps = {}, now = Date.now } = deps;
   const { list = stockTokens, referencesOf = readReferences } = stockDeps;
   const left = clock();
-  const stock = (await within(list().catch(() => null), LIST_MS, null))?.byAddress.get(address) ?? null;
+  const stocks = await within(list().catch(() => null), LIST_MS, null);
+  const stock = stocks?.byAddress.get(address) ?? null;
   // The slowest part, and it needs nothing else: started first.
   const checking = stock ? null : Promise.resolve(checksFor(address)).catch((e) => (quiet("token checks", e), { broke: true }));
 
@@ -359,7 +365,7 @@ export async function prepareBuy({ token: address, wallet, usd, pay = "auto", sl
   const [traded, checks, references] = await Promise.all([trading(), checking && within(checking, left(ALL_MS), { late: true }), stock ? referencesOf([{ address, symbol: stock.symbol }], { client }).catch(() => new Map()) : null]);
 
   if (checks?.late) return { ...refuse(503, "checks_slow", "The token checks are taking longer than usual. Try again in a minute: they'll be ready.", { retry_after_seconds: CHECKS_RETRY_SEC }), retryAfter: CHECKS_RETRY_SEC };
-  const assessed = stock ? null : checks.broke ? { failed: "token" } : assessToken(checks, now());
+  const assessed = stock ? null : checks.broke ? { failed: "token" } : assessToken(checks, now(), stocks);
   if (assessed?.notFound) return refuse(404, "not_found", "No token found at this address on Robinhood Chain.");
   if (assessed?.failed) return refuse(503, "checks_failed", `The ${assessed.failed} check couldn't run right now, and a buy isn't prepared unchecked. Try again shortly.`);
 
@@ -376,7 +382,8 @@ export async function prepareBuy({ token: address, wallet, usd, pay = "auto", sl
   const got = ok ? amountOf(run.received, token.decimals) : null;
   const backUsd = ok && back.status === "ok" ? back.usd : null;
   const gas = ok ? gasOf(run, { ethLeft: paid === ETH ? eth - amount : eth, ethPrice }) : null;
-  const reference = stock ? { pct: ((usdOf) => (usdOf > 0 ? round((price / usdOf - 1) * 100, 2) : null))(references.get(address)?.usd) } : null;
+  const share = stock ? references.get(address) : null;
+  const reference = stock ? { pct: share?.usd > 0 ? round((price / share.usd - 1) * 100, 2) : null, stale: share?.stale ?? false, at: share?.at ?? null } : null;
   const lostPct = ok ? lossPct(usd, worth(run.received)) : null;
   const roundTripPct = backUsd === null ? null : lossPct(usd, backUsd);
   const list_ = buyChecks({

@@ -175,13 +175,15 @@ export function pickReference(chain, quote, open) {
   return quote ? { kind: "quote", priceUsd: (quote.bid + quote.ask) / 2, hours: "24/5" } : null;
 }
 
+/** Whether a reference has stopped moving: a 24/5 price while US trading is closed, or a feed past its heartbeat. `at` in seconds. */
+export const isStale = (reference, open, at) => (reference.hours === "24/5" && !open) || (reference.kind === "feed" && at - reference.updatedAt > FEED_HEARTBEAT_SEC + HEARTBEAT_GRACE_SEC);
+
 /** The state of a gap, worst first. */
 export function stateOf({ chain, reference, quote, open, nowSec }) {
   if (nowSec - chain.blockTime > SEQUENCER_SEC) return "sequencer_down";
   if (chain.oraclePaused) return "oracle_paused";
   if (quote?.isTradingHalt) return "trading_halt";
-  if (reference.hours === "24/5" && !open) return "reference_stale";
-  if (reference.kind === "feed" && chain.blockTime - reference.updatedAt > FEED_HEARTBEAT_SEC + HEARTBEAT_GRACE_SEC) return "reference_stale";
+  if (isStale(reference, open, chain.blockTime)) return "reference_stale";
   return "live";
 }
 

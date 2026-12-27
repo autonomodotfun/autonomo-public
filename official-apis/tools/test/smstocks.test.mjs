@@ -170,7 +170,7 @@ test("a reference comes from Chainlink where there is a feed, from Robinhood's q
   const quote = async (s) => (quoted.push(s.address), { bid: 329, ask: 331 });
   const list = [stock({ address: feedStock }), stock({ address: GLD })];
   const got = await readReferences(list, { client: client(now / 1000 - 600), quote, now });
-  assert.deepEqual([...got], [[feedStock, { usd: 150.5, source: "chainlink" }], [GLD, { usd: 330, source: "robinhood" }]]);
+  assert.deepEqual([...got], [[feedStock, { usd: 150.5, source: "chainlink", stale: false, at: now / 1000 - 600 }], [GLD, { usd: 330, source: "robinhood", stale: false, at: null }]]);
   assert.deepEqual(quoted, [GLD]);
   const silent = await readReferences(list, { client: client(now / 1000 - 6 * 86_400), quote: async () => null, now });
   assert.equal(silent.size, 0, "a feed six days old and no quote: no reference");

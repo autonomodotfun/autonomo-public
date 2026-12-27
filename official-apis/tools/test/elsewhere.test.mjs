@@ -12,7 +12,7 @@ delete process.env.BLOCKSCOUT_KEY;
 delete process.env.TOOLS_API_KEY;
 const { USDG, WETH } = await import("../api/_lib.js");
 const { dayTotals } = await import("../api/_pools.js");
-const { default: price } = await import("../api/price.js");
+const { busierThan, default: price, stocksIn } = await import("../api/price.js");
 
 const a = (n) => `0x${n.toString(16).padStart(40, "0")}`;
 const word = (v) => toHex(BigInt(v), { size: 32 }).slice(2);
@@ -117,4 +117,29 @@ test("no pool with a price, or no such token, is a 404; a token that only trades
   t.mock.method(globalThis, "fetch", world({ onBase: [alone] }));
   const { trades24h } = (await ask({ token: alone })).body;
   assert.deepEqual([trades24h.volumeUsd, trades24h.from], [22_000, "the main pool alone: the others couldn't be read"]);
+});
+
+test("a pool against a Stock Token counts at the share's price; one that values it otherwise doesn't", async () => {
+  const [T, NVDA] = [a(0xca80), a(0x57)];
+  const list = async () => ({ byAddress: new Map([[NVDA, { address: NVDA, symbol: "NVDA", decimals: 18 }]]) });
+  const against = (quote, over = {}) => pool(T, { quoteToken: { address: quote, symbol: "NVDA" }, priceUsd: "0.00002213", priceNative: String(0.00002213 / 141), ...over });
+  const refs = (usd) => async () => new Map(usd ? [[NVDA, { usd }]] : []);
+  assert.deepEqual([...(await stocksIn([against(NVDA)], T, { list, referencesOf: refs(142) }))], [[NVDA, { decimals: 18, usd: 142, symbol: "NVDA" }]]);
+  assert.equal((await stocksIn([against(NVDA)], T, { list, referencesOf: refs(280) })).size, 0, "the pool has it at half the share's price");
+  assert.equal((await stocksIn([against(NVDA)], T, { list, referencesOf: refs(null) })).size, 0);
+  assert.equal((await stocksIn([against(a(0x58))], T, { list, referencesOf: refs(142) })).size, 0, "a token that only calls itself NVDA");
+  assert.equal((await stocksIn([against(NVDA)], T, { list: async () => null, referencesOf: refs(142) })).size, 0);
+});
+
+test("a thin pool gives no price when the token trades more in one that can't be priced", async (t) => {
+  const T = a(0xca81);
+  const thin = pool(T, { pairAddress: a(1), priceUsd: "0.00003208", liquidity: { usd: 4.96, quote: 0.00125 }, volume: { h24: 3 } });
+  const other = pool(T, { pairAddress: a(2), labels: ["v4"], quoteToken: { address: a(0x59), symbol: "OTHER" }, priceUsd: "0.00002213", liquidity: { usd: 22_000, quote: 80 }, volume: { h24: 46_800 } });
+  t.mock.method(globalThis, "fetch", world({ tokens: [T], pairs: [thin, other] }));
+  const { status, body } = await ask({ token: T });
+  assert.deepEqual([status, body.error, body.priceUsd, body.main_pool.pair], [404, "main_pool_unread", undefined, a(2)]);
+  assert.match(body.message, /trades mainly against OTHER on uniswap v4/);
+  const [deep, small] = [{ exitLiquidityUsd: 50_000, volume24hUsd: 1, liquidityUsd: 1 }, { exitLiquidityUsd: 2, volume24hUsd: 10, liquidityUsd: 4 }];
+  const unread = { exitLiquidityUsd: null, volume24hUsd: 900, liquidityUsd: 9_000 };
+  assert.deepEqual([busierThan(deep, [deep, unread]), busierThan(small, [small, unread]), busierThan(small, [small, { ...unread, volume24hUsd: 0 }])], [null, unread, null]);
 });

@@ -1544,20 +1544,6 @@
         "paired_with": "ETH",
         "volume_usd": 255.57,
         "volume_share": 1
-      },
-      {
-        "pool": "0x140a586465c280c995bb56c211733f68bacd4ee8a60bb0690fb507a1d4b0201c",
-        "venue": "uniswap-v4",
-        "paired_with": "USDG",
-        "volume_usd": 0,
-        "volume_share": 0
-      },
-      {
-        "pool": "0x28b4bb34f4d84552a0f4aac4355da9c3fa929d65",
-        "venue": "curve",
-        "paired_with": "ETH",
-        "volume_usd": 0,
-        "volume_share": 0
       }
     ],
     "indicators": {

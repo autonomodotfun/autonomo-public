@@ -360,10 +360,14 @@ export async function buyersAndSellers(db, token, { window = DEFAULT_WINDOW, now
   const [buyersNow, earlyNow] = [holding(buying), early && holding(earlyOpen)];
   const short = state.to - from < WINDOWS[window];
 
+  // Said first, not only in coverage: these lists can leave out most of who traded.
+  const readPercent = pools ? pools.volume_percent : null;
+  const partial = readPercent !== null && readPercent !== undefined && readPercent < 50;
   const body = {
     token: t,
     symbol,
     chain: "robinhood",
+    ...(partial ? { warning: `Only ${readPercent}% of this token's trading in its pools' last 24 hours is read here, so most buyers and sellers may be missing from these lists. coverage.not_read says where the rest is.` } : {}),
     window: { asked: window, from: iso(from), to: iso(state.to) },
     indexed_since: iso(since),
     wallets: { ...sums(wallets), buys: wallets.buys, sells: wallets.sells, new_buyers: whole ? wallets.new_buyers : null },

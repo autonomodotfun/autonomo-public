@@ -19,6 +19,7 @@ import {
   addr, authorized, badChain, baseLaunchFromLogs, blockscout, BUY, chainNotReady, chainReady, chainRequest, CHAINS, checkOnChain, contractName, erc20, ethUsd,
   EXECUTOR_V3, FACTORY, FACTORY_V3, FEE_ESCROWS, hasBlockscout, HOOK_V3, LOCKER_V3, curveQuote, launchedFor, launchesForOthers, loadPonsSenders, PLUMBING_V3, PONS_SENDERS, QUOTES, readLaunch, registeredCreator, hooksOf, relayedFor, SELL, sendJson, short, tokenMeta, TRANSFER, USDG, WETH, words,
 } from "./_lib.js";
+import { perWallet } from "./_smtrades.js";
 import { controlEvents, isBurnAddress, methodOf, mintsAndBurns, v4Trades } from "./_txfacts.js";
 
 const KNOWN = {
@@ -355,7 +356,13 @@ async function explain(tx, receipt, chain = CHAINS.robinhood) {
   let pooledBuy = false;
   if (!swapped && !actions.some((a) => a.type === "launch")) {
     const tradedTokens = new Set();
-    for (const t of v4Trades(logs, chain.poolManager, wrapped)) {
+    let sentSaid = false; // a grouped buy names who sent the transaction once
+    for (const t of v4Trades(logs, chain.poolManager, wrapped).flatMap((x) => perWallet(x, logs, chain.poolManager))) {
+      if (t.rest) {
+        const [what, forWhat] = t.kind === "buy" ? [t.got, t.gave] : [t.gave, t.got];
+        actions.push({ type: t.kind, text: `${cap(sideText(what))} more ${t.kind === "buy" ? "was bought" : "was sold"} for ${sideText(forWhat)} in the same pool, by a wallet this transaction doesn't show.`, token: what.asset, details: { venue: "uniswap-v4", pool: t.pool, trader: null, sentBy: sender, gave: sideOut(t.gave), got: sideOut(t.got) } });
+        continue;
+      }
       const who = t.trader ?? sender;
       const [first, second] = t.kind === "buy" ? [t.got, t.gave] : [t.gave, t.got];
       const token = first.asset === "eth" || first.asset === "unknown" ? null : first.asset;
@@ -368,7 +375,8 @@ async function explain(tx, receipt, chain = CHAINS.robinhood) {
       }
       let text = `${cap(label(who))} ${t.kind === "buy" ? "bought" : t.kind === "sell" ? "sold" : "swapped"} ${sideText(theirs)} for ${sideText(second)} in a Uniswap v4 pool.`;
       if (theirs !== first) text += t.kind === "buy" ? ` The pool paid out ${sideText(first)}.` : ` ${cap(sideText(first))} of it reached the pool.`;
-      if (who !== sender) text += ` The transaction was sent by ${label(sender)}.`;
+      if (who !== sender && !sentSaid) text += ` The transaction was sent by ${label(sender)}.`;
+      sentSaid ||= who !== sender;
       if (t.kind === "buy" && who === sender && tx.value > 0n) {
         pooledBuy = true;
         details.ethSentWithTransaction = Number(formatEther(tx.value));
