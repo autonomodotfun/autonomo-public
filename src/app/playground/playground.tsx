@@ -2,6 +2,8 @@
 
 import { useEffect, useRef, useState } from "react";
 import { plainAnswer, type AgentEvent, type AgentReceipt } from "@/lib/agent/agent-events";
+import { questionForApp, reportForApp } from "@/lib/agent/ask-in-app";
+import { AskInApp } from "./ask-in-app";
 import { OrbioBox, useOrbio } from "./orbio";
 import { ResearchReport, SAMPLES, useResearch, type ResearchPrice } from "./research";
 import { PaidTiles, Wall, WorkingWall, type Lights, type WallApi } from "./wall";
@@ -101,6 +103,7 @@ export function Playground({
   freeDaily,
   paymentsOn,
   orbioOn,
+  connectOn,
   research: setup,
 }: {
   /** Every API the agent can pay, in the order the wall shows them. */
@@ -109,6 +112,8 @@ export function Playground({
   paymentsOn: boolean;
   /** Sign in with Orbio is set up, so questions and reports can go on past the free ones (see orbio.tsx). */
   orbioOn: boolean;
+  /** People can add Autonomo to their own AI app (src/lib/connect). */
+  connectOn: boolean;
   research: ResearchSetup;
 }) {
   const [mode, setMode] = useState<PlaygroundMode>("ask");
@@ -252,6 +257,20 @@ export function Playground({
   const left = view === "report" ? research.orbioLeft : orbioLeft;
   const free = view === "report" ? research.freeLeft : freeLeft;
   const what = view === "report" ? "reports" : "questions";
+  const asked = turns[turns.length - 1];
+  // The same question in the visitor's own app: once it is answered, or can't be here today. Then it comes before the box,
+  // which has no more free questions to take.
+  const noMore = free === 0 && left === null; // Signed in with Orbio, there are more.
+  const inApp = !connectOn
+    ? null
+    : view === "report"
+      ? research.run && !research.busy && (research.run.report || noMore)
+        ? reportForApp(research.run.token)
+        : null
+      : asked && (asked.state === "answer" || (asked.state === "fail" && noMore))
+        ? questionForApp(turns.map((t) => t.question), turns.length - 1)
+        : null;
+  const inAppPanel = inApp && <AskInApp key={inApp} text={inApp} used={noMore} what={what} />;
   const label = (name: string) => apis.find((a) => a.name === name)?.label ?? name;
   // What the empty box says, on a wide screen and on a phone.
   const [full, brief] =
@@ -415,8 +434,10 @@ export function Playground({
               ))}
             </ol>
           )}
-          <div className="sticky bottom-2 z-10 mt-8">{box}</div>
+          {noMore && inAppPanel}
+          <div className={`mt-8 ${noMore && inAppPanel ? "" : "sticky bottom-2 z-10"}`}>{box}</div>
           {pastedHelp}
+          {!noMore && inAppPanel}
           {orbioBox}
         </>
       )}

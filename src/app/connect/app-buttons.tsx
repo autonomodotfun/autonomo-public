@@ -4,12 +4,13 @@ import { useState } from "react";
 import { CopyButton } from "@/components/copy-button";
 import { APP_MCP_URL, CHATGPT_PLUGINS, claudeAddLink, cursorAppDeeplink, GROK_CONNECTORS } from "@/data/mcp-install";
 
-// One button per AI app, on the start page (/connect) and in the guide (/docs/mcp-hosted). Claude and Cursor open with
-// everything filled in. ChatGPT and Grok can't be given an address, so their button copies it and opens the right screen.
+// One button per AI app, on the start page (/connect), in the guide (/docs/mcp-hosted) and under the Playground's answers.
+// Claude and Cursor open with everything filled in. ChatGPT and Grok can't be given an address, so their button copies it
+// and opens the right screen.
 
 type AppRow = { name: string; label: string; href: string; about: string; copies?: true; main?: true };
 
-const APPS: AppRow[] = [
+export const APPS: AppRow[] = [
   { name: "Claude", label: "Add to Claude", href: claudeAddLink(), about: "Opens Claude with everything filled in. You confirm.", main: true },
   { name: "Cursor", label: "Add to Cursor", href: cursorAppDeeplink(), about: "Opens Cursor, which asks before it adds anything." },
   { name: "ChatGPT", label: "Copy and open", href: CHATGPT_PLUGINS, about: "Press +, choose Add custom MCP server and paste our address.", copies: true },
@@ -18,16 +19,22 @@ const APPS: AppRow[] = [
 
 const BUTTON = "inline-flex h-11 shrink-0 items-center justify-center px-5 text-sm no-underline sm:w-44";
 
-export function AppButtons() {
+/** Copies our address on the way to an app that can't be given it in a link. `copied` is the app it was copied for. */
+export function useCopyAddress() {
   const [copied, setCopied] = useState<string | null>(null);
 
   // The link opens by itself; the address is copied on the way.
   function copy(name: string) {
     navigator.clipboard?.writeText(APP_MCP_URL).then(
       () => setCopied(name),
-      () => {}, // Blocked by the browser: the address is in the last row.
+      () => {}, // Blocked by the browser: the address is written out on /connect.
     );
   }
+  return { copied, copy };
+}
+
+export function AppButtons() {
+  const { copied, copy } = useCopyAddress();
 
   return (
     <ul className="list-none divide-y divide-line rounded-xl border border-line p-0">

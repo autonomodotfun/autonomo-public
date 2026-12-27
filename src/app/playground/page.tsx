@@ -5,6 +5,7 @@ import { orbioConnectEnabled } from "@/lib/agent/orbio-connect";
 import { AGENT_SLUGS } from "@/lib/agent/agent-tools";
 import { tileFor } from "@/lib/agent/playground-wall";
 import { playgroundPaymentsEnabled } from "@/lib/agent/playground-pay";
+import { connectOn } from "@/lib/connect/http";
 import { listAutonomoGateways } from "@/lib/directory/queries";
 import { researchSampleMode, SAMPLE_PRICE } from "@/lib/agent/research-sample";
 import { Playground } from "./playground";
@@ -53,6 +54,7 @@ export default async function PlaygroundPage() {
       freeDaily={webFreeDaily()}
       paymentsOn={playgroundPaymentsEnabled()}
       orbioOn={orbioConnectEnabled() && playgroundPaymentsEnabled()}
+      connectOn={connectOn() !== null}
       research={{
         freeDaily: researchFreeDaily(),
         live: playgroundPaymentsEnabled() && bySlug.has("token-risk"),

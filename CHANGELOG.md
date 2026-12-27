@@ -5,6 +5,9 @@ repo gets a copy of each release.
 
 ## December 27, 2026
 
+- **Ask your Playground question in your own AI app.** Under the latest answer, a line opens two steps: add Autonomo to
+  Claude, ChatGPT, Grok or Cursor, then paste your question. There, answers are paid from a budget you choose. When the
+  day's free questions are used up, the steps show by themselves.
 - **The Token page says what the 2% creator tax pays for.** [autonomo.fun/token](https://autonomo.fun/token) opens with
   six cards: buybacks, audits, servers, project development, what came back and team payment. Press one to see only its
   lines, or read everything by date, with links to the chain and the audit reports. The token's uses are one short list,
