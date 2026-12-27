@@ -295,6 +295,8 @@ test("the named tools call their own API's path, with only the options given", a
   await client.callTool({ name: "dev_wallet", arguments: { token: TOKEN, depth: "basic" } });
   await client.callTool({ name: "dev_wallet", arguments: { token: TOKEN, depth: "full" } });
   await client.callTool({ name: "new_launches", arguments: { limit: 5 } });
+  await client.callTool({ name: "new_launches", arguments: { min_holders: 3, group: false } });
+  await client.callTool({ name: "new_launches", arguments: { group: true } });
   assert.deepEqual(
     site.asked.map((a) => a.url.slice(ORIGIN.length)),
     [
@@ -303,6 +305,8 @@ test("the named tools call their own API's path, with only the options given", a
       `/x/dev-wallet/dev/${TOKEN}?depth=basic`,
       `/x/dev-wallet/dev/${TOKEN}`,
       "/x/new-launches/launches?limit=5",
+      "/x/new-launches/launches?min_holders=3&group=0",
+      "/x/new-launches/launches",
     ],
   );
 });

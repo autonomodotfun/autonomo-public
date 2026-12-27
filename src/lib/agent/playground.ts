@@ -908,15 +908,19 @@ export function answerFrom(data: unknown): string {
       ].join("\n");
     }
     if (Array.isArray(d.launches)) {
-      if (!d.launches.length) return "No new launches found right now.";
+      const bursts: Record<string, any>[] = Array.isArray(d.bursts) ? d.bursts : [];
+      const inBursts = bursts.reduce((n, b) => n + (Number(b.count) || 0), 0);
+      const grouped = bursts.length ? `Not listed one by one: ${inBursts} tokens from ${bursts.length === 1 ? "a burst" : `${bursts.length} bursts`} of 3 or more launches by one creator within 10 minutes. A token from a burst is only listed when somebody else still holds it.` : null;
+      if (!d.launches.length) return grouped ?? "No new launches found right now.";
       const lines = d.launches.slice(0, 10).map((l: Record<string, any>, i: number) => {
         const name = l.symbol ? `$${l.symbol}` : `${String(l.token).slice(0, 8)}…`;
         const age = typeof l.ageMinutes === "number" ? (l.ageMinutes < 60 ? `${l.ageMinutes} min ago` : `${Math.round(l.ageMinutes / 60)} h ago`) : "";
         const buys = l.trades ? `${l.trades.buys} buys` : "";
+        const holding = typeof l.trades?.holdingBuyers === "number" && l.trades.buys ? `${l.trades.holdingBuyers} of ${l.trades.uniqueBuyers} buyers still hold` : "";
         const mcap = typeof l.marketCapUsd === "number" ? `${compactUsd(l.marketCapUsd)} mcap` : "";
-        return `${i + 1}. ${name}${l.name && l.name !== l.symbol ? ` (${l.name})` : ""} · ${[age, buys, mcap].filter(Boolean).join(" · ")}`;
+        return `${i + 1}. ${name}${l.name && l.name !== l.symbol ? ` (${l.name})` : ""} · ${[age, buys, holding, mcap].filter(Boolean).join(" · ")}`;
       });
-      return [`The ${lines.length} newest launches on ${d.chain ?? "Robinhood Chain"}:`, ...lines].join("\n");
+      return [`The ${lines.length} newest launches on ${d.chain ?? "Robinhood Chain"}:`, ...lines, ...(grouped ? [grouped] : [])].join("\n");
     }
     const flagLines = (max: number) =>
       Array.isArray(d.flags) ? d.flags.slice(0, max).map((f: Record<string, any>) => `• ${f.text}`) : [];

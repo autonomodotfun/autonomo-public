@@ -205,7 +205,7 @@ function grown(v: unknown, n: number): unknown {
 
 test("a long answer from any of the new APIs fits what the model reads, with what matters most first", async () => {
   const first: Record<string, string> = {
-    token_report: "verdict", insider_check: "verdict", buyers_sellers: "symbol", pool_depth: "token", token_chart: "chain", stock_company: "company",
+    new_launches: "count", token_report: "verdict", insider_check: "verdict", buyers_sellers: "symbol", pool_depth: "token", token_chart: "chain", stock_company: "company",
     address_profile: "summary", wallet_check: "summary", key_exposure: "summary", trader_profile: "wallet", tx_preview: "explanation",
   };
   for (const [tool, key] of Object.entries(first)) {

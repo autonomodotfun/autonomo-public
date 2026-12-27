@@ -6,7 +6,7 @@ All gateways use the same upstream base, `https://tools.autonomo.fun/v1`, and th
 | Gateway slug | Upstream path | What it returns |
 | --- | --- | --- |
 | `token-price` (retired) | `/v1/price/autonomo` | The live $AUTONOMO price. Retired Nov 23, 2026: use `token-lookup` with $AUTONOMO's address, `0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96`. Its gateway is paused; the route stays so it can be turned back on |
-| `new-launches` | `/v1/launches?limit=10&chain=robinhood\|base` | The newest Robinhood Chain launchpad tokens: age, buys, sells, market cap, curve progress. With `chain=base`: the newest Clanker and Zora launches, with price, market cap, main pool and 24 h trades from DexScreener |
+| `new-launches` | `/v1/launches?limit=10&chain=robinhood\|base&min_holders=3&group=0` | The newest Robinhood Chain launchpad tokens: age, buys, sells, buyers who still hold, market cap, curve progress, with a creator's burst of launches as one entry (see Notes). With `chain=base`: the newest Clanker and Zora launches, with price, market cap, main pool and 24 h trades from DexScreener |
 | `token-risk` | `/v1/risk/<token>?chain=robinhood\|base` | Rug-risk score: holder concentration, creator, launch-block buyers, bot volume and what a seller could get out of the pool or curve. The score counts warning signs, and `risk.meaning` says what it means (a 0 is "no scam pattern found", not "safe"). A Robinhood Chain token the launchpad didn't launch is scored from its contract instead (verified, upgradeable, owner, paused) and Blockscout's top holders, with `history.launchpad: false`. Reads Base too: with `chain=base`, or on its own when the token is only there |
 | `token-lookup` | `/v1/price/<token>?chain=robinhood\|base` | Live price and market cap of any Robinhood Chain launchpad token, from its bonding curve or, once it has graduated, its launchpad Uniswap v4 pool (USDG and WETH too). Any other Robinhood Chain token (CASHCAT, PONS, a Stock Token) from its deepest DexScreener pool against USDG, WETH or ETH, with what the pool holds, `thinPool` and the day's trades over all its pools. On Base: the same from its deepest pool; finds a Base token on its own |
 | `tx-explainer` | `/v1/tx/<hash>?chain=robinhood\|base` | A transaction in plain English: launches, curve buys and sells (router and bundled buys grouped), buys and sells in Uniswap v4 pools (who traded, what reached the pool, what a hook kept), tokens created and burned with their share of the supply, spending permissions, ownership changes, pauses and code changes, the function called, transfers, fee. Each action has `details` with the amounts as numbers, and `flags` gives each finding a fixed `code`. On Base: Clanker and Zora launches with where the supply went, swaps as one line, and the fee including the L1 part. Finds a Base transaction on its own |
@@ -56,6 +56,16 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
   drops fake airdrops that only exist as transfer events. Token Risk and Token Lookup find launches of any age
   (2 requests, older tokens only). Tx Explainer calls contracts by their verified name (up to 6 requests).
   New Launches doesn't use it.
+- New Launches reads the last ~10 hours' launches and who made each. Three or more by one creator within 10 minutes are a
+  burst (`BURST_LAUNCHES`, `BURST_SECONDS`): one entry in `bursts`, taking no place in `launches`. A token of a burst that
+  somebody else holds keeps its own row, and the burst names it in `listed`. `possibleBatch` marks bursts by different
+  creators that start and end within a minute of each other. `group=0` turns all of it off (`bursts` is then null).
+  `trades.holdingBuyers` counts the buyers whose balance now is at least half of what they bought, without the creator and
+  whoever sent the launch for them, from $1 paid (any amount when the quote token has no price here). Balances, not sales:
+  tokens sold after graduation or sent to another wallet show no sale on the curve. It's null when the creator or the pool
+  couldn't be read. `min_holders` (1 to 100) goes through all ~10 hours and reads buyers only for tokens bought often
+  enough. Measured on the 563 launches up to Dec 27, 2026, 09:04 UTC: 24 bursts held 317 of them, 8 of those had a buyer
+  besides the creator, and 1 buyer in 10 still held.
 - `BLOCKSCOUT_KEY` (needed by Dev Wallet Tracker and Holders & Bundles): a Blockscout PRO API key, used by nothing
   else. A wallet's full history can't be read from the RPC, so these two ask Blockscout: about 6 requests for a dev
   check, 60 to 110 for a holders check. Without the key they answer 503 and callers aren't charged. A whole list

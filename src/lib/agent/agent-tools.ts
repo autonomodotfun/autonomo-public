@@ -133,9 +133,14 @@ export const AGENT_TOOLS: Record<string, ToolSpec<z.ZodObject>> = {
   }),
   new_launches: spec({
     slug: "new-launches",
-    description: "The newest Robinhood Chain launchpad tokens, with age, buys, sells, market cap and curve progress.",
-    input: z.strictObject({ limit: z.number().int().min(1).max(25).describe("How many launches to return") }),
-    path: ({ limit }) => `/launches?limit=${limit}`,
+    description:
+      "The newest Robinhood Chain launchpad tokens, with age, buys, sells, how many buyers still hold, market cap and curve progress. A creator who launched 3 or more within 10 minutes is one entry in bursts; possibleBatch means other wallets did the same at the same time, which is no proof of one operator.",
+    input: z.strictObject({
+      limit: z.number().int().min(1).max(25).describe("How many launches to return"),
+      min_holders: z.number().int().min(1).max(100).optional().describe("Only launches of the last 10 hours or so that at least this many buyers still hold"),
+    }),
+    path: ({ limit, min_holders }) => `/launches?limit=${limit}${min_holders ? `&min_holders=${min_holders}` : ""}`,
+    forModel: shorten({ first: ["count", "launches", "bursts"], drop: ["tokens", "curve", "pool", "explorer", "launchTx", "launchpads", "source"] }),
   }),
   tx_explainer: spec({
     slug: "tx-explainer",

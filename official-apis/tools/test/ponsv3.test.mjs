@@ -368,11 +368,14 @@ test("New Launches lists both launchpads, newest first, each amount in ETH whate
   const v2 = v2Log({ token: old, curve: CURVE, creator: DEV, quote: USDG, target: 8_000_000_000n, block: BLOCK - 5n });
   const buy = { address: CURVE, topics: [lib.BUY, pad(BUYER), pad(BUYER)], data: `0x${word(2_000_000_000n)}${word(400n * M)}${word(0n)}${word(0n)}`, blockNumber: toHex(BLOCK), transactionHash: h(62), logIndex: "0x0" };
   t.mock.method(globalThis, "fetch", chain({ logs: [v2, buy, ...e.logs, ...u.logs], records: { ...e.records, ...u.records } }));
-  const { body } = await ask(launches, { limit: "3" });
+  const { body } = await ask(launches, { limit: "3", group: "0" });
+  // One creator, three launches in half a second, on both launchpads: one entry when they're grouped.
+  const grouped = (await ask(launches, { limit: "3" })).body;
+  assert.deepEqual([grouped.launches, grouped.bursts.map((b) => [b.creator, b.tokens])], [[], [[DEV, [old, eth3, usdg3]]]]);
   assert.deepEqual(body.launches.map((l) => [l.token, l.launchpad]), [[usdg3, "Pons V3"], [eth3, "Pons V3"], [old, "Pons V2"]]);
   const [, three, two] = body.launches;
   assert.deepEqual([three.curve, three.pool, three.curveProgress, three.quote.symbol], [null, e.pool, null, "ETH"]);
-  assert.deepEqual(three.trades, { buys: 2, sells: 0, uniqueBuyers: 2, volumeEth: 1.25 });
+  assert.deepEqual(three.trades, { buys: 2, sells: 0, uniqueBuyers: 2, holdingBuyers: 0, volumeEth: 1.25 });
   assert.equal(three.priceEth, 2 ** -26);
   // 2,000 USDG at $2,000 an ETH is 1 ETH: a quarter of the way to 8,000 USDG.
   assert.deepEqual([two.trades.volumeEth, two.curveProgress.targetEth, two.curveProgress.percent, two.quote.symbol], [1, 4, 25, "USDG"]);
@@ -473,17 +476,19 @@ test("a launch by the shared launcher belongs to the wallet behind it, itself or
   // Who it was for can't be read: an error, or no creator in New Launches. Never the launcher, never who set it off.
   t.mock.method(console, "error", () => {});
   let block = BLOCK + 60n;
-  for (const [token, over] of [
+  for (const [token, over, creator = null] of [
     [a(0xf1f4), { launchers: {} }],
     [a(0xf1f5), { launchers: { [LAUNCHER]: { real: true, beneficiary: ETH } } }],
-    [a(0xf1f6), { launchers: { [LAUNCHER]: { real: true, beneficiary: OPENER } }, records: {} }],
+    // Only its pool can't be read: New Launches still knows who it was for, and leaves its trades out.
+    [a(0xf1f6), { launchers: { [LAUNCHER]: { real: true, beneficiary: OPENER } }, records: {} }, OPENER],
   ]) {
     const logs = [v3Log({ token, creator: X, block }), booked(token, LAUNCHER, block)];
     t.mock.method(globalThis, "fetch", chain({ logs, records: { [token]: record({ token, deployer: X }) }, ...over }));
     assert.equal((await ask(risk, { token })).status, 502);
     // Each asks for its own number of launches, since New Launches keeps its answers for a while.
     const listed = (await ask(launches, { limit: String(4 + Number(block - BLOCK - 60n)) })).body.launches[0];
-    assert.deepEqual([listed.token, listed.creator], [token, null]);
+    assert.deepEqual([listed.token, listed.creator], [token, creator]);
+    if (creator) assert.equal(listed.trades, null);
     block += 1n;
   }
 });

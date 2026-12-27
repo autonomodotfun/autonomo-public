@@ -5,6 +5,11 @@ repo gets a copy of each release.
 
 ## December 27, 2026
 
+- **New Launches keeps bursts out of the way and shows who still holds.** When one wallet launches 3 or more tokens within
+  10 minutes, they're now one entry in a separate `bursts` list, so they no longer fill the list of new tokens. A token
+  from a burst that somebody else still holds keeps its own row. Each launch also says how many of its buyers still hold
+  at least half of what they bought (`trades.holdingBuyers`), from their balances now. `min_holders=3` lists only tokens
+  that at least 3 buyers still hold, and `group=0` lists every launch as before. On Robinhood Chain; Base is unchanged.
 - **Ask your Playground question in your own AI app.** Under the latest answer, a line opens two steps: add Autonomo to
   Claude, ChatGPT, Grok or Cursor, then paste your question. There, answers are paid from a budget you choose. When the
   day's free questions are used up, the steps show by themselves.

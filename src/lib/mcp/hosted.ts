@@ -426,16 +426,20 @@ export function hostedServer({ origin, fetch: doFetch = fetch, allowance = null,
     "new_launches",
     {
       title: "New launches",
-      description: `The newest token launches: name, age, buys, sells, market cap and bonding curve progress for each. ${paidNote}`,
+      description:
+        "The newest token launches: name, age, buys, sells, how many of the buyers still hold, market cap and bonding curve progress for each. " +
+        `On Robinhood Chain a creator who launched 3 or more within 10 minutes is one entry in \`bursts\`, and only a token somebody else holds keeps its own place in \`launches\`. ${paidNote}`,
       inputSchema: {
         chain: chainInput,
         limit: z.number().int().min(1).max(25).optional().describe("How many, 1 to 25 (default 10)."),
+        min_holders: z.number().int().min(1).max(100).optional().describe("Only launches of the last 10 hours or so that at least this many buyers still hold. Robinhood Chain only."),
+        group: z.boolean().optional().describe("false lists every launch as it came, bursts included (default true)."),
         payer: payerInput,
       },
       annotations: paid,
     },
-    guard(async ({ chain, limit, payer }: { chain?: string; limit?: number; payer?: string }, extra) =>
-      paidCall("new-launches", `/launches${query({ limit, chain })}`, payer, extra),
+    guard(async ({ chain, limit, min_holders, group, payer }: { chain?: string; limit?: number; min_holders?: number; group?: boolean; payer?: string }, extra) =>
+      paidCall("new-launches", `/launches${query({ limit, chain, min_holders, group: group === false ? "0" : undefined })}`, payer, extra),
     ),
   );
 

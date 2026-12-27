@@ -69,12 +69,14 @@ export const BAZAAR_LISTINGS: Record<keyof typeof EXAMPLES, Listing> = {
   "new-launches": {
     routeTemplate: "/x/new-launches/launches",
     description:
-      "The newest token launches: on the Robinhood Chain launchpad with buys, sells, unique buyers, market cap and bonding curve progress, or on Base's Clanker and Zora with price, market cap, main pool and 24 hour trades. Name, age and creator for each.",
+      "The newest token launches: on the Robinhood Chain launchpad with buys, sells, unique buyers and how many of them still hold, market cap and bonding curve progress, a creator's burst of launches being one entry, or on Base's Clanker and Zora with price, market cap, main pool and 24 hour trades. Name, age and creator for each.",
     tags: ["launches", "new-tokens", "memecoins", "base", "robinhood-chain"],
     query: { limit: "3" },
     querySchema: {
       properties: {
         limit: { type: "string", pattern: "^[0-9]{1,2}$", description: "How many launches, 1 to 25; 10 when left out" },
+        min_holders: { type: "string", pattern: "^[0-9]{1,3}$", description: "Optional, Robinhood Chain only: launches of the last 10 hours or so that at least this many buyers still hold" },
+        group: { type: "string", enum: ["0"], description: "Optional: 0 lists every launch as it came, bursts included" },
         chain: { type: "string", enum: ["robinhood", "base"], description: "Optional: robinhood (the default) or base" },
       },
     },

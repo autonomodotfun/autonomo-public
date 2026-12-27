@@ -20,36 +20,62 @@
   "new-launches": {
     "chain": "Robinhood Chain",
     "launchpad": "0x7ed598bcef8bd9edd8c97a195c6d13f40801ec7e",
+    "launchpads": {
+      "Pons V2": "0x7ed598bcef8bd9edd8c97a195c6d13f40801ec7e",
+      "Pons V3": "0x134216de473810945cd63d6c874e7a5c42e64ced"
+    },
     "count": 3,
     "launches": [
       {
-        "token": "0x2a2ccb56ed8fc0dd0a2d3cc168b7afdde61caf9e",
-        "name": "Stray Cucks",
-        "symbol": "STRAYCUCKS",
-        "launchedAt": "2026-11-16T14:54:29.000Z",
-        "ageMinutes": 0,
-        "creator": "0x59d46f950020e2a6344f6d530119fbf681c2bffc",
-        "curve": "0x4f25abb85ad16062566464738d227561186423ed",
+        "token": "0x365b2716aff6c4a9446d096bb52481f2b5d58462",
+        "name": "Ai",
+        "symbol": "AI",
+        "launchpad": "Pons V3",
+        "launchedAt": "2026-12-27T11:19:51.000Z",
+        "ageMinutes": 73,
+        "creator": "0xf39191c29435a0829d921a59d925e30fa591dd0f",
+        "curve": null,
+        "pool": "0x7bc0c1aa3d1743a73fa422a6e491f9d0c8dbddae3f1e4256629663c8b2c7dad0",
+        "quote": {
+          "address": "0x0000000000000000000000000000000000000000",
+          "symbol": "ETH"
+        },
         "trades": {
-          "buys": 5,
+          "buys": 3,
           "sells": 0,
-          "uniqueBuyers": 5,
-          "volumeEth": 0.04878038227519681
+          "uniqueBuyers": 3,
+          "holdingBuyers": 2,
+          "volumeEth": 0.00791949365408271
         },
-        "priceEth": 1.8243636355949727e-9,
-        "priceUsd": 0.0000033746896094872243,
-        "marketCapUsd": 3374.6896094872245,
-        "curveProgress": {
-          "netEth": 0.04878038227519681,
-          "targetEth": 4.2,
-          "percent": 1.1614376732189715
-        },
-        "explorer": "https://robinhoodchain.blockscout.com/token/0x2a2ccb56ed8fc0dd0a2d3cc168b7afdde61caf9e",
-        "launchTx": "0xc6f4e86aad453e2ea5d1511ded884cace5869798cb56f2a956e6c8d0efd91861"
+        "priceEth": 1.7051111255276032e-09,
+        "priceUsd": 2.714443715700514e-06,
+        "marketCapUsd": 2714.443715700514,
+        "curveProgress": null,
+        "explorer": "https://robinhoodchain.blockscout.com/token/0x365b2716aff6c4a9446d096bb52481f2b5d58462",
+        "launchTx": "0x13c91782e3aeeeecb5765fbe1b010f104cbf722d513f9001ce8c4f6081bf7b38"
       }
     ],
-    "ethUsd": 1849.79,
-    "updatedAt": "2026-11-16T14:54:50.665Z"
+    "bursts": [
+      {
+        "creator": "0xf5806512f253e9874bcb46caa6be984354c480fb",
+        "count": 6,
+        "firstAt": "2026-12-27T10:58:28.000Z",
+        "lastAt": "2026-12-27T11:07:45.000Z",
+        "possibleBatch": false,
+        "listed": [],
+        "tokens": [
+          "0xd6b9ab156c8b123779f2868f8e2e090836b4d95b",
+          "0x919cf16944b1a483ebb7281037eb14f85afc0bd7",
+          "0x52709c82564cde9374c363163e03507b2de9db34",
+          "0x3ebb7551f9aaf0e0b400ad0cb313242477f55fad",
+          "0xc458669d2da69c815ec78c526ae5257eac489735",
+          "0x1277d4bdc3ef49fe9f99d3f476a1c91f7c89a9b1"
+        ]
+      }
+    ],
+    "ethUsd": 1591.94534307,
+    "source": "Launch events from both Pons launch factories, trades on each bonding curve and swaps in each V3 pool, and buyers' balances now (Robinhood Chain); ETH/USD from Chainlink on Base.",
+    "updatedAt": "2026-12-27T12:32:24.289Z"
   },
   "token-risk": {
     "token": "0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96",
