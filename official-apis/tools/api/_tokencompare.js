@@ -9,16 +9,18 @@
 // this answer and given the money for that block only. A new one each time: a fixed address in public code is one a hostile token could let
 // through. A pool that refuses is put aside and the others are tried (tradeOf). A token that fails in all of them is never ranked.
 //
-// Neither is one whose main pool wasn't read (mainMissed): the figures would be a side pool's. Whatever couldn't be read is asked for a second time
-// when there is time left, and what is still missing then is said in the row.
+// Neither is one whose main pool wasn't read (mainMissed): the figures would be a side pool's. Where that pool is a Uniswap one paid in another normal
+// token, the whole way through that token is quoted and run (_middle.js), and the token can be ranked. Whatever couldn't be read is asked for a second
+// time when there is time left, and what is still missing then is said in the row.
 
 import { randomBytes } from "node:crypto";
 import { decodeFunctionResult, encodeAbiParameters, keccak256, parseAbi, toFunctionSelector, toHex } from "viem";
-import { amountOf, ELIGIBILITY, leftOut, quoterFor, readToken, units } from "./_depth.js";
+import { amountOf, ELIGIBILITY, leftOut, quoterFor, rankOf, readToken, units } from "./_depth.js";
 import { balanceOf, marketFor, skippedText } from "./_sellcheck.js";
 import { CHAINS, codeClient, erc20, ethUsd, USDG } from "./_lib.js";
+import { heldUsd, middleFor, middleOf, middleSold, poolsThrough, readMiddle } from "./_middle.js";
 import { APPROVALS, buyCalls, saleCalls, takesEth } from "./_orders.js";
-import { dayTotals, ETH, fetchPairs } from "./_pools.js";
+import { allPools, dayTotals, ETH, fetchPairs } from "./_pools.js";
 import { decodeRevert, GAS_CAP } from "./_preview.js";
 import { iso } from "./_smprofile.js";
 import { stockTokens } from "./_stocks.js";
@@ -65,32 +67,58 @@ const newWallet = () => `0x${randomBytes(20).toString("hex")}`;
  * that exists nowhere else: { status, keeps_pct?, brought?, reason?, down? }. "ok"; "refused", the buy goes through and not the sale;
  * "buy_refused"; or "unknown", with `down` when the simulator is why. `brought` is what the sale paid, over half of what that pool quotes for
  * all of it (`quoted`): a quote doesn't see what a token keeps when it is sold.
+ *
+ * `way` is for pools paid in another normal token (_middle.js): { address, symbol, buy, sell }. The wallet is then given USDG or ETH, never that token,
+ * and buys it first: `buy`, { pool, amountIn, out }, when `pool` is paid in it. When `into` is, what the sale brought is sold on, in a second run of the
+ * whole, by `sell(amount)`, which gives { pool, out } or null. A middle token that keeps a part, or can't be sold on, refuses for the pool that needs it.
  */
-export async function sellTest({ client, token, pool, into = pool, amount, out, quoted = null, wallet = newWallet() }) {
-  const inEth = takesEth(pool);
-  const money = inEth ? ETH : pool.quote;
-  const funds = { balance: toHex(10n ** 18n + (inEth ? amount : 0n)), ...(inEth ? {} : { stateDiff: { [balanceSlot(money, wallet)]: toHex(amount, { size: 32 }) } }) };
+export async function sellTest({ client, token, pool, into = pool, amount, out, quoted = null, wallet = newWallet(), way = null }) {
+  const first = way?.buy ?? null;
+  const given = first ? { pool: first.pool, amount: first.amountIn } : { pool, amount };
+  const inEth = takesEth(given.pool);
+  const money = inEth ? ETH : given.pool.quote;
+  const funds = { balance: toHex(10n ** 18n + (inEth ? given.amount : 0n)), ...(inEth ? {} : { stateDiff: { [balanceSlot(money, wallet)]: toHex(given.amount, { size: 32 }) } }) };
   // The balance is set on the wallet itself for ETH, and in the token's own storage for the rest.
   const stateOverrides = inEth ? { [wallet]: { balance: funds.balance } } : { [wallet]: { balance: funds.balance }, [money]: { stateDiff: funds.stateDiff } };
   const read = (what) => ({ ...balanceOf(what, wallet), value: 0n });
-  const buy = buyCalls(token.address, pool, amount, wallet, { inEth });
-  let first = null;
+  const lead = first ? [...buyCalls(way.address, first.pool, first.amountIn, wallet, { inEth }), read(way.address)] : [];
+  let takes = 0; // which of APPROVALS the middle token takes
+  const spend = (raw) => buyCalls(token.address, pool, raw, wallet, { inEth: inEth && !first, approval: APPROVALS[takes] });
+  let buy = spend(amount);
+  let refusal = null;
   try {
     const header = await client.request({ method: "eth_getBlockByNumber", params: [toHex(token.block), false] });
     const blockOverrides = { gasLimit: toHex(GAS_CAP), time: toHex(BigInt(header.timestamp) + 1n), ...(header.baseFeePerGas ? { baseFeePerGas: header.baseFeePerGas } : {}) };
-    for (const approval of APPROVALS) {
-      const sale = saleCalls(token.address, into, out / 2n, wallet, approval);
-      const calls = [read(money), ...buy, read(token.address), read(into.quote), ...sale, read(into.quote)];
+    const run = async (calls) => {
       const [block] = await client.request({
         method: "eth_simulateV1",
         params: [{ blockStateCalls: [{ blockOverrides, stateOverrides, calls: calls.map((c) => ({ from: wallet, to: c.to, data: c.data, value: toHex(c.value ?? 0n) })) }], validation: false }, toHex(token.block)],
       }, { retryCount: 1 });
       const ran = block.calls;
-      const had = (i) => (ran[i]?.status === "0x1" ? decodeFunctionResult({ abi: balanceAbi, functionName: "balanceOf", data: ran[i].returnData }) : null);
-      if (had(0) === null || had(0) < amount) return { status: "unknown", down: true, reason: "The test wallet couldn't be given the money to buy with." };
-      const failed = ran.findIndex((c) => c.status !== "0x1");
+      return { ran, failed: ran.findIndex((c) => c.status !== "0x1"), had: (i) => (ran[i]?.status === "0x1" ? decodeFunctionResult({ abi: balanceAbi, functionName: "balanceOf", data: ran[i].returnData }) : null) };
+    };
+    for (const approval of APPROVALS) {
+      const sale = saleCalls(token.address, into, out / 2n, wallet, approval);
+      const all = () => [read(money), ...lead, ...buy, read(token.address), read(into.quote), ...sale, read(into.quote)];
+      let calls = all();
+      let { ran, failed, had } = await run(calls);
+      if (had(0) === null || had(0) < given.amount) return { status: "unknown", down: true, reason: "The test wallet couldn't be given the money to buy with." };
+      if (first) {
+        const came = had(lead.length);
+        if (came === null || (failed >= 0 && failed < lead.length)) return { status: "buy_refused", reason: `${way.symbol}, which this pool is paid in, can't be bought for this much.` };
+        if (came * 1_000n < first.out * 995n) return { status: "buy_refused", reason: `${way.symbol}, which this pool is paid in, keeps a part of each trade.` };
+        // A quote and a run can differ by a hair: then what came is what is spent. And its approval may be one of the other kinds.
+        const paying = came < amount ? came : amount;
+        const refusesApproval = () => failed > lead.length && failed < lead.length + buy.length;
+        for (let again = paying !== amount; again || (refusesApproval() && takes < APPROVALS.length - 1); again = false) {
+          if (refusesApproval()) takes += 1;
+          buy = spend(paying);
+          calls = all();
+          ({ ran, failed, had } = await run(calls));
+        }
+      }
       const why = failed < 0 ? null : decodeRevert(ran[failed].error?.data).reason;
-      const bought = 1 + buy.length;
+      const bought = 1 + lead.length + buy.length;
       if (failed >= 0 && failed < bought) return { status: "buy_refused", reason: why };
       const got = had(bought);
       if (got === null) return { status: "unknown", reason: "What the test wallet bought couldn't be read." };
@@ -98,15 +126,29 @@ export async function sellTest({ client, token, pool, into = pool, amount, out, 
       const keeps_pct = round(Math.max(0, (1 - Number(got) / Number(out)) * 100));
       if (failed < 0) {
         const [before, after] = [had(bought + 1), had(calls.length - 1)];
-        return { status: "ok", keeps_pct, brought: before === null || after === null || !quoted ? null : Number(after - before) / (Number(quoted) / 2) };
+        const brought = before === null || after === null || !quoted ? null : Number(after - before) / (Number(quoted) / 2);
+        if (into.quote !== way?.address) return { status: "ok", keeps_pct, brought };
+        // Paid in the middle token: the test isn't over until that is sold too.
+        if (before === null || after === null) return { status: "unknown", reason: "What the sale brought couldn't be read." };
+        const on = after > before ? await way.sell(after - before) : null;
+        if (!on) return { status: "refused", keeps_pct, reason: `The sale pays in ${way.symbol}, and nobody takes that.` };
+        let end = null;
+        for (const kind of first ? [APPROVALS[takes]] : APPROVALS) {
+          end = await run([...calls, read(on.pool.quote), ...saleCalls(way.address, on.pool, after - before, wallet, kind), read(on.pool.quote)]);
+          if (!(end.failed > calls.length && end.failed < end.ran.length - 2)) break; // its approval was refused: the other ways are tried
+        }
+        if (end.failed >= 0) return end.failed > calls.length ? { status: "refused", keeps_pct, reason: `The sale pays in ${way.symbol}, which can't be sold on. ${decodeRevert(end.ran[end.failed].error?.data).reason}` } : { status: "unknown", keeps_pct, reason: "The sale didn't go through a second time." };
+        const [had0, has] = [end.had(calls.length), end.had(end.ran.length - 1)];
+        if (had0 === null || has === null) return { status: "unknown", keeps_pct, reason: "What the sale brought in the end couldn't be read." };
+        return { status: "ok", keeps_pct, brought: Math.min(1, brought ?? 1) * Math.min(1, Number(has - had0) / Number(on.out)) };
       }
       if (String(ran[failed].error?.data ?? "").startsWith(CURVE_DONE)) return { status: "unknown", keeps_pct, reason: "This buy takes the last tokens of the launch curve, where selling stops until the Uniswap pool opens." };
       if (got < out / 2n) return { status: "refused", keeps_pct, reason: "The token keeps over half of what is bought." };
       const result = { status: "refused", keeps_pct, reason: why };
       if (failed === calls.length - 2) return result;
-      first ??= result; // an approval was refused: the other ways to approve are tried
+      refusal ??= result; // an approval was refused: the other ways to approve are tried
     }
-    return first;
+    return refusal;
   } catch (e) {
     quiet("sell test", e);
     return { status: "unknown", down: true, reason: "The simulator didn't answer." };
@@ -190,16 +232,14 @@ export function mainMissed({ pairs, address, pools, missed, skipped = [], launch
   const own = (pairs ?? []).filter((p) => low(p.baseToken?.address) === address);
   if (launchPair && skipped.some((s) => s.quote === launchPair) && !own.some((p) => low(p.quoteToken?.address) === launchPair)) return { id: null, symbol: null, dex: null };
   if (!(missed?.share > MISSED_WARN)) return null;
-  // DexScreener gives a price in dollars and one in the paired token: the first over the second is what the paired token is worth to it.
-  const held = (p) => { const x = (p.liquidity?.quote ?? 0) * (Number(p.priceUsd) / Number(p.priceNative)); return Number.isFinite(x) ? x : 0; };
-  const [top] = own.filter((p) => !ids.has(low(p.pairAddress))).sort((a, b) => held(b) - held(a));
+  const [top] = own.filter((p) => !ids.has(low(p.pairAddress))).sort((a, b) => heldUsd(b) - heldUsd(a));
   const read = pools.reduce((s, p) => s + (p.exitLiquidityUsd ?? 0), 0);
-  return top && held(top) > read ? { id: low(top.pairAddress), symbol: top.quoteToken?.symbol ?? null, dex: top.dexId ?? null } : null;
+  return top && heldUsd(top) > read ? { id: low(top.pairAddress), symbol: top.quoteToken?.symbol ?? null, dex: top.dexId ?? null } : null;
 }
 
 /** What stands out in one token, for an agent that reads the row and nothing else. `lost` is its main pool when that wasn't read (mainMissed), and
  * `filled` whether any pool read here takes the buy. Pure. */
-export function flagsOf({ usd, test, kept, backUsd, disagree, missed, symbol, refused = [], main = null, paid, lost = null, skipped = [], unlisted = false, filled = true }) {
+export function flagsOf({ usd, test, kept, backUsd, disagree, missed, symbol, refused = [], main = null, paid, lost = null, skipped = [], unlisted = false, filled = true, middle = null }) {
   const out = [];
   const add = (code, text) => out.push({ code, text });
   const sayLost = () => add("main_pool_unread", `Its main pool wasn't read here${lost.id ? ` (${[lost.id, lost.symbol && `paid in ${lost.symbol}`, lost.dex && `on ${lost.dex}`].filter(Boolean).join(", ")})` : ""}${missed?.share > MISSED_WARN ? `, and ${Math.round(missed.share * 100)}% of its trading today is in pools that weren't` : ""}. The figures here are from its smaller pools, so it isn't ranked: a trade can cost far less in the main one. Trade Check also asks KyberSwap, which may go through it.`);
@@ -220,6 +260,7 @@ export function flagsOf({ usd, test, kept, backUsd, disagree, missed, symbol, re
   if (lost && filled) sayLost();
   if (backUsd !== null && backUsd < usd * OWN_MONEY && backUsd >= usd * OWN_MONEY * kept.buy * kept.sell) add("heavy_tax", "The token's own tax is why over half of the money is lost in a buy and a sale.");
   else if ((backUsd ?? 0) < usd * OWN_MONEY) add("no_exit_money", `There is little or no money to sell into for this size: what $${usd} buys would bring back ${backUsd ? `about $${round(backUsd)}` : "nothing"} from what ${lost ? "the pools read here hold now." : "the pools hold now. That is usual in the first minutes of a launch, and a bad sign later."}`);
+  if (middle) add("paid_in_token", `Its main pool is paid in ${middle}, another token and not USDG or ETH. The costs here are for the whole way, from USDG or ETH to ${middle} to ${symbol} and back, so buying and selling it take two trades each, and it depends on ${middle}'s pools too.`);
   if (skipped.length) add("stock_pool_skipped", skippedText(skipped));
   if (unlisted) add("pools_not_listed", "DexScreener didn't answer, so only the pool it was launched in was read.");
   if (missed?.share > MISSED_WARN && !lost) add("other_pools", `${Math.round(missed.share * 100)}% of its trading today is in pools that weren't read here${missed.dexes.length ? ` (${missed.dexes.join(", ")})` : ""}, so it may cost less elsewhere.`);
@@ -245,7 +286,36 @@ export const inTheEnd = (sale, then) => (!sale ? null : then === undefined ? sal
 /** Whether another pool with money in it shows a price more than 2% away from the first one's. Pure. */
 export const apart = (pools) => pools.slice(1).some((x) => x.active && (x.exitLiquidityUsd ?? 0) >= 1_000 && Math.abs(x.priceUsd / pools[0].priceUsd - 1) > APART_WARN);
 
-async function rowFor(address, { usd, block, ethPrice, client, pairsOf, paidOf, stockDeps, wallet }) {
+/**
+ * The market with the pools paid in another normal token added, or as it was: when its main pool wasn't read, or none could be. `middles` reads a middle
+ * token, once for the whole answer. Nothing is added without Robinhood's list, since that token could then be a Stock Token without a price, nor to a
+ * Stock Token's own market. `halfway` says that a second try could find it.
+ */
+async function withMiddle(token, market, { pairs, ethPrice, client, list, middles, block }) {
+  const none = market.refusal?.status === 404;
+  if (market.refusal && !none) return market;
+  const launchPair = low(token.launch?.pairToken) || null;
+  const lost = none ? null : mainMissed({ pairs, address: token.address, pools: market.pools, missed: leftOut(market.listed, market.pools), skipped: market.skipped, launchPair });
+  if ((!none && !lost) || !list || list.byAddress.has(token.address)) return market;
+  const address = middleOf({ pairs, address: token.address, lost, launchPair, not: list.byAddress });
+  if (!address) return market;
+  try {
+    const middle = await middles(address);
+    if (!middle.middle) return middle.failed ? { ...market, halfway: true } : market;
+    const { pools = [], stocks = new Map(), skipped = [] } = market;
+    const more = await poolsThrough(token, middle, { pairs, ethPrice, client, stocks });
+    if (!more.length) return { ...market, halfway: true };
+    const known = new Set(more.map((p) => p.id));
+    const all = [...more, ...pools.filter((p) => !known.has(p.id))].sort((a, b) => Number(b.active) - Number(a.active) || rankOf(b) - rankOf(a));
+    const paid = new Map([...stocks, [address, middle]]);
+    return { pools: all, listed: allPools(pairs, token.address, ethPrice, paid), stocks: paid, skipped, middle };
+  } catch (e) {
+    quiet("the token in the middle", e);
+    return { ...market, halfway: true };
+  }
+}
+
+async function rowFor(address, { usd, block, ethPrice, client, pairsOf, paidOf, middles, stockDeps, wallet }) {
   const began = Date.now();
   const [pairs, token, supply] = await Promise.all([
     pairsOf(address), readToken(address, client, block),
@@ -253,21 +323,27 @@ async function rowFor(address, { usd, block, ethPrice, client, pairsOf, paidOf, 
   ]);
   if (!token) return { token: address, status: "not_found", message: "No token found at this address on Robinhood Chain." };
   const who = { token: address, symbol: token.symbol, name: token.name };
-  const market = await marketFor(token, { pairs, ethPrice, client, stockDeps, most: POOLS_EACH, paidOf, partial: true });
-  if (market.refusal) return { ...who, status: market.refusal.status === 404 ? "no_pool" : "unread", message: market.refusal.body.message };
-  const { listed, stocks, skipped } = market;
-  // A pool paid in a Stock Token takes a purchase first and a sale last: both are counted.
+  const [direct, list] = await Promise.all([marketFor(token, { pairs, ethPrice, client, stockDeps, most: POOLS_EACH, paidOf, partial: true }), listOf(stockDeps)]);
+  const market = await withMiddle(token, direct, { pairs, ethPrice, client, list, middles, block });
+  if (market.refusal) return tellHalfway({ ...who, status: market.refusal.status === 404 ? "no_pool" : "unread", message: market.refusal.body.message }, market);
+  const { listed, stocks, skipped, middle = null } = market;
+  const at = { block, client };
+  // A pool paid in a Stock Token, or in a token in the middle, takes a purchase first and a sale last: both are counted.
+  const lead = middle ? await middleFor(middle, usd, at) : null;
   const through = new Map(await Promise.all([...new Set(market.pools.map((p) => p.quote))].filter((q) => stocks.has(q)).map(async (q) => {
-    const [amount, [on]] = await Promise.all([stockFor(stocks.get(q), usd, { block, client }), soldOn(stocks.get(q), [usd], { block, client })]);
+    const [amount, [on]] = await Promise.all([q === middle?.address ? lead?.out ?? null : stockFor(stocks.get(q), usd, at), soldOn(stocks.get(q), [usd], at)]);
     return [q, { amount, keeps: on?.available ? 1 - on.cost_pct / 100 : 0 }];
   })));
   const { pools, buy, sell, back, paid, test, refused } = await tradeOf({
     pools: market.pools, usd, began,
     quotes: (list) => quoteAll({ token, pools: list, usd, through, quoteMany: quoterFor(token, client) }),
-    run: (q) => within(sellTest({ client, token, pool: q.buy.pool, into: q.into, amount: q.buy.amountIn, out: q.buy.out, quoted: q.paid.get(q.into) ?? null, ...(wallet ? { wallet } : {}) }), RUN_MS, { status: "unknown", down: true, reason: "The simulator took too long." }),
+    run: (q) => within(sellTest({
+      client, token, pool: q.buy.pool, into: q.into, amount: q.buy.amountIn, out: q.buy.out, quoted: q.paid.get(q.into) ?? null, ...(wallet ? { wallet } : {}),
+      ...(middle ? { way: { address: middle.address, symbol: middle.symbol ?? "a token", buy: q.buy.pool.quote === middle.address ? lead : null, sell: async (raw) => (await middleSold(middle, [raw], at))[0] } } : {}),
+    }), RUN_MS, { status: "unknown", down: true, reason: "The simulator took too long." }),
   });
   const price = pools[0].priceUsd;
-  const [then, thenBack, list] = await Promise.all([sellOn(sell, stocks, { block, client }), sellOn(back, stocks, { block, client }), listOf(stockDeps)]);
+  const [then, thenBack] = await Promise.all([sellOn(sell, stocks, at), sellOn(back, stocks, at)]);
   const paidIn = buy && stocks.get(buy.pool.quote);
   const share = list?.byAddress.get(address) ?? null;
   const kept = keptBy(test);
@@ -295,19 +371,23 @@ async function rowFor(address, { usd, block, ethPrice, client, pairsOf, paidOf, 
     ...(paidIn ? { traded_against: paidIn.symbol } : {}),
     flags: flagsOf({
       usd, test, kept, backUsd, symbol: token.symbol ?? "it", missed, skipped, unlisted: pairs === null, filled: !!buy,
-      disagree: apart(pools), refused, main: market.pools[0], paid,
+      disagree: apart(pools), refused, main: market.pools[0], paid, middle: middle && market.pools[0].quote === middle.address ? middle.symbol ?? "a token" : null,
       lost: mainMissed({ pairs, address, pools: market.pools, missed, skipped, launchPair: low(token.launch?.pairToken) || null }),
     }),
     reported_24h: { volume_usd: round(day.volumeUsd, 0), buys: day.buys, sells: day.sells, price_change_pct: round(Number(largest?.priceChange?.h24 ?? NaN)) },
   };
   if (test.down) untested.add(row);
-  return row;
+  if (paidIn && !paidIn.middle) againstStock.add(row);
+  return tellHalfway(row, market);
 }
 
+const againstStock = new WeakSet(); // the rows whose buy goes through a Stock Token
 const untested = new WeakSet(); // the rows whose sell test the simulator didn't run
+const halfway = new WeakSet(); // the rows whose main pool is paid in a token that couldn't be read
+const tellHalfway = (row, market) => (market.halfway && halfway.add(row), row);
 
 /** How much of a row is missing because something didn't answer: 3 all of it, 2 the sell test, 1 some of its pools, 0 nothing. */
-const missingIn = (row) => (row.status === "unread" ? 3 : untested.has(row) ? 2 : (row.flags ?? []).some((f) => f.code === "stock_pool_skipped" || f.code === "pools_not_listed") ? 1 : 0);
+const missingIn = (row) => (row.status === "unread" ? 3 : untested.has(row) ? 2 : halfway.has(row) || (row.flags ?? []).some((f) => f.code === "stock_pool_skipped" || f.code === "pools_not_listed") ? 1 : 0);
 
 const listOf = ({ list = stockTokens }) => within(list().catch(() => null), LIST_MS, null);
 
@@ -378,11 +458,12 @@ export async function compareTokens(tokens, usd = DEFAULT_USD, deps = {}) {
   if (!ethPrice) return { status: 503, body: { error: "source_unavailable", message: "Couldn't read the ETH price right now. Try again in a moment." } };
   const once = onceEach(pairsOf, (r) => r !== null);
   const paidOf = sharedPrices();
+  const middles = onceEach((address) => readMiddle(address, { block, ethPrice, client, pairsOf: once }), (m) => !m.failed);
   const unread = (token, message) => ({ token, status: "unread", message });
   const began = Date.now();
   const row = (token) => {
     const left = TOKEN_MS - (Date.now() - began);
-    return within(rowFor(token, { usd, block, ethPrice, client, pairsOf: once, paidOf, stockDeps: { ...stockDeps, pairsOf: once }, wallet }).catch((e) => (quiet("one token", e), unread(token, "This token couldn't be read right now."))), left, unread(token, "This token took too long to read."));
+    return within(rowFor(token, { usd, block, ethPrice, client, pairsOf: once, paidOf, middles, stockDeps: { ...stockDeps, pairsOf: once }, wallet }).catch((e) => (quiet("one token", e), unread(token, "This token couldn't be read right now."))), left, unread(token, "This token took too long to read."));
   };
   // The block's time is asked for now, not once the work is done.
   const [{ timestamp }, ...first] = await Promise.all([client.getBlock({ blockNumber: block }), ...tokens.map(row)]);
@@ -408,10 +489,10 @@ export async function compareTokens(tokens, usd = DEFAULT_USD, deps = {}) {
       chain: "robinhood", block: Number(block), as_of: iso(Number(timestamp)), usd, tokens: rows, order: orderOf(rows),
       next: { api: "trade-check", path: `/trade/buy/<token>?wallet=<address>&usd=${usd}`, what: "Checks the one you pick, runs the trade from your own wallet and prepares its transactions." },
       note:
-        `Every token at the same block, each quoted alone in its best pool for $${usd}, fees included. Where a pool is paid in a Stock Token (traded_against), buying it first and selling it last are counted too. cost_pct is against the token's price in its largest pool, so it can be below zero where another pool is cheaper. round_trip_loss_pct sells into the money that is there before the buy. ` +
+        `Every token at the same block, each quoted alone in its best pool for $${usd}, fees included. Where a pool is paid in a Stock Token or another token (traded_against), buying that first and selling it last are counted too. cost_pct is against the token's price in its largest pool, so it can be below zero where another pool is cheaper. round_trip_loss_pct sells into the money that is there before the buy. ` +
         "The sell test buys and sells back in a simulator from a new wallet: it shows the token can be sold now, not that it will stay so, and a hostile token can tell a simulation from a real trade. " +
-        "The orders are about cost and size only: they don't say which token to buy. money_to_sell_into_usd and reported_24h come from DexScreener for most pools and aren't checked: bots can inflate a volume. A pool that takes no sale of this size isn't counted in money_to_sell_into_usd. A token whose main pool wasn't read is in not_ranked as main_pool_unread, with the figures of its smaller pools.",
-      ...(rows.some((r) => r.traded_against) ? { eligibility: ELIGIBILITY } : {}),
+        "The orders are about cost and size only: they don't say which token to buy. money_to_sell_into_usd and reported_24h come from DexScreener for most pools and aren't checked: bots can inflate a volume. A pool that takes no sale of this size isn't counted in money_to_sell_into_usd, and one paid in another token counts for what that token's own pools would pay for it now. A token whose main pool wasn't read is in not_ranked as main_pool_unread, with the figures of its smaller pools.",
+      ...(rows.some((r) => againstStock.has(r)) ? { eligibility: ELIGIBILITY } : {}),
       disclaimer: "Data, not financial advice.",
     },
   };

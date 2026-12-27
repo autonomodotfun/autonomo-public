@@ -849,7 +849,7 @@ export function answerFrom(data: unknown): string {
               typeof t.round_trip_loss_pct === "number" ? `a round trip loses ${t.round_trip_loss_pct}%` : "",
               typeof t.money_to_sell_into_usd === "number" ? `${compactUsd(t.money_to_sell_into_usd)} to sell into` : "",
               test[String(t.sell_test)] ?? "sell test: no answer",
-              flagged(t, "main_pool_unread") ? "its main pool wasn't read, so these are a smaller pool's figures" : flagged(t, "stock_pool_skipped") ? "some of its pools couldn't be read just now" : "",
+              flagged(t, "main_pool_unread") ? "its main pool wasn't read, so these are a smaller pool's figures" : flagged(t, "stock_pool_skipped") ? "some of its pools couldn't be read just now" : flagged(t, "paid_in_token") ? `traded through ${t.traded_against ? `$${t.traded_against}` : "another token"}` : "",
             ].filter(Boolean).join(" · ")}`
           : `• ${nameOf(t)}: ${t.status === "not_found" ? "no pool found" : "couldn't be read just now"}`,
       );

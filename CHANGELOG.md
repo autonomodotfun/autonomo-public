@@ -5,6 +5,11 @@ repo gets a copy of each release.
 
 ## December 27, 2026
 
+- **Token Compare follows a token through the one it's paid in.** Some tokens trade mostly against another token instead of
+  USDG or ETH. Until now they were left out of the ranking, or had no figures at all. Token Compare now quotes the whole
+  way, from USDG or ETH through the token in between and back, and runs it in the sell test too. The costs count only the
+  USDG or ETH that comes out at the end, so a made-up price can't make a token look cheap to trade. The row says so with
+  `paid_in_token`.
 - **Token Compare reads the right pools.** On a server that had just started, tokens paired with a Stock Token could be
   compared on a small side pool, or be missing. That's fixed, and anything that doesn't answer is now asked for a second
   time in the same call. A token whose main pool can't be read is no longer ranked on a smaller one: it's listed under

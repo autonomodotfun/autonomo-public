@@ -541,6 +541,8 @@ test("Sell Check, Trade Check and Token Compare answers give the verdict, the nu
   assert.match(odd, /takes a buy and refuses the sale\n• 0xababab…: couldn't be read just now\nThat is about cost/);
   const side = answerFrom({ ...compare, tokens: [{ ...compare.tokens[0], flags: [{ code: "main_pool_unread" }, { code: "stock_pool_skipped" }] }, { ...compare.tokens[1], flags: [{ code: "stock_pool_skipped" }] }] });
   assert.match(side, /can be sold again · its main pool wasn't read, so these are a smaller pool's figures\n.*can be sold again · some of its pools couldn't be read just now\n/);
+  const through = answerFrom({ ...compare, tokens: [{ ...compare.tokens[0], traded_against: "AI", flags: [{ code: "paid_in_token" }] }, compare.tokens[1]] });
+  assert.match(through, /can be sold again · traded through \$AI\n/);
 });
 
 test("the AI never sees the transactions a Trade Check prepares", () => {

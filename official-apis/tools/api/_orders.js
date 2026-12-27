@@ -82,14 +82,15 @@ export function saleCalls(token, pool, amount, wallet, approval = "exact", { min
   return [...throughPermit2(token, amount, approval, deadline), execute(routerPlan(token, pool, amount, { min, unwrap: unwrap && pool.quote === WETH }), deadline)];
 }
 
-/** The unsigned calls that spend `amount` of ETH (`inEth`) or of what the pool trades against on a token, for `wallet`, the swap last. */
-export function buyCalls(token, pool, amount, wallet, { inEth = false, min = 0n, deadline = FAR } = {}) {
+/** The unsigned calls that spend `amount` of ETH (`inEth`) or of what the pool trades against on a token, for `wallet`, the swap last. `approval` is
+ * one of APPROVALS: USDG and the Stock Tokens take the exact one, another token may not. */
+export function buyCalls(token, pool, amount, wallet, { inEth = false, min = 0n, deadline = FAR, approval = "exact" } = {}) {
   const value = inEth ? amount : 0n;
   if (pool.version === "curve") {
-    return [...(inEth ? [] : approving(pool.quote, pool.id, amount, "exact")), { to: pool.id, value, data: encodeFunctionData({ abi: curveAbi, functionName: "buy", args: [amount, min, wallet] }) }];
+    return [...(inEth ? [] : approving(pool.quote, pool.id, amount, approval)), { to: pool.id, value, data: encodeFunctionData({ abi: curveAbi, functionName: "buy", args: [amount, min, wallet] }) }];
   }
   const plan = swapPlan({ from: pool.quote, to: token, pool, amount, min, wrap: inEth && pool.quote === WETH, refund: inEth });
-  return [...(inEth ? [] : throughPermit2(pool.quote, amount, "exact", deadline)), execute(plan, deadline, value)];
+  return [...(inEth ? [] : throughPermit2(pool.quote, amount, approval, deadline)), execute(plan, deadline, value)];
 }
 
 /** Whether a pool can be paid in ETH, whatever it calls it. */
