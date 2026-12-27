@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { adminOf, contractFacts, contractFlags, LAUNCHPAD_TOKEN, NOT_LAUNCHPAD_NOTE } from "../api/_riskcontract.js";
+import { adminOf, AIRLOCK, contractFacts, contractFlags, launchContractOf, LAUNCHPAD_TOKEN, NOT_LAUNCHPAD_NOTE } from "../api/_riskcontract.js";
 import { sortListed } from "../api/_riskbase.js";
 
 const IMPL = "0x68184c449e1a8f34fa18d289737129fd27b66f8f";
@@ -21,6 +21,7 @@ test("a verified upgradeable proxy with an owner, as Blockscout and the chain de
     proxy: { type: "eip1967", upgradeable: true, implementation: IMPL, admin: null },
     owner: OWNER,
     ownerRenounced: false,
+    ownerLaunchContract: null,
     paused: false,
   });
   // 1 point each: many sound tokens are upgradeable and owned, so together they stay low.
@@ -40,6 +41,37 @@ test("an owner of zero or dead has renounced; no owner() function means nothing 
   assert.equal(contractFacts({}, { owner: null }).ownerRenounced, null);
   assert.equal(contractFacts({}, { owner: "not an address" }).owner, null);
   assert.deepEqual(contractFlags(contractFacts({ is_verified: true }, { owner: ZERO })), []);
+});
+
+/** What Doppler's Airlock answers for CLAWDE (getAssetData), as read on Dec 27, 2026, with another next owner when given. */
+const record = (next = DEAD) => [
+  "0xbbb6c29bcc3a1028a2b54310df73f4f7a3bcb373", next, DEAD, "0xba2f330edb16cd8056f5988d8ce19bbc63475a0e", "0x4e3468951d49f2eea976ed0d6e75ffcb44a9a544",
+  "0x9fae5c14252275bea63cb5bcaac9793cd87c1e18", "0xdeaddeaddeaddeaddeaddeaddeaddeaddeaddead", 10n ** 27n, 10n ** 27n, "0x92d435c96e63c43e12d6d0ab28f6b0b04072f765",
+];
+const EMPTY = [ZERO, ZERO, ZERO, ZERO, ZERO, ZERO, ZERO, 0n, 0n, ZERO];
+
+test("a token owned by Doppler's Airlock: named, with what it can do and who gets the token next", () => {
+  const doppler = { is_verified: true, proxy_type: "eip1167", implementations: [{ address_hash: "0x3Be8B97Fd0e713B5aBE0649Fa830223B6B4BC599" }] };
+  const flagsFor = (next) => {
+    const launchContract = launchContractOf(AIRLOCK, record(next));
+    return { launchContract, flags: contractFlags(contractFacts(doppler, { owner: AIRLOCK, launchContract })) };
+  };
+  const dead = flagsFor(DEAD);
+  assert.deepEqual(dead.launchContract, { name: "Doppler Airlock", nextOwner: DEAD, nextOwnerRenounced: true });
+  assert.equal(dead.flags.length, 1);
+  assert.equal(dead.flags[0][0], 0, "nobody can ever use the owner's functions: nothing to weigh");
+  assert.match(dead.flags[0][1], /^Its owner is Doppler Airlock, the contract that launched it, not a person: .*to the dead address, which nobody controls$/);
+  // Someone gets the token next: still a point, and what they could do.
+  const person = flagsFor(OWNER);
+  assert.equal(person.flags[0][0], 1);
+  assert.ok(person.flags[0][1].includes(OWNER) && /change the token's page link and lock or unlock transfers to its pool$/.test(person.flags[0][1]));
+});
+
+test("a token that only claims the Airlock as its owner is an owned token like any other", () => {
+  // The Airlock never launched it, or didn't answer; or the owner is another contract, whatever it is called.
+  for (const [owner, asked] of [[AIRLOCK, EMPTY], [AIRLOCK, null], [OWNER, record()], [null, record()]]) assert.equal(launchContractOf(owner, asked), null);
+  const flags = contractFlags(contractFacts({ is_verified: true, name: "Airlock" }, { owner: AIRLOCK, launchContract: launchContractOf(AIRLOCK, EMPTY) }));
+  assert.deepEqual(flags, [[1, "The contract still has an owner, who may be able to change its settings"]]);
 });
 
 test("paused and marked as a scam weigh 3 points, unverified source 2", () => {

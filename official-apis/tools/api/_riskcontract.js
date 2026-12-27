@@ -8,6 +8,7 @@
 //   scam, and the transaction that created it: when, and who sent it (the creator, as Dev Wallet Tracker finds it).
 //   From the chain: its owner when it has an owner() function, whether that owner is the zero or dead address
 //   (renounced), whether it says it's paused, and for an EIP-1967 proxy the admin that can upgrade it.
+//   An owner that is Doppler's launch contract, the Airlock, is named (launchContractOf): no person holds that key.
 // - Holders: the top holders Blockscout lists, with pools (the Uniswap v4 PoolManager, the pools DexScreener lists,
 //   contracts that answer token0/token1 with the token or are named as pools), lockers, vesting and launch contracts
 //   (by name), and burns set apart, as on Base (_riskbase.js). What's left is the circulating supply shares are taken
@@ -52,6 +53,15 @@ const SET_APART = /lock|vesting|bonding|curve|launch|airdrop/i;
 const MULTISIG = "master_copy";
 const OWNED = /treasury|reserve|escrow|multisig|team/i;
 const BS = { waitMs: 8_000, tries: 2 }; // Token Report waits for this check: two tries, not four
+/** Doppler's Airlock on Robinhood Chain, by its address in Doppler's own docs (docs.doppler.lol/reference/contract-addresses,
+ * read Dec 27, 2026) and nothing else: anyone can deploy a contract called Airlock. */
+export const AIRLOCK = "0xeb7c034704ef8dcd2d32324c1545f62fb4ad0862";
+/** The token Doppler launches today, whose owner can do three things: change its page link, and lock or unlock transfers to
+ * its pool. Read Dec 27, 2026 on Blockscout; other implementations may allow more. */
+const DOPPLER_TOKEN = "0x3be8b97fd0e713b5abe0649fa830223b6b4bc599";
+const airlockAbi = parseAbi([
+  "function getAssetData(address asset) view returns (address numeraire, address timelock, address governance, address liquidityMigrator, address poolInitializer, address pool, address migrationPool, uint256 numTokensToSell, uint256 totalSupply, address integrator)",
+]);
 const control = parseAbi(["function owner() view returns (address)", "function paused() view returns (bool)"]);
 
 const pct = (part, whole) => (whole > 0n ? Number((part * 1_000_000n) / whole) / 10_000 : 0);
@@ -62,8 +72,24 @@ const desc = (x, y) => (y[1] > x[1] ? 1 : y[1] < x[1] ? -1 : 0);
 export const NOT_LAUNCHPAD_NOTE =
   "Not launched on the Robinhood Chain launchpad: there's no bonding curve or launch block to read, so the checks that need them didn't run (risk.checks.notRun). The token's contract was read instead.";
 
+/**
+ * The launch contract that owns a token, or null. `record` is what the Airlock answers for the token (getAssetData), so a
+ * token that only claims the Airlock as its owner isn't believed: any contract can answer owner() with any address.
+ *
+ * The Airlock's code (verified, read Dec 27, 2026) does two things with a token it owns, both in migrate(): it unlocks
+ * transfers to the token's next pool, and hands ownership to `timelock`, the address set at the launch. It has no function
+ * that calls anything else on the token, such as the one that changes its page link.
+ */
+export function launchContractOf(owner, record) {
+  if (low(owner) !== AIRLOCK || !Array.isArray(record)) return null;
+  const [pair, next, pool] = [low(record[0]), low(record[1]), low(record[5])];
+  // A token the Airlock never launched has an empty record: every field zero.
+  if (!isAddr(next) || next === ZERO || (pool === ZERO && pair === ZERO && !(BigInt(record[8] ?? 0) > 0n))) return null;
+  return { name: "Doppler Airlock", nextOwner: next, nextOwnerRenounced: next === DEAD };
+}
+
 /** The contract block from Blockscout's address page and what the chain answered (null where it didn't). */
-export function contractFacts(about, { owner = null, paused = null, admin = null } = {}) {
+export function contractFacts(about, { owner = null, paused = null, admin = null, launchContract = null } = {}) {
   const type = about?.proxy_type ?? null;
   const impl = about?.implementations?.[0];
   const proxy =
@@ -83,6 +109,8 @@ export function contractFacts(about, { owner = null, paused = null, admin = null
     proxy,
     owner: o,
     ownerRenounced: o === null ? null : o === ZERO || o === DEAD,
+    // The launch contract the owner is, when it is one: { name, nextOwner, nextOwnerRenounced }.
+    ownerLaunchContract: launchContract,
     paused: typeof paused === "boolean" ? paused : null,
   };
 }
@@ -94,8 +122,18 @@ export function contractFlags(c) {
   if (c.scam) out.push([3, "Blockscout marks this token as a scam"]);
   if (c.verified === false) out.push([2, "The contract's source code isn't verified, so what it can do can't be read"]);
   if (c.proxy?.upgradeable) out.push([1, "The token is an upgradeable proxy: whoever controls it can change how it works"]);
-  if (c.ownerRenounced === false) out.push([1, "The contract still has an owner, who may be able to change its settings"]);
+  if (c.ownerLaunchContract) out.push(launchOwnerFlag(c.ownerLaunchContract, c.proxy?.implementation === DOPPLER_TOKEN));
+  else if (c.ownerRenounced === false) out.push([1, "The contract still has an owner, who may be able to change its settings"]);
   return out;
+}
+
+/** What a launch contract as the owner means: nothing to weigh when the next owner is the dead address, a point when it is
+ * someone. Said either way, since ownership can still move. */
+function launchOwnerFlag({ name, nextOwner, nextOwnerRenounced }, known) {
+  const now = `Its owner is ${name}, the contract that launched it, not a person: it can only unlock transfers to the token's next pool and hand ownership on`;
+  return nextOwnerRenounced
+    ? [0, `${now}, to the dead address, which nobody controls`]
+    : [1, `${now}, to ${nextOwner}, who ${known ? "could then change the token's page link and lock or unlock transfers to its pool" : "may then be able to change its settings"}`];
 }
 
 /** The admin an EIP-1967 storage word names, or null. */
@@ -134,11 +172,13 @@ export async function checkContractRisk(token) {
   }
 
   const creationTx = about?.creation_transaction_hash ?? about?.creation_tx_hash ?? null;
-  const [created, adminWord] = await Promise.all([
+  const [created, adminWord, launched] = await Promise.all([
     creationTx ? blockscout(`/api/v2/transactions/${creationTx}`, {}, chain, BS).catch(() => null) : null,
     about?.proxy_type === "eip1967" ? client.getStorageAt({ address: token, slot: ADMIN_SLOT }).catch(() => null) : null,
+    // The owner is read on every call, so a token handed on is seen at once; the Airlock is asked only when it is the owner.
+    low(owner) === AIRLOCK ? client.readContract({ address: AIRLOCK, abi: airlockAbi, functionName: "getAssetData", args: [token] }).catch(() => null) : null,
   ]);
-  const contract = contractFacts(about, { owner, paused, admin: adminOf(adminWord) });
+  const contract = contractFacts(about, { owner, paused, admin: adminOf(adminWord), launchContract: launchContractOf(owner, launched) });
   // Who sent the creating transaction, as Dev Wallet Tracker finds a creator; the creating contract when it's unknown.
   const creator = [low(created?.from?.hash), low(about?.creator_address_hash)].find(isAddr) ?? null;
 
@@ -192,7 +232,7 @@ export async function checkContractRisk(token) {
   // ---- Flags and score: the launchpad check's thresholds, shares of circulating supply, then the contract's own.
   const flags = [];
   let score = 0;
-  const flag = (points, text) => { score += points; flags.push({ severity: points >= 3 ? "high" : points >= 2 ? "medium" : "low", text }); };
+  const flag = (points, text) => { score += points; flags.push({ severity: points >= 3 ? "high" : points >= 2 ? "medium" : points >= 1 ? "low" : "info", text }); };
   const largest = holders[0] ? pct(holders[0][1], circulating) : 0;
   const top10Share = pct(top10, circulating);
   const creatorShare = pct(creatorHolds, supply);
@@ -219,7 +259,7 @@ export async function checkContractRisk(token) {
   if (thin) flag(thin.points, thin.text);
   const noPool = Array.isArray(pairs) && !pools.length && inPool === 0n;
   if (noPool) flag(2, "No trading pool found for this token");
-  if (!flags.length) flags.push({ severity: "info", text: NOTHING_FOUND });
+  if (!flags.some((f) => f.severity !== "info")) flags.unshift({ severity: "info", text: NOTHING_FOUND });
   const level = score >= 6 ? "high" : score >= 3 ? "medium" : "low";
   const liquidityRan = Boolean(main) || noPool;
   const sellsRan = sells24h !== null && buys24h !== null;

@@ -11,7 +11,7 @@ const DEV = "0x00000000000000000000000000000000000000d1";
 const OTHER = "0x00000000000000000000000000000000000000a1";
 const TOKEN = "0x00000000000000000000000000000000000000f0";
 const SIMPLE = "0xd0f7d8c6e9f6d80c297bebe4f7fd1b9c8125c32f"; // RobinhoodLocker
-const PINK = "0xbe0b139abc90723af76a89d3051f60ba1b64c8d9"; // BDFLock02
+const PINK = "0xbe0b139abc90723af76a89d3051f60ba1b64c8d9"; // PinkLock02
 const NOW = Date.UTC(2026, 11, 4, 12);
 const DAY = 86_400;
 const sec = (days) => Math.floor(NOW / 1000) + days * DAY;
@@ -21,7 +21,7 @@ const lock = (over = {}) => ({ locker: SIMPLE, lockerName: "RobinhoodLocker", id
 
 test("only a locker whose code was read counts as a lock: a name alone doesn't", () => {
   assert.equal(timeLockAt(CHAINS.robinhood, SIMPLE).name, "RobinhoodLocker");
-  assert.equal(timeLockAt(CHAINS.robinhood, PINK.toUpperCase().replace("0X", "0x")).name, "BDFLock02");
+  assert.equal(timeLockAt(CHAINS.robinhood, PINK.toUpperCase().replace("0X", "0x")).name, "PinkLock02");
   assert.equal(timeLockAt(CHAINS.robinhood, OTHER), null);
   assert.equal(timeLockAt(CHAINS.base, SIMPLE), null); // the same address on another chain is another contract
   assert.equal(classify(false, SIMPLE, null), "locked");
@@ -102,10 +102,10 @@ test("terms that couldn't be read are said, never guessed, and nothing sent is n
 
 test("a vesting lock keeps its terms, and counts as open from its first date", () => {
   const vesting = { firstPercent: 10, everyDays: 30, eachPercent: 15 };
-  const before = lockFacts({ locks: [lock({ locker: PINK, lockerName: "BDFLock02", vesting })], creator: DEV, sentRaw: 50_000n, pct, now: NOW });
+  const before = lockFacts({ locks: [lock({ locker: PINK, lockerName: "PinkLock02", vesting })], creator: DEV, sentRaw: 50_000n, pct, now: NOW });
   assert.deepEqual(before.list[0].vesting, vesting);
   assert.equal(before.lockedPercent, 5);
-  const after = lockFacts({ locks: [lock({ locker: PINK, lockerName: "BDFLock02", vesting, unlocksAt: sec(-10) })], creator: DEV, sentRaw: 50_000n, pct, now: NOW });
+  const after = lockFacts({ locks: [lock({ locker: PINK, lockerName: "PinkLock02", vesting, unlocksAt: sec(-10) })], creator: DEV, sentRaw: 50_000n, pct, now: NOW });
   assert.equal(after.lockedPercent, 0);
   assert.equal(after.openPercent, 5);
 });
@@ -131,7 +131,7 @@ test("reading the lockers: each in its own way, withdrawn locks left out, an emp
   const locks = await readLocks(chain, [SIMPLE, PINK, OTHER], TOKEN);
   assert.deepEqual(locks, [
     { locker: SIMPLE, lockerName: "RobinhoodLocker", id: "3", owner: DEV, amount: 40_000n, unlocksAt: sec(60), vesting: null },
-    { locker: PINK, lockerName: "BDFLock02", id: "12", owner: DEV, amount: 25_000n, unlocksAt: sec(20), vesting: { firstPercent: 10, everyDays: 30, eachPercent: 15 } },
+    { locker: PINK, lockerName: "PinkLock02", id: "12", owner: DEV, amount: 25_000n, unlocksAt: sec(20), vesting: { firstPercent: 10, everyDays: 30, eachPercent: 15 } },
   ]);
   assert.ok(!calls.some((c) => c.startsWith("other")));
 

@@ -170,7 +170,10 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
   are `holders.contractsPercent`, named and unnamed. Flags: the launchpad thresholds for concentration, the creator's
   holding, the holder count, 24 hour sells and liquidity, plus unnamed contracts (2 points from 40%, 1 from 20%),
   paused or marked as a scam (3 each), unverified source (2), an upgradeable proxy or an owner that hasn't renounced
-  (1 each). A `PonsV2LauncherToken` with no launch found is a launchpad token whose launch couldn't be read: 503, never
+  (1 each). An owner that is Doppler's Airlock is named instead (`contract.ownerLaunchContract`): matched by its address in
+  Doppler's docs, and only when the Airlock's own record (`getAssetData`) has the token, since any token can claim any owner.
+  The Airlock can only unlock transfers to the next pool and hand ownership to the address set at the launch: no point
+  when that is the dead address, one when it is someone. The owner is read on every call. A `PonsV2LauncherToken` with no launch found is a launchpad token whose launch couldn't be read: 503, never
   a score without its launch checks. An address that isn't a token on Robinhood Chain is still a 404, so a Base token
   is still found on Base. `trading.buys24h`, `sells24h` and `volume24hUsd` add up every pool DexScreener lists (30 at
   most, which `trading.volumeFrom` says), since the deepest pool often isn't the busiest; `trading.pool` keeps its own.
@@ -254,7 +257,7 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
   `checks.notRun` has `liquidity` and nothing is flagged.
 - A lock is a lock only when its locker's code was read (`api/_locks.js`). A contract's name proves nothing, so a
   transfer to a contract that calls itself a locker counts as `sent` and gets the flag `unread_locker`. For the
-  lockers on the list (RobinhoodLocker and BDFLock02 on Robinhood Chain, read on Sourcify on Dec 4, 2026; none on
+  lockers on the list (RobinhoodLocker and PinkLock02 on Robinhood Chain, read on Sourcify on Dec 4, 2026; none on
   Base yet), Dev Wallet Tracker asks the locker what it holds for the token now: `locks` gives `lockedPercent`
   (date still ahead), `openPercent` (date reached, can be taken out), `nextUnlockAt` and each lock the creator
   still owns. `creator_locked` is `good` only when the date was read and is 30 days or more away; a shorter lock is

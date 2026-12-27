@@ -19,7 +19,7 @@ const simpleAbi = parseAbi([
   "function locksByToken(address token) view returns (uint256[])",
   "function getLock(uint256 id) view returns (Lock)",
 ]);
-// PinkLock's interface, which BDFLock02 keeps: tgeDate is the unlock date of a plain lock, and of a vesting lock the
+// PinkLock's interface, which PinkLock02 keeps: tgeDate is the unlock date of a plain lock, and of a vesting lock the
 // date its first share comes out (tgeBps), with a further share (cycleBps) every `cycle` seconds after it.
 const pinkAbi = parseAbi([
   "struct Lock { uint256 id; address token; address owner; uint256 amount; uint256 lockDate; uint256 tgeDate; uint256 tgeBps; uint256 cycle; uint256 cycleBps; uint256 unlockedAmount; string description; }",
@@ -39,7 +39,7 @@ async function readSimple(client, locker, token) {
     .filter((l) => l.amount > 0n);
 }
 
-/** A token's locks in a PinkLock-style locker (BDFLock02). A plain lock leaves the list once it's taken out. */
+/** A token's locks in a PinkLock-style locker (PinkLock02). A plain lock leaves the list once it's taken out. */
 async function readPink(client, locker, token) {
   const count = await client.readContract({ address: locker, abi: pinkAbi, functionName: "totalLockCountForToken", args: [token] });
   if (count === 0n) return []; // getLocksForToken reverts on an empty list
@@ -59,7 +59,9 @@ async function readPink(client, locker, token) {
 export const TIME_LOCKS = {
   robinhood: {
     "0xd0f7d8c6e9f6d80c297bebe4f7fd1b9c8125c32f": { name: "RobinhoodLocker", read: readSimple },
-    "0xbe0b139abc90723af76a89d3051f60ba1b64c8d9": { name: "BDFLock02", read: readPink },
+    // The contract's name on Blockscout, as Holders & Bundles shows it (Sourcify has the same contract as BDFLock02). A
+    // contract's name says nothing about who runs it: never PinkSale's own locker.
+    "0xbe0b139abc90723af76a89d3051f60ba1b64c8d9": { name: "PinkLock02", read: readPink },
   },
   // None read yet on Base: a transfer to a contract that calls itself a locker counts as sent there.
   base: {},
