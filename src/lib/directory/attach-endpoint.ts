@@ -269,6 +269,7 @@ export async function listingEndpoints(slug: string) {
       id: schema.projects.id,
       slug: schema.projects.slug,
       name: schema.projects.name,
+      status: schema.projects.status,
       source: schema.projects.source,
       networks: schema.projects.networks,
       description: schema.projects.description,

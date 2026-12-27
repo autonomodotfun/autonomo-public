@@ -5,7 +5,7 @@ import { getDb, schema } from "@/db";
 import { formatUsd, networkLabel } from "@/lib/payments/networks";
 import { DIRECT, listingEndpoints } from "@/lib/directory/attach-endpoint";
 import { Avatar } from "@/components/project-row";
-import { detachListingEndpoint, editListing } from "../actions";
+import { detachListingEndpoint, editListing, setProjectFlags } from "../actions";
 import { ActionForm, LookupForm, SubmitButton } from "../forms";
 import { Opening } from "../nav";
 import { Title } from "../ui";
@@ -77,6 +77,16 @@ export default async function DirectoryPage({ searchParams }: { searchParams: Pr
             <a href={`/projects/${data.project.slug}`} className="font-normal text-muted underline">
               /projects/{data.project.slug}
             </a>
+            {/* Only a listing that is shown can be hidden, and the other way round: one that waits for review is decided there. */}
+            {(data.project.status === "approved" || data.project.status === "hidden") && (
+              <ActionForm action={setProjectFlags} className="ml-auto">
+                <input type="hidden" name="slug" value={data.project.slug} />
+                <input type="hidden" name="status" value={data.project.status === "hidden" ? "approved" : "hidden"} />
+                <SubmitButton busy={data.project.status === "hidden" ? "Showing…" : "Hiding…"} className="px-2.5 py-1">
+                  {data.project.status === "hidden" ? "Show in directory" : "Hide from directory"}
+                </SubmitButton>
+              </ActionForm>
+            )}
           </p>
           <p className="mt-1 text-muted">
             {data.endpoints.length} {data.endpoints.length === 1 ? "endpoint" : "endpoints"}
