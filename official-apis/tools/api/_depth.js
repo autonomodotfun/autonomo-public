@@ -199,9 +199,10 @@ export function leftOut(listed, read) {
  * The pools that can be quoted, read at the token's block and checked: a v4 pool's key must hash to its id, a v3 or v2
  * pool must come from Uniswap's own factory, and each must hold this token and its paired one. `pools` are candidates
  * from allPools; the launchpad's own venue is added from the chain. Each comes back with priceUsd and what quoting needs.
- * With `stocks` (_stockpaid.js), pools against those Stock Tokens count too.
+ * With `stocks` (_stockpaid.js), pools against those Stock Tokens count too. A pool the chain couldn't be read for fails the
+ * whole read, or with `missed`, a list, is put there instead.
  */
-export async function readPools(token, pools, ethPrice, client = codeClient(CHAINS.robinhood), stocks = null) {
+export async function readPools(token, pools, ethPrice, client = codeClient(CHAINS.robinhood), stocks = null, { missed = null } = {}) {
   const at = { blockNumber: token.block };
   const read = (address, functionName, args = []) => client.readContract({ address, abi, functionName, args, ...at });
   const inUsd = (inQuote, quote) => (inQuote === null ? null : inQuote * paidIn(quote, ethPrice, stocks).usd);
@@ -266,7 +267,12 @@ export async function readPools(token, pools, ethPrice, client = codeClient(CHAI
     if (reserves.tokenReserve === 0n || reserves.quoteReserve === 0n) return null;
     return { ...p, reserves, hook: null, active: true, feePct: 0.3, keeps: { buy: 0.997, sell: 0.997 }, priceUsd: inUsd(amountOf(reserves.quoteReserve, qd) / amountOf(reserves.tokenReserve, token.decimals), p.quote) };
   };
-  const readable = (await Promise.all(list.filter((p) => p.version).map((p) => orNull(one(p))))).filter((p) => p?.priceUsd > 0);
+  const orMissed = (p) => (e) => {
+    if (!missed) throw e;
+    missed.push(p);
+    return null;
+  };
+  const readable = (await Promise.all(list.filter((p) => p.version).map((p) => orNull(one(p)).catch(orMissed(p))))).filter((p) => p?.priceUsd > 0);
   // A pool with no liquidity at its price comes after the others, whatever DexScreener says it holds: its price is a
   // leftover. It is still quoted, since a hook may add liquidity as a swap arrives.
   return readable

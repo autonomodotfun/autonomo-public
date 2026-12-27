@@ -14,7 +14,7 @@
 
 import { decodeFunctionData, parseAbi, toFunctionSelector } from "viem";
 import { amountOf, ELIGIBILITY, leftOut, quoterFor, readToken, units } from "./_depth.js";
-import { balanceOf, checkExit, DEFAULT_MAX_COST_PCT, heldTo, marketFor, verdictOf } from "./_sellcheck.js";
+import { balanceOf, checkExit, DEFAULT_MAX_COST_PCT, heldTo, marketFor, skippedText, verdictOf } from "./_sellcheck.js";
 import { CHAINS, codeClient, erc20, ethUsd, USDG } from "./_lib.js";
 import { APPROVALS, buyCalls, saleCalls, takesEth } from "./_orders.js";
 import { ETH, fetchPairs } from "./_pools.js";
@@ -301,7 +301,7 @@ export async function prepareBuy({ token: address, wallet, usd, pay = "auto", sl
     client.readContract({ address: USDG, abi: erc20, functionName: "balanceOf", args: [wallet], ...at }).then(BigInt),
   ]);
   if (market.refusal) return market.refusal;
-  const { pools, listed } = market;
+  const { pools, listed, skipped } = market;
   const symbol = token.symbol ?? "this token";
 
   // Paid in what its deepest pool takes, when the wallet has enough of it, and otherwise in the other.
@@ -400,7 +400,7 @@ export async function prepareBuy({ token: address, wallet, usd, pay = "auto", sl
       checks: list_,
       token_report: assessed?.reports ?? null,
       next: { api: "trade-check", path: `/trade/sell/${address}?wallet=${wallet}`, what: "The same call for the way out, once you hold it." },
-      note: `${{ clear: "None of these checks found anything. That says the buy would work now and could be sold back now, not that the token is a good buy.", look_first: "Read the checks marked warn or unknown first.", blocked: "Nothing was prepared: read the checks marked stop." }[verdict]} ${NOTE}`,
+      note: `${{ clear: "None of these checks found anything. That says the buy would work now and could be sold back now, not that the token is a good buy.", look_first: "Read the checks marked warn or unknown first.", blocked: "Nothing was prepared: read the checks marked stop." }[verdict]} ${NOTE}${skipped.length ? ` ${skippedText(skipped)}` : ""}`,
       ...(stock ? { eligibility: ELIGIBILITY } : {}),
       disclaimer: "Data, not financial advice.",
     },
@@ -541,7 +541,7 @@ export async function prepareSale({ token: address, wallet, pct = 100, amount = 
       receives: chosen ? { amount: ok ? sig(amountOf(chosen.run.received, decimals), 10) : null, in: paidIn ? stock.symbol : nameOf(chosen.gets), usd: ok ? round(chosen.usd, 2) : null, at_least: sig(amountOf(chosen.min, decimals), 10), lost_pct: lostPct } : null,
       ...tail({ chosen, verdict, run: chosen?.run, wallet, gas }),
       checks, parts, in_parts,
-      note: `${{ clear: "None of these checks found anything. That says the sale would work now at about this price, not whether to sell.", look_first: "Read the checks marked warn or unknown first.", blocked: "This sale would fail as asked, so nothing was prepared: read the checks marked stop." }[verdict]} ${NOTE}`,
+      note: `${{ clear: "None of these checks found anything. That says the sale would work now at about this price, not whether to sell.", look_first: "Read the checks marked warn or unknown first.", blocked: "This sale would fail as asked, so nothing was prepared: read the checks marked stop." }[verdict]} ${NOTE}${work.skipped.length ? ` ${skippedText(work.skipped)}` : ""}`,
       ...(eligibility ? { eligibility } : {}),
       disclaimer: "Data, not financial advice.",
     },

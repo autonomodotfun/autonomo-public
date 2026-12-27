@@ -5,6 +5,11 @@ repo gets a copy of each release.
 
 ## December 27, 2026
 
+- **Token Compare reads the right pools.** On a server that had just started, tokens paired with a Stock Token could be
+  compared on a small side pool, or be missing. That's fixed, and anything that doesn't answer is now asked for a second
+  time in the same call. A token whose main pool can't be read is no longer ranked on a smaller one: it's listed under
+  `not_ranked` as `main_pool_unread`. When a Stock Token's price can't be read, Token Compare, Sell Check and Trade Check
+  say which pools were skipped.
 - **No daily limit unless you set one.** A new budget for Claude, ChatGPT, Grok or Cursor, and a new agent key, no longer
   come with a limit per day. The most it can spend in all, the most per answer and the end date are as before, and you can
   still type a daily limit. Before you confirm, the page says that the whole amount can be spent in one day, and that

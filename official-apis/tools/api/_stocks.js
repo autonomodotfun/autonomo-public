@@ -5,7 +5,8 @@
 
 const LIST_URL = "https://api.robinhood.com/rhj/assets";
 const LIST_MS = 10 * 60_000;
-const RETRY_MS = 60_000; // after a failed read, wait a minute before asking again
+const RETRY_MS = 60_000; // after a failed read, wait a minute before asking again...
+const FIRST_MS = 2_000; // ...or this long while there is no copy at all
 const TIMEOUT_MS = 4_000;
 
 let list = null; // { at, byAddress: Map(address -> token), bySymbol: Map(SYMBOL -> token) }
@@ -53,22 +54,23 @@ async function load() {
 
 /**
  * Robinhood's Stock Tokens: { byAddress, bySymbol, at }, or null when the list has never been read. Never throws: a
- * failed read keeps the last good copy, and tries again a minute later.
+ * failed read keeps the last good copy, and tries again a minute later. While the list is being read, everyone who asks waits
+ * for that same read: until Dec 27, 2026 only the first did on a server that had just started, and the others were told there was
+ * no list, so Token Compare left out every pool paid in a Stock Token but the first token's.
  */
 export async function stockTokens() {
   const now = Date.now();
   if (list && now - list.at < LIST_MS) return list;
-  if (now - lastTry < RETRY_MS) return list;
-  if (!pending) {
-    lastTry = now;
-    pending = load()
-      .then((fresh) => (list = fresh))
-      .catch((e) => {
-        console.error("stock token list:", e.message);
-        return list;
-      })
-      .finally(() => (pending = null));
-  }
+  if (pending) return pending;
+  if (now - lastTry < (list ? RETRY_MS : FIRST_MS)) return list;
+  lastTry = now;
+  pending = load()
+    .then((fresh) => (list = fresh))
+    .catch((e) => {
+      console.error("stock token list:", e.message);
+      return list;
+    })
+    .finally(() => (pending = null));
   return pending;
 }
 

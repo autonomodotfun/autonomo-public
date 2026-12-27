@@ -22,10 +22,14 @@ export const MIN_EXIT_USD = 2_000; // a smaller pool says little about the price
 const MAX_STOCKS = 3; // Stock Tokens looked up for one token
 const POOLS_READ = 6;
 const REFERENCE_MS = 5_000;
+const TRY_MS = 5_500; // for one read of a Stock Token's price
+const BOTH_MS = 9_000; // for that and a second one
+const PAUSE_MS = 300; // between the two
 
 /** The Stock Token's price from its pools (deepest first) and its reference: { usd, from, pools }, or null when nothing says.
- * `pools` are those near that price, where it can be sold on. Pure. */
-export function priceOf(pools, reference) {
+ * `pools` are those near that price, where it can be sold on. `missed` are its pools that couldn't be read: without a reference, one
+ * that holds more than the two that agree could be the one that doesn't. Pure. */
+export function priceOf(pools, reference, missed = []) {
   const deep = pools.filter((p) => p.active && (p.exitLiquidityUsd ?? 0) >= MIN_EXIT_USD);
   const near = (usd, within) => deep.filter((p) => Math.abs(p.priceUsd / usd - 1) <= within);
   if (reference > 0) {
@@ -34,6 +38,7 @@ export function priceOf(pools, reference) {
   }
   const [first, second] = deep;
   if (!first || !second || Math.abs(second.priceUsd / first.priceUsd - 1) > AGREE) return null;
+  if (missed.some((p) => (p.exitLiquidityUsd ?? 0) > second.exitLiquidityUsd)) return null;
   return { usd: first.priceUsd, from: "its two deepest pools, which agree", pools: near(first.priceUsd, AGREE) };
 }
 
@@ -45,9 +50,40 @@ export function otherPairs(token, pairs) {
   return [...new Set(quotes)].filter((a) => /^0x[0-9a-f]{40}$/.test(a) && QUOTE_DECIMALS[a] === undefined && a !== token.address);
 }
 
+/** One Stock Token's price: what priceOf says, with `listless` when its pools couldn't be listed (the reference is then all there is), or
+ * null. A pool that can't be read doesn't stop the others from saying it. Anything missing is asked for a second time. Never throws. */
+async function priceNow(s, { block, ethPrice, client, pairsOf, referencesOf }) {
+  const token = { address: s.address, decimals: s.decimals ?? 18, block, launch: null };
+  const began = Date.now();
+  const by = (promise, ms, other) => Promise.race([promise, new Promise((resolve) => setTimeout(() => resolve(other), ms).unref?.())]);
+  const read = async () => {
+    const missed = [];
+    const [{ pairs, pools }, reference] = await Promise.all([
+      Promise.resolve(pairsOf(s.address)).then(async (found) => ({
+        pairs: found,
+        pools: found === null ? [] : await readPools(token, poolsFrom(found, s.address, ethPrice).filter((p) => p.uniswap && p.version).slice(0, POOLS_READ), ethPrice, client, null, { missed }),
+      })),
+      by(Promise.resolve(referencesOf([{ address: s.address, symbol: s.symbol }], { client })).then((m) => m.get(s.address)?.usd ?? null, () => null), REFERENCE_MS, null),
+    ]);
+    const price = priceOf(pools, reference, missed);
+    // The reference alone, because the pools weren't read, doesn't say that it can't be sold on.
+    if (!price || (missed.length && !price.pools.length)) return { short: 3, why: `no price: ${pools.length} pools read, ${missed.length} not, ${reference ? "a" : "no"} reference` };
+    return { short: pairs === null ? 2 : missed.length ? 1 : 0, price: pairs === null ? { ...price, listless: true } : price };
+  };
+  const attempt = (ms) => by(read(), ms, { short: 3, why: "too slow" }).catch((e) => ({ short: 3, why: e?.shortMessage ?? e?.name ?? "error" }));
+  let best = await attempt(TRY_MS);
+  if (best.short) {
+    await new Promise((resolve) => setTimeout(resolve, PAUSE_MS));
+    const second = await attempt(Math.min(TRY_MS, BOTH_MS - (Date.now() - began)));
+    if (second.short < best.short) best = second;
+  }
+  if (!best.price) console.error("stock paid:", s.symbol, best.why); // never the RPC's address
+  return best.price ?? null;
+}
+
 /**
  * The Stock Tokens among `addresses`, priced at a block: { stocks: Map(address -> { address, symbol, name, decimals, usd, from,
- * pools }), unread: Set(address) }. An address that isn't on Robinhood's list is in neither; one that may be, or whose price
+ * pools, listless? }), unread: Set(address) }. An address that isn't on Robinhood's list is in neither; one that may be, or whose price
  * couldn't be read, is in `unread`. Nothing is looked up when `of`, the token asked about, is a Stock Token itself: its pools against
  * others say nothing its own don't. Never throws.
  */
@@ -56,24 +92,18 @@ export async function stocksPaid(addresses, { of = null, block, ethPrice, client
   const out = { stocks: new Map(), unread: new Set() };
   if (!asked.length) return out;
   const known = await list().catch(() => null);
-  if (!known) return { ...out, unread: new Set(asked) };
+  if (!known) {
+    console.error("stock paid: no list of Stock Tokens");
+    return { ...out, unread: new Set(asked) };
+  }
   if (known.byAddress.has(of)) return out;
   const listed = asked.map((a) => known.byAddress.get(a)).filter(Boolean);
   for (const s of listed.slice(MAX_STOCKS)) out.unread.add(s.address);
   await Promise.all(
     listed.slice(0, MAX_STOCKS).map(async (s) => {
-      const token = { address: s.address, decimals: s.decimals ?? 18, block, launch: null };
-      const late = new Promise((resolve) => setTimeout(() => resolve(new Map()), REFERENCE_MS).unref?.());
-      try {
-        const [pairs, references] = await Promise.all([pairsOf(s.address), Promise.race([referencesOf([{ address: s.address, symbol: s.symbol }], { client }).catch(() => new Map()), late])]);
-        const pools = pairs === null ? [] : await readPools(token, poolsFrom(pairs, s.address, ethPrice).filter((p) => p.uniswap && p.version).slice(0, POOLS_READ), ethPrice, client);
-        const price = priceOf(pools, references.get(s.address)?.usd ?? null);
-        if (price) out.stocks.set(s.address, { address: s.address, symbol: s.symbol, name: s.name ?? null, decimals: token.decimals, ...price });
-        else out.unread.add(s.address);
-      } catch (e) {
-        console.error("stock paid:", e?.shortMessage ?? e?.name ?? "error"); // never the RPC's address
-        out.unread.add(s.address);
-      }
+      const price = await priceNow(s, { block, ethPrice, client, pairsOf, referencesOf });
+      if (price) out.stocks.set(s.address, { address: s.address, symbol: s.symbol, name: s.name ?? null, decimals: s.decimals ?? 18, ...price });
+      else out.unread.add(s.address);
     }),
   );
   return out;

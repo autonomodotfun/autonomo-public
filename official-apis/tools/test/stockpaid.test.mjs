@@ -11,8 +11,9 @@ import { createPublicClient, custom, defineChain, encodeAbiParameters, pad, toHe
 import { depthFor, describe, keyOf, leftOut, poolId, readPools, worthReading } from "../api/_depth.js";
 import { checkExit, checksOf, runSale, trySoldOn, withSoldOn } from "../api/_sellcheck.js";
 import { USDG, WETH } from "../api/_lib.js";
-import { allPools, ETH, paidIn } from "../api/_pools.js";
+import { allPools, ETH, paidIn, UNISWAP } from "../api/_pools.js";
 import { otherPairs, priceOf, soldOn, stocksPaid } from "../api/_stockpaid.js";
+import { setStockTokensForTest, stockTokens } from "../api/_stocks.js";
 
 const who = (n) => `0x${n.toString(16).padStart(40, "0")}`;
 const NVDA = "0xd0601ce157db5bdc3162bbac2a2c8af5320d9eec";
@@ -102,6 +103,53 @@ test("a Stock Token's price: its deepest pool near the reference; without one, t
   assert.deepEqual(got([p("odd", 200), p("a", 101), p("b", 99, 3_000), p("thin", 100, 1_999), p("empty", 100, 9_000, false)], 100), [101, ["a", "b"]]);
   assert.deepEqual([got([p("a", 109.9)], 100), got([p("a", 110.1)], 100)], [[109.9, ["a"]], [100, []]]);
   assert.deepEqual([got([p("a", 100), p("b", 101.9)], null), got([p("a", 100), p("b", 102.1)], null), got([p("a", 100)], null), got([], null)], [[100, ["a", "b"]], null, null, null]);
+});
+
+// NVDA's own pools, made up: v2 ones against USDG, at `price` and with `usdg` dollars to sell into. `down` says which can't be read this time.
+const made = (pools, down = () => false) => {
+  const pairs = pools.map(({ n, usdg }) => ({ dexId: "uniswap", labels: ["v2"], pairAddress: who(n), baseToken: { address: NVDA }, quoteToken: { address: USDG, symbol: "USDG" }, liquidity: { quote: usdg, usd: 2 * usdg } }));
+  const readContract = async ({ address, functionName }) => {
+    const p = pools.find((x) => who(x.n) === address);
+    if (down(p.n)) throw new Error("Too Many Requests");
+    return { factory: UNISWAP.v2Factory, token0: NVDA, token1: USDG, getReserves: [BigInt(Math.round((p.usdg / p.price) * 1e6)) * 10n ** 12n, BigInt(p.usdg) * 10n ** 6n] }[functionName];
+  };
+  return { pairsOf: async () => pairs, client: { readContract } };
+};
+const priced = async (o) => { const r = await stocksPaid([NVDA], { block: 1n, ethPrice: 2_000, ...stockDeps, referencesOf: async () => new Map([[NVDA, { usd: 100 }]]), ...o }); const s = r.stocks.get(NVDA); return s ? [Math.round(s.usd), s.pools.map((p) => Number(BigInt(p.id)))] : [...r.unread]; };
+
+test("one of a Stock Token's pools can't be read: the others say its price, once it was asked for a second time", async () => {
+  const pools = [{ n: 1, price: 101, usdg: 900_000 }, { n: 2, price: 100, usdg: 500_000 }, { n: 3, price: 99, usdg: 50_000 }];
+  assert.deepEqual(await priced(made(pools)), [101, [1, 2, 3]]);
+  assert.deepEqual(await priced(made(pools, (n) => n === 1)), [100, [2, 3]]);
+  // It answers the second time: nothing is missing.
+  let asked = 0;
+  assert.deepEqual(await priced(made(pools, (n) => n === 1 && asked++ < 1)), [101, [1, 2, 3]]);
+  // None of them can be read: the reference alone would say it can't be sold on, which nobody knows.
+  assert.deepEqual(await priced(made(pools, () => true)), [NVDA]);
+  // Without a reference, the one that couldn't be read may be the one that disagrees, unless it is smaller than the two that agree.
+  const none = { referencesOf: async () => new Map() };
+  assert.deepEqual([await priced({ ...made(pools, (n) => n === 1), ...none }), await priced({ ...made(pools, (n) => n === 3), ...none })], [[NVDA], [101, [1, 2]]]);
+});
+
+test("its pools can't be listed: tried twice, then priced by the reference and marked", async () => {
+  let asked = 0;
+  const { stocks } = await stocksPaid([NVDA], { block: 1n, ethPrice: 2_000, client: {}, ...stockDeps, pairsOf: async () => (asked++, null) });
+  assert.deepEqual([asked, stocks.get(NVDA).listless, stocks.get(NVDA).pools], [2, true, []]);
+});
+
+test("Robinhood's list, on a server that just started: everyone who asks at the same moment gets it", async (t) => {
+  const asset = { tokenSymbol: "NVDA", deployments: [{ chainId: 4663, contractAddress: NVDA }] };
+  let reads = 0;
+  let works = true;
+  t.mock.method(globalThis, "fetch", async () => { reads++; await new Promise((r) => setTimeout(r, 5)); if (!works) throw new Error("down"); return new Response(JSON.stringify({ assets: [asset] })); });
+  t.after(() => setStockTokensForTest(null));
+  setStockTokensForTest(null);
+  const all = await Promise.all([1, 2, 3].map(() => stockTokens()));
+  assert.deepEqual([all.map((l) => l?.byAddress.has(NVDA)), reads], [[true, true, true], 1]);
+  // It fails: said to all of them, and not asked again at once.
+  setStockTokensForTest(null);
+  works = false;
+  assert.deepEqual([await Promise.all([stockTokens(), stockTokens()]), await stockTokens(), reads], [[null, null], null, 2]);
 });
 
 test("what a token is traded against, its launch's own first; USDG, WETH, ETH and pools of other tokens left out", () => {

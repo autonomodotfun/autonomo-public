@@ -8,11 +8,14 @@
 // best and sells half of it in the one that quotes best for that, the two the costs come from, in one simulated block, from a wallet made up for
 // this answer and given the money for that block only. A new one each time: a fixed address in public code is one a hostile token could let
 // through. A pool that refuses is put aside and the others are tried (tradeOf). A token that fails in all of them is never ranked.
+//
+// Neither is one whose main pool wasn't read (mainMissed): the figures would be a side pool's. Whatever couldn't be read is asked for a second time
+// when there is time left, and what is still missing then is said in the row.
 
 import { randomBytes } from "node:crypto";
 import { decodeFunctionResult, encodeAbiParameters, keccak256, parseAbi, toFunctionSelector, toHex } from "viem";
 import { amountOf, ELIGIBILITY, leftOut, quoterFor, readToken, units } from "./_depth.js";
-import { balanceOf, marketFor } from "./_sellcheck.js";
+import { balanceOf, marketFor, skippedText } from "./_sellcheck.js";
 import { CHAINS, codeClient, erc20, ethUsd, USDG } from "./_lib.js";
 import { APPROVALS, buyCalls, saleCalls, takesEth } from "./_orders.js";
 import { dayTotals, ETH, fetchPairs } from "./_pools.js";
@@ -27,7 +30,8 @@ export const MIN_USD = 1;
 export const MAX_USD = 10_000;
 const STOCK_POOLS = 4;
 const POOLS_EACH = 4; // of each token's Uniswap pools, the largest first; the pool it was launched in is always added
-const TOKEN_MS = 17_000; // for one token, all of it: the gateway waits 25 s
+const TOKEN_MS = 17_000; // for one token, all of it, a second try included: the gateway waits 25 s
+const AGAIN_MS = 6_000; // a second try needs this much of it
 const RUN_MS = 6_000;
 const ROUNDS = 3; // pools that refuse and are put aside, before the token is said to refuse
 const MORE_MS = 8_000; // no further round is begun after this
@@ -174,10 +178,33 @@ export async function tradeOf({ pools, usd, quotes, run, now = Date.now, began =
   return { ...first, refused: [] };
 }
 
-/** What stands out in one token, for an agent that reads the row and nothing else. Pure. */
-export function flagsOf({ usd, test, kept, backUsd, disagree, missed, symbol, refused = [], main = null, paid }) {
+/**
+ * The token's main pool, when it isn't among those read: { id, symbol, dex }, or null. Over half of the day's trading is then in pools that
+ * weren't read, and one of them holds more to sell into than all of those read together. Trading alone isn't enough: on Dec 27, 2026 94% of PONS's was
+ * in other DEXs' pools, and those read held $890,000. Neither is the size a pool is listed with, which counts the token itself. What an unread pool
+ * holds is valued at DexScreener's own prices and only to tell which is larger: no figure in the answer comes from it. The pool a token was launched
+ * in counts as larger when it couldn't be read and nobody lists it. Pure.
+ */
+export function mainMissed({ pairs, address, pools, missed, skipped = [], launchPair = null }) {
+  const ids = new Set(pools.map((p) => p.id));
+  const own = (pairs ?? []).filter((p) => low(p.baseToken?.address) === address);
+  if (launchPair && skipped.some((s) => s.quote === launchPair) && !own.some((p) => low(p.quoteToken?.address) === launchPair)) return { id: null, symbol: null, dex: null };
+  if (!(missed?.share > MISSED_WARN)) return null;
+  // DexScreener gives a price in dollars and one in the paired token: the first over the second is what the paired token is worth to it.
+  const held = (p) => { const x = (p.liquidity?.quote ?? 0) * (Number(p.priceUsd) / Number(p.priceNative)); return Number.isFinite(x) ? x : 0; };
+  const [top] = own.filter((p) => !ids.has(low(p.pairAddress))).sort((a, b) => held(b) - held(a));
+  const read = pools.reduce((s, p) => s + (p.exitLiquidityUsd ?? 0), 0);
+  return top && held(top) > read ? { id: low(top.pairAddress), symbol: top.quoteToken?.symbol ?? null, dex: top.dexId ?? null } : null;
+}
+
+/** What stands out in one token, for an agent that reads the row and nothing else. `lost` is its main pool when that wasn't read (mainMissed), and
+ * `filled` whether any pool read here takes the buy. Pure. */
+export function flagsOf({ usd, test, kept, backUsd, disagree, missed, symbol, refused = [], main = null, paid, lost = null, skipped = [], unlisted = false, filled = true }) {
   const out = [];
   const add = (code, text) => out.push({ code, text });
+  const sayLost = () => add("main_pool_unread", `Its main pool wasn't read here${lost.id ? ` (${[lost.id, lost.symbol && `paid in ${lost.symbol}`, lost.dex && `on ${lost.dex}`].filter(Boolean).join(", ")})` : ""}${missed?.share > MISSED_WARN ? `, and ${Math.round(missed.share * 100)}% of its trading today is in pools that weren't` : ""}. The figures here are from its smaller pools, so it isn't ranked: a trade can cost far less in the main one. Trade Check also asks KyberSwap, which may go through it.`);
+  // No pool read here is large enough for the buy: that says nothing about the token when its main pool is another one.
+  if (lost && !filled) sayLost();
   if (test.status === "refused") add("cant_sell", `A wallet that buys ${symbol} can't sell it back here. ${test.reason}`);
   if (test.status === "buy_refused") add("cant_buy", `It can't be bought here for this much. ${test.reason}`);
   if (test.status === "unknown") add("sell_untested", `Whether it can be sold wasn't shown. ${test.reason}`);
@@ -190,9 +217,12 @@ export function flagsOf({ usd, test, kept, backUsd, disagree, missed, symbol, re
   // Another pool gives the money back, and the largest one doesn't even quote a sale.
   if (main && !paid.has(main) && !refused.some((r) => r.pool === main) && (backUsd ?? 0) >= usd * OWN_MONEY) add("main_pool_refuses", "Its largest pool takes no sale of this size: only its other pools do.");
   // Under half back, and not for lack of money in the pools: the token's own tax.
+  if (lost && filled) sayLost();
   if (backUsd !== null && backUsd < usd * OWN_MONEY && backUsd >= usd * OWN_MONEY * kept.buy * kept.sell) add("heavy_tax", "The token's own tax is why over half of the money is lost in a buy and a sale.");
-  else if ((backUsd ?? 0) < usd * OWN_MONEY) add("no_exit_money", `There is little or no money to sell into for this size: what $${usd} buys would bring back ${backUsd ? `about $${round(backUsd)}` : "nothing"} from what the pools hold now. That is usual in the first minutes of a launch, and a bad sign later.`);
-  if (missed?.share > MISSED_WARN) add("other_pools", `${Math.round(missed.share * 100)}% of its trading today is in pools that weren't read here${missed.dexes.length ? ` (${missed.dexes.join(", ")})` : ""}, so it may cost less elsewhere.`);
+  else if ((backUsd ?? 0) < usd * OWN_MONEY) add("no_exit_money", `There is little or no money to sell into for this size: what $${usd} buys would bring back ${backUsd ? `about $${round(backUsd)}` : "nothing"} from what ${lost ? "the pools read here hold now." : "the pools hold now. That is usual in the first minutes of a launch, and a bad sign later."}`);
+  if (skipped.length) add("stock_pool_skipped", skippedText(skipped));
+  if (unlisted) add("pools_not_listed", "DexScreener didn't answer, so only the pool it was launched in was read.");
+  if (missed?.share > MISSED_WARN && !lost) add("other_pools", `${Math.round(missed.share * 100)}% of its trading today is in pools that weren't read here${missed.dexes.length ? ` (${missed.dexes.join(", ")})` : ""}, so it may cost less elsewhere.`);
   if (disagree) add("pools_disagree", "Its largest pools show prices more than 2% apart, so its price is uncertain.");
   return out;
 }
@@ -223,9 +253,9 @@ async function rowFor(address, { usd, block, ethPrice, client, pairsOf, paidOf, 
   ]);
   if (!token) return { token: address, status: "not_found", message: "No token found at this address on Robinhood Chain." };
   const who = { token: address, symbol: token.symbol, name: token.name };
-  const market = await marketFor(token, { pairs, ethPrice, client, stockDeps, most: POOLS_EACH, paidOf });
+  const market = await marketFor(token, { pairs, ethPrice, client, stockDeps, most: POOLS_EACH, paidOf, partial: true });
   if (market.refusal) return { ...who, status: market.refusal.status === 404 ? "no_pool" : "unread", message: market.refusal.body.message };
-  const { listed, stocks } = market;
+  const { listed, stocks, skipped } = market;
   // A pool paid in a Stock Token takes a purchase first and a sale last: both are counted.
   const through = new Map(await Promise.all([...new Set(market.pools.map((p) => p.quote))].filter((q) => stocks.has(q)).map(async (q) => {
     const [amount, [on]] = await Promise.all([stockFor(stocks.get(q), usd, { block, client }), soldOn(stocks.get(q), [usd], { block, client })]);
@@ -248,6 +278,7 @@ async function rowFor(address, { usd, block, ethPrice, client, pairsOf, paidOf, 
   const backUsd = less(inTheEnd(back, thenBack), kept.buy * kept.sell);
   const day = dayTotals(pairs, address);
   const largest = (pairs ?? []).filter((p) => low(p.baseToken?.address) === address).sort((a, b) => (b.liquidity?.usd ?? 0) - (a.liquidity?.usd ?? 0))[0];
+  const missed = leftOut(listed, market.pools);
   // The money of a pool that takes no sale of this size isn't there for a seller.
   const exits = pools.filter((p) => p.active && paid.has(p)).map((p) => p.exitLiquidityUsd);
   const row = {
@@ -263,8 +294,9 @@ async function rowFor(address, { usd, block, ethPrice, client, pairsOf, paidOf, 
     money_to_sell_into_usd: exits.length && exits.every((x) => x === null || x === undefined) ? null : round(exits.reduce((s, x) => s + (x ?? 0), 0), 0),
     ...(paidIn ? { traded_against: paidIn.symbol } : {}),
     flags: flagsOf({
-      usd, test, kept, backUsd, symbol: token.symbol ?? "it", missed: leftOut(listed, market.pools),
+      usd, test, kept, backUsd, symbol: token.symbol ?? "it", missed, skipped, unlisted: pairs === null, filled: !!buy,
       disagree: apart(pools), refused, main: market.pools[0], paid,
+      lost: mainMissed({ pairs, address, pools: market.pools, missed, skipped, launchPair: low(token.launch?.pairToken) || null }),
     }),
     reported_24h: { volume_usd: round(day.volumeUsd, 0), buys: day.buys, sells: day.sells, price_change_pct: round(Number(largest?.priceChange?.h24 ?? NaN)) },
   };
@@ -273,6 +305,9 @@ async function rowFor(address, { usd, block, ethPrice, client, pairsOf, paidOf, 
 }
 
 const untested = new WeakSet(); // the rows whose sell test the simulator didn't run
+
+/** How much of a row is missing because something didn't answer: 3 all of it, 2 the sell test, 1 some of its pools, 0 nothing. */
+const missingIn = (row) => (row.status === "unread" ? 3 : untested.has(row) ? 2 : (row.flags ?? []).some((f) => f.code === "stock_pool_skipped" || f.code === "pools_not_listed") ? 1 : 0);
 
 const listOf = ({ list = stockTokens }) => within(list().catch(() => null), LIST_MS, null);
 
@@ -291,7 +326,7 @@ async function sellOn(sale, stocks, { block, client }) {
 export function orderOf(rows) {
   const why = (r) => {
     if (r.status !== "ok") return r.status;
-    const bad = r.flags.find((f) => ["cant_sell", "cant_buy", "sell_untested", "main_pool_refuses", "heavy_tax", "no_exit_money"].includes(f.code));
+    const bad = r.flags.find((f) => ["cant_sell", "cant_buy", "sell_untested", "main_pool_refuses", "main_pool_unread", "heavy_tax", "no_exit_money"].includes(f.code));
     return bad?.code ?? (r.round_trip_loss_pct === null ? "no_quote" : null);
   };
   const fine = rows.filter((r) => why(r) === null);
@@ -303,18 +338,30 @@ export function orderOf(rows) {
   };
 }
 
-/** Each Stock Token priced once for the whole answer, however many tokens are traded against it. Same shape as stocksPaid's. */
-export function sharedPrices(paidOf = stocksPaid) {
+/** Asks once for each key and shares the answer, for as long as it is a `good` one: after one that isn't, or a failure, the next to ask asks again. */
+function onceEach(ask, good) {
   const asked = new Map();
+  return (key, ...rest) => {
+    if (!asked.has(key)) {
+      const answer = Promise.resolve(ask(key, ...rest));
+      const drop = () => asked.get(key) === answer && asked.delete(key);
+      asked.set(key, answer);
+      answer.then((r) => good(r) || drop(), drop);
+    }
+    return asked.get(key);
+  };
+}
+
+/** Each Stock Token priced once for the whole answer, however many tokens are traded against it. Same shape as stocksPaid's. A price that
+ * couldn't be had isn't kept: a token tried a second time asks for it again. */
+export function sharedPrices(paidOf = stocksPaid) {
+  const priced = onceEach((a, options) => paidOf([a], { ...options, of: null }), (r) => !r.unread.size && ![...r.stocks.values()].some((s) => s.listless));
   return async (addresses, options) => {
     const out = { stocks: new Map(), unread: new Set() };
-    const each = [...new Set(addresses)].map((a) => {
-      if (a === options.of) return null;
-      if (!asked.has(a)) asked.set(a, paidOf([a], { ...options, of: null }));
-      return asked.get(a);
-    });
-    const known = options.list ? await options.list().catch(() => null) : null;
+    if (!addresses.length) return out;
+    const known = await (options.list ?? stockTokens)().catch(() => null);
     if (known?.byAddress.has(options.of)) return out; // a Stock Token's own pools against others aren't followed
+    const each = [...new Set(addresses)].map((a) => (a === options.of ? null : priced(a, options)));
     for (const r of await Promise.all(each)) {
       if (!r) continue;
       for (const [a, s] of r.stocks) out.stocks.set(a, s);
@@ -329,13 +376,23 @@ export async function compareTokens(tokens, usd = DEFAULT_USD, deps = {}) {
   const { client = codeClient(CHAINS.robinhood), pairsOf = fetchPairs, ethPriceOf = ethUsd, stockDeps = {}, wallet = null } = deps;
   const [block, ethPrice] = await Promise.all([client.getBlockNumber(), ethPriceOf().catch(() => null)]);
   if (!ethPrice) return { status: 503, body: { error: "source_unavailable", message: "Couldn't read the ETH price right now. Try again in a moment." } };
-  const pairs = new Map();
-  const once = (a) => pairs.get(a) ?? (pairs.set(a, pairsOf(a)), pairs.get(a));
+  const once = onceEach(pairsOf, (r) => r !== null);
   const paidOf = sharedPrices();
   const unread = (token, message) => ({ token, status: "unread", message });
+  const began = Date.now();
+  const row = (token) => {
+    const left = TOKEN_MS - (Date.now() - began);
+    return within(rowFor(token, { usd, block, ethPrice, client, pairsOf: once, paidOf, stockDeps: { ...stockDeps, pairsOf: once }, wallet }).catch((e) => (quiet("one token", e), unread(token, "This token couldn't be read right now."))), left, unread(token, "This token took too long to read."));
+  };
   // The block's time is asked for now, not once the work is done.
-  const [{ timestamp }, ...rows] = await Promise.all([client.getBlock({ blockNumber: block }), ...tokens.map((token) =>
-    within(rowFor(token, { usd, block, ethPrice, client, pairsOf: once, paidOf, stockDeps: { ...stockDeps, pairsOf: once }, wallet }).catch((e) => (quiet("one token", e), unread(token, "This token couldn't be read right now."))), TOKEN_MS, unread(token, "This token took too long to read.")))]);
+  const [{ timestamp }, ...first] = await Promise.all([client.getBlock({ blockNumber: block }), ...tokens.map(row)]);
+  // Those with something missing, once more: ten tokens at a time are what a node refuses, one or two it doesn't.
+  const enough = TOKEN_MS - (Date.now() - began) >= AGAIN_MS;
+  const rows = await Promise.all(first.map(async (r) => {
+    if (!enough || !missingIn(r)) return r;
+    const second = await row(r.token);
+    return missingIn(second) < missingIn(r) ? second : r;
+  }));
   const ok = rows.filter((r) => r.status === "ok");
   const missed = rows.filter((r) => r.status === "unread");
   // An answer with most of it missing isn't one to pay for.
@@ -353,7 +410,7 @@ export async function compareTokens(tokens, usd = DEFAULT_USD, deps = {}) {
       note:
         `Every token at the same block, each quoted alone in its best pool for $${usd}, fees included. Where a pool is paid in a Stock Token (traded_against), buying it first and selling it last are counted too. cost_pct is against the token's price in its largest pool, so it can be below zero where another pool is cheaper. round_trip_loss_pct sells into the money that is there before the buy. ` +
         "The sell test buys and sells back in a simulator from a new wallet: it shows the token can be sold now, not that it will stay so, and a hostile token can tell a simulation from a real trade. " +
-        "The orders are about cost and size only: they don't say which token to buy. money_to_sell_into_usd and reported_24h come from DexScreener for most pools and aren't checked: bots can inflate a volume. A pool that takes no sale of this size isn't counted in money_to_sell_into_usd.",
+        "The orders are about cost and size only: they don't say which token to buy. money_to_sell_into_usd and reported_24h come from DexScreener for most pools and aren't checked: bots can inflate a volume. A pool that takes no sale of this size isn't counted in money_to_sell_into_usd. A token whose main pool wasn't read is in not_ranked as main_pool_unread, with the figures of its smaller pools.",
       ...(rows.some((r) => r.traded_against) ? { eligibility: ELIGIBILITY } : {}),
       disclaimer: "Data, not financial advice.",
     },

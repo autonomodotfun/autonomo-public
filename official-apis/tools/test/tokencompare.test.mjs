@@ -8,9 +8,10 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { createPublicClient, custom, defineChain, toFunctionSelector, toHex } from "viem";
-import { apart, balanceSlot, compareTokens, flagsOf, inTheEnd, keptBy, MAX_TOKENS, orderOf, quoteAll, sellTest, sharedPrices, stockFor, tradeOf } from "../api/_tokencompare.js";
+import { apart, balanceSlot, compareTokens, flagsOf, inTheEnd, keptBy, mainMissed, MAX_TOKENS, orderOf, quoteAll, sellTest, sharedPrices, stockFor, tradeOf } from "../api/_tokencompare.js";
 import { USDG, WETH } from "../api/_lib.js";
-import { ETH } from "../api/_pools.js";
+import { ETH, UNISWAP } from "../api/_pools.js";
+import { marketFor, skippedFor, skippedText } from "../api/_sellcheck.js";
 import { readReferences } from "../api/_smstocks.js";
 import handler, { compareAsked } from "../api/token-compare.js";
 
@@ -124,6 +125,18 @@ test("one that can't be read doesn't sink the others", async () => {
   assert.deepEqual(body.tokens.map((r) => r.status), ["ok", "ok", "ok", body.tokens[3].status]);
   assert.ok(["unread", "not_found"].includes(body.tokens[3].status) && body.tokens[3].message);
   assert.equal(body.order.not_ranked.length, 3);
+});
+
+test("what didn't answer is asked for a second time in the same call: a list, a chain read or a sell test", async () => {
+  // Each fails once, for one token, then answers.
+  const once = (bad) => { let left = 1; return (m, r, p) => (left && bad(m, JSON.stringify(p ?? [])) ? (left--, { error: { code: -32005, message: "Too Many Requests" } }) : r); };
+  let lists = 0;
+  for (const o of [
+    { pairsOf: async (a) => { if (a === NORMAL && lists++ === 0) throw new Error("down"); return REC.lists[a] ?? []; } },
+    { client: replay(once((m, p) => m === "eth_call" && p.includes(NORMAL.slice(2)))) },
+    { client: replay(once((m, p) => m === "eth_simulateV1" && p.includes(NORMAL.slice(2)))) },
+  ]) assert.deepEqual((await compareTokens(REC.tokens, REC.usd, deps(o))).body.tokens, REC.rows.three);
+  assert.equal(lists, 2);
 });
 
 test("half of it missing, no ETH price, or nothing to compare: not charged", async () => {
@@ -350,11 +363,54 @@ test("the flags, one by one", () => {
   assert.match(flagsOf({ ...good, kept: { buy: 0.95, sell: 0.9 } })[0].text, /about 5% when it is bought, and about 10% when it is sold/);
 });
 
+const listed = (id, { quote = WETH, symbol = "WETH", dex = "uniswap", side = 0, usd = 2_000, vol = 0 }) => ({ dexId: dex, pairAddress: id, baseToken: { address: NORMAL }, quoteToken: { address: quote, symbol }, priceUsd: String(usd / 1_000), priceNative: "0.001", liquidity: { quote: side, usd: 1e9 }, volume: { h24: vol } });
+test("the main pool, when it isn't among those read", () => {
+  const pools = [{ id: "a", exitLiquidityUsd: 20_000 }, { id: "b", exitLiquidityUsd: 15_000 }];
+  const ask = (side, share, o = {}) => mainMissed({ pairs: [listed("a", { side: 10 }), listed("B", { side: 7.5 }), listed("OTHER", { quote: who(7), symbol: "AI", usd: 0.5, side, dex: "up" })], address: NORMAL, pools, missed: { share }, ...o });
+  assert.deepEqual(ask(80_000, 0.9), { id: "other", symbol: "AI", dex: "up" }); // $40,000 against the $35,000 read
+  // Mostly traded elsewhere, and more money here: PONS. Or larger, and hardly traded. Or listed as worth a billion, with nothing to sell into.
+  assert.deepEqual([ask(60_000, 0.9), ask(80_000, 0.5), ask(0, 0.9)], [null, null, null]);
+  // The pool it was launched in couldn't be priced, and nobody lists it.
+  const skipped = [{ quote: NVDA, symbol: null, share: null }];
+  assert.deepEqual([ask(0, 0, { skipped, launchPair: NVDA })?.id, ask(0, 0, { skipped, launchPair: who(7) }), ask(0, 0, { launchPair: NVDA })], [null, null, null]);
+  assert.ok(ask(0, 0, { skipped, launchPair: NVDA }));
+});
+
+test("a side pool's figures are said to be that, and what was skipped is always told", () => {
+  const lost = { id: "0xmain", symbol: "AI", dex: "uniswap" };
+  const found = (o) => flagsOf({ ...good, ...o }).map((f) => f.code);
+  const missed = { share: 0.99, dexes: ["uniswap"] };
+  assert.deepEqual([found({ lost, missed }), found({ lost, missed, backUsd: 5 }), found({ lost, missed, backUsd: null, filled: false, test: { status: "buy_refused", reason: "x" } })], [["main_pool_unread"], ["main_pool_unread", "no_exit_money"], ["main_pool_unread", "cant_buy", "no_exit_money"]]);
+  // The token refusing comes first, and a thin side pool isn't taken for a dying token.
+  assert.deepEqual(found({ lost, missed, test: { status: "refused", reason: "x" } }), ["cant_sell", "main_pool_unread"]);
+  assert.match(flagsOf({ ...good, lost, missed })[0].text, /0xmain, paid in AI, on uniswap\), and 99% of its trading/);
+  assert.doesNotMatch(flagsOf({ ...good, lost, missed, backUsd: 5 })[1].text, /bad sign/);
+  assert.deepEqual([found({ skipped: [{ symbol: "NVDA", share: 0.05 }] }), found({ unlisted: true })], [["stock_pool_skipped"], ["pools_not_listed"]]);
+  const all = [{ quote: NVDA, quoteSymbol: "NVDA", volume24hUsd: 25 }, { quote: USDG, quoteSymbol: "USDG", volume24hUsd: 75 }];
+  assert.deepEqual([skippedFor(new Set([NVDA]), all), skippedFor(new Set([NVDA]), []), skippedFor(new Set(), all)], [[{ quote: NVDA, symbol: "NVDA", share: 0.25 }], [{ quote: NVDA, symbol: null, share: null }], []]);
+  assert.match(skippedText(skippedFor(new Set([NVDA]), all)), /paid in NVDA weren't read.* 25% of its trading today/);
+  assert.match(skippedText(skippedFor(new Set([NVDA]), [])), /the Stock Token it was launched against/);
+});
+
+test("the pool it was launched in can't be priced: a row of its other pools here, no answer from Sell Check", async () => {
+  const id = who(0x21);
+  const token = { address: NORMAL, decimals: 18, symbol: "T", block: 1n, launch: { pairToken: NVDA, phase: 2, poolFee: 0, tickSpacing: 1 } };
+  const pairs = [{ ...listed(id, { quote: USDG, symbol: "USDG", side: 5_000, vol: 10 }), labels: ["v2"] }, { ...listed(who(0x22), { quote: NVDA, symbol: "NVDA", side: 9, vol: 90 }), labels: ["v2"] }];
+  const client = { readContract: async ({ functionName }) => ({ factory: UNISWAP.v2Factory, token0: NORMAL, token1: USDG, getReserves: [10n ** 24n, 5_000n * 10n ** 6n] })[functionName] };
+  const ask = (o, paidOf = async () => ({ stocks: new Map(), unread: new Set([NVDA]) })) => marketFor(token, { pairs, ethPrice: 2_000, client, paidOf, ...o });
+  const row = await ask({ partial: true });
+  assert.deepEqual([row.pools.map((p) => p.id), row.skipped], [[id], [{ quote: NVDA, symbol: "NVDA", share: 0.9 }]]);
+  assert.equal((await ask({})).refusal.status, 503);
+  // Priced by its reference, with its own pools never listed: what it can be bought and sold for isn't known, so it isn't used either.
+  const listless = async () => ({ stocks: new Map([[NVDA, { symbol: "NVDA", usd: 100, decimals: 18, pools: [], listless: true }]]), unread: new Set() });
+  assert.deepEqual((await ask({ partial: true }, listless)).skipped.map((s) => s.symbol), ["NVDA"]);
+});
+
 test("the orders: only what can be bought, sold and got out of", () => {
   const row = (token, round_trip_loss_pct, money, flags = [], status = "ok") => ({ token, symbol: token, status, round_trip_loss_pct, money_to_sell_into_usd: money, flags: flags.map((code) => ({ code })) });
-  const o = orderOf([row("a", 5, 100), row("b", -1, null), row("c", 2, 900, ["other_pools", "token_tax", "pools_disagree"]), row("d", 0, 9e9, ["cant_sell"]), row("e", 0, 9e9, ["cant_buy"]), row("f", 0, 9e9, ["sell_untested"]), row("g", 0, 9e9, ["other_pools", "no_exit_money"]), row("h", null, 9e9), { token: "i", status: "no_pool" }, row("j", 0, 9e9, ["main_pool_refuses"]), row("k", 0, 9e9, ["token_tax", "heavy_tax"]), row("l", 9, 1, ["pool_left_out"])]);
-  assert.deepEqual([o.cheapest_round_trip.map((x) => x.token), o.most_money_to_sell_into.map((x) => x.token)], [["b", "c", "a", "l"], ["c", "a", "l"]]);
-  assert.deepEqual(o.not_ranked.map((x) => x.why), ["cant_sell", "cant_buy", "sell_untested", "no_exit_money", "no_quote", "no_pool", "main_pool_refuses", "heavy_tax"]);
+  const o = orderOf([row("a", 5, 100), row("b", -1, null), row("c", 2, 900, ["other_pools", "token_tax", "pools_disagree"]), row("d", 0, 9e9, ["cant_sell"]), row("e", 0, 9e9, ["cant_buy"]), row("f", 0, 9e9, ["sell_untested"]), row("g", 0, 9e9, ["other_pools", "no_exit_money"]), row("h", null, 9e9), { token: "i", status: "no_pool" }, row("j", 0, 9e9, ["main_pool_refuses"]), row("k", 0, 9e9, ["token_tax", "heavy_tax"]), row("l", 9, 1, ["pool_left_out"]), row("m", 0, 9e9, ["main_pool_unread", "no_exit_money"]), row("n", 8, 2, ["stock_pool_skipped"])]);
+  assert.deepEqual([o.cheapest_round_trip.map((x) => x.token), o.most_money_to_sell_into.map((x) => x.token)], [["b", "c", "a", "n", "l"], ["c", "a", "n", "l"]]);
+  assert.deepEqual(o.not_ranked.map((x) => x.why), ["cant_sell", "cant_buy", "sell_untested", "no_exit_money", "no_quote", "no_pool", "main_pool_refuses", "heavy_tax", "main_pool_unread"]);
 });
 
 test("a Stock Token is priced once for all the tokens traded against it", async () => {
@@ -364,6 +420,9 @@ test("a Stock Token is priced once for all the tokens traded against it", async 
   const [x, y, own] = [await paidOf([NVDA], { of: who(1), list }), await paidOf([NVDA, who(9)], { of: who(2), list }), await paidOf([who(9)], { of: NVDA, list })];
   assert.deepEqual([n, x.stocks.get(NVDA).symbol, y.stocks.size, [...y.unread]], [2, "NVDA", 1, [who(9)]]);
   assert.deepEqual([own.stocks.size, own.unread.size], [0, 0]); // a Stock Token's own pools against others aren't followed
+  // A price that couldn't be had isn't kept: the next to ask gets a new try, and those asking together share one.
+  await Promise.all([paidOf([who(9)], { of: who(1), list }), paidOf([who(9)], { of: who(2), list })]);
+  assert.equal(n, 3);
 });
 
 // ---------------------------------------------------------------- the question

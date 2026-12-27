@@ -841,6 +841,7 @@ export function answerFrom(data: unknown): string {
     if (Array.isArray(d.tokens) && Array.isArray(d.order?.cheapest_round_trip)) {
       const test: Record<string, string> = { ok: "can be sold again", refused: "takes a buy and refuses the sale", buy_refused: "refuses the buy" };
       const nameOf = (t: Record<string, any>) => (t.symbol ? `$${t.symbol}` : `${String(t.token).slice(0, 8)}…`);
+      const flagged = (t: Record<string, any>, code: string) => Array.isArray(t.flags) && t.flags.some((f: Record<string, any>) => f?.code === code);
       const lines = d.tokens.map((t: Record<string, any>) =>
         t.status === "ok" || typeof t.price_usd === "number"
           ? `• ${nameOf(t)}: ${[
@@ -848,6 +849,7 @@ export function answerFrom(data: unknown): string {
               typeof t.round_trip_loss_pct === "number" ? `a round trip loses ${t.round_trip_loss_pct}%` : "",
               typeof t.money_to_sell_into_usd === "number" ? `${compactUsd(t.money_to_sell_into_usd)} to sell into` : "",
               test[String(t.sell_test)] ?? "sell test: no answer",
+              flagged(t, "main_pool_unread") ? "its main pool wasn't read, so these are a smaller pool's figures" : flagged(t, "stock_pool_skipped") ? "some of its pools couldn't be read just now" : "",
             ].filter(Boolean).join(" · ")}`
           : `• ${nameOf(t)}: ${t.status === "not_found" ? "no pool found" : "couldn't be read just now"}`,
       );

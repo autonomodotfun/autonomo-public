@@ -373,15 +373,33 @@ export function withSoldOn(row, sold, tokenWorthUsd) {
   return { ...row, sold_on: { receives_usd: sold.receives_usd, in: sold.in, pool: sold.pool }, lost_in_all_pct: round(Math.max(0, (1 - sold.receives_usd / tokenWorthUsd) * 100), 2) };
 }
 
+/** The pools left out because what they're paid in couldn't be priced, one for each such token: [{ quote, symbol, share }], `share` being their
+ * part of the day's trading, null when no pool lists one, and `symbol` null when no pool names it. Pure. */
+export function skippedFor(unread, listed) {
+  const day = listed.reduce((s, p) => s + (p.volume24hUsd ?? 0), 0);
+  return [...unread].map((quote) => {
+    const own = listed.filter((p) => p.quote === quote);
+    return { quote, symbol: own.find((p) => p.quoteSymbol)?.quoteSymbol ?? null, share: day > 0 && own.length ? own.reduce((s, p) => s + (p.volume24hUsd ?? 0), 0) / day : null };
+  });
+}
+
+/** The same in words, or "". Pure. */
+export const skippedText = (skipped) => skipped.map(({ symbol, share }) => `Its pools paid in ${symbol ?? "the Stock Token it was launched against"} weren't read: the price of ${symbol ?? "that one"} couldn't be had right now.${share === null ? "" : ` They have ${Math.round(share * 100)}% of its trading today.`}`).join(" ");
+
 /**
- * A token's pools that can be quoted, deepest first, with the Stock Tokens some of them pay in: { pools, listed, stocks }, or { refusal },
- * the answer to give when there is nothing to quote. `pairs` is what DexScreener lists, null when it didn't answer. `most` is how many of the
- * listed Uniswap pools are read, the largest first, and `paidOf` prices the Stock Tokens: Token Compare (_tokencompare.js) shares one between its tokens.
+ * A token's pools that can be quoted, deepest first, with the Stock Tokens some of them pay in: { pools, listed, stocks, skipped }, or { refusal },
+ * the answer to give when there is nothing to quote. `skipped` (skippedFor) are the Stock Tokens whose price couldn't be had, so whose pools aren't in
+ * `pools`: always to be told. `pairs` is what DexScreener lists, null when it didn't answer. `most` is how many of the listed Uniswap pools are read,
+ * the largest first, and `paidOf` prices the Stock Tokens. `partial` is for Token Compare (_tokencompare.js), where one token is a row among others: the
+ * other pools are then quoted when the one it was launched in can't be, and a Stock Token whose own pools weren't listed counts as not priced.
  */
-export async function marketFor(token, { pairs, ethPrice, client, stockDeps = {}, most = POOLS_READ, paidOf = stocksPaid }) {
+export async function marketFor(token, { pairs, ethPrice, client, stockDeps = {}, most = POOLS_READ, paidOf = stocksPaid, partial = false }) {
   const no = (refusal) => ({ refusal });
   if (pairs === null && !token.launch) return no(unavailable("Couldn't read this token's pools right now. Try again in a moment."));
-  const { stocks, unread } = await paidOf(otherPairs(token, pairs), { of: token.address, block: token.block, ethPrice, client, ...stockDeps });
+  const priced = await paidOf(otherPairs(token, pairs), { of: token.address, block: token.block, ethPrice, client, ...stockDeps });
+  const lost = partial ? [...priced.stocks].filter(([, s]) => s.listless).map(([a]) => a) : [];
+  const unread = new Set([...priced.unread, ...lost]);
+  const stocks = lost.length ? new Map([...priced.stocks].filter(([a]) => !unread.has(a))) : priced.stocks;
   const listed = pairs === null ? [] : allPools(pairs, token.address, ethPrice, stocks);
   // Without the ETH price, a pool against ETH can't be valued: a failed read, not a token without pools.
   if (ethPrice === null && (token.launch || allPools(pairs, token.address, 1).some((x) => x.quote !== USDG && x.exitLiquidityUsd !== null))) return no(unavailable("Couldn't read the ETH price right now. Try again in a moment."));
@@ -389,12 +407,12 @@ export async function marketFor(token, { pairs, ethPrice, client, stockDeps = {}
   const best = worthReading(listed, ethPrice, stocks).filter((x) => x.uniswap && x.version).sort((a, b) => rankOf(b) - rankOf(a)).slice(0, most);
   const pools = await readPools(token, best, ethPrice, client, stocks);
   // The pool it was launched in can't be left out without a word: the others would look like all there is.
-  if (unread.has(low(token.launch?.pairToken)) || (!pools.length && unread.size)) return no(unavailable("Couldn't price the Stock Token this token is traded against right now. Try again in a moment."));
+  if ((!partial && unread.has(low(token.launch?.pairToken))) || (!pools.length && unread.size)) return no(unavailable("Couldn't price the Stock Token this token is traded against right now. Try again in a moment."));
   if (!pools.length) {
     const other = otherPairs(token, pairs).length > 0;
     return no(refuse(404, "no_pool", `${token.symbol ?? "This token"} ${other ? "is only traded against a token that isn't USDG, WETH, ETH or one of Robinhood's Stock Tokens, so what a trade is worth can't be read here" : "has no Uniswap pool or launch curve against USDG, WETH, ETH or a Robinhood Stock Token that can be quoted"}.`));
   }
-  return { pools, listed, stocks };
+  return { pools, listed, stocks, skipped: skippedFor(unread, listed) };
 }
 
 /** Reads and answers for one sale: { status, body }. `asked`: { wallet, pct, amount (a decimal text, or null), maxCostPct }. The
@@ -414,7 +432,7 @@ export async function checkExit(address, { wallet, pct = 100, amount = null, max
 
   const market = await marketFor(token, { pairs, ethPrice, client, stockDeps });
   if (market.refusal) return market.refusal;
-  const { stocks, listed, pools } = market;
+  const { stocks, listed, pools, skipped } = market;
   if (amountOf(raw, token.decimals) * pools[0].priceUsd < MIN_WORTH_USD) return refuse(400, "nothing_to_sell", "At the current price that is worth less than a cent.");
 
   const beside = Promise.resolve(alongside({ token, amount: raw, pools, ethPrice })).catch(() => null);
@@ -477,7 +495,7 @@ export async function checkExit(address, { wallet, pct = 100, amount = null, max
   const got = sale.status === "ok" ? amountOf(sale.received, sale.pool.quoteDecimals) : null;
   return {
     status: 200,
-    work: { token, amount: raw, tried, pools: m.quoted, price: m.price, asks: whole.asks, taken, sale, stock, onward, ethPrice, request, beside },
+    work: { token, amount: raw, tried, pools: m.quoted, skipped, price: m.price, asks: whole.asks, taken, sale, stock, onward, ethPrice, request, beside },
     body: {
       token: { address, symbol: token.symbol, name: token.name, decimals: token.decimals },
       chain: "robinhood", block: Number(token.block), as_of: iso(token.blockTime),
@@ -497,7 +515,8 @@ export async function checkExit(address, { wallet, pct = 100, amount = null, max
       next: { api: "safe-swap", path: `/swap/quote?token_in=${address}&token_out=${stock || ((sale.status === "ok" ? sale.pool : order[0])?.quote ?? ETH) === USDG ? USDG : "ETH"}&amount_in=${raw}&taker=${wallet}`, what: "Safe Swap searches more routes, so it can do better than one pool, and prepares the unsigned sale. When it finds no route it says so." },
       note:
         `${{ clear: "None of these checks found anything. That says the sale would work now at about this price, not whether to sell.", look_first: "Read the checks marked warn or unknown first.", blocked: "This sale would fail as asked: read the checks marked stop." }[verdict]} ` +
-        "Each part is quoted alone in one pool, at this block, and isn't held: the price can move before a real sale. A token can also change its rules after this, and a hostile one can tell a simulation from a real sale.",
+        "Each part is quoted alone in one pool, at this block, and isn't held: the price can move before a real sale. A token can also change its rules after this, and a hostile one can tell a simulation from a real sale." +
+        (skipped.length ? ` ${skippedText(skipped)}` : ""),
       ...(stock ? { eligibility: ELIGIBILITY } : {}),
       disclaimer: "Data, not financial advice.",
     },

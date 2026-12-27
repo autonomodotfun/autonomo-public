@@ -539,6 +539,8 @@ test("Sell Check, Trade Check and Token Compare answers give the verdict, the nu
   assert.match(text, /\nBy what a round trip costs, the least first: \$PONS, \$AUTONOMO\.\nThat is about cost, not which one to buy\./);
   const odd = answerFrom({ ...compare, tokens: [{ ...compare.tokens[0], sell_test: "refused" }, { token: "0x" + "ab".repeat(20), status: "unread" }], order: { cheapest_round_trip: [] } });
   assert.match(odd, /takes a buy and refuses the sale\n• 0xababab…: couldn't be read just now\nThat is about cost/);
+  const side = answerFrom({ ...compare, tokens: [{ ...compare.tokens[0], flags: [{ code: "main_pool_unread" }, { code: "stock_pool_skipped" }] }, { ...compare.tokens[1], flags: [{ code: "stock_pool_skipped" }] }] });
+  assert.match(side, /can be sold again · its main pool wasn't read, so these are a smaller pool's figures\n.*can be sold again · some of its pools couldn't be read just now\n/);
 });
 
 test("the AI never sees the transactions a Trade Check prepares", () => {
