@@ -15,6 +15,9 @@ import { burnPercent } from "@/lib/payments/burn";
 import { dayPriceOrNull } from "@/lib/payments/pool-price";
 import { platform } from "@/lib/payments/payments";
 import { currentOwner } from "@/lib/auth/session";
+import { getDb } from "@/db";
+import { feedbackEnabled } from "@/lib/feedback/feedback-rules";
+import { feedbackForOwner } from "@/lib/feedback/feedback-store";
 import { deleteGateway, requestListing, setGatewayStatus } from "../actions";
 import { Badge } from "../badge";
 import { GatewayForm } from "../gateway-form";
@@ -35,12 +38,14 @@ export default async function GatewayDashboard({
   if (!owner) redirect("/dashboard");
   const g = await getOwnedGateway((await params).slug, owner);
   if (!g) notFound();
-  const [stats, { verified }, bonds, rejectionNote] = await Promise.all([
+  const [stats, { verified }, bonds, rejectionNote, feedback] = await Promise.all([
     gatewayStats(g.id),
     verifiedStatus(payeeOf(g)),
     // A failed read only hides the badge.
     readWalletBonds([payeeOf(g)]).catch((e) => (console.error("bond read failed", e), {} as Awaited<ReturnType<typeof readWalletBonds>>)),
     g.listing === "rejected" ? lastRejectionNote(g.id) : null,
+    // Null while feedback is off, or when it can't be read: the section is left out and the page still opens.
+    feedbackEnabled() ? getDb().then((db) => feedbackForOwner(db, g.id, 20)).catch((e) => (console.error("feedback read failed", e), null)) : null,
   ]);
   const live = gatewayOffers(g);
   const base = await baseStatus(g);
@@ -250,6 +255,41 @@ export default async function GatewayDashboard({
           </div>
         )}
       </section>
+
+      {feedback && (
+        <section className="mt-10">
+          <h2 className="heading text-xl">What payers said</h2>
+          <p className="mt-2 text-sm text-muted">
+            Whoever paid for a call can say once, within a day, whether the answer was right. Only you see what they wrote.
+          </p>
+          {feedback.length === 0 ? (
+            <p className="mt-3 text-sm text-muted">No feedback yet.</p>
+          ) : (
+            <ul className="mt-3 divide-y divide-line rounded-lg border border-line">
+              {feedback.map((f) => (
+                <li key={f.code} className="px-4 py-3 text-sm">
+                  <p>
+                    <span className={f.ok ? "font-medium" : "font-medium text-warn"}>{f.ok ? "Right" : "Not right"}</span>
+                    {/* A stranger's words: shown as plain text. */}
+                    {f.why && <span className="break-words"> · “{f.why}”</span>}
+                  </p>
+                  <p className="mt-1 font-mono text-xs break-all text-faint">
+                    {f.ratedAt?.toISOString().slice(0, 16).replace("T", " ")} UTC · {f.path ? `${f.method} ${f.path} · ` : ""}
+                    {shortAddr(f.payer)} ·{" "}
+                    {f.rail ? (
+                      <a href={txUrl(f.rail, f.tx)} target="_blank" rel="noreferrer" className="underline hover:text-ink">
+                        {shortAddr(f.tx)}
+                      </a>
+                    ) : (
+                      shortAddr(f.tx)
+                    )}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      )}
 
       <section id="try" className="mt-10 scroll-mt-24">
         <h2 className="heading text-xl">Try it</h2>

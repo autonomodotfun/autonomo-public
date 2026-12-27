@@ -923,3 +923,32 @@ export const connectGrants = pgTable(
     index("connect_grants_owner_idx").on(t.owner),
   ],
 );
+
+// One paid call that can be rated, and what its payer said about it (src/lib/feedback). The row is made when the call is
+// paid and answered once, within a day; until then `ok` is null. `why` is the payer's own words: private to the API's
+// owner, never shown on a public page and never handed to an agent as anything but data.
+export const callFeedback = pgTable(
+  "call_feedback",
+  {
+    // Ten random letters and digits, given to the payer with the answer. Whoever has it can rate the call.
+    code: text("code").primaryKey(),
+    gatewayId: integer("gateway_id")
+      .notNull()
+      .references(() => gateways.id, { onDelete: "cascade" }),
+    // Lowercased wallet that paid for the call.
+    payer: text("payer").notNull(),
+    // The payment's transaction hash, lowercased.
+    tx: text("tx").notNull(),
+    // The agent key that paid (its public id), so it can rate its last answer without the code. Null for a wallet's call.
+    keyId: text("key_id"),
+    ok: boolean("ok"),
+    why: text("why"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    ratedAt: timestamp("rated_at", { withTimezone: true }),
+  },
+  (t) => [
+    uniqueIndex("call_feedback_tx_idx").on(t.tx),
+    index("call_feedback_gateway_rated_idx").on(t.gatewayId, t.ratedAt),
+    index("call_feedback_key_idx").on(t.keyId, t.createdAt),
+  ],
+);

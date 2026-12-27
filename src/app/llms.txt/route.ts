@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { shelve } from "@/lib/directory/api-shelves";
 import { bondEnabled } from "@/lib/trust/bond";
 import { BURN_BPS, burnFactory } from "@/lib/payments/burn";
+import { FEEDBACK_HEADER, feedbackEnabled, WHY_WORDS } from "@/lib/feedback/feedback-rules";
 import { baseCoverage } from "@/lib/gateway/gateway";
 import { holderMinUsd, holderPriceEnabled, partnerPasses } from "@/lib/payments/holder-rules";
 import { TOKEN } from "@/lib/constants";
@@ -171,7 +172,7 @@ ${holderLine}${burnLine}- The discovery API is free JSON, with no key and open C
 1. Find one: \`GET ${SITE}/api/v1/gateways\` lists every live Autonomo gateway with its URL, the path to append and its prices. \`GET ${SITE}/api/v1/projects?q=<search>\` searches the whole x402 directory.
 2. Call it: \`GET ${SITE}/x/<slug><path>\`. Without a payment the gateway answers HTTP 402, with what it accepts in the \`PAYMENT-REQUIRED\` header (x402 version 2, scheme \`exact\`).
 3. Pay: sign the payment with an x402 client (for example \`@x402/fetch\` with \`@x402/evm\`) and send the same request again with it in the \`PAYMENT-SIGNATURE\` header (\`X-PAYMENT\` also works). A call whose API fails is not charged.
-
+${feedbackEnabled() ? `4. Say whether the answer was right (optional, free): a paid answer carries a link in the \`${FEEDBACK_HEADER}\` header. Within 24 hours, open it once with \`/good\` at the end, or \`/bad?why=stale\` (${WHY_WORDS.join(", ")}, or a few words for the API's owner). With an agent key or a connected app, use the \`rate_answer\` tool instead.\n` : ""}
 Or use one of Autonomo's tools, which do all three steps within a per-call cap and a daily budget. Each pays from one wallet with the first token it can afford: USDG, then ${TOKEN.symbol}, then USDC on Base. To use only one, set \`usdg\`, \`autonomo\` or \`usdc\` in \`payWith\` (SDK), \`--pay-with\` (CLI) or \`AUTONOMO_PAY_WITH\` (MCP server, elizaOS). USDG and USDC share the dollar cap and budget.
 
 - MCP server (Claude, Cursor, Codex and other MCP clients): \`npx -y autonomo-mcp\` with \`AUTONOMO_WALLET_KEY\` set to a dedicated agent wallet. Tools: \`find_apis\`, \`get_price\` and \`wallet_status\` (free), \`call_api\` (pays). Guide: ${SITE}/docs/agents#mcp
@@ -205,7 +206,7 @@ ${DOCS.map(link).join("\n")}
 - \`GET ${SITE}/api/v1/projects\`: search the x402 directory. Parameters: \`q\`, \`category\`, \`network\`, \`sort\` (popular, payers, relevance, new, price, name), \`page\`, \`limit\` (max 100).
 - \`GET ${SITE}/api/v1/projects/{slug}\`: one project with up to 500 of its paid endpoints.
 - \`GET ${SITE}/api/v1/stats\`: totals, counts per category and the most common networks.
-${holderPriceEnabled() ? `- \`GET ${SITE}/api/v1/holder/{wallet}\`: whether a wallet gets the holder price on the official APIs today, its average ${TOKEN.symbol} balance the day before and the minimum.\n` : ""}
+${feedbackEnabled() ? `- \`GET ${SITE}/api/v1/feedback?api={slug}\`: how many paying wallets rated an API in the last 30 days and how many were satisfied.\n` : ""}${holderPriceEnabled() ? `- \`GET ${SITE}/api/v1/holder/{wallet}\`: whether a wallet gets the holder price on the official APIs today, its average ${TOKEN.symbol} balance the day before and the minimum.\n` : ""}
 ## Optional
 
 ${OPTIONAL.map(link).join("\n")}

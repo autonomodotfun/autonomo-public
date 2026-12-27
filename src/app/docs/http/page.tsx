@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { TOKEN } from "@/lib/constants";
+import { FEEDBACK_HEADER, feedbackEnabled, WHY_WORDS } from "@/lib/feedback/feedback-rules";
 import { Split } from "../split";
 import { Code, Page, Section, Table } from "../ui";
 import { parts } from "./parts";
@@ -252,6 +253,14 @@ export default function HttpGuidePage() {
                     <code>insufficient_funds</code>. Nothing was taken. If the API itself fails, the payment
                     doesn&apos;t settle either, so you aren&apos;t charged.
                   </p>
+                  {feedbackEnabled() && (
+                    <p>
+                      A paid answer also carries a link in the <code>{FEEDBACK_HEADER}</code> header. To say whether the
+                      answer was right, open it once within 24 hours with <code>/good</code> at the end, or{" "}
+                      <code>/bad?why=stale</code>. <code>why</code> is optional: {WHY_WORDS.join(", ")}, or a few words
+                      of your own, which only the API&apos;s owner sees.
+                    </p>
+                  )}
                 </>
               ),
               run: { curl: PAY, JavaScript: cut.js.read, Python: cut.py.read },

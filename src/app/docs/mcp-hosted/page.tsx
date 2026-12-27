@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ALLOWANCE_AUDIT_REPORT, TOKEN } from "@/lib/constants";
+import { feedbackEnabled } from "@/lib/feedback/feedback-rules";
 import { allowanceEnv, hasPayeeRule } from "@/lib/mcp/allowance-rules";
 import { AppButtons } from "@/app/connect/app-buttons";
 import { PageLink } from "@/components/page-link";
@@ -207,6 +208,12 @@ export default function HostedMcpPage() {
             the allowance on the same page at any time: its key stops working once the close is confirmed, which is
             how you turn off a key that leaked.
           </p>
+          {feedbackEnabled() && (
+            <p>
+              The free <code>rate_answer</code> tool tells an API&apos;s owner whether the last paid answer was right, once
+              per answer and within 24 hours.
+            </p>
+          )}
           <p>
             The caps hold per allowance, not per wallet. The contract caps each allowance&apos;s total at 50 USDG or
             360,000 {TOKEN.symbol} for now, but a wallet can open several allowances, and what they can take adds up.

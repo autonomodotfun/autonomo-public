@@ -21,6 +21,8 @@ import { teamWallets } from "@/lib/arena/team-wallets";
 import { QUOTA_HEADER, QUOTA_LEFT_HEADER, QUOTA_REASON_HEADER, quotaEnabled } from "@/lib/quota/quota-rules";
 import { tryQuotaCall } from "@/lib/quota/quota-gateway";
 import { quotaFloat } from "@/lib/quota/quota-chain";
+import { FEEDBACK_HEADER, feedbackEnabled, feedbackLink, newCode } from "@/lib/feedback/feedback-rules";
+import { openFeedback } from "@/lib/feedback/feedback-store";
 
 // Hosted x402 gateway: autonomo.fun/x/<slug>/<path> -> <upstream>/<path>, paid per call.
 // Payments go to the owner's wallet, or to its burn splitter when burning is on (src/lib/payments/burn.ts); the upstream is
@@ -52,7 +54,7 @@ const HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
   "Access-Control-Allow-Headers": "PAYMENT-SIGNATURE, X-PAYMENT, X-Autonomo-Ref, X-Autonomo-Payer, Content-Type, Accept",
-  "Access-Control-Expose-Headers": "PAYMENT-REQUIRED, PAYMENT-RESPONSE, X-PAYMENT-RESPONSE, X-Autonomo-Holder-Price",
+  "Access-Control-Expose-Headers": "PAYMENT-REQUIRED, PAYMENT-RESPONSE, X-PAYMENT-RESPONSE, X-Autonomo-Holder-Price, X-Autonomo-Feedback",
   "Cache-Control": "private, no-store",
 };
 
@@ -193,7 +195,11 @@ async function handle(request: NextRequest, ctx: { params: Promise<{ slug: strin
     const tx = typeof settlement?.transaction === "string" ? settlement.transaction : null;
     const refHeader = refHeaderOf(request);
     const scored = scoredCopy(g, res, settled);
+    // Whoever paid for a settled call can rate it once, at this link (src/lib/feedback).
+    const rate = settled && payer && tx && feedbackEnabled() ? { code: newCode(), gatewayId: g.id, payer, tx } : null;
+    if (rate) res.headers.set(FEEDBACK_HEADER, feedbackLink(process.env.NEXT_PUBLIC_SITE_URL || request.nextUrl.origin, rate.code));
     after(async () => {
+      if (rate) await getDb().then((db) => openFeedback(db, rate)).catch((e) => console.error("feedback not opened", e instanceof Error ? e.message : e));
       if (scored) await noteOutcome(scored, payer);
       if (settled && g.slug === "arena-pack" && payer) {
         const key = tx ?? `nonce:${auth.nonce ?? ""}:${payer}`;

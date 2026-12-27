@@ -12,6 +12,8 @@
 // amounts, the payees, the 95/5 split, the burn, the holder price and "nothing is charged when the API fails" are the
 // gateway's, unchanged, and a creator API is paid to its own splitter.
 
+import { FEEDBACK_HEADER } from "@/lib/feedback/feedback-rules";
+
 export const PAYMENT_META = "x402/payment";
 export const PAYMENT_RESPONSE_META = "x402/payment-response";
 
@@ -91,6 +93,9 @@ export const paymentRequiredResult = (required: PaymentRequired, meta?: Record<s
   ...(meta ? { _meta: meta } : {}),
 });
 
+const rateLine = (link: string) =>
+  `Optional and free, once within 24 hours: whether this answer was right can be told to its provider with rate_answer (code ${link.split("/").pop()}), or by opening ${link}/good or ${link}/bad?why=stale.`;
+
 const UPDATING = "Autonomo is being updated right now. Please check back later.";
 
 /**
@@ -133,7 +138,10 @@ export async function passThrough({
 
   const body = await res.text();
   if (res.status >= 200 && res.status < 300) {
-    return { content: [{ type: "text", text: answerText(body) }], ...(meta ? { _meta: meta } : {}) };
+    // The link to rate a paid answer, when feedback is on. After the answer, which stays the first item.
+    const rate = res.headers.get(FEEDBACK_HEADER);
+    const more: Text[] = rate ? [{ type: "text", text: rateLine(rate) }] : [];
+    return { content: [{ type: "text", text: answerText(body) }, ...more], ...(meta ? { _meta: meta } : {}) };
   }
 
   if (res.status === 503 && res.headers.get("retry-after")) return { ...text(UPDATING, true), ...(meta ? { _meta: meta } : {}) };

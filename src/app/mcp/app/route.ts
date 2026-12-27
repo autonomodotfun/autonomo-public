@@ -6,6 +6,7 @@ import { bearerOf, challengeHeader, issuer } from "@/lib/connect/connect-rules";
 import { grantOf, revoke } from "@/lib/connect/connect-store";
 import { connectOn } from "@/lib/connect/http";
 import { allowanceDeps } from "@/lib/mcp/allowance-chain";
+import { rater, withFeedback } from "@/lib/feedback/feedback-mcp";
 import { FREE_TOOLS, hostedServer, type AllowancePayer } from "@/lib/mcp/hosted";
 import { mcpOverLimit, noteKnownKey } from "@/lib/mcp/limit";
 
@@ -40,8 +41,8 @@ const rpcError = (status: number, message: string, headers: Record<string, strin
 
 type Message = { id?: unknown; method?: unknown; params?: { name?: unknown; _meta?: Record<string, unknown> | null } };
 const needsUser = (m: Message) => m?.method === "tools/call" && !(typeof m.params?.name === "string" && FREE_TOOLS.has(m.params.name));
-/** A call that is charged. `allowance` only reads what is left. */
-const buys = (m: Message) => needsUser(m) && m.params?.name !== "allowance";
+/** A call that is charged. `allowance` only reads what is left, and `rate_answer` is free. */
+const buys = (m: Message) => needsUser(m) && m.params?.name !== "allowance" && m.params?.name !== "rate_answer";
 
 /** ChatGPT puts fields of its own on its tool calls ("openai/session", "openai/subject"…). */
 const fromChatGpt = (messages: Message[]) => messages.length === 1 && Object.keys(messages[0]?.params?._meta ?? {}).some((k) => k.startsWith("openai/"));
@@ -90,9 +91,12 @@ export async function POST(request: Request) {
     if (!grant && messages.some(needsUser)) return signIn(messages, "This tool is paid from your budget.");
 
     let allowance = NOBODY;
+    let key = { id: "" };
     if (grant) {
       const deps = allowanceDeps();
-      const payer = appPayer({ key: { owner: grant.owner as Hex, keyHash: grant.keyHash as Hex, id: grant.allowanceId as Hex }, origin: issuer(), deps });
+      const mine = { owner: grant.owner as Hex, keyHash: grant.keyHash as Hex, id: grant.allowanceId as Hex };
+      const payer = withFeedback(appPayer({ key: mine, origin: issuer(), deps }), mine);
+      key = mine;
       if (messages.some(buys)) {
         // A budget that is closed or used up can never pay again: the user is asked to connect with a new one. Asking
         // what is left still works, and gives an answer that was paid for but got lost.
@@ -104,7 +108,7 @@ export async function POST(request: Request) {
       }
       allowance = payer;
     }
-    const server = hostedServer({ origin: issuer(), allowance, app: true });
+    const server = hostedServer({ origin: issuer(), allowance, app: true, rate: rater(key) });
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     await server.connect(transport);
     return withCors(await transport.handleRequest(request, { parsedBody: body }));

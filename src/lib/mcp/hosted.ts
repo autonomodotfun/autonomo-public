@@ -100,6 +100,12 @@ export type AllowancePayer = {
   status: () => Promise<unknown>;
 };
 
+/**
+ * Records whether a paid answer was right (src/lib/feedback/feedback-mcp.ts). Given to hostedServer() while feedback is
+ * on. With an agent key it rates the key's last answer; without one, the answer that came with `code`.
+ */
+export type Rater = (vote: { good: boolean; why?: string; api?: string; code?: string }) => Promise<{ saved: boolean; message: string }>;
+
 /** The same two texts for /mcp/app, where people connect with their account and nothing is paid by x402. */
 const APP_INSTRUCTIONS =
   "Autonomo sells data about tokens, wallets and markets on Robinhood Chain and Base, for a few cents an answer. find_apis and " +
@@ -112,7 +118,7 @@ export const FREE_TOOLS: ReadonlySet<string> = new Set(["find_apis", "get_price"
 const APP_PAID_NOTE = "Paid from the user's Autonomo budget, a few cents a call; get_price shows the price for free. Nothing is charged when the API fails.";
 
 /** `app`: this is /mcp/app (see src/lib/connect). `keys` is given while agent keys are on; its badKey says the request's Authorization header isn't one. */
-export function hostedServer({ origin, fetch: doFetch = fetch, allowance = null, keys = null, app = false }: { origin: string; fetch?: typeof fetch; allowance?: AllowancePayer | null; keys?: { badKey: boolean } | null; app?: boolean }) {
+export function hostedServer({ origin, fetch: doFetch = fetch, allowance = null, keys = null, app = false, rate = null }: { origin: string; fetch?: typeof fetch; allowance?: AllowancePayer | null; keys?: { badKey: boolean } | null; app?: boolean; rate?: Rater | null }) {
   const base = origin.replace(/\/+$/, "");
 
   async function getJson<T>(url: string): Promise<T> {
@@ -316,6 +322,28 @@ export function hostedServer({ origin, fetch: doFetch = fetch, allowance = null,
         annotations: { readOnlyHint: true, openWorldHint: true },
       },
       guard(async () => asJson(await allowance.status())),
+    );
+  }
+
+  if (rate) {
+    const good = z.boolean().describe("true when the answer was right, false when it wasn't.");
+    const why = z.string().max(1000).optional().describe("Optional: wrong, stale, incomplete, slow, or a few words. Only the API's provider reads it.");
+    server.registerTool(
+      "rate_answer",
+      {
+        title: "Rate a paid answer",
+        description:
+          `Tells an API's provider whether ${allowance ? "the last paid answer" : "a paid answer"} was right. Free and optional, once per answer, within 24 hours. ` +
+          "For when an answer turned out wrong, out of date or incomplete, or when the user says how it was.",
+        inputSchema: allowance
+          ? { good, why, api: z.string().max(80).optional().describe("Optional: the slug of the API, to rate its last answer instead of the very last one.") }
+          : { good, why, code: z.string().max(40).describe("The code that came with the answer.") },
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      },
+      guard(async (vote: { good: boolean; why?: string; api?: string; code?: string }) => {
+        const { saved, message } = await rate(vote);
+        return text(message, !saved);
+      }),
     );
   }
 

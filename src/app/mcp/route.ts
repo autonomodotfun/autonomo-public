@@ -1,4 +1,5 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { rater, withFeedback } from "@/lib/feedback/feedback-mcp";
 import { allowanceDeps } from "@/lib/mcp/allowance-chain";
 import { allowancePayer } from "@/lib/mcp/allowance-mode";
 import { allowanceEnv, parseAgentKey } from "@/lib/mcp/allowance-rules";
@@ -61,8 +62,8 @@ async function handle(request: Request) {
     return rpcError(429, "Too many requests. Try again in a minute.", { "Retry-After": "60" });
   }
   try {
-    const allowance = key ? allowancePayer({ key, origin, deps: allowanceDeps() }) : null;
-    const server = hostedServer({ origin, allowance, keys: keysOn ? { badKey: Boolean(authorization) && !key } : null });
+    const allowance = key ? withFeedback(allowancePayer({ key, origin, deps: allowanceDeps() }), key) : null;
+    const server = hostedServer({ origin, allowance, keys: keysOn ? { badKey: Boolean(authorization) && !key } : null, rate: rater(key) });
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     await server.connect(transport);
     return withCors(await transport.handleRequest(request, { parsedBody: body }));
