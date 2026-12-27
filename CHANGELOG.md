@@ -13,6 +13,9 @@ repo gets a copy of each release.
   curves, not on Uniswap v3 or other exchanges, and that wasn't clear. A wallet that had bought elsewhere could look as if
   it sold tokens it never bought. `sold_unbought_tokens` and `new_buyer` are now null when we can't know, with the reason,
   and `coverage` says how much of the token's trading we read (`volume_read_percent`) and where else it trades (`not_read`).
+- **Buyers who share a transaction are counted one by one.** Some apps buy a token for several wallets in one
+  transaction. Buyers & Sellers and Trader Profile now give each wallet its own trade when the amounts match exactly.
+  Trades from before today follow once our trade history has been rebuilt.
 - **Token Risk and Token Report know Doppler's launch contract.** A token launched with Doppler is owned by its launch
   contract, the Airlock, and not by a person. We now say so, with who gets the token next, instead of warning about an
   owner. We ask the Airlock itself whether it launched the token, because any token can claim any owner.

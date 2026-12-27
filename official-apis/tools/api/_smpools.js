@@ -35,7 +35,7 @@ const abs = (n) => (n < 0n ? -n : n);
 
 /** What an event says went into the pool of its two tokens: [amount0, amount1], negative for what it paid out. Null for
  * one that says no amounts. */
-function amountsOf(topic, data) {
+export function amountsOf(topic, data) {
   if (topic === METRIC_SWAP) return null;
   const w = words(data);
   if (topic === V3_SWAP || topic === PANCAKE_SWAP) return [BigInt.asIntN(256, w[0] ?? 0n), BigInt.asIntN(256, w[1] ?? 0n)];

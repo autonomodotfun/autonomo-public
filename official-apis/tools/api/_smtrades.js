@@ -11,14 +11,16 @@
 //    transaction traded in several); otherwise the trade has no trader and counts in the token's volume only.
 // 4. A trader's own amount is what it ended up with or parted with (`walletAmount`), split over the pools by what each
 //    traded: a pool's hook or a router may keep a part. The pool's amount stays the trade's, for its price and volume.
+// 5. One transaction can trade for several wallets, a swap for each. A swap whose amount is exactly what one wallet was sent
+//    and kept (or sent in) is that wallet's own trade; swaps that fit nobody stay together, without a trader (splitSwaps).
 // Trades are against ETH, WETH, USDG or one of Robinhood's Stock Tokens (`stocks`). A pool with ETH, WETH or USDG on both
 // sides isn't a token trade, and neither is one between two Stock Tokens. A Stock Token against ETH or USDG is a trade
 // of the Stock Token. Bought only to pay for something else in the same transaction, it is a step on the way: it counts
 // in the Stock Token's volume, never as the wallet's own trade.
 
 import { CURVE_BUY, CURVE_SELL, POOL_MANAGER } from "./_chart.js";
-import { addr, TRANSFER, USDG, WETH, words } from "./_lib.js";
-import { poolsHere, poolTrades } from "./_smpools.js";
+import { addr, TRANSFER, USDG, V4_SWAP, WETH, words } from "./_lib.js";
+import { amountsOf, POOL_SWAPS, poolsHere, poolTrades } from "./_smpools.js";
 import { isBurnAddress, v4Trades } from "./_txfacts.js";
 
 /** UserOperationEvent(bytes32 indexed userOpHash, address indexed sender, address indexed paymaster, …) */
@@ -70,7 +72,7 @@ const share = (part, whole) => (whole > 0n ? Number((part * 10_000n) / whole) / 
  * the factory lists). `skip` holds addresses known to be pools or routers. `stocks` (a Map or Set) holds the Stock Tokens,
  * `pools` the currencies of the v4 pools that are known (v4Trades).
  *
- * Returns { trades, candidates }: one row per pool traded, { tx, block, index, venue, pool, token, side, tokenAmount,
+ * Returns { trades, candidates }: one row per pool traded, or one per wallet in it (rule 5), { tx, block, index, venue, pool, token, side, tokenAmount,
  * quote, quoteAmount, wallet, via, walletAmount }, amounts in base units, `walletAmount` null when it is the pool's, `wallet` null when nobody holds 90% of the flow, `via`
  * "userop" or "flow"; and `candidates`, the addresses taken as traders, for the index to check (a pool among them
  * means reading the transaction again with it skipped).
@@ -83,7 +85,7 @@ export function tradesOfTx(logs, { curves = new Map(), skip = new Set(), stocks 
   const curvesHere = logs.filter((l) => l.topics?.[0] === CURVE_BUY || l.topics?.[0] === CURVE_SELL).map((l) => low(l.address));
   const passOver = new Set([...ROUTERS, ...skip, ...curvesHere.filter((a) => curves.has(a)), ...poolsHere(logs)]);
   const net = netFlows(logs);
-  const rows = [];
+  let rows = [];
 
   // Uniswap v4: one row per pool.
   const firstIndex = new Map();
@@ -175,6 +177,8 @@ export function tradesOfTx(logs, { curves = new Map(), skip = new Set(), stocks 
     }
   }
 
+  rows = rows.flatMap((r) => (r.via === "userop" ? [r] : splitSwaps(r, logs, net, passOver, accounts)));
+
   // A Stock Token bought only to pay for the next step, or received from the step before and sold on, isn't the account's
   // own trade: it ends the transaction with none of it. (The flow rule already finds nobody holding it.)
   const paidIn = new Set(rows.map((r) => r.quote).filter((q) => stocks.has(q)));
@@ -187,6 +191,49 @@ export function tradesOfTx(logs, { curves = new Map(), skip = new Set(), stocks 
   rows.sort((a, b) => a.index - b.index);
   ownAmounts(rows, net);
   return { trades: rows, candidates: [...new Set(rows.filter((r) => r.via === "flow").map((r) => r.wallet))] };
+}
+
+/**
+ * A pool's row as one row per wallet, when its swaps were made for several (rule 5), or [row] as it is. Each swap is held
+ * against the token's transfers of exactly its amount, to a wallet that kept them (a buy) or from one that parted with
+ * them (a sell). Swaps of the same amount are taken in the order of the logs, and only when there are as many transfers.
+ * What fits nobody stays one row without a wallet, so the row's amounts always add up to the pool's.
+ */
+function splitSwaps(row, logs, net, passOver, accounts) {
+  const swaps = logs.filter((l) => (row.venue === "v4" ? l.topics?.[0] === V4_SWAP && low(l.address) === POOL_MANAGER && low(l.topics[1]) === row.pool : POOL_SWAPS.includes(l.topics?.[0]) && low(l.address) === row.pool));
+  // What went into the pool of its two tokens, by swap. Uniswap v4 says it from the trader's side.
+  const amounts = swaps.map((l) => (row.venue === "v4" ? words(l.data).slice(0, 2).map((w) => -BigInt.asIntN(256, w)) : amountsOf(l.topics[0], l.data)));
+  if (amounts.length < 2 || amounts.some((x) => !x)) return [row]; // one swap, or Metric's, which says no amounts
+  const buy = row.side === "buy";
+  const total = (list) => list.reduce((n, x) => n + x, 0n);
+  // Which of the two is the token: the one whose swaps, all going the row's way, add up to its amounts.
+  const token = [0, 1].find((i) => {
+    const [t, q] = [amounts.map((x) => (buy ? -x[i] : x[i])), amounts.map((x) => (buy ? x[1 - i] : -x[1 - i]))];
+    return [...t, ...q].every((x) => x > 0n) && total(t) === row.tokenAmount && total(q) === row.quoteAmount;
+  });
+  if (token === undefined) return [row];
+  const abs = (n) => (n < 0n ? -n : n);
+  const parts = amounts.map((x, i) => ({ index: Number(swaps[i].logIndex), tokenAmount: abs(x[token]), quoteAmount: abs(x[1 - token]), wallet: null }));
+
+  const moves = logs.flatMap((l) => {
+    if (l.topics?.[0] !== TRANSFER || l.topics.length !== 3 || low(l.address) !== row.token) return [];
+    const wallet = addr(l.topics[buy ? 2 : 1]);
+    const value = BigInt(l.data === "0x" ? 0 : l.data);
+    const change = net.get(row.token)?.get(wallet) ?? 0n;
+    return passOver.has(wallet) || isBurnAddress(wallet) || share(buy ? change : -change, value) < MIN_SHARE ? [] : [{ wallet, value }];
+  });
+  for (const amount of new Set(parts.map((p) => p.tokenAmount))) {
+    const [same, sent] = [parts.filter((p) => p.tokenAmount === amount), moves.filter((m) => m.value === amount)];
+    if (same.length === sent.length) same.forEach((p, i) => (p.wallet = sent[i].wallet));
+  }
+  const byWallet = Map.groupBy(parts, (p) => p.wallet);
+  const found = [...byWallet.keys()].filter(Boolean);
+  // A row that has a trader keeps it, unless its swaps show there were several.
+  if (!found.length || (row.wallet && found.length < 2)) return [row];
+  return [...byWallet].map(([wallet, list]) => ({
+    ...row, index: list[0].index, wallet, via: wallet ? (accounts.includes(wallet) ? "userop" : "flow") : null,
+    tokenAmount: total(list.map((p) => p.tokenAmount)), quoteAmount: total(list.map((p) => p.quoteAmount)),
+  }));
 }
 
 /**

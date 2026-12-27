@@ -8,7 +8,7 @@ import { pad, toHex } from "viem";
 import { TRANSFER, USDG, WETH } from "../api/_lib.js";
 import { pageWrites } from "../api/_smindex.js";
 import { AERO_SWAP, METRIC_SWAP, PANCAKE_SWAP, poolTrades, V2_SWAP, V3_SWAP } from "../api/_smpools.js";
-import { backfillRounds, rebuildDb, rebuildStatus, runRebuild } from "../api/_smrebuild.js";
+import { backfillRounds, EDITION, rebuildDb, rebuildStatus, runRebuild } from "../api/_smrebuild.js";
 import { applyTrade, emptyPosition, ensureSmSchema, getSmState, resetSmSchemaFlag, setSmState, smLock, writeRounds } from "../api/_smstore.js";
 import { tradesOfTx } from "../api/_smtrades.js";
 import { emptyDb } from "./pg.mjs";
@@ -92,6 +92,28 @@ test("a sale takes what the wallet sent, a router's part included, unless most o
 
 // ---------------------------------------------------------------- the rebuild
 
+test("several wallets in one transaction: each swap that fits one of them exactly is that wallet's trade", () => {
+  const [CAROL, DAVE] = [0xc7, 0xd8].map(who);
+  const seen = (logs, options) => tradesOfTx(logs, options).trades.map((t) => [t.side, t.wallet, t.tokenAmount, t.quoteAmount, t.walletAmount, t.via]);
+  // The CARD transaction of Dec 27, 2026: three buys in one v4 pool, each paid out to its own wallet.
+  const three = [v4(-12n, 480n), moved(TOKEN, PM, ALICE, 480n), v4(-10n, 360n), moved(TOKEN, PM, BOB, 360n), v4(-10n, 330n), moved(TOKEN, PM, CAROL, 330n)];
+  assert.deepEqual(seen(three, { pools: V4POOLS }), [["buy", ALICE, 480n, 12n, null, "flow"], ["buy", BOB, 360n, 10n, null, "flow"], ["buy", CAROL, 330n, 10n, null, "flow"]]);
+  // One wallet buying twice has one trade. What fits nobody (here Dave got less than his swap) has no trader.
+  const mixed = [v4(-1n, 100n), moved(TOKEN, PM, ALICE, 100n), v4(-2n, 190n), moved(TOKEN, PM, ALICE, 190n), v4(-3n, 270n), moved(TOKEN, PM, BOB, 270n), v4(-4n, 340n), moved(TOKEN, PM, DAVE, 200n), moved(TOKEN, PM, CAROL, 140n)];
+  assert.deepEqual(seen(mixed, { pools: V4POOLS }), [["buy", ALICE, 290n, 3n, null, "flow"], ["buy", BOB, 270n, 3n, null, "flow"], ["buy", null, 340n, 4n, null, null]]);
+  // Passed on by a router: the wallet that kept it counts, not the router. Someone who passed it on doesn't.
+  const routed = [v4(-1n, 100n), moved(TOKEN, PM, ROUTER, 100n), moved(TOKEN, ROUTER, ALICE, 100n), v4(-1n, 90n), moved(TOKEN, PM, BOB, 90n), moved(TOKEN, BOB, HOOK, 45n), moved(TOKEN, BOB, DAVE, 45n)];
+  assert.deepEqual(seen(routed, { pools: V4POOLS }), [["buy", ALICE, 100n, 1n, null, "flow"], ["buy", null, 90n, 1n, null, null]]);
+  // Sells, on another exchange. The same amount twice: in the order of the logs.
+  const sells = [moved(TOKEN, ALICE, POOL, 500n), moved(WETH, POOL, ROUTER, 9n), v3(POOL, 500n, -9n), moved(TOKEN, BOB, POOL, 500n), moved(WETH, POOL, ROUTER, 8n), v3(POOL, 500n, -8n)];
+  assert.deepEqual(seen(sells), [["sell", ALICE, 500n, 9n, null, "flow"], ["sell", BOB, 500n, 8n, null, "flow"]]);
+  // One buyer with nearly all of it was taken for the only one.
+  const big = [v4(-20n, 960n), moved(TOKEN, PM, ALICE, 960n), v4(-1n, 40n), moved(TOKEN, PM, BOB, 40n)];
+  assert.deepEqual(seen(big, { pools: V4POOLS }), [["buy", ALICE, 960n, 20n, null, "flow"], ["buy", BOB, 40n, 1n, null, "flow"]]);
+  // One wallet, two swaps: nothing changes.
+  assert.deepEqual(seen([v4(-1n, 100n), v4(-1n, 95n), moved(TOKEN, PM, ALICE, 195n)], { pools: V4POOLS }), [["buy", ALICE, 195n, 2n, null, "flow"]]);
+});
+
 const DAY = Date.UTC(2026, 11, 6) / 1000;
 const NOW = (DAY + 21 * 86_400) * 1000;
 const trade = (over = {}) => ({ tx: `0x${(index++).toString(16).padStart(64, "0")}`, block: 10, index: 1, time: DAY + 20 * 86_400, venue: "v4", pool: ID, token: TOKEN, side: "buy", tokenAmount: 100n, quote: "eth", quoteAmount: 1n, usd: 10, eth: 0.005, wallet: ALICE, via: "flow", kind: "wallet", ...over });
@@ -147,6 +169,22 @@ test("a rebuild that lost rows never takes the live index's place, and one never
   assert.match(did.stopped, /^sm_positions: 1 rows rebuilt, 2 live$/);
   assert.equal((await db.query("select * from sm_trades")).length, 2);
   assert.match((await runRebuild(db, { now: NOW, run: () => assert.fail("stopped"), tools })).skipped, /^Stopped/);
+  // Begun by an earlier edition: its tables are emptied and it starts from the first block. The live ones stay.
+  const again = await live();
+  await runRebuild(again, { now: NOW, run: runs([trade({ wallet: BOB })], 90_000), tools });
+  const own = rebuildDb(again);
+  assert.deepEqual([await getSmState(own, "cursor"), await getSmState(own, "edition")], ["9005", EDITION]);
+  await runRebuild(again, { now: NOW, run: async () => ({ behindSeconds: 90_000 }), tools });
+  assert.equal(await getSmState(own, "cursor"), "9005", "the same edition goes on");
+  await own.tx([setSmState("edition", "1")]);
+  await smLock(own, NOW + 1_000, NOW - 1);
+  assert.match((await runRebuild(again, { now: NOW, run: () => assert.fail("held"), tools })).skipped, /earlier turn/);
+  await runRebuild(again, { now: NOW + 2_000, run: async () => ({ behindSeconds: 90_000 }), tools });
+  assert.deepEqual([await getSmState(own, "cursor"), (await own.query("select * from sm_trades")).length, (await again.query("select * from sm_trades")).length], ["999", 0, 1]);
+  // The node refused to the end of the turn: no fault, and the next turn goes on.
+  const refused = await live();
+  assert.match((await runRebuild(refused, { now: NOW, run: async () => { throw Object.assign(new Error("x"), { shortMessage: "It kept refusing.", gaveUp: true }); }, tools })).skipped, /refusing/);
+  await assert.rejects(runRebuild(refused, { now: NOW, run: async () => { throw new Error("ours"); }, tools }), /ours/);
   const behind = await live();
   assert.match((await runRebuild(behind, { now: NOW + 3_600_000, run: () => assert.fail("waits"), tools })).skipped, /live index is behind/);
 });

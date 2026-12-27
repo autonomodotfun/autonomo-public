@@ -10,7 +10,7 @@ process.env.ROBINHOOD_RPC_URL = "https://provider.example/robinhood";
 process.env.SM_RPC_URL = "https://usual.example/robinhood";
 process.env.CHART_RPC_URL = "https://usual.example/robinhood";
 delete process.env.INDEX_BACKUP_DAILY_UNITS;
-const { DAILY_UNITS, RESERVED, withBackup } = await import("../api/_backup.js");
+const { DAILY_UNITS, RESERVED, withBackup, withPace } = await import("../api/_backup.js");
 const { smClient } = await import("../api/_smindex.js");
 const { indexChain } = await import("../api/_chartindex.js");
 const { patient } = await import("../api/_lib.js");
@@ -170,4 +170,49 @@ test("other reads at the same time keep to the usual node", async () => {
   assert.deepEqual(asked, ["usual.example eth_blockNumber"]);
   go({});
   await waiting;
+});
+
+/** The node refuses while `busy()` says so. Time stands still but for the pauses, which are written down. */
+function paced(busy, { until = 60_000, most = 4 } = {}) {
+  const seen = { asked: 0, most: 0, pauses: [], t: 0, now: 0 };
+  globalThis.fetch = async (_url, init) => {
+    const { id } = JSON.parse(init.body);
+    seen.asked++;
+    seen.most = Math.max(seen.most, ++seen.now);
+    await new Promise((r) => setTimeout(r, 1));
+    seen.now--;
+    const no = busy(seen);
+    return new Response(JSON.stringify({ jsonrpc: "2.0", id, ...(no ? { error: { code: 429, message: "Too Many Requests" } } : { result: "0x10" }) }), { status: no ? 429 : 200, headers: { "content-type": "application/json" } });
+  };
+  const clock = () => seen.t;
+  const wait = async (ms) => {
+    seen.pauses.push(ms);
+    seen.t += ms;
+  };
+  return { seen, go: (work) => withPace({ own: "https://usual.example/robinhood", until, most, clock, wait }, work) };
+}
+const reads = (n) => Promise.all(Array.from({ length: n }, (_, i) => smClient().request({ method: "eth_getCode", params: [`0x${i}`, "latest"] })));
+
+test("a paced run reads as many at a time as it may, and a refusal makes all of them wait once", async () => {
+  const well = paced(() => false);
+  assert.equal((await well.go(() => reads(20))).length, 20);
+  assert.deepEqual([well.seen.most, well.seen.asked, well.seen.pauses], [4, 20, []]);
+  // Refused until three seconds have gone by: one pause of a second, then one of two, and every read is answered.
+  const later = paced((s) => s.t < 3_000);
+  let refused;
+  assert.equal((await later.go(async (pace) => { const got = await reads(8); refused = pace.refused; return got; })).length, 8);
+  assert.deepEqual(later.seen.pauses, [1_000, 2_000]);
+  assert.equal(later.seen.asked, 8 + refused);
+  assert.ok(refused <= 6, `four at once, then two: ${refused}`);
+});
+
+test("a paced run gives up when its time is over, and what is left asks nothing more", async () => {
+  const never = paced(() => true, { until: 10_000 });
+  await assert.rejects(never.go(() => reads(3)), (e) => e.gaveUp === true && !/limit|exceed|too many|more than/i.test(e.message));
+  assert.ok(never.seen.t < 10_000);
+  const ended = paced(() => false, { most: 1 });
+  let left;
+  await ended.go(async () => { left = reads(3).catch((e) => e); });
+  assert.equal((await left).gaveUp, true);
+  assert.ok(ended.seen.asked <= 1);
 });

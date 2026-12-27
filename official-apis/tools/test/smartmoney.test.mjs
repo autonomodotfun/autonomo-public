@@ -298,6 +298,7 @@ test("pages: smaller at once when the chain is busy, back up by doubling, halved
   assert.equal(nextSpan(77n, 77n, 500), 154n, "a quiet page doubles, no more");
   assert.equal(nextSpan(600n, 600n, 2_000), PAGE, "never above PAGE");
   assert.equal(nextSpan(PAGE, 40n, 0), PAGE, "an empty page at the chain's head");
+  assert.equal(nextSpan(2_000n, 2_000n, 6_000, { most: 3_000n, moves: 12_000 }), 3_000n, "a rebuild's own sizes");
   assert.equal(nextSpan(1n, 1n, 50_000), 1n, "never below one block");
   assert.equal(startSpan(null, null, "500"), PAGE, "first run");
   assert.equal(startSpan("1000", "500:1000", "500"), 500n, "a page of 1,000 from here never got written: half");
