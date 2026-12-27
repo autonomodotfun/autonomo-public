@@ -9,7 +9,7 @@ import { createServer } from "node:http";
 import { test } from "node:test";
 import { decodeFunctionData, encodeAbiParameters, encodeFunctionResult, parseAbi } from "viem";
 import handler from "../api/buyers.js";
-import { buyersAndSellers, MAX_CHECKED, MAX_LISTED, tokenFacts } from "../api/_smbuyers.js";
+import { buyersAndSellers, MAX_CHECKED, MAX_LISTED, poolsRead, tokenFacts } from "../api/_smbuyers.js";
 import { pageWrites } from "../api/_smindex.js";
 import { STALE_SECONDS } from "../api/_smprofile.js";
 import { ensureSmSchema, resetSmSchemaFlag, setSmState, writeExemptions } from "../api/_smstore.js";
@@ -79,7 +79,7 @@ const chain = (balances = AS_TRADED, seen = [], latest = false) => async (token,
   seen.push({ token, wallets, block });
   return { symbol: "TOK", decimals: 18, supply: 10_000n * E18, held: balances && new Map(wallets.filter((w) => w in balances).map((w) => [w, balances[w]])), latest };
 };
-const ask = (db, token = TOKEN, over = {}) => buyersAndSellers(db, token, { now: NOW, facts: chain(), pairOf: async () => null, ...over });
+const ask = (db, token = TOKEN, over = {}) => buyersAndSellers(db, token, { now: NOW, facts: chain(), pairOf: async () => null, pairsOf: async () => [], ...over });
 
 test("24 hours: who is buying, who is selling, and the net of it", async () => {
   const { status, body } = await ask(await filled(), TOKEN.toUpperCase().replace("0X", "0x"));
@@ -105,7 +105,7 @@ test("contracts are counted apart and never listed, and the volume says who made
   assert.equal(body.contracts.bought_usd, 100);
   assert.ok(![...body.top_buyers, ...body.top_sellers].some((w) => w.wallet === BOT));
   assert.deepEqual(body.coverage, {
-    from: "2026-12-08T00:00:00.000Z", volume_usd: 210, trades: 7, wallets_percent: 51.9, contracts_percent: 47.6, no_trader_percent: 0.5,
+    from: "2026-12-08T00:00:00.000Z", volume_usd: 210, trades: 7, wallets_percent: 51.9, contracts_percent: 47.6, no_trader_percent: 0.5, volume_read_percent: null, not_read: [], whole_history: true,
   });
 });
 
@@ -370,4 +370,58 @@ test("tokenFacts: one eth_call for the token and every balance, at the block ask
   }
   // A node that doesn't answer: everything unknown, and no throw.
   assert.deepEqual(await tokenFacts(TOKEN, [ALICE], 4321), { symbol: null, decimals: null, supply: null, held: null, latest: false });
+});
+
+/** A pool as DexScreener lists it. */
+const pool = (over = {}) => ({ dexId: "uniswap", labels: ["v4"], baseToken: { address: TOKEN }, quoteToken: { address: "0x5fc5360d0400a0fd4f2af552add042d716f1d168" }, volume: { h24: 100 }, ...over });
+
+test("which pools are read: v4 against ETH, WETH, USDG or a Stock Token, with their share of the day's volume", () => {
+  const SPCX = who(0x5bc);
+  assert.equal(poolsRead(null, TOKEN), null, "no answer is unknown, never 'all read'");
+  assert.deepEqual(poolsRead([], TOKEN), { volume_percent: null, not_read: [] });
+  assert.deepEqual(poolsRead([pool()], TOKEN), { volume_percent: 100, not_read: [] });
+  const many = [
+    pool(), pool({ labels: ["v3"], volume: { h24: 250 } }), pool({ labels: ["v3"], volume: { h24: 50 } }), pool({ dexId: "metric", labels: undefined, volume: { h24: 600 } }),
+    pool({ quoteToken: { address: SPCX }, volume: undefined }), pool({ baseToken: { address: OTHER }, quoteToken: { address: QUIET }, volume: { h24: 9999 } }),
+  ];
+  assert.deepEqual(poolsRead(many, TOKEN), {
+    volume_percent: 10,
+    not_read: [{ exchange: "metric", pools: 1, volume_24h_usd: 600 }, { exchange: "uniswap v3", pools: 2, volume_24h_usd: 300 }, { exchange: "uniswap v4", pools: 1, volume_24h_usd: 0 }],
+  });
+  assert.equal(poolsRead(many, TOKEN, new Set([SPCX])).not_read.length, 2, "a known Stock Token's pool is read");
+});
+
+test("a seller who may have bought where the index doesn't look isn't said to have sold tokens it never bought", async () => {
+  const db = await filled();
+  await db.tx(await pageWrites(db, [trade({ wallet: FRANK, side: "sell", time: TO - 300, tokenAmount: 400n * E18, usd: 44, eth: 0.022 })]));
+  const said = async (over) => {
+    const { body } = await ask(db, TOKEN, over);
+    const frank = body.top_sellers.find((s) => s.wallet === FRANK);
+    const dave = body.top_sellers.find((s) => s.wallet === DAVE);
+    return { frank: frank.sold_unbought_tokens, dave: [dave.sold_unbought_tokens, dave.new_buyer], alice: body.top_buyers[0].new_buyer, all: body.wallets.new_buyers, coverage: body.coverage, notes: body.notes.join("\n") };
+  };
+  const read = await said({});
+  assert.deepEqual([read.frank, read.alice, read.all, read.coverage.whole_history], ["400", true, 2, true]);
+  assert.ok(!/can't be known/.test(read.notes));
+  const v3 = await said({ pairsOf: async () => [pool(), pool({ labels: ["v3"], volume: { h24: 300 } })] });
+  assert.deepEqual([v3.frank, v3.alice, v3.all, v3.coverage.whole_history, v3.coverage.volume_read_percent], [null, null, null, false, 25]);
+  // What it did see stays certain: Dave sold only tokens it watched him buy, and had bought before.
+  assert.deepEqual(v3.dave, ["0", false]);
+  assert.match(v3.notes, /null where they can't be known: it also trades where the index doesn't read \(uniswap v3\)\./);
+  for (const pairsOf of [async () => null, async () => { throw new Error("down"); }]) {
+    const down = await said({ pairsOf });
+    assert.deepEqual([down.frank, down.coverage.volume_read_percent, down.coverage.not_read], [null, null, null]);
+    assert.match(down.notes, /the list of its pools couldn't be read/);
+  }
+});
+
+test("a token launched before the index, or whose launch isn't known, never has its early buys taken for none", async () => {
+  const known = await filled({ launches: false });
+  await known.tx([writeExemptions([exemption(TOKEN, ERIN, false, DAY - 500)]), setSmState("launches_from_time", DAY - 86_400), setSmState("launches_to_time", TO)]);
+  const before = (await ask(known)).body;
+  assert.deepEqual([before.top_buyers[0].new_buyer, before.wallets.new_buyers, before.coverage.whole_history], [null, null, false]);
+  assert.match(before.notes.join("\n"), /it launched before 2026-12-06T00:00:00\.000Z, when the index began to read its trades/);
+  const unknown = (await ask(await filled({ launches: false }))).body;
+  assert.equal(unknown.top_buyers[0].new_buyer, null);
+  assert.match(unknown.notes.join("\n"), /its launch isn't among those the index has read/);
 });

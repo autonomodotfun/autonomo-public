@@ -2,8 +2,8 @@
 //
 // GET /v1/buyers/<token address>?window=1h|24h|7d   (24h when left out; header: x-api-key: <TOOLS_API_KEY>)
 //
-// Read from the Smart Money index (SM_DATABASE_URL), which records every trade on the chain with the wallet that really
-// made it: how many wallets are buying and selling, the net amount in dollars, ETH and tokens, the biggest buyers and
+// Read from the Smart Money index (SM_DATABASE_URL), which records the trades on Uniswap v4 and the launchpad's curves with
+// the wallet that really made each (coverage says how much of the token's trading that is): how many wallets are buying and selling, the net amount in dollars, ETH and tokens, the biggest buyers and
 // sellers, what the wallets its launch let in early are doing, what its first-hour buyers did since, and how much of the
 // volume has no wallet behind it. One read of the chain adds what the buyers hold now, so tokens moved away without a
 // sale show. The work is in _smbuyers.js.

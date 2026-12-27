@@ -365,11 +365,15 @@ test("a Buyers & Sellers answer says both sides, who no longer holds what they b
   const text = answerFrom(example);
   assert.match(text, /^\$VELA, last 24 hours: 18 wallets buying, 1 selling, 11 in and out\. Bought \$2\.0K, sold \$1\.8K \(net \+\$142\)\.\n/);
   // Straight after the headline, so "18 buying" is never read alone.
-  assert.equal(text.split("\n")[1], "• 18 of the 18 buyers no longer hold what they bought: 16.492% of the supply left their wallets without a sale");
+  assert.equal(text.split("\n")[1], "• 18 of the 18 buyers no longer hold what they bought: 16.492% of the supply was sent on, or sold where we don't read");
   assert.match(text, /Biggest buyer: 0xf1ca3f…, \+\$52 net \(1\.32% of the supply\), holds none of it now\n/);
-  assert.match(text, /Biggest seller: 0x4390e5…, -\$484 net \(15\.492% of the supply\), sold tokens it never bought here\n/);
+  assert.match(text, /Biggest seller: 0x4390e5…, -\$484 net \(15\.492% of the supply\), sold tokens it wasn't seen buying\n/);
   assert.match(text, /First-hour buyers: 12 of 30 have sold everything, 18 more moved tokens away/);
   assert.match(text, /Data, not financial advice\.$/);
+  // Where the index can't know, nothing is said about the seller, and the reader hears how much of the trading is read.
+  const partly = answerFrom({ ...example, top_sellers: [{ ...example.top_sellers[0], sold_unbought_tokens: null }], coverage: { ...example.coverage, volume_read_percent: 3.2 } });
+  assert.ok(!/wasn't seen buying/.test(partly));
+  assert.match(partly, /Only about 3% of its trading is on the exchanges we read: Uniswap v4 and the launchpad's curves\. Data, not financial advice\.$/);
   const quiet = answerFrom({ ...example, top_buyers: [], top_sellers: [], wallets: { ...example.wallets, trading: 0 } });
   assert.equal(quiet, "No wallet traded $VELA on Robinhood Chain in the last 24 hours.");
   // Buyers who hold what they bought: no such line. Balances unread: it says it couldn't check, never that they hold.

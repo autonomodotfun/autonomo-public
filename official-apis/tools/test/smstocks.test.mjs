@@ -236,7 +236,7 @@ test("Trader Profile names the Stock Token a trade was paid in, and says since w
   assert.equal(status, 200);
   assert.deepEqual(body.recent_trades.map((t) => [t.side, t.paid_in, t.paid_in_token, t.quote_amount, t.usd]), [["sell", "SPCX", SPCX, "1.5", 225], ["buy", "SPCX", SPCX, "2", 300]]);
   assert.equal(body.stats.realized_usd, 75);
-  assert.ok(body.notes.some((n) => /one of Robinhood's Stock Tokens are read, those against Stock Tokens since 2026-12-09T00:00:00\.000Z/.test(n)));
+  assert.ok(body.notes.some((n) => /one of Robinhood's Stock Tokens, those against Stock Tokens since 2026-12-09T00:00:00\.000Z\. Trades on Uniswap v3/.test(n)));
   assert.ok(!body.notes.some((n) => /could not be priced/.test(n)));
   await db.query(`update sm_trades set usd = null, eth = null where side = 1`);
   const unpriced = (await traderProfile(db, ALICE, { facts })).body;
@@ -246,7 +246,7 @@ test("Trader Profile names the Stock Token a trade was paid in, and says since w
 
 test("Buyers & Sellers: a token paired with a Stock Token answers, from the day such trades are read", async () => {
   const { db } = await filled();
-  const r = await buyersAndSellers(db, TOKEN, { window: "7d", facts: tokenFacts, pairOf: () => assert.fail("not needed") });
+  const r = await buyersAndSellers(db, TOKEN, { window: "7d", facts: tokenFacts, pairsOf: async () => [], pairOf: () => assert.fail("not needed") });
   assert.equal(r.status, 200);
   assert.deepEqual([r.body.wallets.bought_usd, r.body.wallets.sold_usd, r.body.top_buyers[0].wallet], [300, 225, ALICE]);
   assert.equal(r.body.indexed_since, "2026-12-09T00:00:00.000Z");
@@ -255,7 +255,7 @@ test("Buyers & Sellers: a token paired with a Stock Token answers, from the day 
 
 test("a Stock Token pair with no trade seen, another pair, and an index that hasn't read Stock Tokens yet", async () => {
   const { db } = await filled();
-  const ask = (d, address) => buyersAndSellers(d, OTHER, { facts: tokenFacts, pairOf: async () => ({ address, symbol: "X" }) });
+  const ask = (d, address) => buyersAndSellers(d, OTHER, { facts: tokenFacts, pairsOf: async () => [], pairOf: async () => ({ address, symbol: "X" }) });
   const quiet = await ask(db, SPCX);
   assert.deepEqual([quiet.status, quiet.body.error, quiet.body.indexed_since], [404, "no_trades", "2026-12-09T00:00:00.000Z"]);
   assert.match(quiet.body.message, /trades against SPCX, a Stock Token/);

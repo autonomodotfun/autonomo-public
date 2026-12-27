@@ -508,7 +508,13 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
     With no such trade, the reference. With neither, `usd` is null and the trade makes no gain either way
     (`applyTrade`); this happens when the index catches up from more than an hour behind. A Stock Token bought only to
     pay for the next step of a route has no trader.
-  - **What it doesn't read.** Trades against any other token: 4% of that day's curve trades, nearly all on one curve.
+  - **What it doesn't read.** Trades against any other token: 4% of that day's curve trades, nearly all on one curve. And
+    every exchange but Uniswap v4 and the launchpad's curves: on Dec 27, 2026, by DexScreener, that was about 90% of the
+    day's volume of 13 busy tokens (all of it for some, none for a launchpad token that only has its own pool). So a wallet
+    can sell what it was never seen buying. Of the 199 biggest sellers of 22 busy tokens, 179 looked that way; of 69 read
+    on the chain, at least 49 had bought in a swap. Buyers & Sellers gives `sold_unbought_tokens` above 0 and `new_buyer`
+    true only for a token read since its launch in every pool DexScreener lists for it, and null otherwise;
+    `coverage.volume_read_percent`, `not_read` and `whole_history` say how much is read.
   - **A pool's currencies** (`sm_v4pools`). A token that goes from one v4 pool straight into the next has no Transfer
     event and used to be taken for ETH: on Dec 23, 2026, 175 of 1,649 sides, some of them millions of a token. Each
     pool's two currencies are now read once: from its Initialize event as it is made, from the PositionManager, or by a

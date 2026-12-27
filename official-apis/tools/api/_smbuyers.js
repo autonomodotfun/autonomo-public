@@ -18,11 +18,17 @@
 // and says how much of what their trades left them with is gone (moved_away). It never says where it went: transfers
 // aren't followed. A seller's sold_unbought_tokens is the other side of it, straight from the index.
 //
+// The index doesn't read every exchange. Checked Dec 27, 2026 on 22 busy tokens: 179 of the 199 biggest sellers looked as if
+// they had sold tokens they never bought, and most had simply bought them in a pool it doesn't read, or before it started.
+// So what depends on having seen everything (sold_unbought_tokens above 0, new_buyer true) is given only for a token read
+// since its launch in every pool it has, and is null otherwise. coverage says how much of its trading is read (poolsRead).
+//
 // The only label is launch_insider. Nothing here says smart money, whale or bot: those come once they are checked.
 
 import { parseAbi } from "viem";
 import { multicall } from "./_chartindex.js";
 import { FACTORY, FACTORY_V3, USDG, WETH } from "./_lib.js";
+import { ETH, fetchPairs } from "./_pools.js";
 import { smClient } from "./_smindex.js";
 import { amount, eth, indexState, iso, readsNote, staleAnswer, stocksAmong, unpricedNote, usd } from "./_smprofile.js";
 import { INSIDER_LAUNCHES } from "./_smstore.js";
@@ -43,9 +49,41 @@ const TOKEN_ABI = parseAbi([
 ]);
 
 const low = (a) => String(a ?? "").toLowerCase();
-const whole = (v) => BigInt(String(v ?? 0).split(".")[0]);
+const wholeOf = (v) => BigInt(String(v ?? 0).split(".")[0]);
 const parsed = (v) => (typeof v === "string" ? JSON.parse(v) : v);
 const share = (part, all) => (all > 0 ? Math.round((1000 * part) / all) / 10 : null);
+
+/**
+ * Which of a token's pools the index reads, from DexScreener's list (`pairs`, up to 30 pools): Uniswap v4 pools against ETH,
+ * WETH, USDG or a Stock Token (`stocks`, addresses). Returns { volume_percent, not_read }: the share of the listed pools'
+ * last 24 hours of volume that is read (null when they had none), and the others by exchange, busiest first. Null when
+ * DexScreener didn't answer: unknown, never "all read".
+ */
+export function poolsRead(pairs, token, stocks = new Set()) {
+  if (!Array.isArray(pairs)) return null;
+  const others = new Map();
+  let [all, read] = [0, 0];
+  for (const p of pairs) {
+    const sides = [p.baseToken?.address, p.quoteToken?.address].map(low);
+    if (!sides.includes(token)) continue;
+    const paid = sides[0] === token ? sides[1] : sides[0];
+    const volume = Number(p.volume?.h24) || 0;
+    all += volume;
+    const version = (p.labels ?? []).find((l) => /^v\d+$/.test(l)) ?? null;
+    if (p.dexId === "uniswap" && version === "v4" && (paid === ETH || paid === WETH || paid === USDG || stocks.has(paid))) {
+      read += volume;
+      continue;
+    }
+    // An exchange DexScreener has no name for comes with its factory's address.
+    const exchange = [p.dexId, version].filter(Boolean).join(" ") || "unknown";
+    const o = others.get(exchange) ?? { exchange, pools: 0, volume_24h_usd: 0 };
+    others.set(exchange, { ...o, pools: o.pools + 1, volume_24h_usd: o.volume_24h_usd + volume });
+  }
+  return {
+    volume_percent: share(read, all),
+    not_read: [...others.values()].map((o) => ({ ...o, volume_24h_usd: usd(o.volume_24h_usd) })).sort((a, b) => b.volume_24h_usd - a.volume_24h_usd || b.pools - a.pools),
+  };
+}
 
 /**
  * A token's symbol, decimals and total supply (a bigint), and what each of `wallets` holds of it (`held`, a Map of
@@ -107,14 +145,16 @@ export async function otherPair(token) {
   }
 }
 
-/** The Stock Token a token is paired with, { symbol }, or null: its launchpad curve says so, or, for a token whose curve
- * the index never saw trading, having traded against Stock Tokens and nothing else. */
+/** The Stock Tokens a token trades against, { paired, also }. `paired`, { symbol }, is the one it is paired with: its
+ * launchpad curve says so, or, for a token whose curve the index never saw trading, having traded against Stock Tokens and
+ * nothing else. `also`, { symbol }, is one it trades against besides ETH or USDG. Null when there is none. */
 async function stockPaired(db, state, token) {
-  if (!state.stocks) return null;
+  if (!state.stocks) return { paired: null, also: null };
   const quotes = (await db.query(`select quote from sm_venues where token = $1 and venue = 'curve'`, [token])).map((r) => r.quote);
   if (!quotes.length) quotes.push(...(await db.query(`select distinct quote from sm_trades where token = $1`, [token])).map((r) => r.quote));
   const stocks = await stocksAmong(db, state, quotes);
-  return quotes.length && quotes.every((q) => stocks.has(q)) ? stocks.get(quotes[0]) : null;
+  const paired = quotes.length && quotes.every((q) => stocks.has(q)) ? stocks.get(quotes[0]) : null;
+  return { paired, also: paired ? null : (stocks.values().next().value ?? null) };
 }
 
 const SUMS = (where) => `count(*) filter (where ${where})::int as trading,
@@ -170,15 +210,16 @@ const WINDOW_SQL = `
 /**
  * Who bought and sold `token` (its address) in `window` (a key of WINDOWS) at `now` (ms). Returns { status, body }: 200
  * with the answer, 404 when the index has never seen the token trade (saying so when its pair is one the index doesn't
- * read, or reads only since a later day), 503 when the index hasn't run yet or is too far behind. `facts` and `pairOf` read the chain (stood in for by
- * tests).
+ * read, or reads only since a later day), 503 when the index hasn't run yet or is too far behind. `facts` and `pairOf` read
+ * the chain, `pairsOf` DexScreener's list of the token's pools (stood in for by tests).
  */
-export async function buyersAndSellers(db, token, { window = DEFAULT_WINDOW, now = Date.now(), facts = tokenFacts, pairOf = otherPair } = {}) {
+export async function buyersAndSellers(db, token, { window = DEFAULT_WINDOW, now = Date.now(), facts = tokenFacts, pairOf = otherPair, pairsOf = fetchPairs } = {}) {
   const t = low(token);
   const state = await indexState(db);
   const stale = staleAnswer(state, now);
   if (stale) return stale;
-  const paired = await stockPaired(db, state, t);
+  const listing = Promise.resolve(pairsOf(t)).catch(() => null); // asked alongside, never waited for on its own
+  const { paired, also } = await stockPaired(db, state, t);
   const since = paired ? Math.max(state.since, state.stocks) : state.since;
   // The window ends at the last block the index has read, not now, so an hour is always a full hour.
   const from = Math.max(since, state.to - WINDOWS[window]);
@@ -239,14 +280,26 @@ export async function buyersAndSellers(db, token, { window = DEFAULT_WINDOW, now
         )[0]
       : null;
 
+  // Has everything this token traded been read? Only when its launch was, and every pool it has is one the index reads.
+  const pairs = await listing;
+  const quoted = await stocksAmong(db, state, [...new Set((pairs ?? []).flatMap((p) => [p.baseToken?.address, p.quoteToken?.address]).map(low))].filter((a) => a !== t));
+  const pools = poolsRead(pairs, t, new Set(quoted.keys()));
+  // Against a Stock Token trades are read since a later day, whatever else the token trades against.
+  const allSince = also || quoted.size ? Math.max(since, state.stocks) : since;
+  const unread = [
+    ...(launchedAt === null ? ["its launch isn't among those the index has read"] : launchedAt < allSince ? [`it launched before ${iso(allSince)}, when the index began to read its trades`] : []),
+    ...(pools === null ? ["the list of its pools couldn't be read"] : pools.not_read.length ? [`it also trades where the index doesn't read (${pools.not_read.slice(0, 3).map((o) => o.exchange).join(", ")})`] : []),
+  ];
+  const whole = !unread.length;
+
   // One read of the chain: the token, and the balance of every wallet named or counted below.
   const [buyers, sellers, buying] = [got.buyers, got.sellers, got.buying].map(parsed);
   const earlyOpen = early ? parsed(early.open_wallets) : [];
   const asked = [...new Set([...buyers, ...sellers, ...buying, ...earlyOpen].map((r) => r.wallet))];
   const { symbol, decimals, supply, held, latest } = await facts(t, asked, state.block);
-  const ofSupply = (raw) => (supply ? Math.round((Number(whole(raw)) / Number(supply)) * 1e5) / 1e3 : null);
+  const ofSupply = (raw) => (supply ? Math.round((Number(wholeOf(raw)) / Number(supply)) * 1e5) / 1e3 : null);
   /** How much of what a wallet's trades left it with (`open`) it no longer holds: 0n when it holds it all, within 1%. */
-  const gone = (open, has) => (has * 100n < whole(open) * 99n ? whole(open) - has : 0n);
+  const gone = (open, has) => (has * 100n < wholeOf(open) * 99n ? wholeOf(open) - has : 0n);
   /** Of `rows` ({ wallet, open }), how many still hold what their trades left them with. Null when no balance was read. */
   const holding = (rows) => {
     if (!held) return null;
@@ -284,10 +337,12 @@ export async function buyersAndSellers(db, token, { window = DEFAULT_WINDOW, now
     net_percent_of_supply: ofSupply(r.net_tokens),
     first_trade: iso(r.first_trade),
     last_trade: iso(r.last_trade),
-    new_buyer: r.new_buyer,
+    // Null where the index can't know: an earlier buy may be one it never read. A false one is certain: it saw that buy.
+    new_buyer: r.new_buyer && !whole ? null : r.new_buyer,
     exempted_at_launch: r.exempted,
     ...heldBy(r),
-    sold_unbought_tokens: amount(r.sold_unbought, decimals),
+    // The same: "0" is certain (it saw every token bought), more than that only when it has read everything.
+    sold_unbought_tokens: !whole && wholeOf(r.sold_unbought) > 0n ? null : amount(r.sold_unbought, decimals),
     // Null until the index has read its first launches: an empty list would be a guess.
     labels: state.launches && (r.insider ? ["launch_insider"] : []),
   });
@@ -302,7 +357,7 @@ export async function buyersAndSellers(db, token, { window = DEFAULT_WINDOW, now
     chain: "robinhood",
     window: { asked: window, from: iso(from), to: iso(state.to) },
     indexed_since: iso(since),
-    wallets: { ...sums(wallets), buys: wallets.buys, sells: wallets.sells, new_buyers: wallets.new_buyers },
+    wallets: { ...sums(wallets), buys: wallets.buys, sells: wallets.sells, new_buyers: whole ? wallets.new_buyers : null },
     // Which block the balances below are from: the window's last one, or the chain's newest when that one couldn't be read.
     balances_at: held ? (latest ? "latest" : "window_to") : null,
     buyers_now: buyersNow && {
@@ -344,18 +399,24 @@ export async function buyersAndSellers(db, token, { window = DEFAULT_WINDOW, now
       wallets_percent: share(Number(hours.wallets), volume),
       contracts_percent: share(Number(hours.contracts), volume),
       no_trader_percent: share(Number(hours.nobody), volume),
+      // How much of the token's trading is read at all, and whether that goes back to its launch.
+      volume_read_percent: pools && pools.volume_percent,
+      not_read: pools && pools.not_read,
+      whole_history: whole,
     },
     notes: [
       "A wallet is buying when its trades in the window left it with more of the token, selling when they left it with less, and in_and_out when both sides are within 1%. Lists are ranked by net tokens.",
       readsNote(state),
       ...(paired ? [`This token is paired with ${paired.symbol}, a Stock Token, so indexed_since here is the day such trades began to be read.`] : []),
+      ...(also ? [`It also trades against ${also.symbol}, a Stock Token: those trades are read only since ${iso(state.stocks)}.`] : []),
       ...(unpriced ? [unpricedNote(unpriced, "in this window")] : []),
       "Trades are read, transfers aren't followed. new_buyer means the first buy the index saw by that wallet, since indexed_since.",
+      ...(whole ? [] : [`new_buyer, new_buyers and sold_unbought_tokens are null where they can't be known: ${unread.join("; ")}. A wallet may have bought earlier, or there.`]),
       held
-        ? `holds_now is a wallet's balance ${latest ? "at the chain's newest block (balances_at is latest: the one at window.to couldn't be read, so a trade made since then shows as a difference)" : "at window.to"}. moved_away is what its trades left it with and it no longer holds, beyond 1%: sent to another wallet, put in a contract, or sold against a pair that isn't read. Where it went isn't followed. buyers_now counts this for the ${buying.length < wallets.buying ? `${buying.length} biggest of the ${wallets.buying} wallets buying` : "wallets buying"}.`
+        ? `holds_now is a wallet's balance ${latest ? "at the chain's newest block (balances_at is latest: the one at window.to couldn't be read, so a trade made since then shows as a difference)" : "at window.to"}. moved_away is what its trades left it with and it no longer holds, beyond 1%: sent to another wallet, put in a contract, or sold in a pool that isn't read (coverage.not_read). Where it went isn't followed. buyers_now counts this for the ${buying.length < wallets.buying ? `${buying.length} biggest of the ${wallets.buying} wallets buying` : "wallets buying"}.`
         : "buyers_now and holds_now are null: the wallets' balances couldn't be read from the chain, so nothing here says whether buyers still hold what they bought.",
-      "sold_unbought_tokens is what a wallet sold, since indexed_since, beyond what the index saw it buy: tokens that reached it another way.",
-      "coverage says who made the token's volume, counted by whole hours from coverage.from. no_trader_percent is volume the index couldn't tie to anyone.",
+      "sold_unbought_tokens is what a wallet sold, since indexed_since, beyond what the index saw it buy: tokens that reached it another way, or were bought before indexed_since.",
+      "coverage says who made the token's volume, counted by whole hours from coverage.from. no_trader_percent is volume the index couldn't tie to anyone. volume_read_percent is the share of its pools' last 24 hours of volume that the index reads, by DexScreener's figures for up to 30 pools; not_read lists the others.",
       ...(short ? ["The index is younger than the window asked for, so it covers the time since indexed_since."] : []),
       ...(wallets.trading + contracts.trading ? [] : ["No trades in this window. The token has traded before."]),
       ...(launchedAt === null

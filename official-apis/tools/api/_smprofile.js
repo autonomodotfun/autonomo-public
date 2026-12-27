@@ -8,7 +8,7 @@
 //
 // The index starts on the day it was switched on (indexed_since) and never reads further back, so every figure covers
 // the time since then, at most 30 days. A gain is counted only on tokens the index saw the wallet buy: tokens that
-// arrived another way, or were bought before indexed_since, add nothing (sold_unbought says how many were sold). The
+// arrived another way, or were bought before indexed_since or on an exchange the index doesn't read, add nothing (sold_unbought says how many were sold). The
 // answer refuses (stale) when the index is more than 30 minutes behind the chain, so old data is never sold as current.
 
 import { formatUnits } from "viem";
@@ -88,8 +88,8 @@ export async function stocksAmong(db, state, addresses) {
 /** What the index reads, for an answer's notes. */
 export const readsNote = (state) =>
   state.stocks
-    ? `Only trades against ETH, WETH, USDG or one of Robinhood's Stock Tokens are read, those against Stock Tokens since ${iso(state.stocks)}. A pool or curve against any other token isn't in here.`
-    : "Only trades against ETH, WETH or USDG are read: a pool or curve against another token, such as a Stock Token, isn't in here.";
+    ? `Only trades on Uniswap v4 and the launchpad's curves are read, against ETH, WETH, USDG or one of Robinhood's Stock Tokens, those against Stock Tokens since ${iso(state.stocks)}. Trades on Uniswap v3, v2 and other exchanges, or against any other token, aren't in here.`
+    : "Only trades on Uniswap v4 and the launchpad's curves are read, against ETH, WETH or USDG. Trades on Uniswap v3, v2 and other exchanges, or against another token, such as a Stock Token, aren't in here.";
 /** What a trade without a dollar value means, for an answer's notes. `when`: "in the last 7 days". */
 export const unpricedNote = (n, when) => `${n === 1 ? "One trade" : `${n} trades`} ${when} could not be priced in dollars: in the counts, but in no dollar figure and no gain.`;
 
@@ -245,7 +245,7 @@ export async function traderProfile(db, wallet, { now = Date.now(), kindOf = kin
     labels: state.launches && (insider ? [{ label: "launch_insider", since: iso(chosen[INSIDER_LAUNCHES - 1].time), launches: chosen.length }] : []),
     notes: [
       `Covers ${iso(from).slice(0, 10)} on: the index starts on the day it was switched on and keeps at most ${WINDOW_DAYS} days of stats. Single trades are kept 7 days.`,
-      "Gains count only tokens the index saw this wallet buy. Tokens that arrived another way, or were bought before indexed_since, add nothing (sold_unbought_tokens).",
+      "Gains count only tokens the index saw this wallet buy. Tokens that arrived another way, or were bought before indexed_since or on an exchange that isn't read, add nothing (sold_unbought_tokens).",
       readsNote(state),
       ...(unpriced ? [unpricedNote(unpriced, "in the last 7 days")] : []),
       ...(tradedExempted

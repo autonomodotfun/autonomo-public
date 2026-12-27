@@ -5,6 +5,11 @@ repo gets a copy of each release.
 
 ## December 27, 2026
 
+- **Buyers & Sellers and Trader Profile say what they don't see.** Both read trades on Uniswap v4 and the launchpad's
+  curves, not on Uniswap v3 or other exchanges, and that wasn't clear. A wallet that had bought elsewhere could look as if
+  it sold tokens it never bought. `sold_unbought_tokens` and `new_buyer` are now null when we can't know, with the reason,
+  and `coverage` says how much of the token's trading we read (`volume_read_percent`) and where else it trades (`not_read`).
+
 - **New Launches keeps bursts out of the way and shows who still holds.** When one wallet launches 3 or more tokens within
   10 minutes, they're now one entry in a separate `bursts` list, so they no longer fill the list of new tokens. A token
   from a burst that somebody else still holds keeps its own row. Each launch also says how many of its buyers still hold
