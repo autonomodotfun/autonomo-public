@@ -39,5 +39,5 @@ test("a mistake shows by its own field, and an empty daily limit is never one", 
   assert.deepEqual(check({ total: "0.3" }).errors, { total: "At least the cap per answer." });
   assert.deepEqual(check({ total: "0.3" }, "call").errors, { total: "At least the cap per call." });
   assert.deepEqual(check({ total: "" }).errors, { total: "Enter an amount, like 5 or 0.5." });
-  assert.deepEqual(check({ total: "51" }).errors, { total: "At most 50 USDG for now." });
+  assert.deepEqual(check({ total: "1001" }).errors, { total: "At most 1,000 USDG." });
 });

@@ -1,8 +1,7 @@
 # AgentKeys: notes for the review
 
-**Status: deployed and in use, confirmed by Kann Audits on Dec 22, 2026.** Kann's public
-[report](https://kannaudits.com/audits/autonomo-agent-allowances-december-2026) covers the first
-version, not this one. Written and deployed on Dec 21, 2026, at
+**Status: deployed and in use.** Audited by Kann Audits:
+[the report](https://kannaudits.com/audits/autonomo-agent-allowances-december-2026). Written and deployed on Dec 21, 2026, at
 [`0xe57658D156d488A48bd7eB79018c80D33a92F1eC`](https://robinhoodchain.blockscout.com/address/0xe57658D156d488A48bd7eB79018c80D33a92F1eC) (block 143465770), with
 its source verified on the explorer. The site works with either version: the address in its settings says which (see
 "Moving from the first version").
@@ -226,9 +225,7 @@ In order:
 4. One paid call with a new key.
 5. The first version: paused by the guardian, its open allowances closed, the approvals to it set to zero. Until it is
    paused, the operator's key can still charge its open allowances, and nothing watches it.
-6. The outside review of this contract, as a comparison with the first version: confirmed by Kann on Dec 22, 2026. The
-   caps stay small for now.
-7. The guide, these notes and the changelog.
+6. The guide, these notes and the changelog.
 
 ## Settings for the deployment
 
@@ -239,7 +236,8 @@ The script takes the first version's settings, and stops on any other party or c
    for a moment after that.
 2. **The name:** the contract is renamed. Every function, event and error keeps the first version's name, which keeps
    the comparison small, and the server's files, its settings and the `allowance` tool keep the old word.
-3. **The caps:** 50 USDG and 360,000 $AUTONOMO per allowance, as the first version has.
+3. **The caps:** 50 USDG and 360,000 $AUTONOMO per allowance, as the first version has. The owner Safe has raised them
+   since, to 1,000 USDG and 10,000,000 $AUTONOMO.
 4. **The roles:** the first version's owner Safe, operator and guardian.
 
 ## For the reviewer

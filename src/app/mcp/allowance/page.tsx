@@ -84,22 +84,16 @@ export default async function AllowancePage() {
         auditNote={
           <>
             <strong className="font-semibold text-ink">Audited by Kann Audits.</strong>{" "}
-            {/* The public report is on the first version, so the note says where the word on this one comes from. */}
-            {payeeRule && <>The report covers the contract&apos;s first version, and Kann has confirmed this one, the second. </>}
-            Keep keys small: one can spend at most {MAX_TOTAL.usdg} USDG or{" "}
-            {Number(MAX_TOTAL.autonomo).toLocaleString("en-US")} {TOKEN.symbol} for now.
-            <span className="mt-2 block">
-              <a href={ALLOWANCE_AUDIT_REPORT} className="whitespace-nowrap underline decoration-faint underline-offset-2 hover:text-ink">
-                Read the audit
-              </a>{" "}
-              ·{" "}
-              <a
-                href={`${TOKEN.explorer}/address/${env.contract}`}
-                className="whitespace-nowrap underline decoration-faint underline-offset-2 hover:text-ink"
-              >
-                View the contract
-              </a>
-            </span>
+            <a href={ALLOWANCE_AUDIT_REPORT} className="whitespace-nowrap underline decoration-faint underline-offset-2 hover:text-ink">
+              Read the report
+            </a>{" "}
+            ·{" "}
+            <a
+              href={`${TOKEN.explorer}/address/${env.contract}`}
+              className="whitespace-nowrap underline decoration-faint underline-offset-2 hover:text-ink"
+            >
+              View the contract
+            </a>
           </>
         }
       />

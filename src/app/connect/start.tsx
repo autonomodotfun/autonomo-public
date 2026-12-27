@@ -7,7 +7,7 @@ import { AppButtons } from "./app-buttons";
 const STEPS = [
   { title: "Ask something free", text: "\u201cUse Autonomo to find APIs about token risk.\u201d No wallet needed." },
   { title: "Then something paid", text: "\u201cUse Autonomo to show the newest launches on Robinhood Chain.\u201d Your app shows a Connect button." },
-  { title: "Pick a budget", text: "From 1 USDG, confirmed in your wallet, with a little ETH on Robinhood Chain for the network fee." },
+  { title: "Pick a budget", text: "5, 25 or 100 USDG, or your own amount, confirmed in your wallet, with a little ETH on Robinhood Chain for the network fee." },
 ];
 
 export function StartPage() {

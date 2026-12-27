@@ -47,9 +47,9 @@ export type Pick = { name: string; about: string; total: string; perCall: string
 
 /** The sizes in USDG. The middle one is what the dialog starts with. */
 export const USDG_PICKS: Pick[] = [
-  { name: "Try it", about: "A first test", total: "1", perCall: "0.2", days: "7" },
-  { name: "Small", about: "Light use", total: "5", perCall: "0.5", days: "30" },
-  { name: "Busy agent", about: "Steady use", total: "20", perCall: "0.5", days: "30" },
+  { name: "Try it", about: "A first test", total: "5", perCall: "0.5", days: "7" },
+  { name: "Small", about: "Light use", total: "25", perCall: "0.5", days: "30" },
+  { name: "Busy agent", about: "Steady use", total: "100", perCall: "1", days: "30" },
 ];
 export type Open = {
   id: Hex;

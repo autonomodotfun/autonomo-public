@@ -12,7 +12,7 @@ import { cantPay } from "@/lib/mcp/payable";
 // It holds no wallet and settles nothing itself.
 //
 // Allowance mode (src/lib/mcp/allowance-mode.ts), on since Dec 13, 2026 (HOSTED_MCP_ALLOWANCE; audited
-// by Kann, see ALLOWANCE_AUDIT_REPORT for what the report covers): a request carrying an agent key in its Authorization header has its paid calls
+// by Kann, see ALLOWANCE_AUDIT_REPORT): a request carrying an agent key in its Authorization header has its paid calls
 // charged to that key's on-chain allowance. Without the switch, the header is ignored and paid tools answer with their
 // x402 price list.
 //

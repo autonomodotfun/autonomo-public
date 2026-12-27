@@ -5,11 +5,11 @@ import { show, TOKENS, type TokenKey } from "./keys";
 // field each is typed in.
 
 /**
- * The contract's maxTotalCap as set at deploy, the same on both versions; the guide (docs/mcp-hosted) names it too. If
- * the owner changes it (MaxTotalCapSet), change it here and in the guide's text. Making a key still reads the live cap
- * from the contract, so a stale number here only misleads the hint, never the check.
+ * The contract's maxTotalCap, raised from the 50 and 360,000 it was deployed with. If the owner changes it
+ * (setMaxTotalCap), change it here too: the pages and the guide all take it from here. Making a key still reads the live
+ * cap from the contract, so a stale number here only misleads the hint, never the check.
  */
-export const MAX_TOTAL = { usdg: "50", autonomo: "360000" } as const;
+export const MAX_TOTAL = { usdg: "1000", autonomo: "10000000" } as const;
 
 /** No call costs less than this in USDG's 6 decimals: each charge is a transaction, and its gas costs about that much. */
 const CHEAPEST_USDG = 10_000n;
@@ -47,7 +47,7 @@ export function checkLimits({ total, perCall, daily, days }: Limits, token: Toke
   if (totalCap === null) errors.total = "Enter an amount, like 5 or 0.5.";
   else if (dailyCap !== null && totalCap < dailyCap) errors.total = "At least the cap per day.";
   else if (perCallCap !== null && totalCap < perCallCap) errors.total = `At least the cap per ${one}.`;
-  else if (totalCap > max) errors.total = `At most ${show(max, t.decimals)} ${t.symbol} for now.`;
+  else if (totalCap > max) errors.total = `At most ${show(max, t.decimals)} ${t.symbol}.`;
   if (!daysOk) errors.days = "A whole number of days, from 1 to 365.";
   const problem = errors.total ?? errors.perCall ?? errors.daily ?? errors.days ?? null;
   return { totalCap, perCallCap, dailyCap, limited, days: daysOk ? d : null, errors, problem };

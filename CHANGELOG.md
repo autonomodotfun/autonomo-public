@@ -5,6 +5,10 @@ repo gets a copy of each release.
 
 ## December 27, 2026
 
+- **Bigger budgets.** A budget for Claude, ChatGPT, Grok or Cursor, or an agent key, can now hold up to 1,000 USDG instead
+  of 50, or 10,000,000 $AUTONOMO for a key. The ready-made sizes are 5, 25 and 100 USDG, and you can still type any amount
+  up to that. The largest one allows up to 1 USDG an answer, so it covers every official API. The money still stays in
+  your wallet until an answer is paid for.
 - **Stock Tokens are judged as Stock Tokens.** Safe Swap, Token Report and Risk Checker used the rules made for new tokens,
   and could block a real Robinhood Stock Token because one holder is large. They now look at how its price compares with
   the share's, how old that price is, and how much money there is to sell into. Trade Check warns when the share's price

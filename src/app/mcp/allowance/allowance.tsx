@@ -5,7 +5,7 @@ import Link from "next/link";
 import { encodeFunctionData, erc20Abi, formatUnits, keccak256, toHex, type Hex } from "viem";
 import { onRobinhood } from "@/app/dashboard/bond-steps";
 import { Bone } from "@/components/skeleton";
-import { TOKEN } from "@/lib/constants";
+import { ALLOWANCE_AUDIT_REPORT, TOKEN } from "@/lib/constants";
 import { disconnectMessage } from "@/lib/connect/connect-messages";
 import { claudeCodeAddWithKey } from "@/lib/mcp/hosted-info";
 import {
@@ -842,7 +842,7 @@ export function AgentKeys({
               {own && (
                 <fieldset disabled={busy} className="mt-5 grid min-w-0 gap-x-4 gap-y-5 sm:grid-cols-2">
                   <legend className="sr-only">Your limits</legend>
-                  <Field id="cap-all" label="In all" hint={`At most ${plain(maxTotal[token])} for now.`} error={errors.total} value={total} set={setTotal} unit={t.symbol} />
+                  <Field id="cap-all" label="In all" hint={`At most ${plain(maxTotal[token])}.`} error={errors.total} value={total} set={setTotal} unit={t.symbol} />
                   <Field
                     id="cap-call"
                     label="Per call"
@@ -893,8 +893,10 @@ export function AgentKeys({
               <p className="mt-3 flex gap-2.5 text-xs leading-relaxed text-muted">
                 <span aria-hidden className="mt-[5px] size-1.5 shrink-0 rounded-full bg-brand" />
                 <span>
-                  <strong className="font-semibold text-ink">Audited by Kann Audits.</strong> Keep it small: one key holds at most {plain(maxTotal[token])}{" "}
-                  {t.symbol} for now.
+                  <strong className="font-semibold text-ink">Audited by Kann Audits.</strong>{" "}
+                  <a href={ALLOWANCE_AUDIT_REPORT} target="_blank" rel="noreferrer" className="whitespace-nowrap underline decoration-faint underline-offset-2 hover:text-ink">
+                    Read the report
+                  </a>
                 </span>
               </p>
               {error && (

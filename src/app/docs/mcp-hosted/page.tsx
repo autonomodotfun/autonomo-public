@@ -4,6 +4,7 @@ import { ALLOWANCE_AUDIT_REPORT, TOKEN } from "@/lib/constants";
 import { feedbackEnabled } from "@/lib/feedback/feedback-rules";
 import { allowanceEnv, hasPayeeRule } from "@/lib/mcp/allowance-rules";
 import { AppButtons } from "@/app/connect/app-buttons";
+import { MAX_TOTAL } from "@/app/mcp/allowance/limits";
 import { PageLink } from "@/components/page-link";
 import { connectOn } from "@/lib/connect/http";
 import { ALLOWANCE_PAGE, CLAUDE_CODE_ADD, claudeCodeAddWithKey, HOSTED_TOOLS, MCP_JSON, MCP_URL } from "@/lib/mcp/hosted-info";
@@ -216,8 +217,10 @@ export default function HostedMcpPage() {
             </p>
           )}
           <p>
-            The caps hold per allowance, not per wallet. The contract caps each allowance&apos;s total at 50 USDG or
-            360,000 {TOKEN.symbol} for now, but a wallet can open several allowances, and what they can take adds up.
+            The caps hold per allowance, not per wallet. The contract caps each allowance&apos;s total at{" "}
+            {Number(MAX_TOTAL.usdg).toLocaleString("en-US")} USDG or {Number(MAX_TOTAL.autonomo).toLocaleString("en-US")} {TOKEN.symbol}, but a
+            wallet can open several allowances, and what they can take adds up. Give each one only what its agent needs: with no
+            cap per day, whoever holds the key can spend all of it in one day.
           </p>
           {hasPayeeRule(allowanceEnv().contract ?? "") && (
             // AgentKeys only (src/lib/mcp/allowance-rules.ts hasPayeeRule): the first version paid any listed API.
@@ -228,13 +231,7 @@ export default function HostedMcpPage() {
             </p>
           )}
           <p>
-            Kann Audits audited the contract&apos;s first version and the server code that charges it.{" "}
-            <a href={ALLOWANCE_AUDIT_REPORT}>Its report</a> has 11 findings, none critical or high: 8 are fixed, and 3 were
-            left for the contract&apos;s next version.{" "}
-            {hasPayeeRule(allowanceEnv().contract ?? "") && (
-              <>That next version is the one in use now, and Kann has confirmed it. </>
-            )}
-            Keep allowances small: one can never take more than its total cap.
+            Audited by Kann Audits: <a href={ALLOWANCE_AUDIT_REPORT}>read the report</a>.
           </p>
           <p>Claude Code, with the key in the command (the page gives it filled in when you make a key):</p>
           <Code code={claudeCodeAddWithKey("<agent key>")} lang="bash" />

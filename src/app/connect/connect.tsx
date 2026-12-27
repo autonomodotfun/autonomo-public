@@ -87,13 +87,16 @@ export const AppsBrowser = (props: AppsProps) => <Apps {...props} {...useBrowser
 
 const usdg = TOKENS.usdg;
 
+/** The most a budget can hold, as shown. */
+const MOST = Number(MAX_TOTAL.usdg).toLocaleString("en-US");
+
 /** The choice where the user types the budget. */
 const OWN = "Your own";
 
 /** The cap per answer that goes with a typed budget until the user types one too, as in the sizes to pick. */
 function fitting(total: string): string {
   const t = Number(total);
-  return t > 0 ? String(Math.max(0.01, Math.floor(Math.min(t, 0.5) * 100) / 100)) : "0.5";
+  return t > 0 ? String(Math.max(0.01, Math.floor(Math.min(t, t >= 100 ? 1 : 0.5) * 100) / 100)) : "0.5";
 }
 
 function Connect({ app, request, challenge, contract, payeeRule, startBlock, officialPayees, cancelUrl, wallets, ready, connect, leave }: ConnectProps & Link) {
@@ -302,12 +305,12 @@ function Connect({ app, request, challenge, contract, payeeRule, startBlock, off
             {USDG_PICKS.map((p) => (
               <Size key={p.name} on={choice === p.name} set={() => setChoice(p.name)} name={p.name} figure={p.total} unit="USDG" note={`${p.days} days`} />
             ))}
-            <Size on={choice === OWN} set={() => setChoice(OWN)} name={OWN} figure="Any" note={`up to ${MAX_TOTAL.usdg} USDG`} />
+            <Size on={choice === OWN} set={() => setChoice(OWN)} name={OWN} figure="Any" note={`up to ${MOST}`} />
           </div>
 
           {choice === OWN ? (
             <div className="mt-5 grid grid-cols-2 gap-x-3 gap-y-5 sm:gap-x-4">
-              <Field id="budget-all" label="In all" hint={`At most ${MAX_TOTAL.usdg} for now.`} error={checked.errors.total} value={total} set={setTotal} unit="USDG" />
+              <Field id="budget-all" label="In all" hint={`At most ${MOST}.`} error={checked.errors.total} value={total} set={setTotal} unit="USDG" />
               <Field id="budget-days" label="Lasts" hint="From 1 to 365 days." error={checked.errors.days} value={days} set={setDays} unit="days" mode="numeric" />
               <Field id="budget-answer" label="Per answer" hint="It can't buy an answer that costs more." error={checked.errors.perCall} value={limits.perCall} set={setPerCall} unit="USDG" />
               <DailyField id="budget-day" label="Per day" error={checked.errors.daily} value={limits.daily} set={setDaily} unit="USDG" />
@@ -514,10 +517,10 @@ const TILE =
 
 function Size({ on, set, name, figure, unit, note }: { on: boolean; set: () => void; name: string; figure: string; unit?: string; note: string }) {
   return (
-    <label className={`${TILE} block p-4`}>
+    <label className={`${TILE} block px-3 py-4`}>
       <input type="radio" name="budget" checked={on} onChange={set} className="sr-only" />
       <span className="block text-sm text-muted">{name}</span>
-      <span className="mt-1.5 flex flex-wrap items-baseline gap-x-1.5 text-sm text-muted">
+      <span className="mt-1.5 flex items-baseline gap-x-1 text-xs text-muted">
         <span className="heading text-3xl leading-none text-ink">{figure}</span> {unit}
       </span>
       <span className="mt-2 block text-xs text-muted">{note}</span>
