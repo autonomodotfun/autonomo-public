@@ -8,6 +8,7 @@
 //   chart_1m, chart_1h, chart_4h, chart_1d   candles per pool, in dollars; kept as long as TABLES in _chart.js says
 //   chart_eth    Chainlink's ETH/USD rounds, to value trades against ETH at their own time
 //   chart_tokens the tokens a chart was asked for, and when their pools were last looked up
+//   chart_shares, chart_share_prices, chart_unpriced   for tokens traded against a Stock Token (_chartshares.js)
 //   chart_state  the indexer's cursor and lock
 //
 // Every function takes a `db`: { query(text, params) -> rows, tx([[text, params], ...], options) -> rows of each }.
@@ -15,6 +16,7 @@
 
 import { neon } from "@neondatabase/serverless";
 import { TABLES } from "./_chart.js";
+import { SHARE_SCHEMA } from "./_chartshares.js";
 
 /** Production's database, or null when CHART_DATABASE_URL isn't set (then Token Chart answers 503). */
 export function neonDb(url = process.env.CHART_DATABASE_URL?.trim()) {
@@ -64,6 +66,7 @@ export const SCHEMA = [
   ...Object.keys(TABLES).map(candleTable),
   `create table if not exists chart_eth (t bigint primary key, usd double precision not null)`,
   `create table if not exists chart_tokens (token text primary key, discovered_at bigint not null)`,
+  ...SHARE_SCHEMA,
 ];
 
 let ready = null;
@@ -181,6 +184,9 @@ export const retryPending = (ids) => [`update chart_pools set tried_at = null wh
  * starts after the indexer's cursor, and everything from the index's start up to there is wanted, so the backfill
  * reads the trades the index passed over while the pool was pending. Only the indexer calls this, holding its lock,
  * so the cursor can't move in between. A pool still not found is tried again in an hour.
+ *
+ * A pool stored as `other` is settled the same way (chart.js, holding the lock too): one paired with a Stock Token whose price
+ * wasn't kept yet when the index first saw it.
  */
 export function settle(pools, now) {
   const found = pools.filter((p) => p.venue !== "pending");
@@ -196,7 +202,7 @@ export function settle(pools, now) {
          wanted_at = case when v.venue in ('uniswap-v4', 'curve') then $11::bigint end
        from unnest($1::text[], $2::text[], $3::text[], $4::text[], $5::int[], $6::int[], $7::boolean[], $8::int[], $9::text[], $10::bigint[])
          as v(id, venue, token, quote, td, qd, t0, fee, hooks, created)
-       where p.id = v.id and p.venue = 'pending'`,
+       where p.id = v.id and p.venue in ('pending', 'other')`,
       [col("id"), col("venue"), col("token"), col("quote"), col("tokenDecimals"), col("quoteDecimals"), col("tokenIs0"), col("fee"), col("hooks"), col("createdBlock"), now],
     ]);
   }

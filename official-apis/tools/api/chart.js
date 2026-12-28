@@ -8,6 +8,8 @@
 // The candles come from Token Chart's own index of the chain's trades (_chartindex.js, kept by the cron in
 // chart-index.js), plus the blocks since its last run, read here, so the newest candle is current. A pool's older
 // trades are read back the first time a chart reaches that far; until they are all in, coverage.complete is false.
+// A token traded against one of Robinhood's Stock Tokens is priced with what that share was worth at each trade's block
+// (_chartshares.js), from the first time a chart of one paired with it is asked for.
 // It is false too when the token trades in pools the index doesn't read: coverage.not_read names them, and
 // coverage.volume_read_percent says how much of the last 24 hours' volume the candles hold (_chartcover.js).
 //
@@ -17,16 +19,23 @@
 
 import { addLater, bucket, candlesOf, indicatorsFor, indicatorsOf, intervalOf, INTERVALS, iso, limitOf, mergePools, rollUp, sig, TABLES, validFrom, warmUp } from "./_chart.js";
 import { coverNotes, coverOf, frozen, frozenRefusal, offMain, refusal, tooLittle, tradingOf } from "./_chartcover.js";
-import { backfill, launchPools, resolveV4, tail, withDecimals } from "./_chartindex.js";
-import { addPools, discoveredAt, ensureSchema, getState, neonDb, poolsOfToken, PRICED, readChart, retryPending, setDiscovered, want } from "./_chartstore.js";
+import { backfill, launchPools, quotesWith, resolveV4, tail, withDecimals } from "./_chartindex.js";
+import { addShare, sharesOf, unpricedAt } from "./_chartshares.js";
+import { addPools, discoveredAt, ensureSchema, getState, lock, neonDb, poolsOfToken, PRICED, readChart, retryPending, setDiscovered, settle, unlock, want } from "./_chartstore.js";
 import { readToken, NOT_TOKENS } from "./_depth.js";
-import { authorized, blocksIn, CHAINS, sendJson, tokenMeta, WETH } from "./_lib.js";
+import { authorized, blocksIn, CHAINS, ethUsd, sendJson, tokenMeta, USDG, WETH } from "./_lib.js";
 import { ETH, fetchPairs } from "./_pools.js";
+import { stocksPaid } from "./_stockpaid.js";
+import { stockTokens } from "./_stocks.js";
 
 const rh = CHAINS.robinhood.client;
 const BACKFILL_MS = 8_000; // of a request's time, for reading a pool's past; the gateway waits 25 s in all
 const SEARCH_MS = 4_000; // for finding the keys of a new token's pools
+const ANSWER_MS = 16_000; // from the start of a request, no more past is read after this
 const REDISCOVER_MS = 86_400_000; // a token's pools are looked up again after a day
+const LOOK_AGAIN_MS = 300_000; // or after this long when its main pool is missing
+const SHARES = 3; // Stock Tokens looked up for one token
+const SHARE_MS = 7_000; // for finding the pool that prices one
 const cache = new Map(); // key -> { until, body }
 const pending = new Map(); // key -> the answer being made, so callers at the same moment share one
 const low = (a) => String(a ?? "").toLowerCase();
@@ -35,38 +44,78 @@ const notFound = { status: 404, body: { error: "not_found", message: "No token f
 const unavailable = (message) => ({ status: 503, body: { error: "source_unavailable", message } });
 
 /**
+ * Makes sure the price of this Stock Token is kept: finds the pool that prices it, the deepest one against USDG on Uniswap v3 or
+ * v4 that is near the share's own price, and stores it. Looked at again a day later, since trading moves. A share without such
+ * a pool isn't stored, and its pairs stay unread. Never throws.
+ */
+export async function keepShare(db, stock, known, latest, now, { priced = stocksPaid, ethPriceOf = ethUsd } = {}) {
+  if (known && now - known.checkedAt < REDISCOVER_MS) return;
+  const find = async () => {
+    const found = await priced([stock.address], { block: latest, ethPrice: await ethPriceOf() });
+    const s = found.stocks.get(stock.address);
+    const pool = s?.pools.find((p) => p.quote === USDG && (p.version === "v3" || p.version === "v4"));
+    if (pool) await db.query(...addShare({ address: stock.address, symbol: stock.symbol, decimals: s.decimals, pool: pool.id, version: pool.version }, now));
+  };
+  await Promise.race([find().catch((e) => console.error("token chart share:", e?.shortMessage ?? e?.name ?? "error")), new Promise((r) => setTimeout(r, SHARE_MS).unref?.())]);
+}
+
+/** Settles pools the index stored without pricing them, now that it can. Under the indexer's lock, as settle asks: false when a
+ * run of it holds the lock. */
+async function takeUp(db, pools, now) {
+  if (!(await lock(db, Date.now() + 15_000, Date.now()))) return false;
+  try {
+    await db.tx(settle(pools, now));
+  } finally {
+    await unlock(db);
+  }
+  return true;
+}
+
+/**
  * A token's pools, looked up the first time its chart is asked for (and again after a day): its launchpad curve and
  * graduated pool (from its launch), and the other v4 pools DexScreener lists, each checked on the chain. Those the
  * index doesn't have yet are added. The index stores every pool it sees trading, so these had no trade since it
  * started: their stored history starts there. A pool the index saw trading but whose key it is
- * still looking for (`pending`) is left out until the indexer settles it, within its next run. A list of pools, or
- * { status, body } when there is no token or no pool.
+ * still looking for (`pending`) is left out until the indexer settles it, within its next run. One it left unpriced, paired with
+ * a Stock Token, is taken up here. A list of pools, or { status, body } when there is no token or no pool.
  */
-export async function discoverPools(db, token, latest) {
+export async function discoverPools(db, token, latest, { stocks = stockTokens, keep = keepShare, now = Date.now() } = {}) {
   const start = await getState(db, "start_block");
   if (start === null) return unavailable("Token Chart's index is starting. Try again in a few minutes.");
-  const [info, pairs] = await Promise.all([readToken(token), fetchPairs(token)]);
+  const [info, pairs, list, had] = await Promise.all([readToken(token), fetchPairs(token), stocks().catch(() => null), sharesOf(db)]);
   if (!info) return notFound;
   if (pairs === null && !info.launch) return unavailable("Couldn't read this token's pools right now. Try again in a moment.");
-  const launched = info.launch ? await launchPools(token, info.launch) : [];
-  const ids = new Set((pairs ?? []).filter((p) => low(p.baseToken?.address) === token && (p.labels ?? []).includes("v4") && /^0x[0-9a-f]{64}$/.test(low(p.pairAddress))).map((p) => low(p.pairAddress)));
+  const v4 = (pairs ?? []).filter((p) => low(p.baseToken?.address) === token && (p.labels ?? []).includes("v4") && /^0x[0-9a-f]{64}$/.test(low(p.pairAddress)));
+  // The Stock Tokens it trades against, its launch's first, then by the day's volume. Not for a Stock Token itself.
+  const busy = [...v4].sort((a, b) => (Number(b.volume?.h24) || 0) - (Number(a.volume?.h24) || 0)).map((p) => low(p.quoteToken?.address));
+  const against = list?.byAddress.has(token) ? [] : [...new Set([low(info.launch?.pairToken), ...busy])].map((a) => list?.byAddress.get(a)).filter(Boolean);
+  await Promise.all(against.slice(0, SHARES).map((s) => keep(db, s, had.get(s.address), latest, now)));
+  const quotes = quotesWith(against.length ? await sharesOf(db) : had);
+  const launched = info.launch ? await launchPools(token, info.launch, quotes) : [];
+  const ids = new Set(v4.map((p) => low(p.pairAddress)));
   for (const p of launched) ids.delete(p.id);
-  const found = [...launched, ...(await resolveV4([...ids], latest, { deadline: Date.now() + SEARCH_MS }))];
+  const found = [...launched, ...(await resolveV4([...ids], latest, { deadline: Date.now() + SEARCH_MS, quotes }))];
   await withDecimals(found);
   const mine = found.filter((p) => PRICED.has(p.venue) && p.token === token).map((p) => ({ ...p, historyFrom: Number(start) }));
-  if (!mine.length) return { status: 404, body: { error: "no_pool", message: `${info.symbol ?? "This token"} has no Uniswap v4 pool or launchpad curve against ETH, WETH or USDG on Robinhood Chain.` } };
-  const rows = await addPools(db, mine);
+  if (!mine.length) return { status: 404, body: { error: "no_pool", message: `${info.symbol ?? "This token"} has no Uniswap v4 pool or launchpad curve against ETH, WETH, USDG or one of Robinhood's Stock Tokens on Robinhood Chain.` } };
+  let rows = await addPools(db, mine);
+  const left = new Set(rows.filter((p) => p.venue === "other").map((p) => p.id));
+  if (left.size) {
+    if (!(await takeUp(db, mine.filter((p) => left.has(p.id)), now))) return unavailable("Token Chart is adding this token's pools. Try again in a minute.");
+    rows = await addPools(db, mine);
+  }
   const waiting = rows.filter((p) => p.venue === "pending").map((p) => p.id);
   if (waiting.length) await db.query(...retryPending(waiting));
   const ready = rows.filter((p) => PRICED.has(p.venue) && p.token === token);
   return ready.length ? ready : unavailable("Token Chart is adding this token's pools. Try again in a few minutes.");
 }
 
-/** A token's pools for a chart: as stored, after looking them up when that is due. { pools } or { status, body }. */
-async function poolsFor(db, token, latest, now, discover) {
+/** A token's pools for a chart: as stored, after looking them up when that is due, or longer ago than `after` (ms).
+ * { pools } or { status, body }. */
+async function poolsFor(db, token, latest, now, discover, after = REDISCOVER_MS) {
   const pools = await poolsOfToken(db, token);
   const at = await discoveredAt(db, token);
-  if (at !== null && now - at < REDISCOVER_MS && pools.length) return { pools };
+  if (at !== null && now - at < after && pools.length) return { pools };
   const d = await discover(db, token, latest);
   if (!Array.isArray(d)) return pools.length ? { pools } : d;
   await db.query(...setDiscovered(token, now));
@@ -79,15 +128,24 @@ const whole = (p) => p.createdBlock !== null && p.historyFrom <= p.createdBlock;
 const covers = (p, block) => p.historyFrom <= block || whole(p);
 
 /** One chart: { status, body }. */
-export async function chartFor(db, { token, interval, limit, names, now = Date.now(), backfillMs = BACKFILL_MS, discover = discoverPools, trading = tradingOf }) {
+export async function chartFor(db, { token, interval, limit, names, now = Date.now(), backfillMs = BACKFILL_MS, discover = discoverPools, trading = tradingOf, stocks = stockTokens }) {
+  const began = Date.now();
   await ensureSchema(db);
-  const [latest, traded] = await Promise.all([rh.getBlockNumber(), trading(token)]);
-  const found = await poolsFor(db, token, latest, now, discover);
+  const [latest, traded, list] = await Promise.all([rh.getBlockNumber(), trading(token), stocks().catch(() => null)]);
+  const look = async (after) => {
+    const found = await poolsFor(db, token, latest, now, discover, after);
+    if (!found.pools) return { found };
+    const shares = await sharesOf(db);
+    const [read, against] = [new Set(found.pools.map((p) => p.id)), new Set(found.pools.map((p) => p.quote))];
+    return { found, shares, cover: coverOf(traded, token, read, { shares: new Set(shares.keys()), stocks: new Set(list?.byAddress.keys()), against }) };
+  };
+  let { found, shares, cover } = await look();
+  // Its main pool can be read and isn't yet: looked for now, not tomorrow.
+  if (cover?.main?.coming || cover?.main?.wanted) ({ found, shares, cover } = await look(LOOK_AGAIN_MS));
   if (!found.pools) return found;
   let { pools } = found;
 
   // Refused before anything more is read when the token's trading is elsewhere.
-  const cover = coverOf(traded, token, new Set(pools.map((p) => p.id)));
   const refuse = async () => {
     // A later try may answer: with the list of its pools, or once its main one has been added.
     if (traded.pairs === null) return unavailable("Couldn't read this token's pools right now. Try again in a moment.");
@@ -114,7 +172,7 @@ export async function chartFor(db, { token, interval, limit, names, now = Date.n
   const short = pools.filter((p) => !covers(p, fromBlock));
   if (short.length) {
     await db.query(...want(short.map((p) => p.n), fromBlock, now));
-    const deadline = Date.now() + backfillMs;
+    const deadline = Math.min(Date.now() + backfillMs, began + ANSWER_MS);
     try {
       for (const p of short) {
         if (Date.now() > deadline) break;
@@ -162,7 +220,8 @@ export async function chartFor(db, { token, interval, limit, names, now = Date.n
   const total = [...volumes.values()].reduce((a, b) => a + b, 0);
   const info = await tokenMeta(token);
   const firsts = pools.map((p) => p.firstTrade).filter((t) => t !== null);
-  const notes = coverNotes(cover, reached, offMain(cover, close));
+  const lost = pools.some((p) => shares.has(p.quote)) ? await unpricedAt(db, ns) : null;
+  const notes = coverNotes(cover, reached, offMain(cover, close), lost !== null && lost >= shown ? iso(lost) : null);
   const busy = pools.filter((p) => volumes.get(p.n) > 0);
 
   return {
@@ -179,7 +238,7 @@ export async function chartFor(db, { token, interval, limit, names, now = Date.n
         .map((p) => ({
           pool: p.id,
           venue: p.venue,
-          paired_with: pairName(p.quote),
+          paired_with: shares.get(p.quote)?.symbol ?? pairName(p.quote),
           volume_usd: Math.round(volumes.get(p.n) * 100) / 100,
           volume_share: total > 0 ? Math.round((volumes.get(p.n) / total) * 1000) / 1000 : null,
         }))
@@ -187,7 +246,7 @@ export async function chartFor(db, { token, interval, limit, names, now = Date.n
       indicators,
       coverage: {
         // The first trade of all is known only when no pool is left out.
-        first_trade: cover.notRead?.length === 0 && pools.every(whole) && firsts.length ? iso(Math.min(...firsts)) : null,
+        first_trade: cover.notRead?.length === 0 && lost === null && pools.every(whole) && firsts.length ? iso(Math.min(...firsts)) : null,
         complete: !notes.length,
         volume_read_percent: cover.percent,
         not_read: cover.notRead,

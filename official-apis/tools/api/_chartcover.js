@@ -1,7 +1,7 @@
 // Token Chart: how much of a token's trading its candles are made of (files starting with "_" aren't routes).
 //
-// The index prices Uniswap v4 pools and launchpad curves against ETH, WETH or USDG. A token can trade elsewhere: on
-// another exchange, or against a Stock Token. On Dec 27, 2026 NI's NVDA pool held $22,000 and its six pools against ETH
+// The index prices Uniswap v4 pools and launchpad curves against ETH, WETH or USDG, and since Dec 28, 2026 those against a Stock
+// Token once a chart needs them (_chartshares.js). A token can trade elsewhere: on another exchange, or against another token. On Dec 27, 2026 NI's NVDA pool held $22,000 and its six pools against ETH
 // and USDG under $10 together: its chart had no candle, said it was complete, and was charged. So a chart now says what
 // it leaves out, is never called complete when it leaves something out, and is refused when it would say nothing.
 //
@@ -49,10 +49,12 @@ export async function tradingOf(token, { pairsOf = fetchPairs, pairOf = otherPai
  *   percent   the share of the last 24 hours' volume that is read; null when there was none, or when it isn't known
  *   notRead   the others by pair and exchange, busiest first; null when the pools couldn't be listed
  *   main      the token's main pool when it isn't read: { paired_with, exchange, coming, priceUsd }, else null; `priceUsd` as DexScreener has it, or null; `coming` when it is one the
- *             index reads and doesn't have yet. The main pool is the one with the most volume that day, then the most liquidity. A launch paired with something the index doesn't read trades on a
+ *             index reads and doesn't have yet, `wanted` when it could: it is paired with a Stock Token (`stocks`) whose price isn't kept yet. The main pool is the one with the most volume that day, then the most liquidity. A launch paired with something the index doesn't read trades on a
  *             curve DexScreener may not list: that is then the main one, and what the listed pools add up to says nothing
+ * `shares` are the Stock Tokens whose prices are kept, `against` what the pools in `read` are paired with, all of them Sets of
+ * addresses.
  */
-export function coverOf({ pairs, pair = null }, token, read) {
+export function coverOf({ pairs, pair = null }, token, read, { shares = new Set(), stocks = new Set(), against = new Set() } = {}) {
   const own = (pairs ?? []).filter((p) => low(p.baseToken?.address) === token);
   const others = new Map();
   let [all, seen, top] = [0, 0, null];
@@ -72,9 +74,9 @@ export function coverOf({ pairs, pair = null }, token, read) {
     others.set(key, { ...o, pools: o.pools + 1, volume_24h_usd: o.volume_24h_usd + volume });
   }
   // The launch's own pair, when DexScreener lists no pool against it (it is still on its curve, or the list failed).
-  const unlisted = pair && !own.some((p) => low(p.quoteToken?.address) === pair.address) ? { paired_with: pair.symbol ?? pair.address, exchange: "launchpad", coming: false, priceUsd: null } : null;
+  const unlisted = pair && !against.has(pair.address) && !own.some((p) => low(p.quoteToken?.address) === pair.address) ? { paired_with: pair.symbol ?? pair.address, exchange: "launchpad", coming: false, wanted: stocks.has(pair.address), priceUsd: null } : null;
   const notRead = [...others.values()].sort((a, b) => b.volume_24h_usd - a.volume_24h_usd || b.pools - a.pools).map((o) => ({ ...o, volume_24h_usd: Math.round(o.volume_24h_usd * 100) / 100 }));
-  const main = unlisted ?? (top && !top.read ? { paired_with: top.paired_with, exchange: top.exchange, coming: top.exchange === "uniswap v4" && QUOTED.has(top.quote), priceUsd: top.priceUsd } : null);
+  const main = unlisted ?? (top && !top.read ? { paired_with: top.paired_with, exchange: top.exchange, coming: top.exchange === "uniswap v4" && (QUOTED.has(top.quote) || shares.has(top.quote)), wanted: top.exchange === "uniswap v4" && stocks.has(top.quote) && !shares.has(top.quote), priceUsd: top.priceUsd } : null);
   return {
     percent: pairs === null || unlisted || !(all > 0) ? null : Math.floor((seen / all) * 1_000) / 10,
     notRead: pairs === null && !unlisted ? null : [...(unlisted ? [{ paired_with: unlisted.paired_with, exchange: unlisted.exchange, pools: null, volume_24h_usd: null }] : []), ...notRead].slice(0, MAX_LISTED),
@@ -123,7 +125,7 @@ export function refusal(cover, symbol) {
     body: {
       error: "main_pool_unread",
       message:
-        `${symbol ?? "This token"} trades mainly ${where}, which Token Chart doesn't read. It reads Uniswap v4 pools and launchpad curves against ETH, WETH or USDG, ` +
+        `${symbol ?? "This token"} trades mainly ${where}, which Token Chart doesn't read. It reads Uniswap v4 pools and launchpad curves against ETH, WETH, USDG or one of Robinhood's Stock Tokens, ` +
         `and those had ${cover.percent === null || cover.percent >= MIN_READ_PERCENT ? "too little trading" : cover.percent < 0.1 ? "next to none of its volume in the last 24 hours" : `${cover.percent}% of its volume in the last 24 hours`}: not enough for a chart.`,
       not_read: cover.notRead,
     },
@@ -131,8 +133,9 @@ export function refusal(cover, symbol) {
 }
 
 /** Why a chart isn't complete, in a sentence each. `stored` is whether the pools it reads are read back far enough. */
-export function coverNotes(cover, stored, off = null) {
+export function coverNotes(cover, stored, off = null, unpricedTo = null) {
   return [
+    ...(unpricedTo ? [`Some trades up to ${unpricedTo} are left out: what the Stock Token they were paid in was worth then isn't known.`] : []),
     ...(stored ? [] : ["Older trades of this token are still being read: the first candles may miss some. Ask again in a few minutes."]),
     ...(cover.notRead === null ? ["The list of this token's pools couldn't be read just now, so trades may be missing."] : []),
     ...(cover.notRead?.length

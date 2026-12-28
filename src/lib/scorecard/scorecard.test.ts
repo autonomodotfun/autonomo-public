@@ -36,6 +36,8 @@ test("a sold report leaves one row: the token, the day, the light, its flags and
   // No cost block, no flags: still a row.
   const bare = outcomeFromReport(report({ cost: null, verdict: { light: "green", flags: [] } }), NOW)!;
   assert.equal(bare.roundTripPct, null);
+  // The figures are for $10 when $100 has no way out: not what the column holds.
+  assert.equal(outcomeFromReport(report({ cost: { forUsd: 10, roundTripLossPercent: 2.62 } }), NOW)!.roundTripPct, null);
   assert.deepEqual(bare.flags, []);
 });
 

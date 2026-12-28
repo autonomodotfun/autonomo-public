@@ -56,6 +56,7 @@ export const CHAINS = {
     blockscout: "https://api.blockscout.com/4663",
     explorer: EXPLORER,
     poolManager: "0x8366a39cc670b4001a1121b8f6a443a643e40951", // Uniswap v4: where graduated tokens trade
+    positionManager: "0x58daec3116aae6d93017baaea7749052e8a04fa7", // Uniswap v4: knows a pool's two currencies by its id
   },
   base: {
     key: "base",
@@ -65,6 +66,7 @@ export const CHAINS = {
     blockscout: "https://api.blockscout.com/8453",
     explorer: "https://base.blockscout.com",
     poolManager: "0x498581ff718922c3f8e6a244956af099b2652b2b", // Uniswap v4 PoolManager on Base (verified on Blockscout)
+    positionManager: "0x7c5f5a4bbd8fd63184577525326123b519429bdc", // its PositionManager there: poolManager() gives the one above (Dec 28, 2026)
   },
 };
 

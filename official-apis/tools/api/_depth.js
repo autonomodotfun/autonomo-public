@@ -374,8 +374,11 @@ export function quoterFor(token, client = codeClient(CHAINS.robinhood)) {
 
 // ---------------------------------------------------------------- measuring
 
-const spread = (from, to, n) => Array.from({ length: n }, (_, i) => from * (to / from) ** (i / (n - 1)));
-const between = (from, to, n) => Array.from({ length: n }, (_, i) => from * (to / from) ** ((i + 1) / (n + 1)));
+/** A size to 12 digits. What a power comes to in its last digit isn't the same on every machine, and the tests look recorded answers up
+ * by the exact request: until Dec 28, 2026 thirteen of them failed on some computers over one unit in a size of 17 digits. */
+export const evenSize = (usd) => Number(usd.toPrecision(12));
+const spread = (from, to, n) => Array.from({ length: n }, (_, i) => evenSize(from * (to / from) ** (i / (n - 1))));
+const between = (from, to, n) => Array.from({ length: n }, (_, i) => evenSize(from * (to / from) ** ((i + 1) / (n + 1))));
 
 /**
  * What the pools would give for each size, and the largest size under each impact. `quoteMany` answers a list of

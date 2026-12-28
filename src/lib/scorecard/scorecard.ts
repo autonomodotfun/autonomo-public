@@ -72,7 +72,8 @@ export function outcomeFromReport(body: unknown, now = Date.now()): NewOutcome |
     priceUsd: price,
     pool: /^0x[0-9a-f]{40,64}$/.test(pool) ? pool : null,
     exitUsd: num(b?.price?.exitLiquidityUsd),
-    roundTripPct: num(b?.cost?.roundTripLossPercent),
+    // Kept as what $100 lost: a report that could only give the loss on $10 has none.
+    roundTripPct: b?.cost?.forUsd === 100 ? num(b.cost.roundTripLossPercent) : null,
   };
 }
 

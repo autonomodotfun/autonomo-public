@@ -156,9 +156,14 @@ test("the line leads with the caution that turned the light, ahead of the softer
 
 const measured = (percent, extra = {}) => ({ percent, paidIn: "USDG", at: NOW - 5_000, ...extra });
 
-test("the cost block: what $100 there and back loses, with its date", () => {
-  const body = report({ cost: measured(5.2649) }).body;
-  assert.deepEqual(body.cost, { forUsd: 100, roundTripLossPercent: 5.26, roundTripLossUsd: 5.26, paidIn: "USDG", source: "KyberSwap", measuredAt: new Date(NOW - 5_000).toISOString() });
+const small = (percent) => ({ small: { percent, paidIn: "USDG" } });
+const SMALL = (percent) => ({ usd: 10, roundTripLossPercent: percent, roundTripLossUsd: Number((percent / 10).toFixed(2)) });
+
+test("the cost block: what $100 there and back loses, with its date, and what $10 loses beside it", () => {
+  const body = report({ cost: measured(5.2649, small(3.1)) }).body;
+  const large = { usd: 100, roundTripLossPercent: 5.26, roundTripLossUsd: 5.26 };
+  assert.deepEqual(body.cost, { forUsd: 100, roundTripLossPercent: 5.26, roundTripLossUsd: 5.26, sizes: [SMALL(3.1), large], paidIn: "USDG", source: "KyberSwap", measuredAt: new Date(NOW - 5_000).toISOString() });
+  assert.deepEqual(costOf(measured(5.2649)).cost.sizes, [large], "without the small one");
   assert.equal(body.costNote, undefined);
   assert.deepEqual(body.verdict.flags, []);
   assert.equal(body.verdict.light, "green");
@@ -178,6 +183,36 @@ test("the cost is judged as Safe Swap judges a round trip: 15% cautions, 35% blo
   assert.match(stuck.costNote, /none to sell it back/);
   assert.deepEqual(stuck.verdict.flags.map((f) => [f.level, f.code]), [["block", "no_sell_route"]]);
   assert.equal(stuck.verdict.light, "red");
+});
+
+test("no way back for $100 and one for $10: the pool's size, said as a caution with what $10 loses", () => {
+  // CrazyFrog on Dec 28, 2026: about $63 in its pool.
+  const frog = report({ cost: { noRoute: "sell", paidIn: "USDG", at: NOW, ...small(2.7) } }).body;
+  assert.deepEqual([frog.cost.forUsd, frog.cost.roundTripLossPercent, frog.cost.sizes], [10, 2.7, [SMALL(2.7), { usd: 100, roundTripLossPercent: null, roundTripLossUsd: null, noRoute: "sell" }]]);
+  assert.match(frog.costNote, /^The figures are for \$10: for \$100, KyberSwap has none to sell it back/);
+  assert.deepEqual(frog.verdict.flags.map((f) => [f.level, f.code]), [["caution", "no_sell_route_at_size"]]);
+  assert.match(frog.verdict.flags[0].message, /^No route to sell \$100 of it back, because the pool is too small for that\. Buying \$10 of it and selling right away would lose about 2\.7%\.$/);
+  assert.equal(frog.verdict.light, "orange", "it turns the light on its own");
+  // $10 gets out, but loses nearly half: that is the token, whatever the size.
+  assert.equal(report({ cost: { noRoute: "sell", paidIn: "USDG", at: NOW, ...small(45) } }).body.verdict.light, "red");
+  // Neither size gets out, or only the large one could be asked: red, with the sizes named.
+  const stuck = report({ cost: { noRoute: "sell", paidIn: "USDG", at: NOW, small: { noRoute: "sell", paidIn: "USDG" } } }).body;
+  assert.deepEqual([stuck.cost, stuck.verdict.light, stuck.verdict.flags[0].code], [null, "red", "no_sell_route"]);
+  assert.match(stuck.verdict.flags[0].message, /for \$100 or for \$10: you might not be able to get out/);
+  assert.match(report({ cost: { noRoute: "sell", paidIn: "USDG", at: NOW, small: null } }).body.verdict.flags[0].message, /for \$100, and a smaller sale couldn't be tried/);
+});
+
+test("a heavy loss on $100 that $10 doesn't have is a caution with both figures", () => {
+  // SNOOPY on Dec 28, 2026.
+  const snoopy = report({ cost: measured(97.8, small(4.6)) }).body.verdict;
+  assert.deepEqual([snoopy.light, snoopy.flags.map((f) => [f.level, f.code])], ["orange", [["caution", "round_trip_at_size"]]]);
+  assert.match(snoopy.flags[0].message, /Buying \$100 of it .* about 97\.8% \(tax, fees, price impact\), and with \$10 about 4\.6%: the pool is too small for the larger trade\.$/);
+  assert.equal(report({ cost: measured(97.8, small(60)) }).body.verdict.light, "red", "both heavy");
+  assert.equal(report({ cost: measured(20, small(4)) }).body.verdict.flags[0].code, "round_trip");
+  // Only $10 could be measured: its figures, said as such, and no flag for a size nobody measured.
+  const half = report({ cost: { paidIn: "USDG", at: NOW, ...small(3) } }).body;
+  assert.deepEqual([half.cost.forUsd, half.cost.roundTripLossPercent, half.verdict.flags], [10, 3, []]);
+  assert.match(half.costNote, /\$100 couldn't be measured this time/);
 });
 
 test("no cost is never a flag: no route to buy, or a measure that didn't come back", () => {
@@ -222,24 +257,31 @@ test("a round trip is two routes: the dollars in, and what comes back", async ()
   assert.match(calls[0].base, /kyberswap\.com\/base\//);
 });
 
-test("the cost is measured once a minute per token, and a failed measure is no cost", async () => {
-  let asked = 0;
-  const measure = async () => (asked++, { percent: 3, paidIn: "USDG" });
+test("the cost is measured once a minute per token, for both sizes, and a failed measure is no cost", async () => {
+  const asked = [];
+  const measure = async (chain, token, dollars) => (asked.push(dollars), { percent: dollars / 25, paidIn: "USDG" });
   const a = await measureCost("robinhood", "0xcost1", measure, NOW);
-  assert.equal(a.percent, 3);
+  assert.deepEqual([a.percent, a.small.percent, asked], [4, 0.4, [100, 10]]);
   assert.ok(a.at > 0);
   assert.equal(await measureCost("robinhood", "0xcost1", measure, NOW + 30_000), a);
-  assert.equal(asked, 1);
+  assert.equal(asked.length, 2);
   await measureCost("robinhood", "0xcost1", measure, NOW + 61_000);
-  assert.equal(asked, 2);
+  assert.equal(asked.length, 4);
   await measureCost("base", "0xcost1", measure, NOW);
-  assert.equal(asked, 3); // the same address on another chain is another token
+  assert.equal(asked.length, 6); // the same address on another chain is another token
   // A failure isn't kept: the next report measures again.
   let failed = 0;
   const down = async () => { failed++; throw new Error("KyberSwap answered 503"); };
   assert.equal(await measureCost("robinhood", "0xcost2", down, NOW), null);
   assert.equal(await measureCost("robinhood", "0xcost2", down, NOW), null);
-  assert.equal(failed, 2);
+  assert.equal(failed, 4);
+  // One of the two failed: what came is used, and asked for again next time.
+  let tries = 0;
+  const half = async (chain, token, dollars) => { tries++; if (dollars === 100) throw new Error("KyberSwap answered 429"); return { percent: 2, paidIn: "USDG" }; };
+  const got = await measureCost("robinhood", "0xcost3", half, NOW);
+  assert.deepEqual([got.percent, got.small.percent, got.paidIn], [undefined, 2, "USDG"]);
+  await measureCost("robinhood", "0xcost3", half, NOW);
+  assert.equal(tries, 4);
 });
 
 test("a token still on its bonding curve: the curve's ETH is the liquidity, and there's no change yet", () => {

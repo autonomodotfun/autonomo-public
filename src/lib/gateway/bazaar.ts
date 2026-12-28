@@ -172,7 +172,7 @@ export const BAZAAR_LISTINGS: Record<keyof typeof EXAMPLES, Listing> = {
   "token-chart": {
     routeTemplate: "/x/token-chart/chart/:token",
     description:
-      "Price candles of a token on Robinhood Chain, built from its trades: open, high, low, close in dollars, volume and trade count for each 1m, 5m, 15m, 1h, 4h or 1d candle, up to 500. The Uniswap v4 pools and launchpad curves against ETH, WETH or USDG are merged by volume, each with its share; ETH trades are valued at the ETH price of their time. Optional indicators: SMA, EMA, RSI, MACD, ATR, VWAP. Says how much of the token's volume the candles hold, and where else it trades.",
+      "Price candles of a token on Robinhood Chain, from its trades: open, high, low, close in dollars, volume and trades for each 1m, 5m, 15m, 1h, 4h or 1d candle, up to 500. The Uniswap v4 pools and launchpad curves against ETH, WETH, USDG or a Robinhood Stock Token are merged by volume, each with its share; a trade counts at what ETH or the share was worth then. Optional indicators: SMA, EMA, RSI, MACD, ATR, VWAP. Says how much of the token's volume the candles hold, and where else it trades.",
     tags: ["chart", "candles", "ohlc", "indicators", "robinhood-chain"],
     ...token("The"),
     query: { interval: "1h", limit: "3", indicators: "rsi,ema20" },
@@ -235,7 +235,7 @@ export const BAZAAR_LISTINGS: Record<keyof typeof EXAMPLES, Listing> = {
   "token-report": {
     routeTemplate: "/x/token-report/report/:token",
     description:
-      "One report on a token, on Robinhood Chain or Base: a green, orange or red light with the three facts behind it, the rug-risk score, who holds it and which wallets share a funder, what the creator holds, sold and launched before, the website's age and certificate, price, liquidity and 1 hour and 24 hour change, what buying $100 of it and selling straight back would lose, and whether anyone is building the project (HEY Research Lab). With since, the creator's token moves after that time.",
+      "One report on a token, on Robinhood Chain or Base: a green, orange or red light with the three facts behind it, the rug-risk score, who holds it and which wallets share a funder, what the creator holds, sold and launched before, the website's age and certificate, price, liquidity and 1 hour and 24 hour change, what buying $10 or $100 of it and selling straight back would lose, and whether anyone is building the project (HEY Research Lab). With since, the creator's token moves after that time.",
     tags: ["token-report", "token-safety", "holders", "base", "robinhood-chain"],
     ...token("The", "on Robinhood Chain or Base"),
     query: {},

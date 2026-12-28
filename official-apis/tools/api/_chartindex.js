@@ -10,7 +10,8 @@
 //
 // A pool counts only if it is what it says: a v4 pool's key must hash to its id (from its Initialize event, Uniswap's
 // PositionManager or the launchpad's launch), and a curve must be the one the launchpad factory lists for its token.
-// Only pools against ETH, WETH or USDG are priced; the others are noted and skipped. A pool first seen trading whose key
+// Only pools against ETH, WETH or USDG are priced, and those against a Stock Token whose own price is kept, which starts when a
+// chart first needs it (_chartshares.js); the others are noted and skipped. A pool first seen trading whose key
 // the PositionManager doesn't know is `pending` until its Initialize event is found (at the start of the next run);
 // the trades it made meanwhile are read back then.
 //
@@ -27,6 +28,7 @@ import {
   addPools, addRounds, firstPrice, getState, guardCursor, guardPool, lastPrices, lock, pendingPools, poolsById, poolsToBackfill, PRICED, pruneCandles, raced,
   roundsBetween, setCreated, setFirstTrades, setHistoryFrom, setState, settle, unlock, writeCandles,
 } from "./_chartstore.js";
+import { reachBack, readShare, SHARE_PAGE, sharePoints, sharePricer, sharesOf, storedPoints, v3Swaps, writePoints, writeUnpriced } from "./_chartshares.js";
 import { PHASE_POOL, poolId } from "./_depth.js";
 import { addr, CHAINS, codeClient, FACTORY, findLaunch, getLogs, LAUNCHPAD_START, logsBetween, patient, USDG, WETH, words } from "./_lib.js";
 import { ETH, UNISWAP } from "./_pools.js";
@@ -48,6 +50,8 @@ const MULTICALL = "0xca11bde05977b3631167028862be2a173976ca11";
 const ETH_USD_FEED = "0x71041dddad3595f9ced3dccfbe3d1f4b0a16bb70"; // Chainlink on Base, as Token Lookup uses
 /** The quotes a pool can be priced in: ETH and WETH at the ETH price of the moment, USDG at a dollar. */
 export const QUOTES = { [ETH]: { decimals: 18, usd: "eth" }, [WETH]: { decimals: 18, usd: "eth" }, [USDG]: { decimals: 6, usd: 1 } };
+/** The same with these shares (_chartshares.js), `usd` then being the share's address: its price depends on the block. */
+export const quotesWith = (shares) => ({ ...QUOTES, ...Object.fromEntries([...shares.values()].map((s) => [s.address, { decimals: s.decimals, usd: s.address }])) });
 
 /** Blocks per page of the whole chain's swaps: about 5 minutes, some 2,500 swaps at Dec 4, 2026's pace, well under the
  * 10,000 logs an RPC gives in one answer. */
@@ -101,12 +105,14 @@ export async function multicall(calls, client = rh) {
 
 // ---------------------------------------------------------------- pools
 
-/** A v4 pool from its key: priced when exactly one side is ETH, WETH or USDG. tokenDecimals is filled in afterwards. */
-export function v4Pool(id, key, createdBlock = null) {
+/** A v4 pool from its key: priced when exactly one side is ETH, WETH or USDG or, with neither, exactly one is a share in `quotes`
+ * (quotesWith). tokenDecimals is filled in afterwards. */
+export function v4Pool(id, key, createdBlock = null, quotes = QUOTES) {
   const [c0, c1] = [low(key.currency0), low(key.currency1)];
   const base = { id: low(id), venue: "other", fee: Number(key.fee), hooks: low(key.hooks), createdBlock };
-  const q0 = QUOTES[c0];
-  const q1 = QUOTES[c1];
+  const known = QUOTES[c0] || QUOTES[c1] ? QUOTES : quotes;
+  const q0 = known[c0];
+  const q1 = known[c1];
   if (Boolean(q0) === Boolean(q1)) return base;
   return { ...base, venue: "uniswap-v4", token: q0 ? c1 : c0, quote: q0 ? c0 : c1, quoteDecimals: (q0 ?? q1).decimals, tokenIs0: !q0 };
 }
@@ -159,7 +165,7 @@ export const initOf = (id, latest, chain) => newestLog({ address: POOL_MANAGER, 
  */
 export async function v4Keys(ids, latest, { deadline = 0, chain = CHAINS.robinhood } = {}) {
   if (!ids.length) return new Map();
-  const keys = await multicall(ids.map((id) => ({ target: UNISWAP.positionManager, fn: "poolKeys", args: [id.slice(0, 52)] })), chain.client);
+  const keys = await multicall(ids.map((id) => ({ target: chain.positionManager ?? UNISWAP.positionManager, fn: "poolKeys", args: [id.slice(0, 52)] })), chain.client);
   const found = new Map();
   ids.forEach((id, i) => {
     const k = keys[i];
@@ -188,37 +194,37 @@ export async function v4Keys(ids, latest, { deadline = 0, chain = CHAINS.robinho
 }
 
 /** v4 pools not known yet, by id, as v4Keys finds them. A pool not found comes back `pending`. */
-async function resolveV4(ids, latest, opts) {
+async function resolveV4(ids, latest, { quotes = QUOTES, ...opts } = {}) {
   const found = await v4Keys(ids, latest, opts);
-  return ids.map((id) => (found.has(id) ? v4Pool(id, found.get(id).key, found.get(id).created) : { id, venue: "pending" }));
+  return ids.map((id) => (found.has(id) ? v4Pool(id, found.get(id).key, found.get(id).created, quotes) : { id, venue: "pending" }));
 }
 
 /** A launchpad token's own venues, from its launch as the factory lists it: its curve, and once graduated its v4 pool
  * (on Pons V3, which has no curve, the pool it opened in),
- * whose key the launch gives (against the launch's quote, with the launchpad's hook). Empty unless quoted in ETH, WETH or USDG. */
-export async function launchPools(token, launch) {
+ * whose key the launch gives (against the launch's quote, with the launchpad's hook). Empty unless its quote is one of `quotes`. */
+export async function launchPools(token, launch, quotes = QUOTES) {
   const quote = low(launch.pairToken);
-  if (!QUOTES[quote]) return [];
-  if (launch.version === 3) return [v4Pool(launch.pool, launch.key)];
-  const out = [{ id: low(launch.curve), venue: "curve", token, quote, quoteDecimals: QUOTES[quote].decimals, tokenIs0: false, fee: Number(launch.creatorTaxBps) }];
+  if (!quotes[quote]) return [];
+  if (launch.version === 3) return [v4Pool(launch.pool, launch.key, null, quotes)];
+  const out = [{ id: low(launch.curve), venue: "curve", token, quote, quoteDecimals: quotes[quote].decimals, tokenIs0: false, fee: Number(launch.creatorTaxBps) }];
   if (Number(launch.phase) === PHASE_POOL) {
     const hooks = low(await rh.readContract({ address: FACTORY, abi, functionName: "memeHook" }));
     const [currency0, currency1] = BigInt(quote) < BigInt(token) ? [quote, token] : [token, quote];
     const key = { currency0, currency1, fee: Number(launch.poolFee), tickSpacing: Number(launch.tickSpacing), hooks };
-    out.push(v4Pool(low(poolId(key)), key));
+    out.push(v4Pool(low(poolId(key)), key, null, quotes));
   }
   return out;
 }
 
 /** Curves not known yet: a curve counts when the launchpad factory lists it for the token it says it sells. */
-async function resolveCurves(curves, chain = CHAINS.robinhood) {
+async function resolveCurves(curves, chain = CHAINS.robinhood, quotes = QUOTES) {
   const tokens = await multicall(curves.map((c) => ({ target: c, fn: "token" })), chain.client);
   const launches = await multicall(tokens.map((t) => ({ target: FACTORY, fn: "getLaunchedToken", args: [t ?? ETH] })), chain.client);
   return curves.map((curve, i) => {
     const l = launches[i];
     const quote = low(l?.pairToken);
-    if (!tokens[i] || !l?.exists || low(l.curve) !== curve || low(l.token) !== low(tokens[i]) || !QUOTES[quote]) return { id: curve, venue: "other" };
-    return { id: curve, venue: "curve", token: low(l.token), quote, quoteDecimals: QUOTES[quote].decimals, tokenIs0: false, fee: Number(l.creatorTaxBps) };
+    if (!tokens[i] || !l?.exists || low(l.curve) !== curve || low(l.token) !== low(tokens[i]) || !quotes[quote]) return { id: curve, venue: "other" };
+    return { id: curve, venue: "curve", token: low(l.token), quote, quoteDecimals: quotes[quote].decimals, tokenIs0: false, fee: Number(l.creatorTaxBps) };
   });
 }
 
@@ -235,7 +241,11 @@ async function withDecimals(pools, chain = CHAINS.robinhood) {
 }
 
 /** What tradesFrom needs of a pool. */
-export const meta = (p) => ({ n: p.n, venue: p.venue, tokenIs0: p.tokenIs0, tokenDecimals: p.tokenDecimals, quoteDecimals: p.quoteDecimals, quoteUsd: QUOTES[p.quote]?.usd ?? null });
+export const meta = (p) => ({ n: p.n, venue: p.venue, tokenIs0: p.tokenIs0, tokenDecimals: p.tokenDecimals, quoteDecimals: p.quoteDecimals, quoteUsd: QUOTES[p.quote]?.usd ?? p.quote ?? null });
+/** Whether one of these pools is priced in ETH. The others don't need its price, which is read from Base. */
+const paidInEth = (pools) => pools.some((p) => QUOTES[p.quote]?.usd === "eth");
+/** The shares these pools are paid in: [address]. */
+const paidInShares = (pools) => [...new Set(pools.map((p) => p.quote).filter((q) => q && !QUOTES[q]))];
 
 // ---------------------------------------------------------------- ETH in dollars
 
@@ -420,7 +430,7 @@ export async function runIndex(db, { budgetMs = 50_000, now = Date.now(), backfi
     await syncEth(db);
     // Looking for pending pools' keys and reading pools' past are extras: when the chain can't be read for them (the
     // RPC limiting us, most likely), the run goes on, and the next one tries again.
-    summary.settled = await settlePending(db, latest, now + budgetMs * pendingShare, now, chain).catch((e) => {
+    summary.settled = await settlePending(db, latest, now + budgetMs * pendingShare, now, chain, quotesWith(await sharesOf(db))).catch((e) => {
       summary.errors = [...(summary.errors ?? []), `pending: ${e?.shortMessage ?? e?.name ?? "error"}`];
       return 0;
     });
@@ -430,10 +440,15 @@ export async function runIndex(db, { budgetMs = 50_000, now = Date.now(), backfi
     while (at < latest && Date.now() < forwardUntil) {
       const a = at + 1n;
       const b = a + PAGE - 1n < latest ? a + PAGE - 1n : latest;
-      const [pm, curve] = await Promise.all([
+      // For each page: a chart can add a share while this runs, and its prices count as known from the next page on.
+      const shares = await sharesOf(db);
+      const quotes = quotesWith(shares);
+      const [pm, curve, v3] = await Promise.all([
         patient(() => logsBetween({ address: POOL_MANAGER, topics: [[V4_SWAP, V4_INITIALIZE]] }, a, b, chain)),
         patient(() => logsBetween({ topics: [[CURVE_BUY, CURVE_SELL]] }, a, b, chain)),
+        patient(() => v3Swaps(shares, a, b, chain)), // what the shares themselves traded at, for the pools paid in one
       ]);
+      const points = sharePoints([...pm, ...v3], shares);
       // The pools and curves of this page, as far as they are known: pending and unpriced ones too, or they would be
       // looked up on the chain again. Read page by page, so what an earlier page added is there.
       const known = await poolsById(db, [...new Set([...pm.map((l) => low(l.topics[1])), ...curve.map((l) => low(l.address))])]);
@@ -442,11 +457,11 @@ export async function runIndex(db, { budgetMs = 50_000, now = Date.now(), backfi
       for (const l of pm) {
         if (l.topics[0] !== V4_INITIALIZE) continue;
         const id = low(l.topics[1]);
-        if (!known.has(id)) fresh.set(id, v4Pool(id, keyFromInit(l), Number(l.blockNumber)));
+        if (!known.has(id)) fresh.set(id, v4Pool(id, keyFromInit(l), Number(l.blockNumber), quotes));
       }
       const unknownIds = [...new Set(pm.filter((l) => l.topics[0] === V4_SWAP).map((l) => low(l.topics[1])))].filter((id) => !known.has(id) && !fresh.has(id));
       const unknownCurves = [...new Set(curve.map((l) => low(l.address)))].filter((c) => !known.has(c));
-      const found = [...fresh.values(), ...(await patient(() => resolveV4(unknownIds, b, { chain }))), ...(await patient(() => resolveCurves(unknownCurves, chain)))];
+      const found = [...fresh.values(), ...(await patient(() => resolveV4(unknownIds, b, { chain, quotes }))), ...(await patient(() => resolveCurves(unknownCurves, chain, quotes)))];
       if (found.length) {
         await patient(() => withDecimals(found, chain));
         for (const p of found) if (PRICED.has(p.venue)) p.historyFrom = Number(start);
@@ -454,14 +469,17 @@ export async function runIndex(db, { budgetMs = 50_000, now = Date.now(), backfi
         summary.newPools += found.filter((p) => PRICED.has(p.venue)).length;
         summary.pending += found.filter((p) => p.venue === "pending").length;
       }
-      const pools = new Map([...known.values()].filter((p) => PRICED.has(p.venue)).map((p) => [p.id, meta(p)]));
+      const priced = [...known.values()].filter((p) => PRICED.has(p.venue));
+      const pools = new Map(priced.map((p) => [p.id, meta(p)]));
+      const shareAt = sharePricer([...(await storedPoints(db, paidInShares(priced), Number(a), Number(b))), ...points]);
+      const unpriced = new Map();
       const logs = [...pm, ...curve];
       const blockTime = await timer(logs, chain);
       const times = logs.map((l) => timeOf(l, blockTime));
       const ethAt = await ethPricer(db, Math.min(...times, Math.floor(now / 1000)) - 60, Math.max(...times, 0), [round]);
-      const trades = tradesFrom(logs, pools, ethAt, blockTime);
+      const trades = tradesFrom(logs, pools, ethAt, blockTime, { shareAt, unpriced });
       markDust(trades, await lastPrices(db, [...new Set(trades.map((t) => t.pool))]));
-      const writes = [...guardCursor(String(at)), ...candleWrites(trades, true, now), setState("cursor", b)];
+      const writes = [...guardCursor(String(at)), ...candleWrites(trades, true, now), ...[writePoints(points), writeUnpriced(unpriced)].filter(Boolean), setState("cursor", b)];
       try {
         await db.tx(writes);
       } catch (e) {
@@ -496,10 +514,10 @@ export async function runIndex(db, { budgetMs = 50_000, now = Date.now(), backfi
 }
 
 /** Looks for the keys of pending pools until `deadline`, and settles what it finds. Returns how many were found. */
-async function settlePending(db, latest, deadline, now, chain) {
+async function settlePending(db, latest, deadline, now, chain, quotes) {
   const pending = await pendingPools(db, 100, now);
   if (!pending.length) return 0;
-  const pools = await withDecimals(await resolveV4(pending.map((p) => p.id), latest, { deadline, chain }), chain);
+  const pools = await withDecimals(await resolveV4(pending.map((p) => p.id), latest, { deadline, chain, quotes }), chain);
   await db.tx(settle(pools, now));
   return pools.filter((p) => p.venue !== "pending").length;
 }
@@ -538,17 +556,24 @@ export async function backfill(db, pool, wantFrom, deadline, now = Date.now()) {
   let from = pool.historyFrom;
   let span = 400_000; // about 11 hours; widened when pages come back light, narrowed when heavy
   const pools = new Map([[pool.id, meta(pool)]]);
+  const paid = paidInShares([pool]);
+  const share = paid.length ? (await sharesOf(db)).get(paid[0]) : null;
+  if (paid.length && !share) return { historyFrom: from, complete: false };
   while (from > target && Date.now() < deadline) {
     const hi = from - 1;
-    const lo = Math.max(target, hi - span + 1);
+    const lo = Math.max(target, hi - (share ? Math.min(span, SHARE_PAGE) : span) + 1);
     const logs = await poolLogs(pool, BigInt(lo), BigInt(hi));
+    if (share && logs.length && !(await reachBack(db, share, Math.min(...logs.map((l) => Number(l.blockNumber))), deadline))) break;
+    const shareAt = sharePricer(share && logs.length ? await storedPoints(db, paid, lo, hi) : []);
+    const unpriced = new Map();
     const blockTime = await timer(logs);
     const times = logs.map((l) => timeOf(l, blockTime));
-    if (times.length) await ensureEth(db, Math.min(...times));
-    const ethAt = times.length ? await ethPricer(db, Math.min(...times) - 60, Math.max(...times)) : () => null;
-    const trades = markDust(tradesFrom(logs, pools, ethAt, blockTime), await firstPrice(db, pool.n), true);
+    const eth = times.length > 0 && paidInEth([pool]);
+    if (eth) await ensureEth(db, Math.min(...times));
+    const ethAt = eth ? await ethPricer(db, Math.min(...times) - 60, Math.max(...times)) : () => null;
+    const trades = markDust(tradesFrom(logs, pools, ethAt, blockTime, { shareAt, unpriced }), await firstPrice(db, pool.n), true);
     try {
-      await db.tx([...guardPool(pool.n, from), ...candleWrites(trades, false, now), setHistoryFrom(pool.n, lo)]);
+      await db.tx([...guardPool(pool.n, from), ...candleWrites(trades, false, now), ...[writeUnpriced(unpriced)].filter(Boolean), setHistoryFrom(pool.n, lo)]);
     } catch (e) {
       if (raced(e)) return { historyFrom: from, complete: false, raced: true };
       throw e;
@@ -566,7 +591,11 @@ export async function tail(db, pools, after, latest) {
   if (after >= latest || !pools.length) return [];
   const v4 = pools.filter((p) => p.venue === "uniswap-v4").map((p) => p.id);
   const curves = pools.filter((p) => p.venue === "curve");
-  const [swaps, ...curveLogs] = await Promise.all([
+  const paid = paidInShares(pools);
+  const shares = paid.length ? await sharesOf(db) : new Map();
+  const [stored, newest, swaps, ...curveLogs] = await Promise.all([
+    storedPoints(db, paid, Number(after), Number(latest)),
+    Promise.all(paid.filter((q) => shares.has(q)).map((q) => readShare(shares.get(q), Number(after) + 1, Number(latest)))),
     v4.length ? logsBetween({ address: POOL_MANAGER, topics: [V4_SWAP, v4] }, after + 1n, latest) : [],
     ...curves.map((c) => poolLogs(c, after + 1n, latest)),
   ]);
@@ -574,8 +603,9 @@ export async function tail(db, pools, after, latest) {
   if (!logs.length) return [];
   const blockTime = await timer(logs);
   const nowSec = Math.floor(Date.now() / 1000);
-  const ethAt = await ethPricer(db, nowSec - 3 * HOUR, nowSec, [await latestRound()]);
-  return markDust(tradesFrom(logs, new Map(pools.map((p) => [p.id, meta(p)])), ethAt, blockTime), await lastPrices(db, pools.map((p) => p.n)));
+  const ethAt = paidInEth(pools) ? await ethPricer(db, nowSec - 3 * HOUR, nowSec, [await latestRound()]) : () => null;
+  const shareAt = sharePricer([...stored, ...newest.flat()]);
+  return markDust(tradesFrom(logs, new Map(pools.map((p) => [p.id, meta(p)])), ethAt, blockTime, { shareAt }), await lastPrices(db, pools.map((p) => p.n)));
 }
 
 export { resolveCurves, resolveV4, withDecimals };

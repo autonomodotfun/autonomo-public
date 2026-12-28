@@ -139,6 +139,20 @@ function swapperOf(logs, t, poolManager, sender) {
   return (ends.find((x) => x.a === sender) ?? ends.find((x) => x.alone))?.a ?? null;
 }
 
+/** Whether the sender's own transfers show both what they gave and what they got, the ETH sent along counted. Pure. */
+export function bothSides(tx, logs) {
+  const me = tx.from.toLowerCase();
+  const net = new Map();
+  for (const l of logs) {
+    if (l.topics[0] !== TRANSFER || l.topics.length !== 3) continue;
+    const token = l.address.toLowerCase();
+    const v = BigInt(l.data === "0x" ? 0 : l.data);
+    net.set(token, (net.get(token) ?? 0n) + (addr(l.topics[2]) === me ? v : 0n) - (addr(l.topics[1]) === me ? v : 0n));
+  }
+  const moved = [...net.values()];
+  return (tx.value > 0n || moved.some((v) => v < 0n)) && moved.some((v) => v > 0n);
+}
+
 /** The tokens these v4 trades (v4Trades) took through more than one pool: Set(address). Pure. */
 export function inSeveralPools(trades) {
   const pools = new Map();
@@ -167,7 +181,9 @@ async function explain(tx, receipt, chain = CHAINS.robinhood) {
 
   // The two currencies of the Uniswap v4 pools traded in. A token that goes from one v4 pool straight into the next has no
   // Transfer event, and without the pool's own key it was taken for ETH: 670,272 HOOKR read as $1 billion.
-  const pools = onBase ? null : await poolCurrencies(receipt, chain);
+  // On Base only when the sender's own token moves don't already say what was swapped (the "Base swaps" lines below): until
+  // Dec 28, 2026 it wasn't asked there at all, and a token passed on that way was still taken for ETH.
+  const pools = onBase && bothSides(tx, logs) ? null : await poolCurrencies(receipt, chain);
 
   // Token metadata for every token that moved, and for those that only passed from pool to pool.
   const tokens = [

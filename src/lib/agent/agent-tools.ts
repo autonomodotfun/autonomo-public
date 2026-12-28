@@ -249,7 +249,7 @@ export const AGENT_TOOLS: Record<string, ToolSpec<z.ZodObject>> = {
   token_report: spec({
     slug: "token-report",
     description:
-      "Everything on one Robinhood Chain or Base token in one call: a green, orange or red light with the facts behind it, rug-risk score, holders and bundles, the creator's record, the website it lists, price, liquidity and what a $100 round trip loses. Costs several times more than one check, so only when the whole picture is asked for, and then none of the single checks is needed.",
+      "Everything on one Robinhood Chain or Base token in one call: a green, orange or red light with the facts behind it, rug-risk score, holders and bundles, the creator's record, the website it lists, price, liquidity and what a round trip of $10 or $100 loses. Costs several times more than one check, so only when the whole picture is asked for, and then none of the single checks is needed.",
     input: z.strictObject({ address: address.describe("Token contract address") }),
     path: ({ address }) => `/report/${address.toLowerCase()}`,
     forModel: shorten({

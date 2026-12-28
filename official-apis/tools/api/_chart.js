@@ -3,7 +3,8 @@
 // in _chartstore.js.
 //
 // Prices are in dollars per token, valued at the moment of each trade: a pool against ETH is turned into dollars with
-// the ETH price of that minute (Chainlink's, as Token Lookup uses), not today's.
+// the ETH price of that minute (Chainlink's, as Token Lookup uses), not today's, and a pool against one of Robinhood's Stock
+// Tokens with what that share was worth at that block (_chartshares.js).
 
 import { signed, words } from "./_lib.js";
 
@@ -86,10 +87,11 @@ export function warmUp(names, interval) {
 /**
  * The trades in a batch of logs, oldest first: Uniswap v4 swaps of known pools and the launchpad's curve trades. `pools`
  * maps a pool id or a curve address to { n, tokenIs0, tokenDecimals, quoteDecimals, quoteUsd }; logs of anything else
- * are left out. `ethAt(seconds)` gives the dollar price of ETH at a time. A trade is { pool, time, price, usd, block,
- * index }: price in dollars per token, usd the size in dollars.
+ * are left out. `ethAt(seconds)` gives the dollar price of ETH at a time, `shareAt(address, block)` that of a Stock Token, for
+ * a pool whose quoteUsd is its address. A trade is { pool, time, price, usd, block, index }: price in dollars per token, usd the
+ * size in dollars. One paid in a share without a known price is left out, and its time put in `unpriced` (Map n -> newest).
  */
-export function tradesFrom(logs, pools, ethAt, blockTime) {
+export function tradesFrom(logs, pools, ethAt, blockTime, { shareAt = () => null, unpriced = new Map() } = {}) {
   const out = [];
   for (const l of logs) {
     const topic = l.topics?.[0];
@@ -112,8 +114,12 @@ export function tradesFrom(logs, pools, ethAt, blockTime) {
     const quote = Math.abs(Number(quoteRaw)) / 10 ** pool.quoteDecimals;
     if (!(tokens > 0) || !(quote > 0)) continue;
     const time = Number(l.blockTimestamp ?? 0) || blockTime(l.blockNumber); // the public RPC sends a blockTimestamp of 0
-    const perQuote = pool.quoteUsd === "eth" ? ethAt(time) : pool.quoteUsd;
-    if (!(perQuote > 0)) continue;
+    const share = typeof pool.quoteUsd === "string" && pool.quoteUsd !== "eth";
+    const perQuote = share ? shareAt(pool.quoteUsd, Number(l.blockNumber)) : pool.quoteUsd === "eth" ? ethAt(time) : pool.quoteUsd;
+    if (!(perQuote > 0)) {
+      if (share) unpriced.set(pool.n, Math.max(time, unpriced.get(pool.n) ?? 0));
+      continue;
+    }
     out.push({ pool: pool.n, time, price: (quote / tokens) * perQuote, usd: quote * perQuote, block: Number(l.blockNumber), index: Number(l.logIndex) });
   }
   return out.sort((a, b) => a.block - b.block || a.index - b.index);

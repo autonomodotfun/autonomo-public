@@ -22,7 +22,7 @@
 //   clear        none of these checks found anything. It says nothing about whether to sell
 
 import { encodeFunctionData, parseAbi, toHex } from "viem";
-import { amountOf, ELIGIBILITY, leftOut, measure, quoterFor, rankOf, readPools, readToken, units, worthReading } from "./_depth.js";
+import { amountOf, ELIGIBILITY, evenSize, leftOut, measure, quoterFor, rankOf, readPools, readToken, units, worthReading } from "./_depth.js";
 import { CHAINS, codeClient, erc20, ethUsd, findLaunch, USDG } from "./_lib.js";
 import { listOf, middleSold, readMiddle, withMiddle } from "./_middle.js";
 import { otherPairs, soldOn, stocksPaid } from "./_stockpaid.js";
@@ -432,7 +432,7 @@ export async function marketFor(token, { pairs, ethPrice, client, stockDeps = {}
 /** The largest sale under LIMIT_PCT impact when it goes through a token in the middle, dollars, or null: measure() sees the first pool only, and both move.
  * Sizes from `upTo` down, each against what a very small sale keeps the whole way. */
 export async function largestThrough({ pool, upTo, price, decimals, quoteMany, soldFor }) {
-  const sizes = [Math.min(1, upTo / 1_000), ...Array.from({ length: 16 }, (_, i) => upTo * 0.75 ** i)];
+  const sizes = [Math.min(1, upTo / 1_000), ...Array.from({ length: 16 }, (_, i) => evenSize(upTo * 0.75 ** i))];
   const outs = await quoteMany(sizes.map((usd) => ({ pool, side: "sell", amountIn: units(usd / price, decimals) })));
   const some = sizes.map((usd, i) => ({ usd, out: outs[i] })).filter((x) => x.out !== null);
   const sold = some.length ? await soldFor(some.map((x) => x.out)) : [];

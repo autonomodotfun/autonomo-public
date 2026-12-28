@@ -41,6 +41,13 @@ repo gets a copy of each release.
   checked again: they show the last ones known.
 - **The Arena, Agent keys and Connected apps pages open faster.** They are now kept ready instead of being made again for
   each visit.
+- **Token Chart reads pools paired with a Stock Token.** A token that trades against a Robinhood Stock Token, such as
+  NVDA or META, got no chart, or one with little of its volume. Each of those trades now counts at what the share was
+  worth at that moment. Where that can't be found, the trade is left out and the answer says so.
+- **Token Report shows what $10 and $100 would lose.** A token whose pool is too small for $100 got a red light, as if
+  nobody could sell it. When $10 can still be sold without a heavy loss, that is now a caution with both figures.
+- **Tx Explainer names pool tokens on Base too.** A token that went from one pool into the next could be read as ETH
+  there. It now gets its own name, and one that can't be named is shown as unknown.
 
 ## December 27, 2026
 

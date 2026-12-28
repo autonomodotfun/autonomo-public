@@ -4,13 +4,17 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { decodeFunctionData, encodeAbiParameters, encodeFunctionResult, parseAbi, parseAbiParameters } from "viem";
 import { perWallet, tradesOfTx } from "../api/_smtrades.js";
 import { v4Trades } from "../api/_txfacts.js";
 import { firstSeconds } from "../api/holders.js";
-import { CHAINS } from "../api/_lib.js";
+import { CHAINS, TRANSFER } from "../api/_lib.js";
+import { v4Keys } from "../api/_chartindex.js";
+import { poolId } from "../api/_depth.js";
+import { ETH } from "../api/_pools.js";
 import portfolio, { baseListed } from "../api/portfolio.js";
 import { quote } from "../api/swap.js";
-import { inSeveralPools } from "../api/tx.js";
+import { bothSides, inSeveralPools } from "../api/tx.js";
 
 const real = JSON.parse(readFileSync(new URL("./fixtures/v4-hops-dec27.json", import.meta.url), "utf8"));
 const PM = "0x8366a39cc670b4001a1121b8f6a443a643e40951";
@@ -51,6 +55,45 @@ test("each wallet of a grouped buy gets its own trade, also when the pool's hook
   assert.equal(new Set(told("card").map(([w]) => w)).size, 3);
   assert.deepEqual(told("winter"), [[A, 0.0198], [B, 0.0099]]); // the hook kept 3%
   assert.deepEqual(told("sight"), [[A, 0.0396], [B, 0.01485]]);
+});
+
+test("on Base, pools are asked for only when the sender's own transfers don't say both sides of the swap", () => {
+  const ME = `0x${"a7".repeat(20)}`;
+  const POOL = `0x${"b2".repeat(20)}`;
+  const word = (a) => `0x${a.slice(2).padStart(64, "0")}`;
+  const moved = (token, from, to, v) => ({ address: token, topics: [TRANSFER, word(from), word(to)], data: `0x${v.toString(16).padStart(64, "0")}` });
+  const [T1, T2] = [`0x${"11".repeat(20)}`, `0x${"22".repeat(20)}`];
+  const paid = moved(T1, ME, POOL, 5n);
+  const got = moved(T2, POOL, ME, 7n);
+  assert.equal(bothSides({ from: ME, value: 0n }, [paid, got]), true);
+  assert.equal(bothSides({ from: ME, value: 1n }, [got]), true, "paid in ETH");
+  assert.equal(bothSides({ from: ME, value: 0n }, [paid]), false, "sold for ETH, or for a token that never reached the sender");
+  assert.equal(bothSides({ from: ME, value: 0n }, [got]), false);
+  assert.equal(bothSides({ from: POOL.toUpperCase().replace("0X", "0x"), value: 0n }, [paid, got]), true);
+  assert.equal(bothSides({ from: ME, value: 0n }, [paid, moved(T1, POOL, ME, 5n)]), false, "back where it started");
+});
+
+test("a Base pool is named by Base's own PositionManager, and a name that isn't the pool's is refused", async (t) => {
+  const key = { currency0: `0x${"11".repeat(20)}`, currency1: `0x${"22".repeat(20)}`, fee: 3000, tickSpacing: 60, hooks: ETH };
+  const id = poolId(key).toLowerCase();
+  const asked = [];
+  const many = parseAbi([
+    "struct Call { address target; bool allowFailure; bytes callData; }",
+    "struct Result { bool success; bytes returnData; }",
+    "function aggregate3(Call[] calls) payable returns (Result[] returnData)",
+  ]);
+  const said = encodeAbiParameters(parseAbiParameters("address, address, uint24, int24, address"), Object.values(key));
+  t.mock.method(CHAINS.base.client, "call", async ({ data }) => {
+    const calls = decodeFunctionData({ abi: many, data }).args[0];
+    asked.push(...calls.map((c) => c.target.toLowerCase()));
+    return { data: encodeFunctionResult({ abi: many, functionName: "aggregate3", result: calls.map(() => ({ success: true, returnData: said })) }) };
+  });
+  const other = `0x${"9".repeat(64)}`;
+  const found = await v4Keys([id, other], 1n, { chain: CHAINS.base });
+  assert.deepEqual([...found.keys()], [id]);
+  assert.deepEqual(found.get(id).key, key);
+  assert.deepEqual([...new Set(asked)], [CHAINS.base.positionManager]);
+  assert.notEqual(CHAINS.base.positionManager, CHAINS.robinhood.positionManager);
 });
 
 test("Tx Explainer's row per wallet: what each was left with, after the hook's part", () => {
