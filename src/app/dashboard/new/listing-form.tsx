@@ -317,13 +317,13 @@ export function ListingForm({
   );
 
   return (
-    // The first column lines the first panel up with the site's header. The footer's top margin is taken back, so the
-    // panels run down to it.
-    <div className="-mb-24 border-b border-line xl:grid xl:min-h-[calc(100dvh-4.5625rem)] xl:grid-cols-[calc((100%-72rem)/2+1.5rem)_30.75rem_minmax(0,1fr)_minmax(0,1fr)]">
+    // Side by side, the panels are as wide as the site's header: from the logo to its last button. The footer's top
+    // margin is taken back, so they run down to it.
+    <div className="-mb-24 border-line max-xl:border-b xl:mx-auto xl:grid xl:min-h-[calc(100dvh-4.5625rem)] xl:max-w-6xl xl:grid-cols-[26.5rem_22.25rem_minmax(0,1fr)] xl:px-6">
       <h1 className="sr-only">List your API</h1>
       <p className="sr-only" role="status">{doing}</p>
 
-      <Panel n={1} title="Your API" className="xl:col-start-2 xl:border-l-0 xl:pr-12! xl:pl-0!">
+      <Panel n={1} title="Your API" className="xl:border-l-0 xl:pl-0!">
         {!live ? (
           <form
             noValidate
@@ -346,7 +346,7 @@ export function ListingForm({
                 placeholder="https://api.example.com"
                 readOnly={Boolean(step)}
                 {...typing}
-                className={`${boxClass(true, true)} ${oneLineBox} font-mono xl:text-lg!`}
+                className={`${boxClass(true, true)} ${oneLineBox} font-mono xl:px-4! xl:text-[17px]!`}
               />
             </Field>
             {askPath && !step && (
@@ -408,7 +408,7 @@ export function ListingForm({
                 }}
                 aria-invalid={problem || errors.upstreamUrl ? true : undefined}
                 {...typing}
-                className={`${boxClass()} ${oneLineBox} font-mono xl:text-lg!`}
+                className={`${boxClass()} ${oneLineBox} font-mono xl:px-4! xl:text-[17px]!`}
               />
             </Field>
 
@@ -422,7 +422,7 @@ export function ListingForm({
               >
                 {secretsEnabled ? (
                   <Field label="Your API needs a key" htmlFor="authHeader" aside={<Quiet disabled={Boolean(step)} onClick={() => (setRefused(false), setKeyProblem(""), clear("authHeader"))}>It doesn&apos;t</Quiet>} error={keyProblem || errors.authHeader}>
-                    <div className="grid grid-cols-[2fr_3fr] gap-2">
+                    <div className="grid grid-cols-[5fr_6fr] gap-2">
                       <input
                         id="authHeader"
                         value={header}
@@ -533,7 +533,7 @@ export function ListingForm({
         </Field>
       </Panel>
 
-      <Panel n={3} title="List it" live={live}>
+      <Panel n={3} title="List it" live={live} className="xl:pr-0!">
         <Field label="Your paid address" htmlFor="slug" error={errors.slug}>
           <div className={`${boxClass(live)} flex min-h-12 flex-wrap items-center py-2 font-mono xl:min-h-15.5 xl:px-4! xl:text-base! has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-accent`}>
             {live && (

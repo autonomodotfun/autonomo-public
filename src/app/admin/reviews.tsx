@@ -1,106 +1,55 @@
 "use client";
 
-import { Link } from "./link";
 import { useState } from "react";
-import { CopyButton } from "@/components/copy-button";
-import type { ActionResult, FoundDuplicate, SubmissionFacts } from "@/lib/admin/review";
+import type { ActionResult, FoundDuplicate } from "@/lib/admin/review";
 import { since } from "@/lib/admin/review";
-import { CATEGORIES, TOKEN, type Category } from "@/lib/constants";
+import { CATEGORIES, type Category } from "@/lib/constants";
 import { CATEGORY_INFO } from "@/lib/directory/categories";
 import { approveGateway, approvePayToRequest, approveSubmission, rejectGateway, rejectPayToRequest, rejectSubmission } from "./actions";
-import { CheckAgain, CheckList, VerdictPill, verdictFor, type Result } from "./checks";
+import { CheckAgain, CheckList, verdictFor, type Result } from "./checks";
 import { ActionForm, SubmitButton, type AdminAction } from "./forms";
 import type { ApiItem, PayoutItem, SubmissionItem } from "./items";
+import { Link } from "./link";
+import { box, codeBox, Fact, Facts, Field, Note, Panel, quiet, Sub } from "./panels";
 import { Spinner } from "./spinner";
-import { Fact } from "./ui";
+import { Out, Wallet, WholeWallet } from "./ui";
 
-// One thing from the review inbox: what it is, what the checks found, and the decision.
+// One thing that's waiting, as the second and third panel of /admin: what it is and what the checks found, then the
+// decision. `away` leaves both out on a phone, where the list is on the screen instead.
 
-type Props<T> = { item: T; result: Result | undefined; now: number; onRun: (path: string) => void; onDecided: () => void };
+type Props<T> = { item: T; result: Result | undefined; now: number; away: boolean; back: React.ReactNode; onRun: (path: string) => void; onDecided: () => void };
 
-function Head({ title, about, pill }: { title: React.ReactNode; about: React.ReactNode; pill: React.ReactNode }) {
-  return (
-    <header className="flex flex-wrap items-start justify-between gap-3 border-b border-line p-5">
-      <div className="min-w-0">
-        <h2 className="text-lg font-semibold break-words">{title}</h2>
-        <p className="mt-0.5 text-sm text-muted">{about}</p>
-      </div>
-      {pill}
-    </header>
-  );
-}
+const wide = "min-h-14 w-full px-4";
 
-function Block({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <div className="border-b border-line p-5">
-      <h3 className="font-mono text-xs tracking-wide text-faint uppercase">{title}</h3>
-      <div className="mt-2">{children}</div>
-    </div>
-  );
-}
-
-/** A wallet, with what's needed to look it up. */
-function Wallet({ address }: { address: string }) {
-  return (
-    <span className="inline-flex flex-wrap items-baseline gap-x-2">
-      <a href={`${TOKEN.explorer}/address/${address}`} target="_blank" rel="noreferrer" className="underline decoration-faint underline-offset-2 hover:decoration-ink">
-        {address}
-      </a>
-      <CopyButton text={address} label="Copy the address" className="cursor-pointer font-sans text-muted hover:text-ink" />
-    </span>
-  );
-}
-
-function Out({ href, children }: { href: string; children: React.ReactNode }) {
-  return (
-    <a href={href} target="_blank" rel="noreferrer" className="break-all underline decoration-faint underline-offset-2 hover:decoration-ink">
-      {children}
-    </a>
-  );
-}
-
-/** The buttons that decide, kept in view. */
-function Decide({ children }: { children: React.ReactNode }) {
-  return <div className="sticky bottom-0 -mt-px flex flex-wrap items-start gap-3 rounded-b-lg border-t border-line bg-surface p-4">{children}</div>;
-}
-
-/** Asks for the reason before rejecting. */
-function Reject({ id, name, action, reasons, shownTo, onDone }: { id: number; name: string; action: AdminAction; reasons: string[]; shownTo: string; onDone: (r: ActionResult) => void }) {
-  const [open, setOpen] = useState(false);
+/** Says no, with a reason. Without one it asks once more, so a stray press rejects nothing. */
+function Reject({ id, action, reasons, readBy, onDecided }: { id: number; action: AdminAction; reasons: { short: string; text: string }[]; readBy: string; onDecided: () => void }) {
   const [note, setNote] = useState("");
-  if (!open) {
-    return (
-      <button type="button" onClick={() => setOpen(true)} className="cursor-pointer rounded-md border border-line px-4 py-2 text-sm hover:border-faint">
-        Reject…
-      </button>
-    );
-  }
+  const [bare, setBare] = useState(false);
+  const empty = !note.trim();
   return (
-    <ActionForm action={action} onDone={onDone} className="grid w-full gap-2 text-sm">
+    <ActionForm action={action} onDone={(r) => r.ok && onDecided()} className="mt-3 grid gap-4">
       <input type="hidden" name="id" value={id} />
-      <label className="grid gap-1">
-        <span>
-          Why reject {name}? <span className="text-faint">{shownTo}</span>
-        </span>
-        <input name="note" value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} autoFocus autoComplete="off" className="field" />
-      </label>
+      <Field label={`Or say why not. ${readBy}`}>
+        <textarea name="note" value={note} onChange={(e) => setNote(e.target.value)} maxLength={300} rows={3} placeholder="A reason" className={`${box} py-3`} />
+      </Field>
       {reasons.length > 0 && (
-        <div className="flex flex-wrap gap-1.5">
+        <div className="grid justify-items-start gap-2 text-base">
           {reasons.map((r) => (
-            <button key={r} type="button" onClick={() => setNote(r)} className="cursor-pointer rounded-full border border-line px-2.5 py-1 text-left text-xs text-muted hover:border-faint hover:text-ink">
-              {r}
+            <button key={r.short} type="button" onClick={() => setNote(r.text)} className={`${quiet} text-left`}>
+              {r.short}
             </button>
           ))}
         </div>
       )}
-      <div className="flex gap-2">
-        <SubmitButton busy="Rejecting…" className="border-warn px-4 py-2 text-sm text-warn">
+      {empty && !bare ? (
+        <button type="button" onClick={() => setBare(true)} className={`cursor-pointer rounded-md border border-faint/60 font-medium hover:border-faint ${wide}`}>
           Reject it
-        </SubmitButton>
-        <button type="button" onClick={() => setOpen(false)} className="cursor-pointer px-2 py-2 text-muted hover:text-ink">
-          Cancel
         </button>
-      </div>
+      ) : (
+        <SubmitButton busy="Rejecting…" className={`${wide} ${empty ? "border-warn text-warn" : ""}`}>
+          {empty ? "Reject it without a reason" : "Reject it"}
+        </SubmitButton>
+      )}
     </ActionForm>
   );
 }
@@ -108,269 +57,255 @@ function Reject({ id, name, action, reasons, shownTo, onDone }: { id: number; na
 // ---------- an API asking to be listed ----------
 
 const API_REASONS = [
-  "Your API didn't answer our test call.",
-  "Please add a description that says what it does, what to send and what comes back.",
-  "It looks like a copy of an API that's already listed.",
+  { short: "The API didn't answer", text: "Your API didn't answer our test call." },
+  { short: "The description isn't clear", text: "Please add a description that says what it does, what to send and what comes back." },
+  { short: "It copies another API", text: "It looks like a copy of an API that's already listed." },
 ];
 
-export function ApiReview({ item, result, now, onRun, onDecided }: Props<ApiItem>) {
+export function ApiReview({ item, result, now, away, back, onRun, onDecided }: Props<ApiItem>) {
   const verdict = verdictFor(result, item.steps);
   return (
-    <article className="rounded-lg border border-line bg-surface">
-      <Head
-        title={item.name}
-        about={
-          <>
-            {item.official ? "Official API" : "API"} at <Out href={`/x/${item.slug}`}>/x/{item.slug}</Out>, last changed {since(item.waitingSince, now)}. Agents can already pay for it.
-          </>
-        }
-        pill={<VerdictPill verdict={verdict} checking={result?.state === "running"} />}
-      />
-      <div className="border-b border-line px-5 pt-2 pb-5">
+    <>
+      <Panel n={2} title={item.name} away={away} back={back}>
+        {item.description ? <p className="break-words">{item.description}</p> : <Note warn>No description.</Note>}
         <CheckList result={result} steps={item.steps} />
-        <div className="mt-3">
-          <CheckAgain result={result} withPath initialPath={item.path} onRun={onRun} />
-        </div>
-      </div>
-      <Block title="What agents read">
-        <p className={`text-sm break-words ${item.description ? "" : "text-warn"}`}>{item.description || "No description."}</p>
-        <p className="mt-2 text-sm text-muted">{item.prices.join(" or ") || "No price"} a call</p>
-      </Block>
-      <Block title="Who and where">
-        <dl className="grid gap-1.5 text-xs text-muted">
-          <Fact label="API address">
+        <Facts>
+          <Fact label="Price">{item.prices.join(" or ") || "None"}</Fact>
+          <Fact label={item.official ? "Official API at" : "Paid address"}>
+            <Out href={`/x/${item.slug}`}>/x/{item.slug}</Out>
+          </Fact>
+          <Fact label="Its API">
             <Out href={item.upstreamUrl}>{item.upstreamUrl}</Out>
-            {item.keyed ? " (with a saved key)" : ""}
+            {item.keyed ? " with a saved key" : ""}
           </Fact>
           <Fact label="Creator">
             <Wallet address={item.owner} />
           </Fact>
-          <Fact label="Gets paid at">{item.payee === item.owner ? "the same wallet" : <Wallet address={item.payee} />}</Fact>
-          <Fact label="Creator has">
-            <Link href={`/admin/apis?q=${item.owner}`} className="underline decoration-faint underline-offset-2 hover:decoration-ink">
-              {item.ownerApis} {item.ownerApis === 1 ? "API" : "APIs"}
+          <Fact label="Gets paid at">{item.payee === item.owner ? "The same wallet" : <Wallet address={item.payee} />}</Fact>
+          <Fact label="Their APIs">
+            <Link href={`/admin/listings?q=${item.owner}`} className={quiet}>
+              {item.ownerApis}
             </Link>
             , {item.ownerListed} listed
           </Fact>
-          <Fact label="Paid calls">{item.calls ? `${item.calls} so far, ${item.settled} settled` : "none yet"}</Fact>
-        </dl>
-      </Block>
-      <Decide>
-        <ActionForm action={approveGateway} onDone={(r) => r.ok && onDecided()} className="grid gap-2">
-          <input type="hidden" name="id" value={item.id} />
-          <SubmitButton look={verdict === "problem" ? "plain" : "brand"} busy="Listing…" className="px-5 py-2 text-sm">
-            {verdict === "problem" ? "List it anyway" : "List it"}
-          </SubmitButton>
-        </ActionForm>
-        <Reject id={item.id} name={item.name} action={rejectGateway} reasons={API_REASONS} shownTo="Its creator sees this." onDone={(r) => r.ok && onDecided()} />
-      </Decide>
-    </article>
+          <Fact label="Paid calls">{item.calls ? `${item.calls}, ${item.settled} settled` : "None yet"}</Fact>
+          <Fact label="Last changed">{since(item.waitingSince, now)}</Fact>
+        </Facts>
+        <CheckAgain result={result} withPath initialPath={item.path} onRun={onRun} />
+      </Panel>
+      <Panel n={3} title="Your answer" away={away}>
+        <div>
+          <ActionForm action={approveGateway} onDone={(r) => r.ok && onDecided()}>
+            <input type="hidden" name="id" value={item.id} />
+            <SubmitButton look={verdict === "problem" ? "plain" : "brand"} busy="Listing…" className={wide}>
+              {verdict === "problem" ? "List it anyway" : "List it"}
+            </SubmitButton>
+          </ActionForm>
+          <p className="mt-3 text-base text-ink/80">It shows in the directory right away. Agents can already pay for it.</p>
+        </div>
+        <Reject id={item.id} action={rejectGateway} reasons={API_REASONS} readBy="Its creator reads this." onDecided={onDecided} />
+      </Panel>
+    </>
   );
 }
 
 // ---------- a directory submission ----------
 
-const SUBMISSION_REASONS = ["It's listed already.", "Its paid address doesn't ask for an x402 payment.", "It isn't about x402 payments."];
+const SUBMISSION_REASONS = [
+  { short: "It's listed already", text: "It's listed already." },
+  { short: "It doesn't ask for payment", text: "Its paid address doesn't ask for an x402 payment." },
+  { short: "It isn't about x402", text: "It isn't about x402 payments." },
+];
 
-export function SubmissionReview({ item, result, now, onRun, onDecided }: Props<SubmissionItem>) {
-  const links = [
+/** The listing as it will be published is typed in the second panel; its form is in the third. Price, chains and
+ * wallet aren't in it: they're read again on approval. */
+export function SubmissionReview({ item, result, now, away, back, onRun, onDecided }: Props<SubmissionItem>) {
+  const facts = result?.facts;
+  const draft = result?.draft ?? null;
+  const form = `publish-${item.id}`;
+  const [source, setSource] = useState<"draft" | "theirs">("draft");
+  const [typed, setTyped] = useState<string | null>(null);
+  const [category, setCategory] = useState<Category>(item.category);
+  const [website, setWebsite] = useState<string | null>(null);
+  const [address, setAddress] = useState<string | null>(null);
+
+  const text = typed ?? (source === "draft" && draft ? draft.description : item.description);
+  const endpointUrl = address ?? facts?.endpointUrl ?? "";
+  const duplicates = facts?.duplicates ?? [];
+  const certain = duplicates.some((d) => d.certain);
+  // An address that couldn't be read is only tried again once it's been changed.
+  const canAttach = endpointUrl.trim() !== "" && Boolean(facts) && (facts?.read !== null || endpointUrl !== (facts?.endpointUrl ?? ""));
+  const pick = (from: "draft" | "theirs") => {
+    setSource(from);
+    setTyped(null);
+  };
+  const onDone = (r: ActionResult) => r.ok && onDecided();
+  const sent = [
     ["Website", item.website],
     ["GitHub", item.github],
     ["X", item.twitter],
     ["Paid address", item.endpointUrl],
     ["Contact", item.contact],
   ] as const;
+
   return (
-    <article className="rounded-lg border border-line bg-surface">
-      <Head
-        title={item.name}
-        about={`${CATEGORY_INFO[item.category]?.label ?? item.category}, sent through the listing form ${since(item.waitingSince, now)}. Its payments never touch Autonomo.`}
-        pill={<VerdictPill verdict={verdictFor(result, item.steps)} checking={result?.state === "running"} />}
-      />
-      {item.reviewNote && <p className="border-b border-line px-5 py-3 text-sm text-warn">{item.reviewNote}</p>}
-      <div className="border-b border-line px-5 pt-2 pb-5">
+    <>
+      <Panel n={2} title={item.name} away={away} back={back}>
+        <Note>Sent in {since(item.waitingSince, now)}. Its payments never touch Autonomo.</Note>
+        {item.reviewNote && <Note warn>{item.reviewNote}</Note>}
         <CheckList result={result} steps={item.steps} />
-        <div className="mt-3">
-          <CheckAgain result={result} withPath={false} onRun={onRun} />
-        </div>
-      </div>
-      <Block title="What they sent">
-        <p className="text-sm break-words">{item.description}</p>
-        <dl className="mt-3 grid gap-1.5 text-xs text-muted">
-          {links.map(([label, value]) =>
-            value ? (
-              <Fact key={label} label={label}>
-                {/^https?:\/\//i.test(value) ? <Out href={value}>{value}</Out> : value}
-              </Fact>
-            ) : null,
-          )}
-        </dl>
-      </Block>
-      <Block title="The listing as it will be published">
-        {result?.facts ? (
-          <Publish item={item} facts={result.facts} result={result} onDecided={onDecided} />
-        ) : result?.state === "failed" ? (
-          <p className="text-sm text-warn">Check again to see it.</p>
-        ) : (
-          <p className="flex items-center gap-2 text-sm text-muted">
-            <Spinner /> Reading its paid address…
-          </p>
-        )}
-      </Block>
-      <div className="p-4">
-        <Reject id={item.id} name={item.name} action={rejectSubmission} reasons={SUBMISSION_REASONS} shownTo="Kept with the submission." onDone={(r) => r.ok && onDecided()} />
-      </div>
-    </article>
-  );
-}
+        <CheckAgain result={result} withPath={false} onRun={onRun} />
 
-/** The listing as it will be published. Price, chains and wallet aren't in the form: they're read again on approval. */
-function Publish({ item, facts, result, onDecided }: { item: SubmissionItem; facts: SubmissionFacts; result: Result; onDecided: () => void }) {
-  const draft = result.draft ?? null;
-  const [source, setSource] = useState<"draft" | "theirs">("draft");
-  const [typed, setTyped] = useState<string | null>(null);
-  const [category, setCategory] = useState<Category>(item.category);
-  const [endpointUrl, setEndpointUrl] = useState(facts.endpointUrl ?? "");
-  const certain = facts.duplicates.some((d) => d.certain);
-  const text = typed ?? (source === "draft" && draft ? draft.description : item.description);
-  const pick = (from: "draft" | "theirs") => {
-    setSource(from);
-    setTyped(null);
-  };
-  const onDone = (r: ActionResult) => r.ok && onDecided();
-  // An address that couldn't be read is only tried again once it's been changed.
-  const canAttach = endpointUrl.trim() !== "" && (facts.read !== null || endpointUrl !== (facts.endpointUrl ?? ""));
-
-  return (
-    <div className="grid gap-4 text-sm">
-      {facts.failed && <p className="text-warn">The checks themselves failed. Check again, or publish it as it was sent.</p>}
-      <ActionForm action={approveSubmission} onDone={onDone} className="grid gap-3">
-        <input type="hidden" name="id" value={item.id} />
-        <div className="grid gap-1">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <label htmlFor={`text-${item.id}`}>Description</label>
-            <span className="flex items-center gap-1 text-xs">
-              {result.drafting && (
-                <span className="inline-flex items-center gap-1.5 text-muted">
-                  <Spinner className="size-3" /> AI is drafting it…
+        <Field
+          label="Description"
+          aside={
+            <span className="flex flex-wrap items-center gap-x-5 gap-y-1">
+              {draft && (
+                <>
+                  <Source on={typed === null && source === "draft"} onClick={() => pick("draft")}>
+                    AI draft
+                  </Source>
+                  <Source on={typed === null && source === "theirs"} onClick={() => pick("theirs")}>
+                    Their text
+                  </Source>
+                </>
+              )}
+              {result?.drafting ? (
+                <span className="inline-flex items-center gap-2 text-muted">
+                  <Spinner /> The AI is writing a draft
                 </span>
+              ) : (
+                !draft && <span className="text-muted">As they wrote it. There is no AI draft.</span>
               )}
-              {draft && (
-                <Source on={typed === null && source === "draft"} onClick={() => pick("draft")}>
-                  AI draft
-                </Source>
-              )}
-              {draft && (
-                <Source on={typed === null && source === "theirs"} onClick={() => pick("theirs")}>
-                  Their text
-                </Source>
-              )}
-              {!draft && !result.drafting && <span className="text-faint">as they wrote it: no AI draft</span>}
             </span>
-          </div>
-          <textarea id={`text-${item.id}`} name="description" required maxLength={1000} rows={5} value={text} onChange={(e) => setTyped(e.target.value)} className="field" />
-        </div>
+          }
+        >
+          <textarea form={form} name="description" required maxLength={1000} rows={7} value={text} onChange={(e) => setTyped(e.target.value)} className={`${box} py-3`} />
+        </Field>
         {draft && draft.notes.length > 0 && (
-          <div className="rounded-md border border-line bg-bg p-3 text-muted">
-            <p className="text-xs text-faint">AI notes from reading the submission. They aren&apos;t checked.</p>
-            <ul className="mt-1 list-disc pl-5">
+          <div className="text-base text-ink/80">
+            <p>Notes from the AI. They aren&apos;t checked.</p>
+            <ul className="mt-1.5 list-disc pl-5">
               {draft.notes.map((note) => (
                 <li key={note}>{note}</li>
               ))}
             </ul>
           </div>
         )}
-        <div className="grid items-start gap-3 sm:grid-cols-[1fr_12rem]">
-          <label className="grid min-w-0 gap-1">
-            Website, the page people should open
-            <input name="website" type="url" defaultValue={facts.website} spellCheck={false} className="field font-mono" />
-          </label>
-          <label className="grid gap-1">
-            Category
-            <select name="category" value={category} onChange={(e) => setCategory(e.target.value as Category)} className="field">
-              {CATEGORIES.map((c) => (
-                <option key={c} value={c}>
-                  {CATEGORY_INFO[c].label}
-                </option>
-              ))}
-            </select>
-            {draft && draft.category !== category && (
-              <button type="button" onClick={() => setCategory(draft.category)} className="cursor-pointer text-left text-xs text-muted underline hover:text-ink">
-                AI suggests {CATEGORY_INFO[draft.category].label}
+        <Field label="Website">
+          <input form={form} name="website" type="url" value={website ?? facts?.website ?? item.website} onChange={(e) => setWebsite(e.target.value)} spellCheck={false} className={codeBox} />
+        </Field>
+        <Field
+          label="Category"
+          aside={
+            draft && draft.category !== category ? (
+              <button type="button" onClick={() => setCategory(draft.category)} className={quiet}>
+                The AI suggests {CATEGORY_INFO[draft.category].label}
               </button>
-            )}
-          </label>
-        </div>
-        <label className="grid gap-1">
-          <span>
-            Paid address<span className="text-faint">, read again when you approve. Add example query values if it needs them. Clear it to publish without one.</span>
-          </span>
-          <input name="endpointUrl" type="url" value={endpointUrl} onChange={(e) => setEndpointUrl(e.target.value)} spellCheck={false} className="field font-mono" />
-        </label>
-        {certain && (
-          <label className="flex items-center gap-2">
-            <input type="checkbox" name="separate" required />
-            It isn&apos;t one of the listings below: publish a separate one
-          </label>
-        )}
+            ) : undefined
+          }
+        >
+          <select form={form} name="category" value={category} onChange={(e) => setCategory(e.target.value as Category)} className={box}>
+            {CATEGORIES.map((c) => (
+              <option key={c} value={c}>
+                {CATEGORY_INFO[c].label}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Paid address" aside={<span className="text-ink/80">It&apos;s read again when you publish. Add example values if it needs them, or clear it to publish without one.</span>}>
+          <input form={form} name="endpointUrl" type="url" value={endpointUrl} onChange={(e) => setAddress(e.target.value)} spellCheck={false} className={codeBox} />
+        </Field>
         <div>
-          <SubmitButton look="brand" busy="Publishing…" className="px-5 py-2 text-sm">
-            Approve and publish
-          </SubmitButton>
+          <Sub>What they sent</Sub>
+          <Facts>
+            {sent.map(([label, value]) =>
+              value ? (
+                <Fact key={label} label={label}>
+                  {/^https?:\/\//i.test(value) ? <Out href={value}>{value}</Out> : value}
+                </Fact>
+              ) : null,
+            )}
+          </Facts>
         </div>
-      </ActionForm>
+      </Panel>
 
-      {facts.duplicates.length > 0 && (
-        <div className="rounded-md border border-line bg-bg p-3">
-          <p className={certain ? "font-medium text-accent" : "text-muted"}>{certain ? "It may be listed already" : "Possibly related"}</p>
-          <ul className="mt-2 grid gap-2">
-            {facts.duplicates.map((d) => (
+      <Panel n={3} title="Your answer" away={away}>
+        {duplicates.length > 0 && (
+          <div className="grid gap-4">
+            <p className={certain ? "font-semibold text-accent" : "font-semibold"}>{certain ? "It may be listed already" : "Possibly related"}</p>
+            {duplicates.map((d) => (
               <Duplicate key={d.slug} d={d} item={item} endpointUrl={endpointUrl} canAttach={canAttach} onDone={onDone} />
             ))}
-          </ul>
-          {item.editSlug && facts.duplicates.some((d) => d.slug === item.editSlug) && (
-            <p className="mt-2 text-muted">
-              To change that listing&apos;s text or links,{" "}
-              <Link href={`/admin/directory?listing=${item.editSlug}#edit`} className="underline">
-                edit it
-              </Link>{" "}
-              first.
+            {item.editSlug && duplicates.some((d) => d.slug === item.editSlug) && (
+              <Note>
+                To change that listing&apos;s text or links,{" "}
+                <Link href={`/admin/listings?listing=${item.editSlug}`} className={quiet}>
+                  edit it
+                </Link>{" "}
+                first.
+              </Note>
+            )}
+          </div>
+        )}
+        <ActionForm id={form} action={approveSubmission} onDone={onDone} className="grid gap-3">
+          <input type="hidden" name="id" value={item.id} />
+          {facts?.failed && <Note warn>The checks themselves failed. Check again, or publish it as it was sent.</Note>}
+          {certain && (
+            <label className="flex cursor-pointer items-start gap-3">
+              <input type="checkbox" name="separate" required className="mt-1 size-5 shrink-0 accent-brand" />
+              It isn&apos;t one of these. Publish a separate one.
+            </label>
+          )}
+          <SubmitButton look={certain ? "plain" : "brand"} busy="Publishing…" disabled={!facts} className={wide}>
+            Publish it
+          </SubmitButton>
+          {!facts && (
+            <p className="flex items-center gap-2 text-base text-ink/80">
+              {result?.state === "failed" ? (
+                "Check it again first."
+              ) : (
+                <>
+                  <Spinner /> Reading its paid address
+                </>
+              )}
             </p>
           )}
-        </div>
-      )}
-    </div>
+        </ActionForm>
+        <Reject id={item.id} action={rejectSubmission} reasons={SUBMISSION_REASONS} readBy="It's kept with the submission." onDecided={onDecided} />
+      </Panel>
+    </>
   );
 }
 
 function Duplicate({ d, item, endpointUrl, canAttach, onDone }: { d: FoundDuplicate; item: SubmissionItem; endpointUrl: string; canAttach: boolean; onDone: (r: ActionResult) => void }) {
   const attach = canAttach && !d.gateway;
   return (
-    <li className="flex flex-wrap items-center gap-x-3 gap-y-1">
-      <span>
+    <div>
+      <p className="break-words">
         <Out href={`/projects/${d.slug}`}>{d.name}</Out>{" "}
-        <span className="text-muted">
+        <span className="text-ink/80">
           {d.why}
           {d.hidden ? " (hidden)" : ""}.
         </span>
-      </span>
+      </p>
       {d.certain && (
-        <ActionForm action={approveSubmission} onDone={onDone}>
+        <ActionForm action={approveSubmission} onDone={onDone} className="mt-2.5">
           <input type="hidden" name="id" value={item.id} />
           <input type="hidden" name="into" value={d.slug} />
           <input type="hidden" name="endpointUrl" value={attach ? endpointUrl : ""} />
-          <SubmitButton busy={attach ? "Adding…" : "Marking…"} className="px-2 py-1 text-xs">
+          <SubmitButton busy={attach ? "Adding…" : "Marking…"} className="min-h-12 w-full px-4 py-2">
             {attach ? `Add its paid address to ${d.name}` : `Mark as ${d.name}, change nothing`}
           </SubmitButton>
         </ActionForm>
       )}
-    </li>
+    </div>
   );
 }
 
 function Source({ on, onClick, children }: { on: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
-    <button type="button" onClick={onClick} aria-pressed={on} className={`cursor-pointer rounded-md px-2 py-0.5 ${on ? "bg-accent-soft font-medium text-ink" : "text-muted hover:text-ink"}`}>
+    <button type="button" onClick={onClick} aria-pressed={on} className={`cursor-pointer border-b-2 ${on ? "border-brand font-semibold" : "border-transparent text-muted hover:text-ink"}`}>
       {children}
     </button>
   );
@@ -378,49 +313,37 @@ function Source({ on, onClick, children }: { on: boolean; onClick: () => void; c
 
 // ---------- a creator asking for another payout Safe ----------
 
-export function PayoutReview({ item, result, now, onRun, onDecided }: Props<PayoutItem>) {
+export function PayoutReview({ item, result, now, away, back, onRun, onDecided }: Props<PayoutItem>) {
   return (
-    <article className="rounded-lg border border-line bg-surface">
-      <Head
-        title={`Pay ${item.name} at another Safe`}
-        about={`Asked by its creator ${since(item.waitingSince, now)}. Compare the Safe with the one they told you, and type its last 6 characters from there.`}
-        pill={<VerdictPill verdict={verdictFor(result, item.steps)} checking={result?.state === "running"} />}
-      />
-      <div className="border-b border-line px-5 pt-2 pb-5">
+    <>
+      <Panel n={2} title={`Pay ${item.name} at another Safe`} away={away} back={back}>
+        <Note>Asked by its creator {since(item.waitingSince, now)}.</Note>
         <CheckList result={result} steps={item.steps} />
-        <div className="mt-3">
-          <CheckAgain result={result} withPath={false} onRun={onRun} />
+        <div className="grid gap-4">
+          {item.nowPays.map((a) => (
+            <WholeWallet key={a} label="Pays now" address={a} />
+          ))}
+          <WholeWallet label="Would pay" address={item.payTo} />
+          <WholeWallet label="Creator" address={item.owner} />
+          <Facts>
+            <Fact label="APIs">{item.apis.length ? item.apis.map((s) => `/x/${s}`).join(", ") : "None"}</Fact>
+          </Facts>
         </div>
-      </div>
-      <Block title="What changes">
-        <dl className="grid gap-1.5 text-xs text-muted">
-          <Fact label="Creator">
-            <Wallet address={item.owner} />
-          </Fact>
-          <Fact label="Pays now">
-            {item.nowPays.length ? item.nowPays.map((a) => <Wallet key={a} address={a} />) : "—"}
-          </Fact>
-          <Fact label="Would pay">
-            <Wallet address={item.payTo} />
-          </Fact>
-          <Fact label="APIs">{item.apis.length ? item.apis.map((s) => `/x/${s}`).join(", ") : "none"}</Fact>
-        </dl>
-      </Block>
-      <Decide>
-        <ActionForm action={approvePayToRequest} onDone={(r) => r.ok && onDecided()} className="flex flex-wrap items-end gap-2 text-sm">
+        <CheckAgain result={result} withPath={false} onRun={onRun} />
+      </Panel>
+      <Panel n={3} title="Your answer" away={away}>
+        <Note>Compare the Safe with the one they told you, and type its last 6 characters from there.</Note>
+        <ActionForm action={approvePayToRequest} onDone={(r) => r.ok && onDecided()} className="grid gap-4">
           <input type="hidden" name="id" value={item.id} />
-          <label className="grid gap-1">
-            The Safe&apos;s last 6 characters
-            <input name="confirm" required autoComplete="off" spellCheck={false} className="field w-40 py-2 font-mono" />
-          </label>
-          <SubmitButton look="brand" busy="Approving…" className="px-5 py-2 text-sm">
+          <Field label="The Safe's last 6 characters">
+            <input name="confirm" required autoComplete="off" spellCheck={false} className={codeBox} />
+          </Field>
+          <SubmitButton look="brand" busy="Approving…" className={wide}>
             Approve
           </SubmitButton>
         </ActionForm>
-        <div className="self-end">
-          <Reject id={item.id} name={item.name} action={rejectPayToRequest} reasons={[]} shownTo="The creator sees this." onDone={(r) => r.ok && onDecided()} />
-        </div>
-      </Decide>
-    </article>
+        <Reject id={item.id} action={rejectPayToRequest} reasons={[]} readBy="The creator reads this." onDecided={onDecided} />
+      </Panel>
+    </>
   );
 }

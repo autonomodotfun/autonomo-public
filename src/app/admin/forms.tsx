@@ -60,7 +60,7 @@ export function ActionForm<R extends ActionResult>({
     <form {...rest} action={action as (form: FormData) => void} onSubmit={submit} aria-busy={pending}>
       <Pending value={{ pending, by }}>{children}</Pending>
       {error && (
-        <p role="alert" className="w-full text-sm break-words text-warn">
+        <p role="alert" className="mt-2 w-full text-base break-words text-warn">
           {error}
         </p>
       )}
@@ -70,8 +70,8 @@ export function ActionForm<R extends ActionResult>({
 
 const LOOKS = {
   brand: "btn-brand",
-  plain: "rounded-md border border-line hover:border-faint",
-  quiet: "text-warn underline",
+  plain: "rounded-md border border-faint/60 font-medium hover:border-faint",
+  quiet: "underline decoration-faint underline-offset-4 hover:decoration-ink",
 } as const;
 
 /** A button that sends its form. While it does, it turns and reads `busy`; the form's other buttons wait. */
@@ -79,7 +79,7 @@ export function SubmitButton({
   children,
   busy,
   look = "plain",
-  className = "px-3 py-1.5 text-sm",
+  className = "min-h-12 px-5",
   ...rest
 }: { children: React.ReactNode; busy: string; look?: keyof typeof LOOKS } & Omit<React.ComponentProps<"button">, "type">) {
   const { pending, by } = useContext(Pending);
@@ -91,6 +91,41 @@ export function SubmitButton({
     <button {...rest} disabled={waiting || rest.disabled} className={`inline-flex cursor-pointer items-center justify-center gap-2 disabled:cursor-wait disabled:opacity-60 ${LOOKS[look]} ${className}`}>
       {turning && <Spinner />}
       {turning ? busy : children}
+    </button>
+  );
+}
+
+/** A setting that is on or off, as a line with its switch. Pressing it does what `action` does with `fields`. */
+export function Switch({ label, note, on, action, fields }: { label: string; note?: string; on: boolean; action: AdminAction; fields: Record<string, string | number> }) {
+  return (
+    <ActionForm action={action} className="border-t border-line py-3.5 first:border-0">
+      {Object.entries(fields).map(([name, value]) => (
+        <input key={name} type="hidden" name={name} value={value} />
+      ))}
+      <div className="flex items-center justify-between gap-4">
+        <span className="min-w-0">
+          {label}
+          {note && <span className="block text-base text-muted">{note}</span>}
+        </span>
+        <Knob label={label} on={on} />
+      </div>
+    </ActionForm>
+  );
+}
+
+/** The switch itself. It moves when it's pressed, and turns until the page has the result. */
+function Knob({ label, on }: { label: string; on: boolean }) {
+  const { pending } = useContext(Pending);
+  const shown = pending ? !on : on;
+  return (
+    <button
+      role="switch"
+      aria-checked={on}
+      aria-label={label}
+      disabled={pending}
+      className={`flex h-7 w-12.5 shrink-0 cursor-pointer items-center rounded-full p-0.75 transition-colors disabled:cursor-wait ${shown ? "justify-end bg-brand" : "bg-faint/50"}`}
+    >
+      <span className={`grid size-5.5 place-items-center rounded-full ${shown ? "bg-on-brand text-brand" : "bg-muted text-bg"}`}>{pending && <Spinner />}</span>
     </button>
   );
 }

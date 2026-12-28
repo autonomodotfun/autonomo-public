@@ -7,29 +7,29 @@ import { Link } from "./link";
 import { Spinner } from "./spinner";
 
 export const SECTIONS = [
-  { href: "/admin", label: "Review" },
-  { href: "/admin/apis", label: "APIs" },
-  { href: "/admin/directory", label: "Directory" },
+  { href: "/admin", label: "Waiting" },
+  { href: "/admin/listings", label: "Listings" },
   { href: "/admin/payouts", label: "Payouts" },
   { href: "/admin/router", label: "Router" },
   { href: "/admin/desk", label: "Desk" },
   { href: "/admin/history", label: "History" },
 ] as const;
 
-/** The sections of /admin. The one being opened turns until it's there. `waiting` sits beside Review. */
+/** The sections of /admin, in one bar under the site's header, with Refresh at its end. The section being opened turns
+ * until it's there. `waiting` sits beside the first. */
 export function AdminNav({ waiting }: { waiting: React.ReactNode }) {
   const path = usePathname();
   return (
-    <nav aria-label="Admin sections" className="-mx-4 overflow-x-auto px-4 sm:mx-0 sm:px-0">
-      <ul className="flex gap-1 border-b border-line text-sm whitespace-nowrap">
+    <nav aria-label="Admin sections" className="border-b border-line">
+      <ul className="mx-auto grid max-w-6xl grid-cols-4 px-2 text-base sm:flex sm:h-16 sm:gap-8 sm:px-6 xl:text-[17px]">
         {SECTIONS.map(({ href, label }) => {
           const current = path === href;
           return (
-            <li key={href}>
+            <li key={href} className="grid sm:flex">
               <Link
                 href={href}
                 aria-current={current ? "page" : undefined}
-                className={`-mb-px inline-flex items-center gap-2 border-b-2 px-3 py-2 ${current ? "border-brand font-medium text-ink" : "border-transparent text-muted hover:text-ink"}`}
+                className={`inline-flex h-12 items-center justify-center gap-2 border-b-2 sm:-mb-px sm:h-16 ${current ? "border-brand font-semibold text-ink" : "border-transparent text-muted hover:text-ink"}`}
               >
                 {label}
                 {href === "/admin" && waiting}
@@ -38,6 +38,9 @@ export function AdminNav({ waiting }: { waiting: React.ReactNode }) {
             </li>
           );
         })}
+        <li className="grid sm:ml-auto sm:flex sm:items-center">
+          <RefreshButton />
+        </li>
       </ul>
     </nav>
   );
@@ -50,7 +53,7 @@ export function Opening() {
 }
 
 /** Loads what's on the page again. */
-export function RefreshButton() {
+function RefreshButton() {
   const router = useRouter();
   const [pending, start] = useTransition();
   return (
@@ -58,10 +61,10 @@ export function RefreshButton() {
       type="button"
       disabled={pending}
       onClick={() => start(() => router.refresh())}
-      className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-line px-3 py-1.5 text-sm hover:border-faint disabled:cursor-wait disabled:opacity-60"
+      className="inline-flex cursor-pointer items-center justify-center gap-2 underline decoration-faint underline-offset-4 hover:decoration-ink disabled:cursor-wait disabled:opacity-60"
     >
       {pending && <Spinner />}
-      {pending ? "Refreshing…" : "Refresh"}
+      Refresh
     </button>
   );
 }

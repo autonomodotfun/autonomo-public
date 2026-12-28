@@ -70,6 +70,10 @@ export const CHECKS_MAX = 40;
 /** One line of /admin/check: something found about one of them, or that there's nothing more. `gone`: it isn't waiting. */
 export type BatchLine = { key: string } & (CheckLine | { done: true; gone?: boolean });
 
+/** Whether a creator's payout wallet or sign-in wallet can be changed from /admin/payouts, without the creator asking.
+ * Off: both actions refuse. Set it to true to do one creator's, then back. */
+export const PAYOUT_CHANGES = false as boolean;
+
 /** What an admin action says when it's done. */
 export type ActionResult = { ok: boolean; message: string; href?: string; hrefLabel?: string };
 

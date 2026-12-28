@@ -75,6 +75,8 @@ const nextConfig: NextConfig = {
       { source: "/projects/token-price", destination: "/projects/token-lookup", permanent: true },
       // The allowance page lived under the Playground until Dec 17, 2026; it belongs to the hosted MCP server.
       { source: "/playground/allowance", destination: "/mcp/allowance", permanent: true },
+      // The admin's APIs and Directory pages became one, Listings, on Dec 28, 2026.
+      { source: "/admin/:old(apis|directory)", destination: "/admin/listings", permanent: false },
       { source: "/dashboard/:path+", missing: [signedIn], destination: "/dashboard", permanent: false },
     ];
   },

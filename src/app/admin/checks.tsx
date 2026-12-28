@@ -2,6 +2,7 @@
 
 import { useCallback, useRef, useState } from "react";
 import { checkKey, CHECKS_MAX, verdictOf, type BatchLine, type Check, type CheckRequest, type DraftText, type ReviewKind, type Step, type SubmissionFacts, type Verdict } from "@/lib/admin/review";
+import { codeBox } from "./panels";
 import { Spinner } from "./spinner";
 
 // Runs the live checks from the page (/admin/check) and shows each one as it comes in. A button pressed meanwhile
@@ -133,22 +134,21 @@ export function verdictFor(result: Result | undefined, steps: Step[]): Verdict |
 }
 
 const VERDICTS: Record<Verdict, { text: string; color: string }> = {
-  ready: { text: "Ready", color: "border-green-600 text-green-700 dark:border-green-400 dark:text-green-400" },
-  look: { text: "Look closer", color: "border-accent text-accent" },
-  problem: { text: "Problem", color: "border-warn text-warn" },
+  ready: { text: "Ready", color: "text-green-700 dark:text-green-400" },
+  look: { text: "Look closer", color: "text-accent" },
+  problem: { text: "Problem", color: "text-warn" },
 };
 
-export function VerdictPill({ verdict, checking }: { verdict: Verdict | null; checking: boolean }) {
+export function VerdictWord({ verdict, checking }: { verdict: Verdict | null; checking: boolean }) {
   if (!verdict) {
     return (
-      <span className="inline-flex items-center gap-1.5 rounded-full border border-line px-2 py-0.5 text-xs whitespace-nowrap text-muted">
-        {checking && <Spinner className="size-3" />}
-        {checking ? "Checking…" : "Not checked"}
+      <span className="inline-flex items-center gap-2 whitespace-nowrap text-muted">
+        {checking && <Spinner />}
+        {checking ? "Checking" : "Not checked"}
       </span>
     );
   }
-  const v = VERDICTS[verdict];
-  return <span className={`rounded-full border px-2 py-0.5 text-xs font-medium whitespace-nowrap ${v.color}`}>{v.text}</span>;
+  return <span className={`whitespace-nowrap ${VERDICTS[verdict].color}`}>{VERDICTS[verdict].text}</span>;
 }
 
 const MARKS: Record<Check["state"], { mark: string; color: string; said: string }> = {
@@ -158,48 +158,66 @@ const MARKS: Record<Check["state"], { mark: string; color: string; said: string 
   info: { mark: "i", color: "text-muted", said: "Note" },
 };
 
-/** Every check of one thing, in order: turning until its answer is in. */
+/** Every check of one thing, in order: turning until its answer is in. What was found opens under it, and is open
+ * already when it needs a look. */
 export function CheckList({ result, steps }: { result: Result | undefined; steps: Step[] }) {
   const running = result?.state === "running";
   return (
-    <ul className="divide-y divide-line">
+    <ul className="-my-1">
       {steps.map((s) => {
         const found = result?.checks[s.id];
         const c = found ?? (result && !running ? NO_ANSWER : null);
         const m = c && MARKS[c.state];
-        return (
-          <li key={s.id} className="grid grid-cols-[1.25rem_1fr] gap-x-3 py-2.5 text-sm">
-            <span className={`pt-0.5 text-center font-bold ${m?.color ?? "text-faint"}`}>
+        const line = (
+          <>
+            <span className={`w-5 shrink-0 text-center font-bold ${m?.color ?? "text-muted"}`}>
               {m ? (
                 <>
                   <span aria-hidden>{m.mark}</span>
                   <span className="sr-only">{m.said}:</span>
                 </>
               ) : running ? (
-                <Spinner className="inline size-3.5" />
+                <Spinner className="inline size-4" />
               ) : (
                 <span aria-hidden>·</span>
               )}
             </span>
-            <div className="min-w-0">
-              <p>
-                <span className="font-medium">{s.label}</span>
-                {c && <span className={c.state === "pass" || c.state === "info" ? "text-muted" : m?.color}> · {c.text}</span>}
-              </p>
-              {found?.lines && found.lines.length > 0 && (
-                <ul className="mt-1 grid gap-0.5 font-mono text-xs break-all text-muted">
-                  {found.lines.map((line) => (
-                    <li key={line}>{line}</li>
-                  ))}
-                </ul>
-              )}
-              {found?.preview && (
-                <details className="mt-1 text-xs">
-                  <summary className="cursor-pointer text-muted hover:text-ink">What it answered</summary>
-                  <pre className="mt-1 max-h-48 overflow-auto rounded-md border border-line bg-bg p-2 font-mono break-all whitespace-pre-wrap">{found.preview}</pre>
-                </details>
-              )}
-            </div>
+            <span className="min-w-0 flex-1">{s.label}</span>
+          </>
+        );
+        if (!c || !m) {
+          return (
+            <li key={s.id} className="flex items-baseline gap-3 py-1.5">
+              {line}
+            </li>
+          );
+        }
+        return (
+          <li key={s.id}>
+            <details key={c.state} open={c.state === "look" || c.state === "fail"} className="group">
+              <summary className="flex cursor-pointer list-none items-baseline gap-3 py-1.5 [&::-webkit-details-marker]:hidden">
+                {line}
+                <span aria-hidden className="shrink-0 self-center text-muted transition-transform group-open:rotate-90">
+                  ›
+                </span>
+              </summary>
+              <div className="pb-2 pl-8 text-base">
+                <p className={`break-words ${c.state === "pass" || c.state === "info" ? "text-ink/80" : m.color}`}>{c.text}</p>
+                {found?.lines && found.lines.length > 0 && (
+                  <ul className="mt-1.5 grid gap-1 break-words text-ink/80">
+                    {found.lines.map((l) => (
+                      <li key={l}>{l}</li>
+                    ))}
+                  </ul>
+                )}
+                {found?.preview && (
+                  <>
+                    <p className="mt-2">What it answered</p>
+                    <pre className="mt-1.5 max-h-56 overflow-auto rounded-md border border-line bg-surface p-3 font-mono text-[15px] break-all whitespace-pre-wrap">{found.preview}</pre>
+                  </>
+                )}
+              </div>
+            </details>
           </li>
         );
       })}
@@ -213,24 +231,25 @@ export function CheckAgain({ result, withPath, initialPath = "", onRun }: { resu
   const running = result?.state === "running";
   return (
     <form
-      className="flex flex-wrap items-end gap-2 text-sm"
       onSubmit={(e) => {
         e.preventDefault();
         if (!running) onRun(path.trim());
       }}
     >
-      {withPath && (
-        <label className="grid min-w-0 flex-1 gap-1 text-xs text-muted">
-          Test call to this path
-          <input value={path} onChange={(e) => setPath(e.target.value)} placeholder="/forecast?city=Lisbon" spellCheck={false} autoComplete="off" className="field py-1.5 font-mono text-ink" />
-        </label>
-      )}
-      <button disabled={running} className="inline-flex cursor-pointer items-center gap-2 rounded-md border border-line px-3 py-1.5 hover:border-faint disabled:cursor-wait disabled:opacity-60">
-        {running && <Spinner />}
-        {running ? "Checking…" : result ? "Check again" : "Check it now"}
-      </button>
+      <div className="flex flex-wrap items-end gap-2.5">
+        {withPath && (
+          <label className="min-w-44 flex-[999_1_11rem]">
+            <span className="mb-1.5 block text-base text-ink/90">Test call to this path</span>
+            <input value={path} onChange={(e) => setPath(e.target.value)} placeholder="/forecast?city=Lisbon" spellCheck={false} autoComplete="off" className={codeBox} />
+          </label>
+        )}
+        <button disabled={running} className={`inline-flex min-h-12 cursor-pointer items-center justify-center gap-2 rounded-md border border-faint/60 px-4 font-medium hover:border-faint disabled:cursor-wait disabled:opacity-60 ${withPath ? "grow" : "w-full"}`}>
+          {running && <Spinner />}
+          {running ? "Checking" : result ? "Check again" : "Check it now"}
+        </button>
+      </div>
       {result?.state === "failed" && (
-        <p role="alert" className="w-full text-warn">
+        <p role="alert" className="mt-2 text-base text-warn">
           {result.error}
         </p>
       )}

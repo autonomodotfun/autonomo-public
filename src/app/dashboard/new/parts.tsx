@@ -14,7 +14,7 @@ export function Panel({ n, title, live = true, className = "", children }: { n: 
   return (
     <section
       aria-labelledby={`panel-${n}`}
-      className={`flex flex-col border-line px-4 py-6 sm:px-6 max-xl:not-first-of-type:border-t xl:border-l xl:px-7 xl:py-11 2xl:px-10 ${className}`}
+      className={`flex flex-col border-line px-4 py-6 sm:px-6 max-xl:not-first-of-type:border-t xl:border-l xl:px-7 xl:py-11 ${className}`}
     >
       <h2 id={`panel-${n}`} className={`text-lg font-semibold tracking-tight xl:text-[22px] ${live ? "" : "text-muted"}`}>
         <span className={`mr-2.5 ${live ? "text-accent" : ""}`}>{n}</span>

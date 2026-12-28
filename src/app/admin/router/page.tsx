@@ -1,17 +1,23 @@
+import { connection } from "next/server";
 import { CAPABILITIES, ROUTER } from "@/lib/router/router";
 import { OFFICIAL_ROUTES } from "@/lib/router/router-apis";
 import { routerEnabled, routerOverview, type RouterRow } from "@/lib/router/router-gateway";
-import { connection } from "next/server";
 import { runRouterJobsNow, saveRouting, stopRoutingApi, testRouting } from "../actions";
 import { ActionForm, SubmitButton } from "../forms";
-import { Tag, Title } from "../ui";
+import { Link } from "../link";
+import { Opening } from "../nav";
+import { box, codeBox, Fact, Facts, Field, Note, Panel, Panels, Picks, pickClass, PickText, quiet, Sub } from "../panels";
+
+const wide = "min-h-14 w-full px-4";
+const NEW = "new";
 
 /**
- * Which APIs can be routed, what record each has, and the buttons that test one, switch it on or
- * take it out. An API is routed once it has passed the format test and has 20 measured calls with 95% valid answers.
+ * Which APIs an agent's call to /route/<capability> can go to: the APIs, how the picked one is routed, then its record
+ * and the buttons that test it, switch it on or take it out.
  */
-export default async function RouterPage() {
+export default async function RouterPage({ searchParams }: { searchParams: Promise<{ api?: string }> }) {
   await connection();
+  const { api } = await searchParams;
   let rows: RouterRow[] | null = null;
   try {
     rows = await routerOverview();
@@ -19,167 +25,181 @@ export default async function RouterPage() {
     console.error("router overview failed", e);
   }
   const on = routerEnabled();
+  const row = api === NEW ? undefined : (rows?.find((r) => r.gateway.slug === api) ?? rows?.[0]);
+  const adding = api === NEW || !row;
 
   return (
-    <div className="mt-8">
-      <section>
-        <Title
-          about={
-            <>
-              An agent asks <code>/route/&lt;capability&gt;</code> for a service and Autonomo picks the API. An API is picked once
-              it has passed the format test and has {ROUTER.measuredWindow} measured calls with {ROUTER.minAnswerRate * 100}% valid
-              answers. Probes build that record: three a day at first, then one a day.
-            </>
-          }
-        >
-          Router
-        </Title>
-        <p className={`mt-3 rounded-lg border p-3 text-sm ${on ? "border-line" : "border-warn"}`}>
-          {on ? (
-            <>
-              The router is <span className="font-medium text-accent">on</span>: <code>/route</code> answers and the probes run.
-            </>
-          ) : (
-            <>
-              The router is <span className="font-medium text-warn">off</span>: <code>/route</code> answers 404 and the scheduled
-              probes are skipped. It is switched on with <code>ROUTER_ENABLED=1</code>. Testing and probing from this page
-              work either way, so APIs can build their record first.
-            </>
-          )}
-        </p>
-
+    <Panels>
+      <Panel n={1} title="Routed APIs" aside={<span className={on ? "text-green-700 dark:text-green-400" : "text-warn"}>{on ? "On" : "Off"}</span>} list away={Boolean(api)}>
+        <Note>
+          An agent asks for a service and Autonomo picks the API. {on ? "" : "It's off: /route answers 404 and the scheduled probes are skipped. ROUTER_ENABLED=1 switches it on. Testing here works either way."}
+        </Note>
         {rows === null ? (
-          <p className="mt-6 rounded-lg border border-warn p-4 text-sm">
-            <span className="font-medium text-warn">The router&apos;s tables can&apos;t be read.</span> Run the database update (
-            <code>npm run db:migrate</code>) against this database once.
-          </p>
-        ) : rows.length === 0 ? (
-          <p className="mt-6 rounded-lg border border-dashed border-line p-6 text-sm text-muted">No API serves a capability yet. Set one up below.</p>
+          <Missing what="router" />
         ) : (
           <>
-            <ActionForm action={runRouterJobsNow} className="mt-4">
-              <SubmitButton busy="Running the probes… this can take 40 seconds">Run the probes that are due now</SubmitButton>
-            </ActionForm>
-            <ul className="mt-4 divide-y divide-line rounded-lg border border-line">
-              {rows.map((row) => (
-                <ApiRow key={row.gateway.id} row={row} />
+            <Picks>
+              {rows.map((r) => (
+                <li key={r.gateway.id}>
+                  <Link href={`/admin/router?api=${r.gateway.slug}`} aria-current={r === row ? "true" : undefined} className={pickClass(r === row)}>
+                    <PickText
+                      name={r.gateway.name}
+                      about={r.settings.capability}
+                      state={
+                        <span className={`inline-flex items-center gap-2 ${stateOf(r).color}`}>
+                          <Opening /> {stateOf(r).short}
+                        </span>
+                      }
+                    />
+                  </Link>
+                </li>
               ))}
-            </ul>
+              <li>
+                <Link href={`/admin/router?api=${NEW}`} aria-current={adding ? "true" : undefined} className={pickClass(adding)}>
+                  <PickText name="Route another API" about="One that isn't in this list" state={<Opening />} />
+                </Link>
+              </li>
+            </Picks>
+            {rows.length > 0 && (
+              <ActionForm action={runRouterJobsNow}>
+                <SubmitButton busy="Running, up to 40 seconds" className={wide}>
+                  Run the probes that are due
+                </SubmitButton>
+              </ActionForm>
+            )}
           </>
         )}
-      </section>
+      </Panel>
 
-      <section id="routing-settings" className="mt-12">
-        <Title
-          about={
-            <>
-              For an API that isn&apos;t in the list above yet. The path is what comes after <code>/x/&lt;slug&gt;</code>, with the
-              capability&apos;s inputs in braces. The mapping says where each standard field is in the API&apos;s own answer; leave it
-              empty if the API already uses the standard names. Saving takes the API out of routing until it passes the test again.
-            </>
-          }
-        >
-          Set how an API is routed
-        </Title>
-        <ActionForm action={saveRouting} className="mt-3 grid max-w-2xl gap-3 text-sm">
-          <div className="flex flex-wrap gap-3">
-            <label className="grid gap-1">
-              API slug
-              <input name="slug" required className="field w-56" placeholder="e.g. token-lookup" />
-            </label>
-            <label className="grid gap-1">
-              Capability
-              <select name="capability" className="field w-48" defaultValue="">
-                <option value="">None (not routed)</option>
-                {Object.keys(CAPABILITIES).map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          <label className="grid gap-1">
-            Path
-            <input name="path" className="field font-mono" placeholder="/price/{token}?chain={chain}" />
-          </label>
-          <label className="grid gap-1">
-            Mapping (JSON, optional)
-            <textarea name="mapping" rows={3} className="field font-mono" placeholder={'{"price_usd": "priceUsd", "as_of": "updatedAt"}'} />
-          </label>
+      <Panel
+        n={2}
+        title={row ? row.gateway.name : "Route another API"}
+        away={!api}
+        back={
+          <Link href="/admin/router" className={quiet}>
+            ← All routed APIs
+          </Link>
+        }
+      >
+        <ActionForm key={row?.gateway.slug ?? NEW} action={saveRouting} className="grid gap-5">
+          {row ? (
+            <input type="hidden" name="slug" value={row.gateway.slug} />
+          ) : (
+            <Field label="Its paid address, the part after /x/">
+              <input name="slug" required placeholder="token-lookup" spellCheck={false} autoComplete="off" className={codeBox} />
+            </Field>
+          )}
+          <Field label="What it's for">
+            <select name="capability" defaultValue={row?.settings.capability ?? ""} className={box}>
+              <option value="">Nothing, don&apos;t route it</option>
+              {Object.keys(CAPABILITIES).map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+          </Field>
+          <Field label="Path, with its inputs in braces">
+            <input name="path" defaultValue={row?.settings.path ?? ""} placeholder="/price/{token}?chain={chain}" spellCheck={false} autoComplete="off" className={codeBox} />
+          </Field>
+          <Field label="Where each field is in its answer" aside={<span className="text-ink/80">As JSON. Leave it empty if the API already uses the standard names.</span>}>
+            <textarea
+              name="mapping"
+              rows={6}
+              defaultValue={row?.settings.mapping ? JSON.stringify(row.settings.mapping, null, 2) : ""}
+              placeholder={'{"price_usd": "priceUsd", "as_of": "updatedAt"}'}
+              spellCheck={false}
+              className={`${codeBox} py-3`}
+            />
+          </Field>
           <div>
-            <SubmitButton look="brand" busy="Saving…" className="px-3 py-2">
+            <SubmitButton look="brand" busy="Saving…" className={wide}>
               Save
             </SubmitButton>
+            <p className="mt-3 text-base text-ink/80">
+              {row && preset(row) ? "These come from our own list; saving puts yours in their place. " : ""}
+              Saving takes it out of routing until it passes the test again.
+            </p>
           </div>
         </ActionForm>
-        <details className="mt-4 max-w-2xl text-sm">
-          <summary className="cursor-pointer text-muted">Fields each capability must answer with</summary>
-          <ul className="mt-2 space-y-1 font-mono text-xs text-muted">
+        <details>
+          <summary className="cursor-pointer">The fields each answer needs</summary>
+          <ul className="mt-3 grid gap-3 text-base">
             {Object.entries(CAPABILITIES).map(([name, fields]) => (
               <li key={name}>
-                <span className="text-ink">{name}</span>: {Object.keys(fields).join(", ")}
+                <span className="font-semibold">{name}</span>
+                <br />
+                <span className="font-mono text-[15px] break-words text-ink/80">{Object.keys(fields).join(", ")}</span>
               </li>
             ))}
           </ul>
         </details>
-      </section>
-    </div>
+      </Panel>
+
+      <Panel n={3} title="Its record" live={Boolean(row)} away={!api}>
+        {row && <Record row={row} />}
+        <div className="grid gap-1.5">
+          <Sub>When an API is picked</Sub>
+          <Note>
+            Once it passed the test and has {ROUTER.measuredWindow} measured calls with {ROUTER.minAnswerRate * 100}% good answers. Probes build that record: three a day at first, then one a day.
+          </Note>
+        </div>
+      </Panel>
+    </Panels>
   );
 }
 
 const percent = (share: number) => `${Math.round(share * 1000) / 10}%`;
+const preset = ({ gateway: g }: RouterRow) => g.routeCapability === null && g.slug in OFFICIAL_ROUTES;
 
-function ApiRow({ row }: { row: RouterRow }) {
-  const { gateway: g, api, settings, stats, eligible } = row;
-  const preset = g.routeCapability === null && g.slug in OFFICIAL_ROUTES;
-  const state = eligible
-    ? { tone: "ok" as const, text: "Routed" }
-    : !api.formatOk
-      ? { tone: "muted" as const, text: "Not tested yet" }
-      : !api.launched || api.unlisted
-        ? { tone: "warn" as const, text: api.launched ? "Not listed, so not routed" : "Paused, so not routed" }
-        : stats.measured < ROUTER.measuredWindow
-          ? { tone: "muted" as const, text: `Building its record: ${stats.measured} of ${ROUTER.measuredWindow} calls` }
-          : { tone: "warn" as const, text: "Off its record" };
+/** How an API stands with the router: in a word for the list, and in full. */
+function stateOf({ api, stats, eligible }: RouterRow): { short: string; text: string; color: string } {
+  if (eligible) return { short: "Routed", text: "Routed", color: "text-green-700 dark:text-green-400" };
+  if (!api.formatOk) return { short: "Not tested", text: "Not tested yet", color: "text-muted" };
+  if (!api.launched) return { short: "Paused", text: "Paused, so not routed", color: "text-warn" };
+  if (api.unlisted) return { short: "Not listed", text: "Not listed, so not routed", color: "text-warn" };
+  if (stats.measured < ROUTER.measuredWindow) return { short: `${stats.measured} of ${ROUTER.measuredWindow}`, text: `Building its record, ${stats.measured} of ${ROUTER.measuredWindow} calls`, color: "text-muted" };
+  return { short: "Off", text: "Off its record", color: "text-warn" };
+}
 
+function Record({ row }: { row: RouterRow }) {
+  const { gateway: g, api, stats } = row;
+  const state = stateOf(row);
   return (
-    <li className="p-4 text-sm">
-      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <p className="font-medium">
-          {g.name} <span className="font-mono text-xs font-normal text-faint">/x/{g.slug}</span>
-        </p>
-        <p className="flex flex-wrap gap-1.5 text-xs">
-          <Tag tone={state.tone}>{state.text}</Tag>
-          {api.official && <Tag tone="muted">Official: never tier 1</Tag>}
-        </p>
-      </div>
-      <p className="mt-1 font-mono text-xs break-words text-muted">
-        {settings.capability} · {settings.path} · ${api.priceUsd} a call{preset ? " · settings from the built-in list" : ""}
-      </p>
-      <p className="mt-1 text-xs text-muted">
-        {stats.measured === 0
-          ? "No measured calls yet"
-          : `${stats.valid} of the last ${stats.measured} measured calls valid (${percent(stats.answerRate)})${stats.medianMs === null ? "" : `, median ${Math.round(stats.medianMs)} ms`}`}
-        {` · uptime ${percent(stats.uptime)} over 7 days`}
-        {stats.lastSlash ? ` · slashed ${new Date(stats.lastSlash).toISOString().slice(0, 10)}` : ""}
-      </p>
-      <div className="mt-3 flex flex-wrap items-center gap-2">
+    <>
+      <p className={state.color}>{state.text}</p>
+      <Facts>
+        <Fact label="Price">${api.priceUsd}</Fact>
+        <Fact label="Good answers">{stats.measured === 0 ? "No measured calls yet" : `${stats.valid} of ${stats.measured}, ${percent(stats.answerRate)}`}</Fact>
+        {stats.medianMs !== null && <Fact label="Middle speed">{Math.round(stats.medianMs)} ms</Fact>}
+        <Fact label="Up in 7 days">{percent(stats.uptime)}</Fact>
+        {stats.lastSlash ? <Fact label="Slashed">{new Date(stats.lastSlash).toISOString().slice(0, 10)}</Fact> : null}
+        {api.official && <Fact label="Official">Never tier 1</Fact>}
+      </Facts>
+      <div className="grid gap-3">
         <ActionForm action={testRouting}>
           <input type="hidden" name="id" value={g.id} />
-          <SubmitButton busy="Testing…" className="px-2.5 py-1">
-            {api.formatOk ? "Run the format test again" : "Run the format test and switch on"}
+          <SubmitButton look={api.formatOk ? "plain" : "brand"} busy="Testing…" className={wide}>
+            {api.formatOk ? "Run the test again" : "Test it and switch it on"}
           </SubmitButton>
         </ActionForm>
         {api.formatOk && (
           <ActionForm action={stopRoutingApi}>
             <input type="hidden" name="id" value={g.id} />
-            <SubmitButton busy="Taking it out…" className="px-2.5 py-1">
-              Take out of routing
+            <SubmitButton busy="Taking it out…" className={wide}>
+              Take it out of routing
             </SubmitButton>
           </ActionForm>
         )}
       </div>
-    </li>
+    </>
+  );
+}
+
+function Missing({ what }: { what: string }) {
+  return (
+    <Note warn>
+      The {what}&apos;s tables can&apos;t be read. Run the database update (npm run db:migrate) against this database once.
+    </Note>
   );
 }

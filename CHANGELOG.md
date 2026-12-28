@@ -3,6 +3,11 @@
 What shipped on [autonomo.fun](https://autonomo.fun), newest first. Development happens in a private repo; this
 repo gets a copy of each release.
 
+## December 28, 2026
+
+- **"List your API" is as wide as the site's header.** On a computer its three panels ran on to the right edge of the
+  screen. They now start under the logo and end under the last button, so the page sits in the middle.
+
 ## December 27, 2026
 
 - **Insider Check costs $0.30 a call.** It was $1. Token holders still pay half. The SDKs and the MCP server allow up to

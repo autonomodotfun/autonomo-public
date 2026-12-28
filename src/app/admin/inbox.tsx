@@ -3,15 +3,16 @@
 import { useEffect, useState } from "react";
 import { since, type ReviewKind } from "@/lib/admin/review";
 import { approveGateways } from "./actions";
-import { useChecks, VerdictPill, verdictFor } from "./checks";
+import { useChecks, verdictFor, VerdictWord } from "./checks";
 import { ActionForm, SubmitButton } from "./forms";
 import type { ReviewItem } from "./items";
+import { Note, Panel, Panels, Picks, pickClass, PickText, quiet } from "./panels";
 import { ApiReview, PayoutReview, SubmissionReview } from "./reviews";
 
 const KINDS: Record<ReviewKind, { one: string; many: string }> = {
   api: { one: "API", many: "APIs" },
-  submission: { one: "Submission", many: "Submissions" },
-  payout: { one: "Payout", many: "Payouts" },
+  submission: { one: "Sent in for the directory", many: "Sent in" },
+  payout: { one: "Another payout Safe", many: "Payouts" },
 };
 
 // Checked without being opened; the rest of a longer queue is checked when it's opened.
@@ -36,6 +37,8 @@ export function Inbox({ items, now }: { items: ReviewItem[]; now: number }) {
   const apis = left.filter((i) => i.kind === "api");
   const ready = apis.filter((i) => verdictFor(resultOf(i), i.steps) === "ready");
   const selected = apis.filter((i) => ticked.has(i.id));
+  // What the button under the list lists: the ticked ones, or every ready one when none is.
+  const listing = selected.length ? selected : ready;
 
   useEffect(() => {
     let drafts = 0;
@@ -56,6 +59,7 @@ export function Inbox({ items, now }: { items: ReviewItem[]; now: number }) {
   function choose(key: string) {
     setChosen(key);
     setOpen(true);
+    window.scrollTo(0, 0);
   }
 
   /** Takes decided ones off the list at once, and moves on to the one after. */
@@ -66,71 +70,70 @@ export function Inbox({ items, now }: { items: ReviewItem[]; now: number }) {
     setDecided((all) => new Set([...all, ...keys]));
     setChosen(next?.key);
     setOpen(false);
+    window.scrollTo(0, 0);
   }
 
   if (left.length === 0) {
     return (
-      <div className="mt-8 rounded-lg border border-dashed border-line p-10 text-center">
-        <p className="font-medium">Nothing is waiting for you.</p>
-        <p className="mx-auto mt-1 max-w-md text-sm text-muted">APIs asking to be listed, projects sent through the listing form and creators asking for another payout Safe show up here.</p>
-      </div>
+      <Panels>
+        <Panel n={1} title="Waiting">
+          <p>Nothing is waiting for you.</p>
+          <Note>New APIs, projects sent in for the directory and creators asking for another payout Safe show up here.</Note>
+        </Panel>
+        <Panel n={2} title="The details" live={false} />
+        <Panel n={3} title="Your answer" live={false} />
+      </Panels>
     );
   }
 
-  const counts = (Object.keys(KINDS) as ReviewKind[]).map((k) => ({ k, n: left.filter((i) => i.kind === k).length }));
+  const counts = (Object.keys(KINDS) as ReviewKind[]).map((k) => ({ k, n: left.filter((i) => i.kind === k).length })).filter(({ n }) => n);
+  const back = (
+    <button type="button" onClick={() => setOpen(false)} className={quiet}>
+      ← All waiting
+    </button>
+  );
+  const view = { result, now, away: !open, back, onDecided: () => current && done([current.key]) };
   return (
-    <div className="mt-6 grid items-start gap-6 lg:grid-cols-[19rem_minmax(0,1fr)]">
-      <section aria-label="Waiting" className={open ? "hidden lg:block" : ""}>
-        <div role="group" aria-label="Show" className="flex flex-wrap gap-1 text-sm">
-          <Chip on={kind === "all"} onClick={() => setKind("all")}>
-            All {left.length}
-          </Chip>
-          {counts.map(({ k, n }) =>
-            n ? (
+    <Panels>
+      <Panel n={1} title="Waiting" list away={open}>
+        {counts.length > 1 && (
+          <div role="group" aria-label="Show" className="flex flex-wrap gap-x-5 gap-y-2 text-base">
+            <Chip on={kind === "all"} onClick={() => setKind("all")}>
+              All {left.length}
+            </Chip>
+            {counts.map(({ k, n }) => (
               <Chip key={k} on={kind === k} onClick={() => setKind(k)}>
                 {KINDS[k].many} {n}
               </Chip>
-            ) : null,
-          )}
-        </div>
-
-        {apis.length > 1 && kind !== "submission" && kind !== "payout" && (
-          <ActionForm
-            action={approveGateways}
-            onDone={(r) => {
-              if (!r.ok) return;
-              done(selected.map((i) => i.key));
-              setTicked(new Set());
-            }}
-            className="mt-3 flex flex-wrap items-center gap-2 rounded-lg border border-line p-2 text-sm"
-          >
-            {selected.map((i) => (
-              <input key={i.id} type="hidden" name="ids" value={i.id} />
             ))}
-            <button
-              type="button"
-              disabled={!ready.length}
-              onClick={() => setTicked(new Set(ready.map((i) => i.id)))}
-              className="cursor-pointer rounded-md px-2 py-1 text-muted hover:text-ink disabled:cursor-default disabled:opacity-50"
-            >
-              Tick the ready ones ({ready.length})
-            </button>
-            <SubmitButton look="brand" busy="Listing…" disabled={!selected.length} className="ml-auto px-3 py-1 text-sm">
-              List {selected.length || ""} ticked
-            </SubmitButton>
-          </ActionForm>
+          </div>
         )}
 
-        <ul className="mt-3 divide-y divide-line overflow-hidden rounded-lg border border-line">
+        <Picks>
           {shown.map((item) => {
             const r = resultOf(item);
             const on = item.key === current?.key;
+            const tick = item.kind === "api" && apis.length > 1;
             return (
-              <li key={item.key} className={`flex items-stretch ${on ? "bg-surface shadow-[inset_3px_0_0_var(--color-brand)]" : ""}`}>
-                {item.kind === "api" && apis.length > 1 && (
-                  <label className="flex cursor-pointer items-center pl-3">
+              <li key={item.key} className="relative">
+                <button type="button" onClick={() => choose(item.key)} aria-current={on ? "true" : undefined} className={`cursor-pointer ${pickClass(on)} ${tick ? "pl-12!" : ""}`}>
+                  <PickText
+                    name={item.name}
+                    about={
+                      <>
+                        {item.kind === "submission" && item.editSlug ? "Asks to change a listing" : KINDS[item.kind].one}
+                        <br />
+                        {since(item.waitingSince, now)}
+                      </>
+                    }
+                    state={<VerdictWord verdict={verdictFor(r, item.steps)} checking={r?.state === "running"} />}
+                  />
+                </button>
+                {tick && (
+                  <label className="absolute inset-y-0 left-0 grid w-12 cursor-pointer place-items-center">
                     <input
                       type="checkbox"
+                      className="size-5 accent-brand"
                       checked={ticked.has(item.id)}
                       aria-label={`Tick ${item.name}`}
                       onChange={(e) =>
@@ -144,45 +147,42 @@ export function Inbox({ items, now }: { items: ReviewItem[]; now: number }) {
                     />
                   </label>
                 )}
-                <button type="button" onClick={() => choose(item.key)} aria-current={on ? "true" : undefined} className="min-w-0 flex-1 cursor-pointer p-3 text-left hover:bg-surface">
-                  <span className="flex items-start justify-between gap-2">
-                    <span className="min-w-0 text-sm font-medium break-words">{item.name}</span>
-                    <VerdictPill verdict={verdictFor(r, item.steps)} checking={r?.state === "running"} />
-                  </span>
-                  <span className="mt-1 block text-xs text-muted">
-                    {KINDS[item.kind].one}
-                    {item.kind === "submission" && item.editSlug ? ", edit request" : ""} · {item.kind === "api" ? "changed " : ""}{since(item.waitingSince, now)}
-                  </span>
-                </button>
               </li>
             );
           })}
-        </ul>
-      </section>
+        </Picks>
 
-      {current && (
-        <section aria-label={current.name} className={`min-w-0 ${open ? "" : "hidden lg:block"}`}>
-          <button type="button" onClick={() => setOpen(false)} className="mb-3 cursor-pointer text-sm text-muted hover:text-ink lg:hidden">
-            ← All waiting
-          </button>
-          {current.kind === "api" && (
-            <ApiReview key={current.key} item={current} result={result} now={now} onRun={(path) => run(current, { path })} onDecided={() => done([current.key])} />
-          )}
-          {current.kind === "submission" && (
-            <SubmissionReview key={current.key} item={current} result={result} now={now} onRun={() => run(current, { draft: true })} onDecided={() => done([current.key])} />
-          )}
-          {current.kind === "payout" && (
-            <PayoutReview key={current.key} item={current} result={result} now={now} onRun={() => run(current, {})} onDecided={() => done([current.key])} />
-          )}
-        </section>
-      )}
-    </div>
+        {apis.length > 1 && kind !== "submission" && kind !== "payout" && (
+          <ActionForm
+            action={approveGateways}
+            onDone={(r) => {
+              if (!r.ok) return;
+              done(listing.map((i) => i.key));
+              setTicked(new Set());
+            }}
+          >
+            {listing.map((i) => (
+              <input key={i.id} type="hidden" name="ids" value={i.id} />
+            ))}
+            <SubmitButton busy="Listing…" disabled={!listing.length} className="min-h-14 w-full px-4 disabled:cursor-default">
+              {listing.length ? `List the ${named(listing.length, selected.length ? "ticked" : "ready")}` : "None is ready yet"}
+            </SubmitButton>
+          </ActionForm>
+        )}
+      </Panel>
+
+      {current?.kind === "api" && <ApiReview key={current.key} item={current} {...view} onRun={(path) => run(current, { path })} />}
+      {current?.kind === "submission" && <SubmissionReview key={current.key} item={current} {...view} onRun={() => run(current, { draft: true })} />}
+      {current?.kind === "payout" && <PayoutReview key={current.key} item={current} {...view} onRun={() => run(current, {})} />}
+    </Panels>
   );
 }
 
+const named = (n: number, which: string) => (n === 1 ? `${which} one` : `${n} ${which} ones`);
+
 function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
-    <button type="button" onClick={onClick} aria-pressed={on} className={`cursor-pointer rounded-md px-2.5 py-1 ${on ? "bg-surface font-medium text-ink" : "text-muted hover:text-ink"}`}>
+    <button type="button" onClick={onClick} aria-pressed={on} className={`cursor-pointer border-b-2 py-1 ${on ? "border-brand font-semibold" : "border-transparent text-muted hover:text-ink"}`}>
       {children}
     </button>
   );

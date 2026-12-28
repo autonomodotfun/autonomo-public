@@ -1,36 +1,40 @@
+import { connection } from "next/server";
 import { bookValue, markValue } from "@/lib/desk/decide";
 import { dailyBudgetUsd, deskBalanceUsd, deskWallet, spentTodayUsd } from "@/lib/desk/desk-pay";
 import { deskOverview } from "@/lib/desk/desk-store";
 import { activeMandate, boundsOf, LIMITS, MANDATES, type Mandate } from "@/lib/desk/mandate";
-import { connection } from "next/server";
-import { Title, when } from "../ui";
+import { Fact, Facts, Note, Panel, Panels, quiet, Sub } from "../panels";
+import { Wallet, when } from "../ui";
 
-const usd = (v: number | null | undefined) => (v === null || v === undefined ? "—" : `$${v.toLocaleString("en-US", { maximumFractionDigits: 2 })}`);
+type Data = Awaited<ReturnType<typeof deskOverview>>;
+
+const usd = (v: number | null | undefined) => (v === null || v === undefined ? "Not known" : `$${v.toLocaleString("en-US", { maximumFractionDigits: 2 })}`);
 const pct = (v: number) => `${v >= 0 ? "+" : ""}${v.toFixed(1)}%`;
+const won = (d: Data) => d.closed.filter((p) => (p.proceedsUsd ?? 0) > p.costUsd).length;
 
-/** A mandate's rules in one line, for the page. */
+/** A mandate's rules, one a line. */
 function rules(m: Mandate) {
   const { floors, maxOpenPositions, dailyLossPercent } = boundsOf(m);
   const age = floors.ageHours >= 48 ? `${Math.round(floors.ageHours / 24)} days` : `${floors.ageHours} hours`;
   return [
     `${usd(m.tradeUsd)} a trade, up to ${maxOpenPositions} positions`,
-    `no new buys once down ${-dailyLossPercent}% on the day${m.coolOffHours ? ` or for ${m.coolOffHours} hours after a stop loss` : ""}`,
-    `pools from ${usd(floors.liquidityUsd)}, ${age} old, ${floors.holders} holders`,
-    ...(m.maxRoundTripPercent === null ? [] : [`a trade there and back may cost ${m.maxRoundTripPercent}% at most`]),
-    `exits at ${m.stopLossPercent}% and +${m.takeProfitPercent}%`,
-  ].join(" · ");
+    `No new buys once down ${-dailyLossPercent}% on the day${m.coolOffHours ? `, or for ${m.coolOffHours} hours after a stop loss` : ""}`,
+    `Pools from ${usd(floors.liquidityUsd)}, ${age} old, ${floors.holders} holders`,
+    ...(m.maxRoundTripPercent === null ? [] : [`A trade there and back may cost ${m.maxRoundTripPercent}% at most`]),
+    `Exits at ${m.stopLossPercent}% and +${m.takeProfitPercent}%`,
+  ];
 }
 
 /**
- * The desk's private run (phase 1 of AGENT_DESK_SPEC.md): the desk the cron runs (DESK_MANDATE), with its value, open
- * positions, the journal with each decision's signals and receipts, and what it spent. Any other desk that has a
- * record keeps one line at the foot. Simulated trading: no real funds.
+ * The desk's private run (phase 1 of AGENT_DESK_SPEC.md): the desk the cron runs (DESK_MANDATE), with its open
+ * positions, the journal with each decision's signals and receipts, then its value, its rules and what it spent. Any
+ * other desk that has a record keeps one line under the positions. Simulated trading: no real funds.
  */
 export default async function DeskPage() {
   await connection();
   const mandate = activeMandate();
-  let data: Awaited<ReturnType<typeof deskOverview>> | null = null;
-  let others: { mandate: Mandate; data: Awaited<ReturnType<typeof deskOverview>> }[] = [];
+  let data: Data | null = null;
+  let others: { mandate: Mandate; data: Data }[] = [];
   try {
     data = await deskOverview(mandate);
     const rest = Object.values(MANDATES).filter((m) => m.id !== mandate.id);
@@ -41,134 +45,169 @@ export default async function DeskPage() {
   const wallet = deskWallet();
   const [balance, spent] = wallet ? await Promise.all([deskBalanceUsd().catch(() => null), spentTodayUsd(wallet).catch(() => null)]) : [null, null];
   const enabled = process.env.DESK_ENABLED?.trim() === "1";
+  const value = data && bookValue(data.book, data.markets);
 
   return (
-    <section className="mt-8">
-      <Title
-        about={`${mandate.style} Simulated trading with ${usd(LIMITS.startingCashUsd)} of virtual USDG: no real funds. The reports and quotes behind each decision are real paid calls from the desk's wallet.`}
-      >
-        Agent Desk: {mandate.name}
-      </Title>
-      <dl className="mt-3 grid gap-1 rounded-lg border border-line p-3 text-sm sm:grid-cols-2">
-        <Line label="Running">{enabled ? "yes, every 5 minutes" : "no (DESK_ENABLED isn't 1)"}</Line>
-        <Line label="Wallet">{wallet ?? "none (DESK_PRIVATE_KEY isn't set): free reads only"}</Line>
-        <Line label="Wallet USDG">{usd(balance)}</Line>
-        <Line label="Spent today">{spent === null ? "—" : `${usd(spent)} of ${usd(dailyBudgetUsd())}`}</Line>
-      </dl>
-      <p className="mt-3 text-sm text-muted">{rules(mandate)}</p>
+    <Panels>
+      <Panel n={1} title="Open positions">
+        {data === null ? (
+          <Note warn>The desk&apos;s tables can&apos;t be read. Run the database update (npm run db:migrate) against this database once.</Note>
+        ) : data.book.positions.length === 0 ? (
+          <Note>None.</Note>
+        ) : (
+          <Positions data={data} />
+        )}
+        {others.length > 0 && (
+          <div>
+            <Sub>Other desks</Sub>
+            <Note>Not running. Nothing checks their exits, so they hold what they have.</Note>
+            <ul className="mt-2">
+              {others.map(({ mandate: m, data: d }) => {
+                const v = bookValue(d.book, d.markets);
+                return (
+                  <li key={m.id} className="border-t border-line py-3">
+                    <p className="flex items-baseline justify-between gap-4">
+                      <span className="font-semibold">{m.name}</span>
+                      <span>
+                        {usd(v)}, {pct((v / LIMITS.startingCashUsd - 1) * 100)}
+                      </span>
+                    </p>
+                    <p className="text-base text-ink/80">
+                      {d.closed.length} closed, {won(d)} won, {d.book.positions.length} still open
+                    </p>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
+      </Panel>
 
-      {data === null ? (
-        <p className="mt-6 rounded-lg border border-warn p-4 text-sm">
-          <span className="font-medium text-warn">The desk&apos;s tables can&apos;t be read.</span> Run the database update (<code>npm run db:migrate</code>) against this database once.
-        </p>
-      ) : (
-        <Overview data={data} />
-      )}
+      <Panel n={2} title="Journal">
+        {data && data.journal.length === 0 && <Note>No decisions yet.</Note>}
+        {data && data.journal.length > 0 && <Journal journal={data.journal} />}
+      </Panel>
 
-      {others.length > 0 && (
-        <>
-          <h3 className="mt-6 font-medium">Other desks</h3>
-          <p className="mt-1 text-sm text-muted">Not running: nothing checks their exits, so their open positions are held whatever the price does.</p>
-          <ul className="mt-2 divide-y divide-line rounded-lg border border-line text-sm">
-            {others.map(({ mandate: m, data: d }) => {
-              const value = bookValue(d.book, d.markets);
-              const wins = d.closed.filter((p) => (p.proceedsUsd ?? 0) > p.costUsd).length;
-              return (
-                <li key={m.id} className="flex flex-wrap justify-between gap-2 p-3">
-                  <span className="font-medium">{m.name}</span>
-                  <span className="text-muted">
-                    {usd(LIMITS.startingCashUsd)} → {usd(value)} ({pct((value / LIMITS.startingCashUsd - 1) * 100)}) · {d.closed.length} trades closed, {wins} won · {d.book.positions.length} still open
-                  </span>
-                </li>
-              );
-            })}
+      <Panel n={3} title={mandate.name}>
+        <Note>
+          {mandate.style} Simulated trading with {usd(LIMITS.startingCashUsd)} of virtual USDG, no real funds. Its reports and quotes are real paid calls.
+        </Note>
+        <Facts>
+          {data && value !== null && (
+            <>
+              <Fact label="Value">
+                {usd(value)}, {pct((value / LIMITS.startingCashUsd - 1) * 100)}
+              </Fact>
+              <Fact label="Cash">{usd(data.book.cashUsd)}</Fact>
+              <Fact label="Trades closed">
+                {data.closed.length}
+                {data.closed.length ? `, ${won(data)} won` : ""}
+              </Fact>
+            </>
+          )}
+          <Fact label="Running">{enabled ? "Every 5 minutes" : "No, DESK_ENABLED isn't 1"}</Fact>
+          <Fact label="Wallet">{wallet ? <Wallet address={wallet} /> : "None, so free reads only (DESK_PRIVATE_KEY isn't set)"}</Fact>
+          {wallet && (
+            <>
+              <Fact label="Wallet USDG">{usd(balance)}</Fact>
+              <Fact label="Spent today">{spent === null ? "Not known" : `${usd(spent)} of ${usd(dailyBudgetUsd())}`}</Fact>
+            </>
+          )}
+        </Facts>
+        <div>
+          <Sub>Its rules</Sub>
+          <ul className="mt-2 grid list-disc gap-1.5 pl-5 text-base text-ink/80">
+            {rules(mandate).map((r) => (
+              <li key={r}>{r}</li>
+            ))}
           </ul>
-        </>
-      )}
-    </section>
+        </div>
+        {data?.universe && (
+          <div>
+            <Sub>Tokens it knows</Sub>
+            <Facts>
+              <Fact label="Graduated">{data.universe.tokens}</Fact>
+              <Fact label="With a price">{data.universe.priced}</Fact>
+              <Fact label="Deep enough">{data.universe.eligible}</Fact>
+              <Fact label="Blocked">{data.universe.blocked}</Fact>
+            </Facts>
+          </div>
+        )}
+      </Panel>
+    </Panels>
   );
 }
 
-function Overview({ data }: { data: NonNullable<Awaited<ReturnType<typeof deskOverview>>> }) {
-  const { book, journal, closed, universe, markets } = data;
-  const value = bookValue(book, markets);
-  const wins = closed.filter((p) => (p.proceedsUsd ?? 0) > p.costUsd).length;
+function Positions({ data: { book, markets } }: { data: Data }) {
   return (
-    <>
-      <dl className="mt-4 grid gap-1 rounded-lg border border-line p-3 text-sm sm:grid-cols-2">
-        <Line label="Value">{`${usd(value)} (${pct((value / LIMITS.startingCashUsd - 1) * 100)})`}</Line>
-        <Line label="Cash">{usd(book.cashUsd)}</Line>
-        <Line label="Trades closed">{`${closed.length}${closed.length ? `, ${wins} won` : ""}`}</Line>
-        <Line label="Universe">{`${universe?.tokens ?? 0} graduated tokens, ${universe?.priced ?? 0} priced, ${universe?.eligible ?? 0} over the liquidity floor, ${universe?.blocked ?? 0} blocked`}</Line>
-      </dl>
+    <ul>
+      {book.positions.map((p) => {
+        const m = markets.get(p.token);
+        const now = m ? markValue(p.tokens, m.priceUsd, m.exitUsd) : p.costUsd;
+        const change = (now / p.costUsd - 1) * 100;
+        return (
+          <li key={p.id} className="border-t border-line py-3 first:border-0">
+            <p className="flex items-baseline justify-between gap-4">
+              <span className="min-w-0 font-semibold break-words">{p.symbol ?? p.token}</span>
+              <span className={change < 0 ? "text-warn" : ""}>{pct(change)}</span>
+            </p>
+            <p className="text-base text-ink/80">
+              {usd(p.costUsd)}, now {usd(now)}
+              <br />
+              Since {when(p.openedAt)}
+            </p>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
 
-      <h3 className="mt-6 font-medium">Open positions</h3>
-      {book.positions.length === 0 ? (
-        <p className="mt-2 text-sm text-muted">None.</p>
-      ) : (
-        <ul className="mt-2 divide-y divide-line rounded-lg border border-line text-sm">
-          {book.positions.map((p) => {
-            const m = markets.get(p.token);
-            const now = m ? markValue(p.tokens, m.priceUsd, m.exitUsd) : p.costUsd;
-            return (
-              <li key={p.id} className="flex flex-wrap justify-between gap-2 p-3">
-                <span className="font-medium">{p.symbol ?? p.token}</span>
-                <span className="text-muted">
-                  {usd(p.costUsd)} → {usd(now)} ({pct((now / p.costUsd - 1) * 100)}) · since {when(p.openedAt)}
-                </span>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-
-      <h3 className="mt-6 font-medium">Journal</h3>
-      {journal.length === 0 ? (
-        <p className="mt-2 text-sm text-muted">No decisions yet.</p>
-      ) : (
-        <ul className="mt-2 divide-y divide-line rounded-lg border border-line text-sm">
-          {journal.map((d) => (
-            <li key={d.id} className="space-y-1 p-3">
-              <p className="flex flex-wrap justify-between gap-2">
-                <span>
-                  <span className={`font-medium ${d.action === "buy" ? "text-accent" : d.action === "sell" ? "text-warn" : ""}`}>{d.action}</span>{" "}
-                  {d.symbol ?? d.token}
-                  {d.sizeUsd ? ` · ${usd(d.sizeUsd)}` : ""}
-                  {d.score !== null ? ` · score ${d.score}` : ""}
-                </span>
-                <span className="text-faint">{when(d.at)} UTC</span>
-              </p>
-              <p className="text-muted">{d.reasons.join(" · ")}</p>
+function Journal({ journal }: { journal: Data["journal"] }) {
+  return (
+    <ul>
+      {journal.map((d) => (
+        <li key={d.id} className="border-t border-line py-3.5 first:border-0 first:pt-0">
+          <p className="flex items-baseline justify-between gap-4">
+            <span className="min-w-0 break-words">
+              <span className={`font-semibold capitalize ${d.action === "buy" ? "text-accent" : d.action === "sell" ? "text-warn" : ""}`}>{d.action}</span> {d.symbol ?? d.token}
+              {d.sizeUsd ? `, ${usd(d.sizeUsd)}` : ""}
+              {d.score !== null ? `, score ${d.score}` : ""}
+            </span>
+            <span className="shrink-0 text-base text-ink/80">{when(d.at)}</span>
+          </p>
+          <p className="mt-1 text-base break-words text-ink/80">{d.reasons.join(". ")}</p>
+          {(d.signals || d.receipts.length > 0) && (
+            <details className="mt-1 text-base">
+              <summary className="cursor-pointer text-ink/80 hover:text-ink">Signals and receipts</summary>
               {d.signals && (
-                <p className="text-xs text-faint">
-                  {Object.entries(d.signals)
-                    .map(([name, s]) => `${name} ${s.signal} ${s.confidence}`)
-                    .join(" · ")}
-                </p>
+                <ul className="mt-1.5 text-ink/80">
+                  {Object.entries(d.signals).map(([name, s]) => (
+                    <li key={name}>
+                      {name}: {s.signal}, {s.confidence}
+                    </li>
+                  ))}
+                </ul>
               )}
               {d.receipts.length > 0 && (
-                <p className="text-xs text-faint">
+                <ul className="mt-1.5 text-ink/80">
                   {d.receipts.map((r, i) => (
-                    <span key={i}>
-                      {i > 0 && " · "}
-                      {r.tx ? <a href={r.tx}>{`${r.api} $${r.amount}`}</a> : `${r.api} $${r.amount}`}
-                    </span>
+                    <li key={i}>
+                      {r.tx ? (
+                        <a href={r.tx} target="_blank" rel="noreferrer" className={quiet}>
+                          {r.api} ${r.amount}
+                        </a>
+                      ) : (
+                        `${r.api} $${r.amount}`
+                      )}
+                    </li>
                   ))}
-                </p>
+                </ul>
               )}
-            </li>
-          ))}
-        </ul>
-      )}
-    </>
-  );
-}
-
-function Line({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <div className="flex gap-2">
-      <dt className="w-28 shrink-0 text-faint">{label}</dt>
-      <dd className="break-all">{children}</dd>
-    </div>
+            </details>
+          )}
+        </li>
+      ))}
+    </ul>
   );
 }

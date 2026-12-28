@@ -33,7 +33,7 @@ export function Toasts({ children }: { children: React.ReactNode }) {
         {toasts.map((t) => (
           <div
             key={t.id}
-            className={`pointer-events-auto flex w-full max-w-sm items-start gap-3 rounded-lg border border-l-4 bg-surface p-3 text-sm shadow-lg ${t.ok ? "border-line border-l-green-600 dark:border-l-green-400" : "border-line border-l-warn"}`}
+            className={`pointer-events-auto flex w-full max-w-sm items-start gap-3 rounded-lg border border-l-4 bg-surface p-4 text-base shadow-lg ${t.ok ? "border-line border-l-green-600 dark:border-l-green-400" : "border-line border-l-warn"}`}
           >
             <p className="min-w-0 flex-1 break-words">
               {!t.ok && <span className="sr-only">Problem: </span>}

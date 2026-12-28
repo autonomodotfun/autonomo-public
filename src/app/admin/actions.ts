@@ -7,7 +7,7 @@ import { isAddress } from "viem";
 import { getDb, schema } from "@/db";
 import { isAuthorized } from "@/lib/admin/admin-auth";
 import { logAdmin } from "@/lib/admin/admin-log";
-import type { ActionResult } from "@/lib/admin/review";
+import { PAYOUT_CHANGES, type ActionResult } from "@/lib/admin/review";
 import { attachEndpoint as attach, detachEndpoint as detach, moveEndpoint as move } from "@/lib/directory/attach-endpoint";
 import { editListing as saveListing, parseListingFields } from "@/lib/directory/edit-listing";
 import { mergeSubmission, publishSubmission } from "@/lib/directory/publish-submission";
@@ -39,7 +39,7 @@ async function requireAdmin() {
 // separate pay-to wallet. One statement, so it all applies or none.
 export async function switchCreatorWallet(form: FormData): Promise<ActionResult> {
   await requireAdmin();
-  return no("Switched off for now."); // Take this line out to use it for one creator, then put it back.
+  if (!PAYOUT_CHANGES) return no("Switched off for now.");
 
   const from = String(form.get("from") ?? "").trim().toLowerCase();
   const to = String(form.get("to") ?? "").trim().toLowerCase();
@@ -72,7 +72,7 @@ export async function switchCreatorWallet(form: FormData): Promise<ActionResult>
 // itself clears it.
 export async function setCreatorPayTo(form: FormData): Promise<ActionResult> {
   await requireAdmin();
-  return no("Switched off for now."); // Take this line out to use it for one creator, then put it back.
+  if (!PAYOUT_CHANGES) return no("Switched off for now.");
 
   const owner = String(form.get("owner") ?? "").trim().toLowerCase();
   const payTo = String(form.get("payTo") ?? "").trim().toLowerCase();
@@ -263,7 +263,7 @@ export async function approveGateway(form: FormData): Promise<ActionResult> {
   return ok(`${listed.name} is listed.`, listed.project ? projectLink(listed.project) : {});
 }
 
-/** "List selected": every ticked API on the review tab, one after another, so each gets its own directory page. */
+/** Every ticked API in Waiting, or every ready one, one after another, so each gets its own directory page. */
 export async function approveGateways(form: FormData): Promise<ActionResult> {
   await requireAdmin();
   const ids = [...new Set(form.getAll("ids").map(Number).filter((n) => Number.isInteger(n) && n > 0))].slice(0, 100);
@@ -295,7 +295,7 @@ export async function rejectGateway(form: FormData): Promise<ActionResult> {
   return ok(`Rejected ${rejected[0].name}. ${note ? "Its creator sees the reason on their dashboard." : "No reason was given."}`);
 }
 
-/** Pauses or resumes any API from the All APIs tab. A paused API stops taking payments until it is resumed. */
+/** Pauses or resumes any API from Listings. A paused API stops taking payments until it is resumed. */
 export async function setApiStatus(form: FormData): Promise<ActionResult> {
   await requireAdmin();
   const status = form.get("status") === "paused" ? "paused" : "active";
