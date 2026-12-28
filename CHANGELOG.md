@@ -11,6 +11,8 @@ repo gets a copy of each release.
   the page again by itself after 6 seconds. Before, the grey placeholder could stay until you reloaded.
 - **Project pages open faster when the chain is busy.** They no longer wait for the Verified and Bonded badges to be
   checked again: they show the last ones known.
+- **The Arena, Agent keys and Connected apps pages open faster.** They are now kept ready instead of being made again for
+  each visit.
 
 ## December 27, 2026
 

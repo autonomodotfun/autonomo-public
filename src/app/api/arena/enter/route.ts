@@ -1,6 +1,6 @@
 import { revalidateTag } from "next/cache";
 import type { NextRequest } from "next/server";
-import { cleanSettings, type Kind } from "@/lib/arena/arena";
+import { cleanSettings, phaseAt, type Kind } from "@/lib/arena/arena";
 import { signerOf } from "@/lib/arena/arena-chain";
 import { ARENA_TAG, enter, publicEntry } from "@/lib/arena/arena-store";
 
@@ -12,6 +12,8 @@ import { ARENA_TAG, enter, publicEntry } from "@/lib/arena/arena-store";
 // own wallet, the one that will pay for its trades.
 
 export async function POST(request: NextRequest) {
+  // Said before anything is read or checked: once it has closed, an entry costs a server nothing.
+  if (phaseAt(new Date()) !== "registration") return Response.json({ error: "refused", message: "Registration closed when the week started.", balanceTokens: null }, { status: 409 });
   const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
   if (!body) return Response.json({ error: "bad_request", message: "Send JSON." }, { status: 400 });
 

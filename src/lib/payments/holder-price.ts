@@ -1,6 +1,8 @@
 import "server-only";
+import { sql } from "drizzle-orm";
 import { unstable_cache } from "next/cache";
 import { erc20Abi, formatUnits, pad, toHex, type Hex } from "viem";
+import { getDb, schema } from "@/db";
 import { TOKEN } from "@/lib/constants";
 import { blockAt, client, dayPriceUsd } from "@/lib/payments/pool-price";
 import { averageBalance, dayName, dayOf, dayStart, holderMinUsd, holderVerdict, partnerPasses, type BalanceChange } from "@/lib/payments/holder-rules";
@@ -25,6 +27,10 @@ const MAX_CHANGES = 5_000;
 /** Fresh reads one server may start in a minute, so random addresses in a header can't run up the RPC bill. Each wallet
  * takes one read per token: the Autonomo-token and each Partner Pass. */
 const FRESH_PER_MINUTE = 120;
+/** Fresh reads all servers together may start in an hour. A flood adds servers, each with its own count above, so this is
+ * what holds the bill. Past it a wallet not read yet today pays the list price until the next hour; one already read
+ * keeps its answer for the day. Counted in router_hits, whose rows go after an hour. */
+const FRESH_PER_HOUR = 3_000;
 /** How long a paid call waits for a fresh read before going ahead at the list price. */
 export const HOLDER_WAIT_MS = 4_000;
 
@@ -67,12 +73,32 @@ let freshCount = 0;
 type Token = { address: Hex; decimals: number };
 const OWN: Token = { address: TOKEN.address as Hex, decimals: TOKEN.decimals };
 
+/** Counts one fresh read for all servers together; true once the hour has had too many. A counter that can't be reached
+ * doesn't stop anyone: the limit per server still holds. */
+async function pastHourly(now = Date.now()) {
+  const { routerHits } = schema;
+  const hour = new Date(Math.floor(now / 3_600_000) * 3_600_000);
+  try {
+    const db = await getDb();
+    const [row] = await db
+      .insert(routerHits)
+      .values({ key: "holder:fresh", minute: hour, n: 1 })
+      .onConflictDoUpdate({ target: [routerHits.key, routerHits.minute], set: { n: sql`${routerHits.n} + 1` } })
+      .returning({ n: routerHits.n });
+    return row.n > FRESH_PER_HOUR;
+  } catch (e) {
+    console.error("holder read count failed", e instanceof Error ? e.name : e);
+    return false;
+  }
+}
+
 /** What a wallet held of a token on average over a day that is over, in whole tokens (a decimal string), and whether it
  * has code. */
 async function measureDay(token: Token, wallet: string, day: number) {
   const minute = Math.floor(Date.now() / 60_000);
   if (minute !== freshMinute) [freshMinute, freshCount] = [minute, 0];
   if (++freshCount > FRESH_PER_MINUTE) throw new Error("too many fresh holder reads this minute");
+  if (await pastHourly()) throw new Error("too many fresh holder reads this hour");
 
   const latest = await client.getBlock();
   // A node a little behind may not have the whole day yet; its answer would be cached for good.

@@ -37,14 +37,26 @@ const MINUTE = 60_000;
 export const MCP_APP_PER_ADDRESS = 600;
 const { routerHits } = schema;
 
+// What this server instance knows already, so a flood costs no database write per request: the counters past their limit
+// in the current minute, and its own count for when the database can't be reached.
+let past = { minute: 0, keys: new Set<string>() };
+let own = { minute: 0, counts: new Map<string, number>() };
+
 /**
  * Counts this request, as `weight` calls (the messages in a JSON-RPC batch), and says whether its address (or agent
  * key, when given) is past the limit for this minute. `app`: it came to /mcp/app.
  */
 export async function mcpOverLimit(headers: Headers, now = Date.now(), agentKeyId?: string, weight = 1, app = false) {
+  const address = webVisitorId(headers);
+  const at = Math.floor(now / MINUTE) * MINUTE;
+  if (past.minute !== at) past = { minute: at, keys: new Set() };
+  const byKey = agentKeyId ? `mcp:key:${agentKeyId}` : app ? `mcp:app:${address}` : `mcp:${address}`;
+  const byKeyed = agentKeyId && !isKnown(agentKeyId, now) ? `mcp:keyed:${address}` : null;
+  if (past.keys.has(byKey) || (byKeyed && past.keys.has(byKeyed))) return true;
+  const limit = app && !agentKeyId ? MCP_APP_PER_ADDRESS : MCP_PER_MINUTE;
   try {
     const db = await getDb();
-    const minute = new Date(Math.floor(now / MINUTE) * MINUTE);
+    const minute = new Date(at);
     const count = async (key: string) => {
       const [row] = await db
         .insert(routerHits)
@@ -53,19 +65,22 @@ export async function mcpOverLimit(headers: Headers, now = Date.now(), agentKeyI
         .returning({ n: routerHits.n });
       return row.n;
     };
-    const address = webVisitorId(headers);
-    const [n, byAddress] = agentKeyId
-      ? await Promise.all([count(`mcp:key:${agentKeyId}`), isKnown(agentKeyId, now) ? 0 : count(`mcp:keyed:${address}`)])
-      : [await count(app ? `mcp:app:${address}` : `mcp:${address}`), 0];
+    const [n, byAddress] = await Promise.all([count(byKey), byKeyed ? count(byKeyed) : 0]);
+    if (n > limit) past.keys.add(byKey);
+    if (byKeyed && byAddress > MCP_KEYED_PER_ADDRESS) past.keys.add(byKeyed);
     // Old minutes are cleared now and then, so the table stays small without a scheduled job.
     if (n === weight && Math.random() < 0.05) {
       await db.delete(routerHits).where(and(like(routerHits.key, "mcp:%"), lt(routerHits.minute, new Date(now - 60 * MINUTE))));
     }
-    return n > (app && !agentKeyId ? MCP_APP_PER_ADDRESS : MCP_PER_MINUTE) || byAddress > MCP_KEYED_PER_ADDRESS;
+    return n > limit || byAddress > MCP_KEYED_PER_ADDRESS;
   } catch (e) {
-    // Without a key the tools only read public data, so a counter that can't be reached lets the request through. With
-    // one, a call can cost the operator gas, so it waits for the counter.
+    // Without a key the tools only read public data, so while the counter can't be reached this instance counts by itself.
+    // With one, a call can cost the operator gas, so it waits for the counter.
     console.error("mcp rate limit failed", e);
-    return Boolean(agentKeyId);
+    if (agentKeyId) return true;
+    if (own.minute !== at || own.counts.size > 10_000) own = { minute: at, counts: new Map() };
+    const n = (own.counts.get(byKey) ?? 0) + weight;
+    own.counts.set(byKey, n);
+    return n > limit;
   }
 }

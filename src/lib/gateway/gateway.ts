@@ -7,6 +7,7 @@ import { connection } from "next/server";
 import { getDb, schema, type DB } from "@/db";
 import type { Gateway } from "@/db/schema";
 import { TOKEN } from "@/lib/constants";
+import { nameCheck } from "@/lib/flood/flood-limits";
 import { offers, platform, type HolderPricing } from "@/lib/payments/payments";
 import { holderPriceEnabled } from "@/lib/payments/holder-rules";
 import { OFFICIAL_OWNER } from "@/lib/directory/track-record";
@@ -361,14 +362,21 @@ export const holderEligible = (g: Pick<Gateway, "owner" | "slug">) => isOfficial
 // server instance rather than in the shared data cache, because rows hold the encrypted upstream secret.
 // Owner edits (price, pause) take effect within GATEWAY_TTL_MS.
 const GATEWAY_TTL_MS = 30_000;
+const GATEWAY_ROWS = 500;
 const gatewayRows = new Map<string, { row: Gateway | null; until: number }>();
+// A flood of made-up names in /x/<name> stops at the list of real ones instead of asking for each.
+const gatewayNames = nameCheck(async () => (await (await getDb()).select({ slug: gateways.slug }).from(gateways)).map((g) => g.slug));
 
 export async function getGateway(slug: string) {
   const hit = gatewayRows.get(slug);
   if (hit && hit.until > Date.now()) return hit.row;
+  if (!(await gatewayNames.mayExist(slug))) return null;
   const db = await getDb();
   const [g] = await db.select().from(gateways).where(eq(gateways.slug, slug)).limit(1);
-  if (gatewayRows.size > 500) gatewayRows.clear();
+  if (!g) gatewayNames.missed();
+  // Written last each time, so the first row is the one read longest ago: that one makes room.
+  gatewayRows.delete(slug);
+  if (gatewayRows.size >= GATEWAY_ROWS) gatewayRows.delete(gatewayRows.keys().next().value!);
   gatewayRows.set(slug, { row: g ?? null, until: Date.now() + GATEWAY_TTL_MS });
   return g ?? null;
 }

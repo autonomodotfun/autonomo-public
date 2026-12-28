@@ -5,6 +5,7 @@ import { connectOn } from "@/lib/connect/http";
 import { getOfficialPayees, listAutonomoGateways } from "@/lib/directory/queries";
 import { allowanceEnv, hasPayeeRule } from "@/lib/mcp/allowance-rules";
 import { MCP_URL } from "@/lib/mcp/hosted-info";
+import { retrySoon } from "@/lib/prerender";
 import { AgentKeys, type Prices } from "./allowance";
 import { MAX_TOTAL } from "./limits";
 
@@ -30,7 +31,8 @@ export function generateMetadata(): Metadata {
   };
 }
 
-export const dynamic = "force-dynamic";
+// The same page for everyone (a wallet's keys are read in the browser), so it is stored and made again every five minutes.
+export const revalidate = 300;
 
 /**
  * Today's price of a Token Report in each token, from the listed gateways (cached for five minutes): the hint by the
@@ -43,9 +45,13 @@ async function todaysPrices(): Promise<Prices> {
     const report = (await listAutonomoGateways()).find((g) => g.slug === "token-report");
     const usd = Number(report?.priceUsd);
     const aut = Number(report?.autonomoAmount);
-    if (!(usd > 0)) return fallback;
+    if (!(usd > 0)) {
+      await retrySoon();
+      return fallback;
+    }
     return { usdg: { report: String(usd) }, autonomo: aut > 0 ? { report: String(aut), perDollar: aut / usd } : null };
   } catch {
+    await retrySoon();
     return fallback;
   }
 }
@@ -59,6 +65,7 @@ async function payeeNames(): Promise<Record<string, string>> {
   try {
     return Object.fromEntries((await getOfficialPayees()).map((payee) => [payee.toLowerCase(), "Autonomo's official APIs"]));
   } catch {
+    await retrySoon();
     return {};
   }
 }

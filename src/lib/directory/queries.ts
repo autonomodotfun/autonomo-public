@@ -5,6 +5,7 @@ import { cache } from "react";
 import { getDb, schema } from "@/db";
 import { CATEGORIES, type Category } from "@/db/schema";
 import { TOKEN } from "@/lib/constants";
+import { minuteBudget, nameCheck, TooBusy } from "@/lib/flood/flood-limits";
 import { limitedAtBuild, retrySoon, untilLocalDbIsFree } from "@/lib/prerender";
 import { RETIRED_SLUGS } from "@/lib/gateway/retired";
 import { shortWait } from "@/lib/trust/badge-wait";
@@ -110,9 +111,15 @@ function textArray(words: string[]): string {
   return `array[${words.filter((w) => /^[a-z0-9-]+$/.test(w)).map((w) => `'${w}'`).join(",")}]::text[]`;
 }
 
+/** Searches one server instance starts in a minute for words, networks and pages anyone can make up. Those in the cache,
+ * and the plain lists the site itself links to, aren't counted. Real use is a few a minute at most. */
+const MADE_UP_SEARCHES = 120;
+const madeUpSearches = minuteBudget(MADE_UP_SEARCHES);
+
 async function searchProjectsFresh(query: ProjectQuery) {
-  const db = await getDb();
   const { q, category, network, page = 1, limit = 30 } = query;
+  if ((q || network || page > 1 || limit !== 30) && !madeUpSearches.take()) throw new TooBusy("new searches");
+  const db = await getDb();
   const sort: Sort = query.sort ?? (q ? "relevance" : "popular");
 
   const where: SQL[] = [eq(projects.status, "approved")];
@@ -313,6 +320,14 @@ function escapeLike(s: string) {
   return s.replace(/[\\%_]/g, (c) => `\\${c}`);
 }
 
+// A flood of made-up names in /projects/<name> stops at the list of real ones, which every change to the directory renews.
+const ALL_SLUGS = 10_000;
+const projectNames = nameCheck(async () => {
+  const all = await getAllSlugs();
+  if (all.length >= ALL_SLUGS) throw new Error("the directory has more names than the list holds");
+  return all.map((p) => p.slug);
+});
+
 async function getProjectFresh(slug: string) {
   const db = await getDb();
   const [project] = await db
@@ -320,7 +335,10 @@ async function getProjectFresh(slug: string) {
     .from(projects)
     .where(and(eq(projects.slug, slug), eq(projects.status, "approved")))
     .limit(1);
-  if (!project) return null;
+  if (!project) {
+    projectNames.missed();
+    return null;
+  }
   const eps = await db
     .select({
       id: endpoints.id,
@@ -432,7 +450,7 @@ async function getAllSlugsFresh() {
     .from(projects)
     .where(eq(projects.status, "approved"))
     .orderBy(desc(projects.calls30d))
-    .limit(10000);
+    .limit(ALL_SLUGS);
 }
 
 // The track record of every listed, active gateway, from its paid calls in the last TRACK_RECORD_DAYS days. Who counts
@@ -621,7 +639,14 @@ export const getStats = cachedRead(getStatsFresh, "stats", DAY, CATALOG_TAGS.dir
 export const getDirectoryFacets = cachedRead(directoryFacetsFresh, "directory-facets", DAY, CATALOG_TAGS.directory);
 export const getFeatured = cachedRead(getFeaturedFresh, "featured", DAY, CATALOG_TAGS.directory);
 export const getAllSlugs = cachedRead(getAllSlugsFresh, "all-slugs", DAY, CATALOG_TAGS.directory);
-export const getProject = cache(cachedRead(getProjectFresh, "project", DAY, CATALOG_TAGS.directory));
+const projectRead = cachedRead(getProjectFresh, "project", DAY, CATALOG_TAGS.directory);
+export const getProject = cache(async (slug: string) => {
+  if (await projectNames.mayExist(slug)) return projectRead(slug);
+  // The page that says so is kept for a minute only: no read ties it to the directory, so a listing that gets this name
+  // later couldn't clear it.
+  await retrySoon();
+  return null;
+});
 export const listAutonomoGateways = cachedRead(listAutonomoGatewaysFresh, "autonomo-gateways", 300, CATALOG_TAGS.gateways);
 export const getOfficialPayees = cachedRead(officialPayeesFresh, "official-payees", 300, CATALOG_TAGS.gateways);
 /** Every listed gateway with the wallet it pays: what a budget has to be able to pay (src/lib/mcp/payable.ts). */

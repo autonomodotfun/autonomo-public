@@ -80,7 +80,8 @@ const FAIR_PLAY = [
 ];
 
 export default async function ArenaPage() {
-  await connection();
+  // While the Arena ran the page was made per visit, for its clocks. Its results are final, so now it is stored.
+  if (phaseAt(new Date()) !== "over") await connection();
   const now = new Date();
   const phase = phaseAt(now);
   let counts: ArenaCounts | null = null;

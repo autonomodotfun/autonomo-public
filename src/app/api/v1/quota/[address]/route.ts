@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { isHex } from "viem";
 import { getDb } from "@/db";
 import { TOKEN } from "@/lib/constants";
-import { chainClient } from "@/lib/arena/arena-chain";
+import { signedBy } from "@/lib/arena/arena-chain";
 import { teamWallets } from "@/lib/arena/team-wallets";
 import { holderStatus } from "@/lib/payments/holder-price";
 import { dayName, dayOf, payerHint } from "@/lib/payments/holder-rules";
@@ -101,9 +101,7 @@ async function handle(request: NextRequest, ctx: RouteContext<"/api/v1/quota/[ad
     if (!isHex(signature) || signature.length > 20_000) {
       return answer({ error: "bad_request", message: "Send { \"signature\": \"0x…\" }: the wallet's signature of the message.", messageToSign: message }, 400);
     }
-    const valid = await chainClient()
-      .verifyMessage({ address: wallet as `0x${string}`, message, signature })
-      .catch(() => false);
+    const valid = await signedBy(wallet as `0x${string}`, message, signature);
     if (!valid) return answer({ error: "invalid_signature", message: "The signature isn't this wallet's, for today's message.", messageToSign: message }, 401);
   }
 

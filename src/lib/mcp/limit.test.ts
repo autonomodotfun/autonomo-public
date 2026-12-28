@@ -56,6 +56,35 @@ test("a batch counts as the calls in it", async () => {
   assert.equal(await mcpOverLimit(from("192.0.2.45"), NOW, undefined, 61), true, "one batch can't pass the limit alone");
 });
 
+test("an address past its limit is refused without another write, and only for that minute", async () => {
+  const ip = from("203.0.113.77");
+  await overAfter(MCP_PER_MINUTE + 1, () => mcpOverLimit(ip, NOW));
+  const written = async () => (await db.select().from(schema.routerHits)).find((r) => r.key === "mcp:203.0.113.77")?.n;
+  const before = await written();
+  assert.equal(await overAfter(20, () => mcpOverLimit(ip, NOW)), true);
+  assert.equal(await written(), before);
+  assert.equal(await mcpOverLimit(ip, NOW + 60_000), false);
+});
+
+test("while the database can't be reached: 60 a minute per address all the same, and nothing with a key", async () => {
+  const holder = globalThis as unknown as { __db?: Promise<DB> };
+  const real = holder.__db;
+  const quiet = console.error;
+  console.error = () => {};
+  holder.__db = Promise.reject(new Error("down"));
+  holder.__db.catch(() => {});
+  try {
+    const ip = from("203.0.113.88");
+    assert.equal(await overAfter(MCP_PER_MINUTE, () => mcpOverLimit(ip, NOW)), false);
+    assert.equal(await mcpOverLimit(ip, NOW), true);
+    assert.equal(await mcpOverLimit(from("203.0.113.89"), NOW), false, "another address isn't affected");
+    assert.equal(await mcpOverLimit(ip, NOW, "0xkey-while-down"), true);
+  } finally {
+    holder.__db = real;
+    console.error = quiet;
+  }
+});
+
 test("the per-wallet lock: one holder at a time, released by its holder, taken over once it has ended", async () => {
   const { state } = allowanceDeps();
   const now = new Date(NOW);

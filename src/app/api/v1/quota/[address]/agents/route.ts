@@ -1,7 +1,7 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { isHex } from "viem";
 import { getDb } from "@/db";
-import { chainClient } from "@/lib/arena/arena-chain";
+import { signedBy } from "@/lib/arena/arena-chain";
 import { teamWallets } from "@/lib/arena/team-wallets";
 import { payerHint } from "@/lib/payments/holder-rules";
 import { freshIssued, linkMessage, QUOTA_MAX_AGENTS, quotaAgentsEnabled, unlinkMessage } from "@/lib/quota/quota-rules";
@@ -57,9 +57,7 @@ async function handle(request: NextRequest, ctx: RouteContext<"/api/v1/quota/[ad
   if (team.has(holder) || team.has(agent)) return answer({ error: "team_wallet", message: "Autonomo's own wallets can't link or be linked." }, 403);
 
   const message = (action === "link" ? linkMessage : unlinkMessage)(holder, agent, body!.issued as string);
-  const valid = await chainClient()
-    .verifyMessage({ address: holder as `0x${string}`, message, signature })
-    .catch(() => false);
+  const valid = await signedBy(holder as `0x${string}`, message, signature);
   if (!valid) return answer({ error: "invalid_signature", message: "The signature isn't the holder's, for this message.", messageToSign: message }, 401);
 
   if (action === "unlink") {

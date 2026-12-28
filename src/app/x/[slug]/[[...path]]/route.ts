@@ -9,6 +9,7 @@ import { BURN_BPS, noteBaseBurnCall, noteBurnCall, payToFor } from "@/lib/paymen
 import { forward, gatewayOffers, getGateway, isOfficial, recordCall, payeeOf } from "@/lib/gateway/gateway";
 import { finishGloamPayment, gloamEnabledFor, gloamOfferedFor, gloamPaymentOf, issueGloamQuote, redeemGloamPayment } from "@/lib/payments/gloam";
 import { GLOAM_USDG, GLOAM_VAULT } from "@/lib/payments/gloam-check";
+import { minuteBudget } from "@/lib/flood/flood-limits";
 import { acceptsFor, railForAsset, x402Server, type HolderPricing } from "@/lib/payments/payments";
 import { holderPricingFor } from "@/lib/gateway/holder-pricing";
 import { HOLDER_HEADER, PAYER_HEADER } from "@/lib/payments/holder-rules";
@@ -83,6 +84,8 @@ function decodeHeader(value: string | null): Record<string, any> | null {
 
 // One paid wrapper per gateway version, so edits take effect immediately.
 const wrappers = new Map<string, (req: NextRequest) => Promise<NextResponse>>();
+/** Refused payments one server instance writes down in a minute: far more than real ones, far fewer than a flood's. */
+const refusedPayments = minuteBudget(60);
 
 function paidHandler(g: Gateway, payTo: string, basePayTo: string | null, holder: HolderPricing | null = null) {
   const key = `${g.id}:${g.updatedAt.getTime()}:${payTo}:${basePayTo}:${holder ? `h${+holder.robinhood}${+holder.base}` : "list"}`;
@@ -207,6 +210,8 @@ async function handle(request: NextRequest, ctx: { params: Promise<{ slug: strin
           console.error("arena pack credit failed", key, e instanceof Error ? e.message : e),
         );
       }
+      // A made-up payment is refused for free, so only so many of those are written down.
+      if (!settled && res.status === 402 && !refusedPayments.take()) return;
       await recordCall({
         gatewayId: g.id,
         method: request.method,

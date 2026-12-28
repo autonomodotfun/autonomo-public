@@ -10,7 +10,8 @@ import { Shell } from "../shell";
 // Where someone who connected an app stops it: the same ways to use a wallet as /connect, on a phone too. The Agent keys
 // page only knows the wallet inside the browser.
 
-export const dynamic = "force-dynamic";
+// The same page for everyone (the connections are read in the browser), so it is stored and made again every five minutes.
+export const revalidate = 300;
 /** While Connect is off the page is a 404, and its title doesn't say otherwise. */
 export const generateMetadata = (): Metadata => (connectOn() ? { title: "Connected apps", robots: { index: false, follow: false } } : {});
 

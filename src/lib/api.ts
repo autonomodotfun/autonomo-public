@@ -29,6 +29,11 @@ export function updating(extraHeaders: Record<string, string> = {}) {
   });
 }
 
+/** What a free route answers when a limit in src/lib/flood is reached. Never cached: the next minute starts over. */
+export function tooBusy(message: string) {
+  return NextResponse.json({ error: "too_many_requests", message }, { status: 429, headers: { ...HEADERS, "Cache-Control": "no-store", "Retry-After": "60" } });
+}
+
 /** Wraps a route handler so unexpected failures answer with updating() instead of a 500. */
 export function withUpdating<A extends unknown[]>(handler: (...args: A) => Promise<Response>) {
   return async (...args: A) => {
