@@ -173,6 +173,10 @@ export async function keyOf(id, { read, client, block }) {
 /** How a pool ranks: by what a seller could take out, or, where DexScreener lists no size, by the day's volume, its only sign of
  * life. A pool with neither comes last. */
 export const rankOf = (p) => p.exitLiquidityUsd ?? p.volume24hUsd ?? 0;
+/** Whether a pool may say the token's price ahead of its launch pool. Once everybody has sold, that one holds nothing, and any pool with a
+ * dollar in it came first: on Dec 27, 2026 LEZ was priced 5.7 times too high from a $1 pool with an 82% fee, and a $2 buy "received" $11.10. */
+export const CREDIBLE_USD = 100;
+export const credible = (p) => Boolean(p.launchpad) || (p.exitLiquidityUsd ?? 0) >= CREDIBLE_USD;
 
 /** The listed pools worth reading: those with money in them on the side sellers are paid in, and those traded today whose size
  * isn't listed. */
@@ -280,7 +284,7 @@ export async function readPools(token, pools, ethPrice, client = codeClient(CHAI
       const { decimals, usd, name } = paidIn(p.quote, ethPrice, stocks);
       return { ...p, quoteDecimals: decimals, quoteUsd: usd, quoteName: name };
     })
-    .sort((a, b) => Number(b.active) - Number(a.active) || rankOf(b) - rankOf(a));
+    .sort((a, b) => Number(b.active) - Number(a.active) || Number(credible(b)) - Number(credible(a)) || rankOf(b) - rankOf(a));
 }
 
 // ---------------------------------------------------------------- quoting

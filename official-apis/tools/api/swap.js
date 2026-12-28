@@ -81,13 +81,20 @@ export function level(value, key) {
   return value >= caution ? "caution" : null;
 }
 
-/** Any block flag blocks; two or more cautions make a caution; a single caution is shown but the verdict stays ok. */
+// A caution that makes the verdict one by itself: with the share's price not moving, nothing here says what a Stock Token should cost
+// (SPCX, Dec 27, 2026: "ok" here while Trade Check said to look first).
+const ENOUGH_ALONE = new Set(["reference_stale"]);
+
+/** Any block flag blocks; two or more cautions make a caution, or one of ENOUGH_ALONE; another single caution is shown but the verdict stays ok. */
 export function verdictOf(flags) {
   if (flags.some((f) => f.level === "block")) return "block";
-  return flags.filter((f) => f.level === "caution").length >= 2 ? "caution" : "ok";
+  const cautions = flags.filter((f) => f.level === "caution");
+  return cautions.length >= 2 || cautions.some((f) => ENOUGH_ALONE.has(f.code)) ? "caution" : "ok";
 }
 
 const pct = (v) => `${Number(v).toFixed(1)}%`;
+
+const SERIAL_LAUNCHES = 10; // other launches by the same creator, from which it's said (TrumpIRA, Dec 27, 2026: 445)
 
 /**
  * Flags on the token being bought, from the three reports ({ status, body } each, as their handlers answer).
@@ -118,7 +125,7 @@ export function assessToken({ holders, dev, risk }, now = Date.now(), stocks = n
   const count = holders.body.token?.holders;
   if (!stock) {
     flag(level(s.largestWalletPercent, "largestWallet"), "whale", `One wallet holds ${pct(s.largestWalletPercent)} of the supply.`);
-    flag(level(s.top10WalletsPercent, "top10Wallets"), "concentrated", `The ten largest wallets hold ${pct(s.top10WalletsPercent)}.`);
+    flag(level(s.top10WalletsPercent, "top10Wallets"), "concentrated", `The ten largest wallets hold ${pct(s.top10WalletsPercent)} of the total supply, what sits in the pool or curve included.`);
     flag(level(s.linkedGroupsPercent, "linkedGroups"), "linked_wallets", `Wallets funded by the same source hold ${pct(s.linkedGroupsPercent)}: probably one owner, not proven.`);
     flag(level(s.snipersStillHoldPercent, "snipersStillHold"), "snipers", `Wallets that bought in the first seconds still hold ${pct(s.snipersStillHoldPercent)}.`);
     flag(level(s.unknownContractsPercent, "unknownContracts"), "unknown_contracts", `Unnamed contracts hold ${pct(s.unknownContractsPercent)}.`);
@@ -144,6 +151,8 @@ export function assessToken({ holders, dev, risk }, now = Date.now(), stocks = n
     if (bought >= 1 && moved >= 0.5 * bought) {
       flag("caution", "dev_moved_tokens", `The creator bought ${bought.toFixed(2)}% and sold or sent ${moved.toFixed(2)}% (see Dev Wallet Tracker for where it went).`);
     }
+    const others = dev.body.otherLaunches?.count ?? 0;
+    if (others >= SERIAL_LAUNCHES) flag("caution", "serial_launcher", `The creator launched ${others} other tokens.`);
   } else {
     flag("caution", "creator_unknown", "Couldn't find who created this token.");
   }
@@ -433,8 +442,7 @@ export async function quote(query, now = Date.now(), checksFor = runChecks, { li
   // What the swap loses to price impact, tax and fees, from KyberSwap's dollar values when it has them.
   const inUsd = Number(rs.amountInUsd);
   const outUsd = Number(rs.amountOutUsd);
-  const impact = inUsd > 0 && outUsd > 0 ? Math.max(0, (1 - outUsd / inUsd) * 100) : null;
-  if (impact !== null) flag(level(impact, "priceImpact"), "price_impact", `You'd lose about ${impact.toFixed(1)}% to price impact, tax and fees.`);
+  let impact = inUsd > 0 && outUsd > 0 ? Math.max(0, (1 - outUsd / inUsd) * 100) : null;
 
   // Can what's bought be sold back, and at what loss?
   let roundTrip = null;
@@ -453,6 +461,16 @@ export async function quote(query, now = Date.now(), checksFor = runChecks, { li
     }
   }
 
+  // More dollars out than in is that same price being wrong, not a free swap.
+  const wrongUsd = impact !== null && outUsd > inUsd * 1.005;
+  if (wrongUsd) impact = null;
+  // KyberSwap's dollar price of a new token lags behind it. One way can't lose more than both together, so a bigger figure is that lag
+  // (RushWorld, Dec 27, 2026: 8.4% one way, 4% there and back).
+  if (impact !== null && roundTrip !== null && impact > roundTrip) impact = roundTrip;
+  if (impact !== null) flag(level(impact, "priceImpact"), "price_impact", `You'd lose about ${impact.toFixed(1)}% to price impact, tax and fees.`);
+  else flag(roundTrip === null ? "caution" : "info", "price_impact_unknown", `${wrongUsd ? "KyberSwap values what you'd receive above what you pay, which can't be right" : "KyberSwap gave no dollar value for this swap"}, so the price impact isn't known${roundTrip === null ? "" : ". round_trip_loss_pct covers both ways"}.`);
+
+  if (Number(rawSlippage) > MAX_SLIPPAGE_BPS) flag("info", "slippage_capped", `slippage_bps was ${rawSlippage}; the most allowed here is ${MAX_SLIPPAGE_BPS}, which this quote uses.`);
   const verdict = verdictOf(flags);
   const expires = Math.floor(now / 1000) + QUOTE_TTL_SEC;
   const q = { tokenIn, tokenOut, amountIn: amountIn.toString(), taker, minOut: minOut.toString(), slippageBps, verdict, expires };
@@ -471,7 +489,7 @@ export async function quote(query, now = Date.now(), checksFor = runChecks, { li
       min_out: q.minOut,
       slippage_bps: slippageBps,
       amount_in_usd: Number.isFinite(inUsd) ? inUsd : null,
-      amount_out_usd: Number.isFinite(outUsd) ? outUsd : null,
+      amount_out_usd: outUsd > 0 ? outUsd : null, // KyberSwap says 0 for a token it has no price for
       price_impact_pct: impact === null ? null : Number(impact.toFixed(2)),
       round_trip_loss_pct: roundTrip === null ? null : Number(roundTrip.toFixed(2)),
       router: String(r.routerAddress ?? "").toLowerCase(),

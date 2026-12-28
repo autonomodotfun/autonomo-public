@@ -29,6 +29,8 @@ test("a Stock Token is judged by its price, how old that is, and the money to se
   assert.deepEqual(of({}), []);
   assert.deepEqual(of({ state: "reference_stale" }), ["caution:reference_stale"]);
   assert.match(stockFlags(gap({ state: "reference_stale" }), stock)[0].message, /from 2026-12-24 18:04 UTC/);
+  // With no price to compare to, that alone is a caution in Safe Swap; another single caution isn't.
+  assert.deepEqual([{ state: "reference_stale" }, { state: "trading_halt" }].map((over) => verdictOf(stockFlags(gap(over), stock))), ["caution", "ok"]);
   assert.deepEqual([of({ state: "oracle_paused", gap_pct: null }), of({ state: "trading_halt" })], [["block:oracle_paused"], ["caution:trading_halt"]]);
   assert.deepEqual([of({ gap_pct: 2.5 }), of({ gap_pct: 11 }), of({ gap_pct: -4 }), of({ gap_pct: -12 })], [["caution:above_share_price"], ["block:above_share_price"], [], ["caution:below_share_price"]]);
   assert.deepEqual(of({ pool: { exitLiquidityUsd: 400 } }), ["caution:thin_liquidity"]);

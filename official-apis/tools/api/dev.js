@@ -60,6 +60,8 @@ const escrowAbi = parseAbi(["function balanceOfToken(address recipient, address 
 const WETH_BASE = "0x4200000000000000000000000000000000000006";
 
 const CACHE_MS = 10 * 60_000;
+const YOUNG_CACHE_MS = 30_000; // in a launch's first hour, when the creator's tokens move
+const cacheMs = (body) => (Date.now() - Date.parse(body?.creator?.launchedAt ?? "") < 3_600_000 ? YOUNG_CACHE_MS : CACHE_MS);
 const cache = new Map(); // token -> { at, status, body }
 
 const iso = (ts) => new Date(Number(ts) * 1000).toISOString();
@@ -72,7 +74,7 @@ const list = blockscoutList;
 const sourceOf = (launch) => launch.curve ?? launch.hook ?? HOOK_V3;
 
 /** Tokens a wallet launched on either launchpad, oldest first, read from the factories' launch events. */
-async function launchesBy(wallet, latest) {
+export async function launchesBy(wallet, latest) {
   const recent = latest > RECENT_SPAN ? latest - RECENT_SPAN : 0n;
   const from = fullHistory() ? LAUNCHPAD_START : recent > LAUNCHPAD_START ? recent : LAUNCHPAD_START;
   // Asked first and awaited last: it is three searches in a row, and the others don't need it.
@@ -443,7 +445,9 @@ async function report({ chain, token, meta, supply, dev, launchSource, moves, in
     r.counterpartyName = who.name;
     r.counterpartyIsContract = who.isContract;
     if (r.type === "sent" && who.isContract && /lock|vest/i.test(who.name ?? "")) selfNamedLocks.set(r.counterparty, { name: who.name, raw: (selfNamedLocks.get(r.counterparty)?.raw ?? 0n) + r.raw });
-    else if (r.type === "sent" && who.isContract && /pool|pair|router/i.test(who.name ?? "")) r.type = paidIn.has(low(r.tx)) ? "sold" : "pooled";
+    // Paid for in the same transaction by a contract, whatever its name: a sale through a router (IRA's creator, Dec 27, 2026).
+    else if (r.type === "sent" && who.isContract && paidIn.has(low(r.tx))) r.type = "sold";
+    else if (r.type === "sent" && who.isContract && /pool|pair|router/i.test(who.name ?? "")) r.type = "pooled";
   }
   for (const r of rows) totals[r.type] += r.raw;
 
@@ -457,14 +461,17 @@ async function report({ chain, token, meta, supply, dev, launchSource, moves, in
   const locks = lockFacts({ locks: liveLocks, creator: dev, sentRaw: totals.locked - forGood, pct });
 
   // Creator fees: ETH the fee escrow paid out to the creator, and what is still waiting there (Robinhood Chain only).
+  // Only since this token's launch: the escrow pays a creator for all their tokens at once, and claims made before it are the earlier ones'
+  // (HAMSTER, Dec 27, 2026: 18.86 ETH, claimed in September for another token).
+  const since = Math.floor(Date.parse(creator.launchedAt ?? "") / 1000) || 0;
   const claims = internal
-    .filter((t) => feeFrom.has(low(t.from)) && low(t.to) === dev && BigInt(t.value || 0) > 0n)
+    .filter((t) => Number(t.timeStamp) >= since && feeFrom.has(low(t.from)) && low(t.to) === dev && BigInt(t.value || 0) > 0n)
     .map((t) => ({ time: iso(t.timeStamp), eth: eth(t.value), tx: t.transactionHash ?? t.hash ?? null }));
   // The same in the launch's own quote, from its transfers: null when that is ETH, and amounts are null when unread.
   const inQuote = fees?.quote && {
     address: fees.quote.address,
     symbol: fees.quote.symbol,
-    claimed: fees.quote.decimals === null || !quoteMoves ? null : Number(quoteMoves.filter((t) => feeFrom.has(low(t.from)) && low(t.to) === dev).reduce((s, t) => s + BigInt(t.value || 0), 0n)) / 10 ** fees.quote.decimals,
+    claimed: fees.quote.decimals === null || !quoteMoves ? null : Number(quoteMoves.filter((t) => Number(t.timeStamp) >= since && feeFrom.has(low(t.from)) && low(t.to) === dev).reduce((s, t) => s + BigInt(t.value || 0), 0n)) / 10 ** fees.quote.decimals,
     pending: fees.quote.pending === null ? null : Number(fees.quote.pending) / 10 ** fees.quote.decimals,
   };
   const claimedEth = claims.reduce((s, c) => s + c.eth, 0);
@@ -555,7 +562,7 @@ async function report({ chain, token, meta, supply, dev, launchSource, moves, in
   if (holds >= 5) flag("info", `The creator still holds ${holds.toFixed(2)}% of the supply`, "creator_holds");
   if (fees?.elsewhere) flag("info", `This launch pays its creator fees to another address, ${fees.elsewhere.address}: the fees shown here are the creator's own wallet only`, "creator_fees_elsewhere", [creator.launchTx]);
   if (inQuote?.claimed > 0) flag("info", `The creator has claimed ${inQuote.claimed.toLocaleString("en-US", { maximumFractionDigits: 4 })} ${inQuote.symbol ?? "tokens"} in creator fees`, "creator_fees_claimed", quoteMoves.filter((t) => feeFrom.has(low(t.from))).map((t) => t.hash));
-  if (claimedEth > 0) flag("info", `The creator has claimed ${claimedEth.toFixed(4)} ETH in creator fees`, "creator_fees_claimed", claims.map((c) => c.tx));
+  if (claimedEth > 0) flag("info", `The creator has claimed ${claimedEth.toFixed(4)} ETH in creator fees since this launch, for all their tokens together`, "creator_fees_claimed", claims.map((c) => c.tx));
   if (otherLaunches?.length) flag("warn", `The creator launched ${otherLaunches.length} other token${otherLaunches.length === 1 ? "" : "s"} ${where}`, "creator_other_launches", otherLaunches.map((l) => l.tx));
   const funderCount = funding?.funderLaunches?.count ?? 0;
   if (funderCount > 0) flag("warn", `The wallet that first funded the creator has launched ${funderCount} token${funderCount === 1 ? "" : "s"} itself: a probable link, not proof`, "funder_launched_tokens", [funding.tx], { strength: "probable" });
@@ -688,7 +695,7 @@ export default async function handler(req, res) {
   const key = `${basic ? "basic:" : ""}${asked.key(token)}`;
   try {
     const hit = cache.get(key);
-    if (hit && Date.now() - hit.at < CACHE_MS) return sendJson(res, hit.status, hit.body);
+    if (hit && Date.now() - hit.at < cacheMs(hit.body)) return sendJson(res, hit.status, hit.body);
     // Left out, the chain is Robinhood Chain, or Base when the token is only there (src: _lib.js checkOnChain).
     const started = Date.now();
     const result = await checkOnChain(asked, token, { robinhood: (t) => checkRobinhood(t, !basic, started), base: (t) => checkBase(t, !basic, started) });

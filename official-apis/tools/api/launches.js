@@ -18,6 +18,7 @@
 // with each token's price, market cap, main pool and 24 hour trades from DexScreener (Base has no curve to read).
 // Left out, it's Robinhood Chain, as before.
 
+import { stockQuotes } from "./_stockquote.js";
 import { timingSafeEqual } from "node:crypto";
 import { createPublicClient, defineChain, http, parseAbi } from "viem";
 import {
@@ -271,7 +272,7 @@ async function holdingBuyers(launches, trades, ethPrice, minHolders = 0) {
   await Promise.all(
     launches.map(async (l) => {
       if (!l.creator || !(l.curve || l.pool)) return counts.set(l.token, null);
-      const eth = toEth(l.quote, ethPrice);
+      const eth = toEth(l.quote, ethPrice, l.stocks);
       const dust = ({ paid }) => eth !== null && eth(paid) * ethPrice < MIN_PAID_USD;
       const others = [...trades.get(l.token).bought].filter(([wallet, b]) => ![l.creator, l.sender, l.through].includes(wallet) && b.tokens > 0n && !dust(b));
       if (others.length < minHolders) return;
@@ -299,7 +300,7 @@ const factsOf = ({ token, quote, ...l }) =>
 function describe(launch, ethPrice, [name, symbol, quoteSymbol, supply, launchedAt], { list }, holding) {
   const { token, curve, creator, quote } = launch;
   const v3 = launch.version === 3;
-  const eth = toEth(quote, ethPrice) ?? (() => null); // null when it launched against a token with no price here
+  const eth = toEth(quote, ethPrice, launch.stocks) ?? (() => null); // null when it launched against a token with no price here
   let buys = 0, sells = 0, paidIn = 0n, paidOut = 0n;
   const buyers = new Set();
   for (const t of list) {
@@ -364,7 +365,8 @@ async function feed(limit, { grouped, minHolders }) {
       l.pool = record && { id: record.pool, tokenIs0: record.key.currency0 === l.token };
     }),
   );
-  const trades = await tradesOf(read, latest, minHolders);
+  const [trades, stocks] = await Promise.all([tradesOf(read, latest, minHolders), stockQuotes(read.map((l) => l.quote))]);
+  for (const l of read) l.stocks = stocks;
   const holding = await holdingBuyers(read, trades, ethPrice, minHolders);
   const rows = read.filter((l) => (minHolders ? holding.get(l.token) >= minHolders : !inBurst.has(l) || holding.get(l.token) > 0)).slice(0, limit);
   const listed = new Set(rows);

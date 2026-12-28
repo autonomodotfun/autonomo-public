@@ -259,6 +259,20 @@ async function backThrough(pool, { request, wallet, token, calls, received }) {
 }
 
 /**
+ * The pools to try a buy in, best quote first: [{ pool, out }]. One whose hook isn't the launchpad's comes after all the others, however well
+ * it quotes, unless it is the token's main pool: its code can change what a trade does. On Dec 27, 2026 a pool with no liquidity of its own,
+ * behind an unverified and upgradeable hook, quoted CARD exactly as the main pool did and was picked. Equal quotes keep the pools' order, the
+ * deepest first. Pure.
+ */
+export function buyOrder(pools, outs, main) {
+  const aside = (p) => Number(Boolean(p.hook) && !p.launchpad && p !== main);
+  return pools
+    .map((pool, i) => ({ pool, out: outs[i] ?? null }))
+    .filter((a) => a.out !== null)
+    .sort((a, b) => aside(a.pool) - aside(b.pool) || (b.out > a.out ? 1 : b.out < a.out ? -1 : 0));
+}
+
+/**
  * Everything bought, sold back right after the buy, in the pool it was bought in and in those that quote best: the one that brings the
  * most, with `usd`, and `others`, what they would have brought before it. The pool bought in always counts, though it may quote nothing beforehand: the buy is what puts money in it.
  */
@@ -331,7 +345,7 @@ export async function prepareBuy({ token: address, wallet, usd, pay = "auto", sl
   const direct = async () => {
     const asks = pools.filter((p) => (paid === ETH ? takesEth(p) : p.quote === USDG)).map((pool) => ({ pool, side: "buy", amountIn: amount }));
     const outs = await quoteMany(asks);
-    const order = asks.map((a, i) => ({ pool: a.pool, out: outs[i] })).filter((a) => a.out !== null).sort((a, b) => (b.out > a.out ? 1 : -1)).slice(0, POOLS_TRIED);
+    const order = buyOrder(asks.map((a) => a.pool), outs, pools[0]).slice(0, POOLS_TRIED);
     if (!order.length) return { status: "none", why: `None of ${symbol}'s own pools takes ${nameOf(paid)} for this much.` };
     let first = null;
     for (const { pool, out } of order) {

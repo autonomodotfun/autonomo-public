@@ -19,6 +19,8 @@ import {
   addr, authorized, badChain, baseLaunchFromLogs, blockscout, BUY, chainNotReady, chainReady, chainRequest, CHAINS, checkOnChain, contractName, erc20, ethUsd,
   EXECUTOR_V3, FACTORY, FACTORY_V3, FEE_ESCROWS, hasBlockscout, HOOK_V3, LOCKER_V3, curveQuote, launchedFor, launchesForOthers, loadPonsSenders, PLUMBING_V3, PONS_SENDERS, QUOTES, readLaunch, registeredCreator, hooksOf, relayedFor, SELL, sendJson, short, tokenMeta, TRANSFER, USDG, WETH, words,
 } from "./_lib.js";
+import { V4_SWAP } from "./_chart.js";
+import { v4Keys } from "./_chartindex.js";
 import { perWallet } from "./_smtrades.js";
 import { controlEvents, isBurnAddress, methodOf, mintsAndBurns, v4Trades } from "./_txfacts.js";
 
@@ -44,8 +46,10 @@ const KNOWN_BASE = {
 };
 const USDC_BASE = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";
 const WETH_BASE = "0x4200000000000000000000000000000000000006";
+const POOLS_MS = 4_000; // for naming the pools a transaction traded in
 const NAMES_LOOKED_UP = 6; // addresses in one transaction whose contract name is asked for
 const cache = new Map();
+const unnamed = new WeakSet(); // receipts with a pool that couldn't be named just now: their explanation isn't kept
 
 export default async function handler(req, res) {
   if (!authorized(req)) return sendJson(res, 401, { error: "unauthorized" });
@@ -62,7 +66,7 @@ export default async function handler(req, res) {
       exists: async (h) => Boolean(await CHAINS.base.client.getTransactionReceipt({ hash: h }).catch(() => null)),
       noun: "transaction",
     });
-    if (result.status === 200) {
+    if (result.status === 200 && !result.unsure) {
       cache.set(key, result.body); // mined transactions never change
       if (cache.size > 2000) cache.clear();
     }
@@ -79,7 +83,8 @@ async function explainOn(hash, chain) {
     chain.client.getTransactionReceipt({ hash }).catch(() => null),
   ]);
   if (!tx || !receipt) return { status: 404, body: { error: "not_found", message: `No such transaction on ${chain.name} (or it isn't mined yet).` } };
-  return { status: 200, body: await explain(tx, receipt, chain) };
+  const body = await explain(tx, receipt, chain);
+  return { status: 200, body, ...(unnamed.has(receipt) ? { unsure: true } : {}) };
 }
 
 /** What the explorer knows about a transaction (the function called, why it failed, ETH moved inside it), or null:
@@ -96,6 +101,50 @@ const fmt = (n) => {
   if (x >= 1e3) return x.toLocaleString("en-US", { maximumFractionDigits: 2 });
   return x >= 1 ? x.toFixed(4).replace(/\.?0+$/, "") : x.toPrecision(3);
 };
+
+/** The two currencies of the v4 pools in these logs: Map(id -> [currency0, currency1]). A pool that can't be named is left
+ * out, and its side without a transfer is then said as unknown, never as ETH. Never throws. */
+async function poolCurrencies(receipt, chain) {
+  const { logs, blockNumber: block } = receipt;
+  const ids = [...new Set(logs.filter((l) => l.topics[0] === V4_SWAP && l.address.toLowerCase() === chain.poolManager).map((l) => l.topics[1].toLowerCase()))];
+  if (!ids.length) return new Map();
+  const late = new Promise((done) => setTimeout(() => done(new Map()), POOLS_MS).unref?.());
+  const found = await Promise.race([v4Keys(ids, block, { deadline: Date.now() + POOLS_MS, chain }).catch(() => new Map()), late]);
+  if (found.size < ids.length) unnamed.add(receipt);
+  return new Map([...found].map(([id, { key }]) => [id, [key.currency0, key.currency1]]));
+}
+
+/**
+ * Who made a token-for-token swap, or null: the sender when they parted with what was given or ended with what was got, else the
+ * one of the two whose balance changed in that token alone. An address that gave one token and took another on the way (a pool,
+ * a router's exchange) carried a step of the route: it isn't the person.
+ */
+function swapperOf(logs, t, poolManager, sender) {
+  const net = new Map(); // address -> token -> change
+  for (const l of logs) {
+    if (l.topics[0] !== TRANSFER || l.topics.length !== 3) continue;
+    const [token, value] = [l.address.toLowerCase(), BigInt(l.data === "0x" ? 0 : l.data)];
+    for (const [a, v] of [[addr(l.topics[1]), -value], [addr(l.topics[2]), value]]) {
+      const own = net.get(a) ?? new Map();
+      own.set(token, (own.get(token) ?? 0n) + v);
+      net.set(a, own);
+    }
+  }
+  const most = (token, sign) =>
+    [...net]
+      .map(([a, own]) => ({ a, v: BigInt(sign) * (own.get(token) ?? 0n), alone: [...own.values()].filter((x) => x !== 0n).length === 1 }))
+      .filter((x) => x.v > 0n && x.a !== poolManager && !isBurnAddress(x.a))
+      .sort((x, y) => (y.v > x.v ? 1 : -1))[0];
+  const ends = [most(t.gave.asset, -1), most(t.got.asset, 1)].filter(Boolean);
+  return (ends.find((x) => x.a === sender) ?? ends.find((x) => x.alone))?.a ?? null;
+}
+
+/** The tokens these v4 trades (v4Trades) took through more than one pool: Set(address). Pure. */
+export function inSeveralPools(trades) {
+  const pools = new Map();
+  for (const t of trades) for (const { asset } of [t.gave, t.got]) pools.set(asset, (pools.get(asset) ?? new Set()).add(t.pool));
+  return new Set([...pools].filter(([, ids]) => ids.size > 1).map(([asset]) => asset));
+}
 
 async function explain(tx, receipt, chain = CHAINS.robinhood) {
   const onBase = chain === CHAINS.base;
@@ -116,9 +165,14 @@ async function explain(tx, receipt, chain = CHAINS.robinhood) {
   const ethReceivedBy = (who) => (ethMoves ? ethMoves.filter((m) => m.to === who).reduce((sum, m) => sum + m.eth, 0) : null);
   const control = controlEvents(logs);
 
-  // Token metadata for every token that moved.
+  // The two currencies of the Uniswap v4 pools traded in. A token that goes from one v4 pool straight into the next has no
+  // Transfer event, and without the pool's own key it was taken for ETH: 670,272 HOOKR read as $1 billion.
+  const pools = onBase ? null : await poolCurrencies(receipt, chain);
+
+  // Token metadata for every token that moved, and for those that only passed from pool to pool.
   const tokens = [
     ...new Set([
+      ...[...(pools?.values() ?? [])].flat().filter((a) => !/^0x0{40}$/.test(a)),
       ...logs.filter((l) => l.topics[0] === TRANSFER && l.topics.length === 3).map((l) => l.address.toLowerCase()),
       ...control.filter((e) => e.type === "approve").map((e) => e.token),
     ]),
@@ -343,7 +397,7 @@ async function explain(tx, receipt, chain = CHAINS.robinhood) {
       if (a.type === "transfer" && a.token === l.token && (own(a.details.from) || own(a.details.to))) actions.splice(i, 1);
     }
     actions.push({ type: "supply", text: `It opened in its own Uniswap v4 pool, with no bonding curve.`, token: l.token });
-    for (const t of v4Trades(logs, chain.poolManager, wrapped, { skip: PLUMBING_V3 })) {
+    for (const t of v4Trades(logs, chain.poolManager, wrapped, { skip: PLUMBING_V3, pools })) {
       if (t.kind === "sell" || t.got.asset !== l.token || !t.trader) continue;
       actions.push({
         type: "buy",
@@ -357,18 +411,21 @@ async function explain(tx, receipt, chain = CHAINS.robinhood) {
   if (!swapped && !actions.some((a) => a.type === "launch")) {
     const tradedTokens = new Set();
     let sentSaid = false; // a grouped buy names who sent the transaction once
-    for (const t of v4Trades(logs, chain.poolManager, wrapped).flatMap((x) => perWallet(x, logs, chain.poolManager))) {
+    const trades = v4Trades(logs, chain.poolManager, wrapped, { pools }).flatMap((x) => perWallet(x, logs, chain.poolManager));
+    const several = inSeveralPools(trades);
+    for (const t of trades) {
       if (t.rest) {
         const [what, forWhat] = t.kind === "buy" ? [t.got, t.gave] : [t.gave, t.got];
         actions.push({ type: t.kind, text: `${cap(sideText(what))} more ${t.kind === "buy" ? "was bought" : "was sold"} for ${sideText(forWhat)} in the same pool, by a wallet this transaction doesn't show.`, token: what.asset, details: { venue: "uniswap-v4", pool: t.pool, trader: null, sentBy: sender, gave: sideOut(t.gave), got: sideOut(t.got) } });
         continue;
       }
-      const who = t.trader ?? sender;
+      const who = (t.kind === "swap" && !t.split ? swapperOf(logs, t, chain.poolManager, sender) : t.trader) ?? sender;
       const [first, second] = t.kind === "buy" ? [t.got, t.gave] : [t.gave, t.got];
       const token = first.asset === "eth" || first.asset === "unknown" ? null : first.asset;
       const details = { venue: "uniswap-v4", pool: t.pool, trader: who, sentBy: sender, gave: sideOut(t.gave), got: sideOut(t.got) };
       // Said from the trader's side: what they ended up with, or parted with. The pool's own figure follows when it differs.
-      const theirs = token && t.traderAmount !== null && t.traderAmount !== first.amount ? { asset: token, amount: t.traderAmount } : first;
+      // Not for a token that went through several pools: what they parted with is then the sum of them, not this one's.
+      const theirs = t.kind !== "swap" && token && !several.has(token) && t.traderAmount !== null && t.traderAmount !== first.amount ? { asset: token, amount: t.traderAmount } : first;
       if (theirs !== first) {
         details.poolAmount = sideAmount(first);
         details[t.kind === "buy" ? "got" : "gave"] = sideOut(theirs);

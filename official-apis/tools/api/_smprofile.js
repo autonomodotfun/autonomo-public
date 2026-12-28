@@ -70,6 +70,19 @@ export async function tokenFacts(tokens) {
   return out;
 }
 
+/** What the wallet holds of each of these tokens now: Map(token -> raw), without those that couldn't be read. */
+async function balancesNow(wallet, tokens) {
+  const out = new Map();
+  if (!tokens.length) return out;
+  try {
+    const got = await multicall(tokens.map((t) => ({ target: t, fn: "balanceOf", args: [wallet] })), smClient());
+    tokens.forEach((t, i) => { if (got[i] !== null && got[i] !== undefined) out.set(t, BigInt(got[i])); });
+  } catch {
+    // Without them the answer still goes out, saying null.
+  }
+  return out;
+}
+
 /** Where the index stands: { since, to } in seconds, with the stretch whose launches have been read (`launches`, null
  * until the first has been), or null before its first run. */
 export async function indexState(db) {
@@ -117,7 +130,7 @@ export function staleAnswer(state, now) {
  * The profile of `wallet` at `now` (ms). Returns { status, body }: 200 with the profile, or 503 when the index hasn't
  * run yet or is more than STALE_SECONDS behind. `sort` is one of SORTS. `kindOf` and `facts` read the chain (stood in for by tests).
  */
-export async function traderProfile(db, wallet, { now = Date.now(), sort = "recent", kindOf = kindFromChain, facts = tokenFacts } = {}) {
+export async function traderProfile(db, wallet, { now = Date.now(), sort = "recent", kindOf = kindFromChain, facts = tokenFacts, balances = balancesNow } = {}) {
   const w = low(wallet);
   const state = await indexState(db);
   const stale = staleAnswer(state, now);
@@ -167,7 +180,7 @@ export async function traderProfile(db, wallet, { now = Date.now(), sort = "rece
   // The tokens it traded first, then the newest launches.
   const exemptShown = [...exemptRows].sort((a, b) => Number(b.traded) - Number(a.traded) || Number(b.time) - Number(a.time)).slice(0, MAX_EXEMPTIONS);
   const tokens = [...new Set([...positionRows.map((p) => p.token), ...tradeRows.map((t) => t.token), ...exemptShown.map((x) => x.token)])];
-  const meta = await facts(tokens);
+  const [meta, holdsNow] = await Promise.all([facts(tokens), balances(w, positionRows.map((p) => p.token))]);
   const symbol = (t) => meta.get(t)?.symbol ?? null;
   const decimals = (t) => meta.get(t)?.decimals ?? null;
 
@@ -217,6 +230,10 @@ export async function traderProfile(db, wallet, { now = Date.now(), sort = "rece
       realized_usd: usd(p.realized_usd),
       realized_eth: eth(p.realized_eth),
       held_tokens: amount(p.open_tokens, decimals(p.token)),
+      // held_tokens is what its trades leave it with. A sale the index has no trader for, or tokens sent away, aren't in it, so the
+      // balance itself is beside it (null when it couldn't be read).
+      balance_now: holdsNow.has(p.token) ? amount(holdsNow.get(p.token), decimals(p.token)) : null,
+      still_holds: holdsNow.has(p.token) ? holdsNow.get(p.token) > 0n : null,
       held_cost_usd: usd(p.open_cost_usd),
       sold_unbought_tokens: amount(p.sold_unbought_tokens, decimals(p.token)),
       first_buy: iso(p.first_buy_time),
@@ -256,6 +273,7 @@ export async function traderProfile(db, wallet, { now = Date.now(), sort = "rece
         ? ["Dollar and ETH amounts from before Dec 23, 2026 can be far too high here: in some trades another token was counted as ETH. We are reading those trades again to correct them, and this note goes away once that is done."]
         : []),
       `Covers ${iso(from).slice(0, 10)} on: the index starts on the day it was switched on and keeps at most ${WINDOW_DAYS} days of stats. Single trades are kept 7 days.`,
+      "held_tokens comes from the trades that were read; balance_now is the wallet's balance on the chain. When they differ, trust balance_now.",
       "Gains count only tokens the index saw this wallet buy. Tokens that arrived another way, or were bought before indexed_since or on an exchange that isn't read, add nothing (sold_unbought_tokens).",
       readsNote(state),
       ...(unpriced ? [unpricedNote(unpriced, "in the last 7 days")] : []),

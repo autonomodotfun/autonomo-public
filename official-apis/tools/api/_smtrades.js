@@ -226,6 +226,22 @@ function splitSwaps(row, logs, net, passOver, accounts, manager = POOL_MANAGER) 
     const [same, sent] = [parts.filter((p) => p.tokenAmount === amount), moves.filter((m) => m.value === amount)];
     if (same.length === sent.length) same.forEach((p, i) => (p.wallet = sent[i].wallet));
   }
+  // A pool's hook can keep a part of each buy (the launchpad's keeps 3%), so no wallet is sent the swap's exact amount. What the
+  // swap paid out is then the token's transfers from the pool between it and the next one: when they add up to exactly its
+  // amount, it is the buy of the one wallet that got and kept at least 90% of it.
+  if (buy) {
+    const source = row.venue === "v4" ? manager : row.pool;
+    parts.forEach((p) => {
+      if (p.wallet) return;
+      const next = Math.min(...parts.map((o) => o.index).filter((i) => i > p.index), Infinity);
+      const legs = logs
+        .filter((l) => l.topics?.[0] === TRANSFER && l.topics.length === 3 && low(l.address) === row.token && addr(l.topics[1]) === source && Number(l.logIndex) > p.index && Number(l.logIndex) < next)
+        .map((l) => ({ wallet: addr(l.topics[2]), value: BigInt(l.data === "0x" ? 0 : l.data) }));
+      if (total(legs.map((x) => x.value)) !== p.tokenAmount) return;
+      const main = legs.find((x) => share(x.value, p.tokenAmount) >= MIN_SHARE && moves.some((m) => m.wallet === x.wallet && m.value === x.value));
+      if (main) p.wallet = main.wallet;
+    });
+  }
   const byWallet = Map.groupBy(parts, (p) => p.wallet);
   const found = [...byWallet.keys()].filter(Boolean);
   // A row that has a trader keeps it, unless its swaps show there were several.
@@ -241,16 +257,22 @@ function splitSwaps(row, logs, net, passOver, accounts, manager = POOL_MANAGER) 
  * it gave one wallet a whole buy that three had made together. What fits none of them comes last, with `trader` null and `rest` true.
  */
 export function perWallet(trade, logs, manager = POOL_MANAGER) {
-  const buy = trade.kind === "buy";
+  const buy = trade.kind !== "sell"; // a token-for-token swap is split as a buy of what was got
   const [mine, paid] = buy ? [trade.got, trade.gave] : [trade.gave, trade.got];
-  if (trade.kind === "swap" || !/^0x/.test(mine.asset)) return [trade];
+  if (!/^0x/.test(mine.asset)) return [trade];
   const pm = low(manager);
-  const row = { venue: "v4", pool: low(trade.pool), side: trade.kind, token: mine.asset, tokenAmount: mine.amount, quoteAmount: paid.amount, wallet: trade.trader };
+  const row = { venue: "v4", pool: low(trade.pool), side: buy ? "buy" : "sell", token: mine.asset, tokenAmount: mine.amount, quoteAmount: paid.amount, wallet: trade.kind === "swap" ? null : trade.trader };
   const rows = splitSwaps(row, logs, netFlows(logs), new Set([...ROUTERS, pm, ...poolsHere(logs)]), [], pm);
-  if (rows.length < 2) return [trade];
+  if (rows.length < 2 || (trade.kind === "swap" && rows.some((r) => !r.wallet))) return [trade];
+  // What the wallet itself was left with, when a hook kept a little of what the pool paid out.
+  const kept = (r) => {
+    const own = netFlows(logs).get(r.token)?.get(r.wallet) ?? 0n;
+    const change = buy ? own : -own;
+    return change < r.tokenAmount && share(change, r.tokenAmount) >= MIN_SHARE ? change : r.tokenAmount;
+  };
   const sides = (r) => { const [t, q] = [{ ...mine, amount: r.tokenAmount }, { ...paid, amount: r.quoteAmount }]; return buy ? { gave: q, got: t } : { gave: t, got: q }; };
   return rows
-    .map((r) => ({ ...trade, ...sides(r), trader: r.wallet, traderAmount: r.wallet ? r.tokenAmount : null, kept: [], ...(r.wallet ? {} : { rest: true }) }))
+    .map((r) => ({ ...trade, ...sides(r), trader: r.wallet, traderAmount: r.wallet ? kept(r) : null, kept: [], split: true, ...(r.wallet ? {} : { rest: true }) }))
     .sort((a, b) => Number(Boolean(a.rest)) - Number(Boolean(b.rest)));
 }
 

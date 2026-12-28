@@ -5,6 +5,34 @@ repo gets a copy of each release.
 
 ## December 28, 2026
 
+- **Insider Check finds more.** It now says when five or more wallets sent their tokens to one wallet. That points to
+  one owner, but doesn't prove it's the launcher, so it counts as "possible". It also counts every token the same
+  creator launched, and what was bought for exempted wallets inside the launch itself.
+- **Holders & Bundles links wallets that were funded together.** Three or more top holders whose first ETH came in the
+  same transaction are now a group, even when a service sent it. On Base, the first 15 seconds now start when trading
+  starts, not when the token was made.
+- **Risk Checker looks at what the creator gave away.** When the wallets a creator sent tokens to still hold a large
+  part of the supply, the score goes up. So does a token that had buyers and that nobody holds anymore. More tokens
+  now score high, and Safe Swap doesn't let you buy those.
+- **Dev Wallet Tracker sees sales made through a router.** They were shown as tokens sent away. Creator fees are now
+  counted from this token's launch on, not from the creator's earlier ones.
+- **Tokens paired with a Stock Token have a price.** That goes for Token Lookup, New Launches, Wallet Portfolio and
+  Risk Checker, which use the share's price.
+- **Tx Explainer names the right token.** A token that went straight from one pool into another was read as ETH, which
+  could make an amount far too high. When a token is sold in several pools, each line now shows that pool's amount.
+- **Wallet Portfolio reads more on Base.** It prices up to 600 tokens instead of 150, so a large holding isn't missed
+  in a wallet full of airdrops. When something couldn't be read, it says so. On Robinhood Chain, prices are more up to
+  date.
+- **Trader Profile shows what a wallet holds now.** Each position has the balance on the chain (`balance_now`,
+  `still_holds`) next to what its trades add up to.
+- **A nearly empty pool no longer sets the price.** A pool with less than $100 in it could come before the launch pool
+  in Pool Depth, Token Compare and Trade Check. Trade Check also tries pools that run outside code last, unless it's
+  the token's main pool.
+- **Safe Swap says more.** A Stock Token whose share price is old now gets "caution" for that alone. You're also told
+  when the price impact isn't known, when your slippage was lowered to the maximum, and when the creator launched 10
+  or more other tokens.
+- **New tokens are checked more often.** In a token's first hour, Holders & Bundles, Risk Checker and Dev Wallet
+  Tracker read it again after 30 seconds, not after 5 or 10 minutes.
 - **"List your API" is as wide as the site's header.** On a computer its three panels ran on to the right edge of the
   screen. They now start under the logo and end under the last button, so the page sits in the middle.
 - **Pages no longer get stuck while loading.** If a page's data never arrives after you click a link, the site now loads

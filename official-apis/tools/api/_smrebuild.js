@@ -21,10 +21,11 @@ import { ensureSmSchema, getSmState, setSmState, smLock, smUnlock, writeRounds }
 
 /** The tables a rebuild has of its own. The state is one too, but only STATE_KEYS of it go over. */
 const TABLES = ["sm_trades", "sm_positions", "sm_daily", "sm_token_hourly", "sm_stocks"];
-const STATE_KEYS = ["cursor", "start_block", "indexed_since", "indexed_to", "stocks_since", "exchanges_since", "span", "trying"];
-/** What the rebuild works out, as a number: when it differs from the one it was begun with, it begins again. 2: buyers who
- * share a transaction each get their own trade (Dec 27, 2026). */
-export const EDITION = "2";
+const STATE_KEYS = ["cursor", "start_block", "indexed_since", "indexed_to", "stocks_since", "exchanges_since", "span", "trying", "edition"];
+/** What the rebuild works out, as a number: when it differs from the one it was begun with, it begins again,
+ * also after it has taken the live index's place. 2: buyers who
+ * share a transaction each get their own trade (Dec 27, 2026). 3: also when the pool's hook keeps a part of each buy. */
+export const EDITION = "3";
 /** The live index's delay (seconds) from which the rebuild waits: both read the same node. */
 const LIVE_BEHIND = 300;
 /** How far behind (seconds) the rebuild may be to take the live one's place: a minute's reading or so. */
@@ -135,13 +136,15 @@ export async function takeOver(db, now) {
 export async function runRebuild(db, { budgetMs = 265_000, now = Date.now(), run = runSmIndex, tools, wait = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
   const started = Date.now();
   await ensureSmSchema(db);
-  const [rebuilt, stopped, liveTo] = await Promise.all([getSmState(db, "rebuilt_at"), getSmState(db, "rebuild_stopped"), getSmState(db, "indexed_to")]);
-  if (rebuilt !== null) return { skipped: "Rebuilt already." };
+  const [rebuilt, edition, stopped, liveTo] = await Promise.all([getSmState(db, "rebuilt_at"), getSmState(db, "edition"), getSmState(db, "rebuild_stopped"), getSmState(db, "indexed_to")]);
+  if (rebuilt !== null && edition === EDITION) return { skipped: "Rebuilt already." };
+  // Rebuilt, by an earlier edition. The tables kept from that time would stop this one at its last step, hours later.
+  if (rebuilt !== null && (await db.query(`select 1 from pg_class where relkind = 'r' and relnamespace = current_schema()::regnamespace and relname like 'smo\\_%'`)).length) return { skipped: "The tables kept from the last rebuild (smo_) are in the way: once they are dropped, it begins again." };
   if (stopped !== null) return { skipped: `Stopped: ${stopped}` };
   if (liveTo === null) return { skipped: "There is no index to rebuild yet." };
   if (now / 1000 - Number(liveTo) > LIVE_BEHIND) return { skipped: "The live index is behind: it goes first." };
   // A new database reads everything from its first block.
-  if ((await getSmState(db, "exchanges_since")) !== null) return { skipped: "Nothing to rebuild." };
+  if (rebuilt === null && (await getSmState(db, "exchanges_since")) !== null) return { skipped: "Nothing to rebuild." };
 
   const own = rebuildDb(db);
   await ensureSmSchema(own);

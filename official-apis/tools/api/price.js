@@ -11,11 +11,12 @@
 import { isAddress } from "viem";
 import {
   AUTONOMO, authorized, badChain, chainNotReady, chainReady, chainRequest, CHAINS, checkOnChain, erc20, ethUsd, EXPLORER, findLaunch,
-  launchPrice, QUOTES, rh, sendJson, tokenMeta, USDG, WETH,
+  launchPrice, QUOTES, rh, sendJson, tokenMeta, USDG, WETH, toEth,
 } from "./_lib.js";
 import { allPools, dayTotals, fetchPairs, QUOTE_DECIMALS } from "./_pools.js";
 import { dexPools } from "./_riskbase.js";
 import { readReferences } from "./_smstocks.js";
+import { stockQuotes } from "./_stockquote.js";
 import { stockTokens } from "./_stocks.js";
 
 const USDC_BASE = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";
@@ -61,6 +62,9 @@ async function price(token) {
     launchPrice(token, launch, latest),
     rh.readContract({ address: token, abi: erc20, functionName: "totalSupply" }),
   ]);
+  const stocks = last?.priceEth === null && last.ratio ? await stockQuotes([launch.quote]) : null;
+  const stock = stocks?.get(launch.quote) ?? null;
+  if (stock) last.priceEth = toEth(launch.quote, eth, stocks)(last.ratio) * 1e18;
   if (last && last.priceEth === null && !QUOTES[launch.quote]) {
     return { status: 404, body: { error: "no_price", message: `This token trades against another token (${launch.quote}), not ETH, WETH or USDG, so there's no dollar price to read.` } };
   }
@@ -78,6 +82,7 @@ async function price(token) {
       priceEth,
       marketCapUsd: (priceUsd * Number(supply)) / 10 ** meta.decimals,
       ethUsd: eth,
+      ...(stock ? { quote: { address: launch.quote, symbol: stock.symbol, usd: stock.usd } } : {}),
       lastTrade: { side: last.side, time: last.time, tx: last.tx },
       explorer: `${EXPLORER}/token/${token}`,
       venue: last.venue,

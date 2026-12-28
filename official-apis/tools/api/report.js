@@ -475,7 +475,7 @@ export function buildReport({ token, risk, holders, dev, site, siteUrl, page = n
     sameBlockBuys: (h.sameBlockBuyers ?? []).length,
     // The wallets the launch exempted from its anti-snipe tax beyond its own plumbing, and the ones that used it. Null
     // when there was no launch to read (Base, a token not launched on the launchpad) or its transaction couldn't be read.
-    exemptedAtLaunch: exempted ? { wallets: exempted.wallets.length, used: exempted.used, boughtPercent: exempted.boughtPercent, holdPercent: exempted.holdPercent } : null,
+    exemptedAtLaunch: exempted ? { wallets: exempted.wallets.length, used: exempted.used, boughtPercent: exempted.boughtPercent, ...(exempted.boughtInLaunchTxPercent ? { boughtInLaunchTxPercent: exempted.boughtInLaunchTxPercent } : {}), holdPercent: exempted.holdPercent } : null,
     flags: h.flags ?? [],
   };
   const devBlock = d && {
@@ -512,7 +512,7 @@ export function buildReport({ token, risk, holders, dev, site, siteUrl, page = n
     flags.push({
       level: held ? "block" : "caution",
       code: "launch_exempted_wallets",
-      message: `The launch exempted ${wallets} from its own anti-snipe tax: ${exempted.used === 1 ? "it" : "they"} bought ${pct(exempted.boughtPercent)} of the supply and still ${exempted.used === 1 ? "holds" : "hold"} ${pct(exempted.holdPercent)}${held ? ", which can still be sold into buyers who paid the tax" : ""}.`,
+      message: `The launch exempted ${wallets} from its own anti-snipe tax: ${exempted.used === 1 ? "it" : "they"} bought ${pct(exempted.boughtPercent + (exempted.boughtInLaunchTxPercent ?? 0))} of the supply and still ${exempted.used === 1 ? "holds" : "hold"} ${pct(exempted.holdPercent)}${held ? ", which can still be sold into buyers who paid the tax" : ""}.`,
     });
   }
   // The trading cost, judged as Safe Swap judges a quote's round trip: no way back out blocks, a heavy loss cautions.

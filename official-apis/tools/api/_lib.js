@@ -663,7 +663,9 @@ export const QUOTES = {
 };
 
 /** Turns a raw amount of a quote (wei, millionths of a USDG) into ETH: a function, or null for a quote with no price here. */
-export function toEth(quote, ethPrice) {
+export function toEth(quote, ethPrice, stocks = null) {
+  const stock = stocks?.get(quote); // { decimals, usd } of one of Robinhood's Stock Tokens (_stockquote.js)
+  if (stock && ethPrice > 0) return (raw) => ((Number(raw) / 10 ** stock.decimals) * stock.usd) / ethPrice;
   const q = QUOTES[quote];
   if (!q || (q.dollars && !(ethPrice > 0))) return null;
   return (raw) => Number(raw) / 10 ** q.decimals / (q.dollars ? ethPrice : 1);
@@ -738,6 +740,7 @@ export async function curvePrice(curve, latest, fromBlock = 0n, quote = NO_ADDRE
   const [block, ethPrice] = await Promise.all([rh.getBlock({ blockNumber: BigInt(last.blockNumber) }), ethPriceFor(quote)]);
   return {
     priceEth: tokens > 0n ? inEth(Number(eth) / Number(tokens), quote, ethPrice) : null,
+    ratio: tokens > 0n ? Number(eth) / Number(tokens) : null, // raw quote per raw token, for a quote priced elsewhere
     side: last.topics[0] === BUY ? "buy" : "sell",
     time: new Date(Number(block.timestamp) * 1000).toISOString(),
     tx: last.transactionHash,
@@ -782,6 +785,7 @@ export async function poolPrice(pool, latest) {
       const [block, ethPrice] = await Promise.all([rh.getBlock({ blockNumber: BigInt(last.blockNumber) }), ethPriceFor(pool.quote)]);
       return {
         priceEth: inEth(quotePerToken(sqrtPriceX96, pool.tokenIs0), pool.quote, ethPrice),
+        ratio: quotePerToken(sqrtPriceX96, pool.tokenIs0),
         side: signed(pool.tokenIs0 ? amount1 : amount0) < 0n ? "buy" : "sell", // the swapper paid the quote in
         time: new Date(Number(block.timestamp) * 1000).toISOString(),
         tx: last.transactionHash,

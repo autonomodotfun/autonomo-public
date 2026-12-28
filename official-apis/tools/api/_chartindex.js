@@ -65,6 +65,7 @@ const abi = parseAbi([
   "function decimals() view returns (uint8)",
   "function symbol() view returns (string)",
   "function totalSupply() view returns (uint256)",
+  "function balanceOf(address) view returns (uint256)",
   "struct Launch { address token; address curve; address deployer; address creatorFeeRecipient; address pairToken; uint256 graduationThreshold; uint24 poolFee; int24 tickSpacing; uint16 creatorTaxBps; bool buybackEnabled; uint8 phase; uint256 sweptQuote; uint256 sweptTokens; uint64 sweptAt; bool exists; }",
   "function getLaunchedToken(address token) view returns (Launch)",
   "function memeHook() view returns (address)",

@@ -12,7 +12,7 @@ import { USDG, WETH } from "../api/_lib.js";
 import { buyCalls, saleCalls, swapPlan, UNIVERSAL_ROUTER } from "../api/_orders.js";
 import { ETH } from "../api/_pools.js";
 import { PERMIT2 } from "../api/_preview.js";
-import { afterTax, better, buyChecks, DEADLINE_SEC, gasOf, homePool, kyberWay, leastOf, prepareBuy, prepareSale, runCalls, saleChecks, soldBack, transactionsOf, withoutStanding } from "../api/_tradecheck.js";
+import { afterTax, better, buyChecks, buyOrder, DEADLINE_SEC, gasOf, homePool, kyberWay, leastOf, prepareBuy, prepareSale, runCalls, saleChecks, soldBack, transactionsOf, withoutStanding } from "../api/_tradecheck.js";
 import { routerAbi as kyberAbi } from "../api/swap.js";
 import handler, { tradeAsked } from "../api/trade-check.js";
 
@@ -621,4 +621,15 @@ test("the route: GET only, the key first, and a bad question answered before any
   const call = async (req) => { const r = { headers: {} }; await handler({ headers: {}, ...req }, { setHeader: (k, v) => (r.headers[k] = v), status: (s) => ((r.status = s), { json: (b) => (r.body = b) }) }); return r; };
   assert.equal((await call({ method: "POST", query: {} })).status, 405);
   assert.deepEqual([(await call({ method: "GET", query: { side: "buy" } })).status, (await call({ method: "GET", query: { side: "buy" } })).body.error], [400, "bad_token"]);
+});
+
+test("a buy goes to a pool with an unknown hook last, and equal quotes keep the deepest pool first", () => {
+  const [main, plain, odd] = [{ id: "main", hook: HOOK, launchpad: true }, { id: "plain", hook: null }, { id: "odd", hook: HOOK }];
+  const order = (pools, outs, first = main) => buyOrder(pools, outs, first).map((x) => x.pool.id);
+  assert.deepEqual(order([main, odd], [5n, 5n]), ["main", "odd"]); // CARD, Dec 27, 2026: the same quote, and the odd one was picked
+  assert.deepEqual(order([main, odd], [5n, 6n]), ["main", "odd"]); // OFFORBIT: a better quote isn't worth unknown code
+  assert.deepEqual(order([main, plain], [5n, 6n]), ["plain", "main"]); // a pool without a hook still wins on price
+  assert.deepEqual(order([main, plain], [5n, 5n]), ["main", "plain"]);
+  assert.deepEqual(order([main, odd], [null, 5n]), ["odd"]); // still tried when nothing else quotes
+  assert.deepEqual(order([odd, plain], [6n, 5n], odd), ["odd", "plain"]); // a token whose main pool has its own hook
 });

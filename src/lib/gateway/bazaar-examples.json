@@ -260,7 +260,7 @@
       {
         "code": "creator_fees_claimed",
         "severity": "info",
-        "text": "The creator has claimed 18.1425 ETH in creator fees",
+        "text": "The creator has claimed 18.1425 ETH in creator fees since this launch, for all their tokens together",
         "evidence": [
           "0x18bc787b7b2133c6ab9fe064b31ad6bf20aa357b207fb30b2e0b032d43cc0343",
           "0xf0a41e8f3dbce5aaa65206fc26c12f5d3736ea7e89d681b7c2b2d5415d54a205"
@@ -501,7 +501,7 @@
     "sameBlockBuyers": [],
     "repeatSnipersChecked": true,
     "explorer": "https://robinhoodchain.blockscout.com/token/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96",
-    "note": "Read from public on-chain data. Covers the top 30 holders. Smart wallets (EIP-7702) count as wallets. Linked groups share a first funder, with exchanges and services left out: probable, never proven. Not financial advice.",
+    "note": "Read from public on-chain data. Covers the top 30 holders. Smart wallets (EIP-7702) count as wallets. Linked groups share a first funder, with exchanges and services left out, or got their first ETH in the same transaction: probable, never proven. Not financial advice.",
     "updatedAt": "2026-12-01T14:26:54.769Z"
   },
   "payment-check": {
@@ -1019,7 +1019,7 @@
         {
           "code": "creator_fees_claimed",
           "severity": "info",
-          "text": "The creator has claimed 18.1425 ETH in creator fees",
+          "text": "The creator has claimed 18.1425 ETH in creator fees since this launch, for all their tokens together",
           "evidence": [
             "0x18bc787b7b2133c6ab9fe064b31ad6bf20aa357b207fb30b2e0b032d43cc0343",
             "0xf0a41e8f3dbce5aaa65206fc26c12f5d3736ea7e89d681b7c2b2d5415d54a205"
@@ -1604,6 +1604,7 @@
       "bridges": [],
       "alsoBoughtTogether": []
     },
+    "gathered": [],
     "otherLaunches": [],
     "twins": null,
     "verdict": {
@@ -1615,7 +1616,7 @@
       "depth": "basic",
       "incomplete": []
     },
-    "note": "Read from the launch transaction and public history. 'proven' is kept for wallets the launch itself exempted and launches that exempted the same wallets; a shared address and a twin are 'probable'; a same-block bundle without exemption is only 'possible'. An exempted contract (a vault, a locker) is listed apart and proves nothing. Nothing found doesn't make a launch clean: an operator who funds every wallet through an exchange and exempts none leaves little to read without depth=full."
+    "note": "Read from the launch transaction and public history. 'proven' is kept for wallets the launch itself exempted and launches that exempted the same wallets; a shared address and a twin are 'probable'; a same-block bundle without exemption, and wallets that all send the token to one wallet, are only 'possible'. An exempted contract (a vault, a locker) is listed apart and proves nothing. Nothing found doesn't make a launch clean: an operator who funds every wallet through an exchange and exempts none leaves little to read without depth=full."
   },
   "trader-profile": {
     "wallet": "0x992fa058ee0285461c262491626ec9f2d897436e",
@@ -1658,6 +1659,8 @@
         "realized_usd": 89.74,
         "realized_eth": 0.065116,
         "held_tokens": "20409.113491601958993419",
+        "balance_now": "20409.113491601958993419",
+        "still_holds": true,
         "held_cost_usd": 1.1,
         "sold_unbought_tokens": "0",
         "first_buy": "2026-12-16T11:28:42.000Z",
@@ -1677,6 +1680,8 @@
         "realized_usd": 144.18,
         "realized_eth": 0.104622,
         "held_tokens": "15907.665777627245852266",
+        "balance_now": "15907.665777627245852266",
+        "still_holds": true,
         "held_cost_usd": 0.86,
         "sold_unbought_tokens": "0",
         "first_buy": "2026-12-16T11:20:03.000Z",
@@ -1696,6 +1701,8 @@
         "realized_usd": 0,
         "realized_eth": 0,
         "held_tokens": "1683814.013269246906637111",
+        "balance_now": "1866096.472945808130354676",
+        "still_holds": true,
         "held_cost_usd": 122.11,
         "sold_unbought_tokens": "0",
         "first_buy": "2026-12-16T11:11:29.000Z",
@@ -1758,6 +1765,7 @@
     "labels": [],
     "notes": [
       "Covers 2026-12-16 on: the index starts on the day it was switched on and keeps at most 30 days of stats. Single trades are kept 7 days.",
+      "held_tokens comes from the trades that were read; balance_now is the wallet's balance on the chain. When they differ, trust balance_now.",
       "Gains count only tokens the index saw this wallet buy. Tokens that arrived another way, or were bought before indexed_since, add nothing (sold_unbought_tokens).",
       "launch_insider is the only label so far. Smart money, whale, early buyer and others come later, once they have been checked."
     ]

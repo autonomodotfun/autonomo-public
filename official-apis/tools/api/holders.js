@@ -54,6 +54,10 @@ const SELLERS_CHECKED = 12; // biggest early recipients checked for being a pool
 const EXEMPT_BALANCES = 40; // exempted wallets whose current balance is read
 
 const CACHE_MS = 10 * 60_000;
+// Each server keeps its own answers, and Trade Check, Safe Swap and Token Report read them through here. In a launch's first hour ten minutes
+// is another token: on Dec 27, 2026 RushWorld had 9 holders in Trade Check, 31 here, 75 in Safe Swap and 101 in Risk Checker within a minute.
+const YOUNG_CACHE_MS = 30_000;
+const cacheMs = (hit) => (hit.at - (hit.startedAt ?? 0) < 3_600_000 ? YOUNG_CACHE_MS : CACHE_MS);
 const cache = new Map(); // token -> { at, status, body }
 const firstTransferAt = new Map(); // token -> time of its first transfer, which never changes
 
@@ -321,11 +325,44 @@ async function checkRobinhood(token, basic) {
   });
 }
 
+const OPENING_SECONDS = 86_400; // how long after the mint trading may start and still be looked for
+const OPENING_STEPS = 12;
+const OPENING_MS = 6_000; // past this the window opens at the mint, as it did before
+
+/**
+ * The block a token's trading started in: that of its mint for a launcher's token, later when whoever made it opened the pool
+ * themselves (BRETT was minted at 06:47:51 and first bought at 07:02:27, so a window that opens at the mint finds no sniper). The
+ * first transfer out of a contract that isn't the mint is the first buy. The mint's block when none is found in a day.
+ */
+export async function openingOf(token, origin, chain) {
+  if (origin.launch) return origin.block; // a launcher opens the pool in the launch itself
+  const until = Date.now() + OPENING_MS;
+  const paid = new Map(); // address -> is it a pool of this token
+  const isSeller = async (a) => {
+    if (a === ZERO || a === origin.sender) return false;
+    if (a === chain.poolManager || a === origin.mintedTo) return a === chain.poolManager || (await addressKinds([a], chain)).get(a)?.kind === "contract";
+    if (!paid.has(a)) paid.set(a, isPoolOf(a, token, chain.client).catch(() => false));
+    return paid.get(a);
+  };
+  const last = await blockPast(origin.block, origin.time ?? Number((await chain.client.getBlock({ blockNumber: origin.block })).timestamp), OPENING_SECONDS, origin.latest, chain);
+  let [from, width] = [origin.block, 200n];
+  for (let i = 0; i < OPENING_STEPS && from <= last && Date.now() < until; i++) {
+    const to = from + width < last ? from + width : last;
+    for (const t of (await logsBetween({ address: token, topics: [TRANSFER] }, from, to, chain)).map(transferRow)) {
+      if (Date.now() > until) return origin.block;
+      if (t.hash !== origin.tx && (await isSeller(t.from))) return BigInt(t.blockNumber);
+    }
+    [from, width] = [to + 1n, width * 2n];
+  }
+  return origin.block;
+}
+
 /** A token's transfers in the snipe window, from the chain. Blocks go by their time, since Base's pace has changed. */
 export async function firstSeconds(token, origin, chain) {
-  const time = origin.time ?? Number((await chain.client.getBlock({ blockNumber: origin.block })).timestamp);
-  const end = await blockPast(origin.block, time, SNIPE_SECONDS, origin.latest, chain);
-  const rows = (await logsBetween({ address: token, topics: [TRANSFER] }, origin.block, end, chain)).map(transferRow);
+  const start = await openingOf(token, origin, chain);
+  const time = (start === origin.block && origin.time) || Number((await chain.client.getBlock({ blockNumber: start })).timestamp);
+  const end = await blockPast(start, time, SNIPE_SECONDS, origin.latest, chain);
+  const rows = (await logsBetween({ address: token, topics: [TRANSFER] }, start, end, chain)).map(transferRow);
   return rows.filter((t) => Number(t.timeStamp) <= time + SNIPE_SECONDS);
 }
 
@@ -409,25 +446,63 @@ export function exemptionsOf(facts, kinds, early, { venues, balances = new Map()
   const wallets = beyond.filter((a) => isWalletKind(kinds.get(a)?.kind));
   const set = new Set(wallets);
   const bought = new Map();
+  // Bought for them inside the launch transaction itself: told apart, and never left out (TrumpIRA, Dec 27, 2026: "bought 0.0%", with 16%
+  // of the supply bought for three wallets in it).
+  const inLaunch = new Map();
   for (const e of early) {
     const to = low(e.to);
-    if (set.has(to) && venues.has(low(e.from)) && low(e.hash) !== low(facts.tx)) bought.set(to, (bought.get(to) ?? 0n) + BigInt(e.value || 0));
+    if (!set.has(to) || !venues.has(low(e.from))) continue;
+    const at = low(e.hash) === low(facts.tx) ? inLaunch : bought;
+    at.set(to, (at.get(to) ?? 0n) + BigInt(e.value || 0));
   }
   const rows = wallets.map((address) => {
     const held = balances.get(address);
-    return { address, kind: kinds.get(address).kind, boughtPercent: pct(bought.get(address) ?? 0n), holdsPercent: held === null || held === undefined ? null : pct(held) };
+    return { address, kind: kinds.get(address).kind, boughtPercent: pct(bought.get(address) ?? 0n), ...(inLaunch.has(address) ? { boughtInLaunchTxPercent: pct(inLaunch.get(address)) } : {}), holdsPercent: held === null || held === undefined ? null : pct(held) };
   });
   return {
     wallets: rows,
     contracts: beyond.filter((a) => kinds.get(a) && !isWalletKind(kinds.get(a).kind)),
     unread: beyond.filter((a) => !kinds.get(a)),
     boughtPercent: Number(rows.reduce((s, r) => s + r.boughtPercent, 0).toFixed(4)),
+    boughtInLaunchTxPercent: Number(rows.reduce((s, r) => s + (r.boughtInLaunchTxPercent ?? 0), 0).toFixed(4)),
     holdPercent: Number(rows.reduce((s, r) => s + (r.holdsPercent ?? 0), 0).toFixed(4)),
     // Wallets that bought or still hold: an exemption that was used.
     used: rows.filter((r) => r.boughtPercent > 0 || r.holdsPercent > 0).length,
     undecodedLogs: facts.undecodedLogs,
     launchTx: facts.tx,
   };
+}
+
+/** How many holders one transaction must have funded before they're taken for one owner's, when a service or a shared contract sent it. */
+export const FUNDED_TOGETHER = 3;
+
+/**
+ * Top holders that are probably one owner's: those a same wallet funded first, and those whose first ETH came in the very same transaction,
+ * whoever sent it. A service pays thousands of wallets, but not three of a token's top holders at once: on Dec 27, 2026 27 of RushWorld's
+ * top holders, with 35% of the supply, had got 0.00052 ETH each in two transactions of one contract. It was taken for a service and left
+ * out, "nothing linked" was said, and seven minutes later 67 wallets sent their tokens to one address, which emptied the pool.
+ * `wallets` are { address, percent, funding }, `byFunder` those of each funder that isn't a service. Pure.
+ */
+export function linkedOf(wallets, { service = new Map(), byFunder = new Map(), dev = null } = {}) {
+  const sum = (list) => list.reduce((s, r) => s + r.percent, 0);
+  const byTx = new Map();
+  for (const r of wallets) if (r.funding?.tx && service.get(r.funding.funder)) byTx.set(r.funding.tx, [...(byTx.get(r.funding.tx) ?? []), r]);
+  const group = (funder, list, extra = {}) => {
+    const times = list.map((r) => r.funding.at);
+    return {
+      funder,
+      funderIsCreator: funder === dev,
+      ...extra,
+      wallets: list.map((r) => ({ address: r.address, percent: r.percent, fundedEth: r.funding.eth, fundedAt: r.funding.time, tx: r.funding.tx })),
+      percent: sum(list),
+      fundedWithinADay: Math.max(...times) - Math.min(...times) <= 86_400,
+      confidence: "probable",
+    };
+  };
+  return [
+    ...[...byFunder].filter(([, list]) => list.length > 1).map(([funder, list]) => group(funder, list)),
+    ...[...byTx].filter(([, list]) => list.length >= FUNDED_TOGETHER).map(([tx, list]) => group(list[0].funding.funder, list, { sameTransaction: tx })),
+  ].sort((a, b) => b.percent - a.percent);
 }
 
 /** The report from what was read, the same on both chains. */
@@ -482,20 +557,7 @@ async function report({ chain, token, basic = false, started, meta, supply, dev,
     r.funding.funderIsService = service.get(f);
     if (!service.get(f)) byFunder.set(f, [...(byFunder.get(f) ?? []), r]);
   }
-  const linkedGroups = [...byFunder]
-    .filter(([, list]) => list.length > 1)
-    .map(([funder, list]) => {
-      const times = list.map((r) => r.funding.at);
-      return {
-        funder,
-        funderIsCreator: funder === dev,
-        wallets: list.map((r) => ({ address: r.address, percent: r.percent, fundedEth: r.funding.eth, fundedAt: r.funding.time, tx: r.funding.tx })),
-        percent: sum(list),
-        fundedWithinADay: Math.max(...times) - Math.min(...times) <= 86_400,
-        confidence: "probable",
-      };
-    })
-    .sort((a, b) => b.percent - a.percent);
+  const linkedGroups = linkedOf(wallets, { service, byFunder, dev });
   const fundedByCreator = dev ? wallets.filter((r) => r.funding?.funder === dev && r.address !== dev) : [];
   for (const r of wallets) if (r.funding) delete r.funding.at;
   return { linkedGroups, fundedByCreator, service };
@@ -573,13 +635,13 @@ async function report({ chain, token, basic = false, started, meta, supply, dev,
   const n = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
   if (launchExemptions?.used) {
     const x = launchExemptions;
-    flag("warn", "launch_exempted_wallets", `The launch exempted ${n(x.wallets.length, "wallet")} from the anti-snipe tax beyond its own plumbing; they bought ${x.boughtPercent.toFixed(1)}% of the supply and hold ${x.holdPercent.toFixed(1)}%`, { strength: "proven" });
+    flag("warn", "launch_exempted_wallets", `The launch exempted ${n(x.wallets.length, "wallet")} from the anti-snipe tax beyond its own plumbing; they bought ${(x.boughtPercent + x.boughtInLaunchTxPercent).toFixed(1)}% of the supply${x.boughtInLaunchTxPercent > 0 ? ` (${x.boughtInLaunchTxPercent.toFixed(1)}% inside the launch transaction)` : ""} and hold ${x.holdPercent.toFixed(1)}%`, { strength: "proven" });
   }
   if (snipers.boughtPercent >= 10) {
     flag("warn", "snipers", `${n(snipers.count, "wallet")} bought ${snipers.boughtPercent.toFixed(1)}% of the supply in the first ${SNIPE_SECONDS} seconds and still hold ${snipers.stillHoldPercent.toFixed(1)}%`);
   }
   if (linkedGroups.length) {
-    flag("warn", "linked_wallets", `${n(linkedGroups.length, "group")} of top holders share a first funder and hold ${summary.linkedGroupsPercent.toFixed(1)}% together: probably one owner, not proven`, { strength: "probable" });
+    flag("warn", "linked_wallets", `${n(linkedGroups.length, "group")} of top holders share a first funder, or were funded in one same transaction, and hold ${summary.linkedGroupsPercent.toFixed(1)}% together: probably one owner, not proven`, { strength: "probable" });
   }
   if (fundedByCreator.length) {
     flag("warn", "funded_by_creator", `${n(fundedByCreator.length, "top holder")} got their first ETH from the creator's wallet and hold ${sum(fundedByCreator).toFixed(1)}%`, { strength: "proven" });
@@ -602,6 +664,7 @@ async function report({ chain, token, basic = false, started, meta, supply, dev,
 
   return {
     status: 200,
+    startedAt: early.length ? Number(early[0].timeStamp) * 1000 : 0, // the token's first transfer, for how long this may be kept
     body: {
       ...(chain === CHAINS.robinhood ? {} : { chain: chain.key, holdersFrom }),
       token: { address: token, name: meta.name, symbol: meta.symbol, holders: holdersCount },
@@ -618,7 +681,7 @@ async function report({ chain, token, basic = false, started, meta, supply, dev,
       // Robinhood Chain's launchpad only: null on Base and for tokens launched elsewhere.
       launchExemptions,
       explorer: `${chain.explorer}/token/${token}`,
-      note: `Read from public on-chain data. Covers the top ${TOP} holders. Smart wallets (EIP-7702) count as wallets. Linked groups share a first funder, with exchanges and services left out: probable, never proven. Not financial advice.`,
+      note: `Read from public on-chain data. Covers the top ${TOP} holders. Smart wallets (EIP-7702) count as wallets. Linked groups share a first funder, with exchanges and services left out, or got their first ETH in the same transaction: probable, never proven. Not financial advice.`,
       updatedAt: new Date().toISOString(),
     },
   };
@@ -637,15 +700,16 @@ export default async function handler(req, res) {
   const basic = String(req.query.depth ?? "").trim().toLowerCase() === "basic";
   const key = asked.key(token);
   // A full answer serves a basic question too; a basic one never serves a full one.
-  const fresh = (k) => { const hit = cache.get(k); return hit && Date.now() - hit.at < CACHE_MS ? hit : null; };
+  const fresh = (k) => { const hit = cache.get(k); return hit && Date.now() - hit.at < cacheMs(hit) ? hit : null; };
   try {
     const hit = fresh(key) ?? (basic ? fresh(`${key}:basic`) : null);
     if (hit) return sendJson(res, hit.status, hit.body);
     // Left out, the chain is Robinhood Chain, or Base when the token is only there (src: _lib.js checkOnChain).
     const result = await checkOnChain(asked, token, { robinhood: (t) => checkRobinhood(t, basic), base: (t) => checkBase(t, basic) });
+    const { startedAt = 0, ...answer } = result;
     if (cache.size > 2000) cache.clear();
-    cache.set(basic ? `${key}:basic` : key, { at: Date.now(), ...result });
-    return sendJson(res, result.status, result.body);
+    cache.set(basic ? `${key}:basic` : key, { at: Date.now(), startedAt, ...answer });
+    return sendJson(res, answer.status, answer.body);
   } catch (e) {
     console.error(e.message);
     return sendJson(res, 502, { error: "upstream_error", message: "Couldn't read the chain data right now. Try again." });

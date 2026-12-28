@@ -553,7 +553,7 @@ function HoldersView({ check: c }: { check: HoldersCheck }) {
         <Fact label="Same-block buys" value={count(c.sameBlockBuys)} />
         {c.repeatSnipers !== null && <Fact label="Repeat snipers" value={count(c.repeatSnipers)} />}
       </dl>
-      <p className="mt-3 text-base text-muted">Shares are of total supply, across the top 30 holders. Linked wallets share a first funder: probable, never proven.</p>
+      <p className="mt-3 text-base text-muted">Shares are of total supply, across the top 30 holders. Linked wallets share a first funder, or were funded in the same transaction: probable, never proven.</p>
       {c.explorer && (
         <a href={c.explorer} target="_blank" rel="noreferrer" className="mt-2 inline-block text-base text-muted underline hover:text-ink">
           Holders on Blockscout

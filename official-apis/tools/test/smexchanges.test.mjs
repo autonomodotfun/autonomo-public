@@ -196,6 +196,24 @@ test("a rebuild that lost rows never takes the live index's place, and one never
   assert.match((await runRebuild(behind, { now: NOW + 3_600_000, run: () => assert.fail("waits"), tools })).skipped, /live index is behind/);
 });
 
+test("rebuilt by an earlier edition: it begins again once the kept tables are dropped, and the live index answers meanwhile", async () => {
+  const db = await live();
+  assert.equal((await runRebuild(db, { now: NOW, run: runs([trade()]), tools })).rebuilt, true);
+  // As the rebuild of Dec 27, 2026 leaves it: done, and no edition kept.
+  await db.query("delete from sm_state where name = 'edition'");
+  await db.query("update smr_state set value = '2' where name = 'edition'");
+  resetSmSchemaFlag(); // the new version starts as a new instance
+  assert.match((await runRebuild(db, { now: NOW, run: () => assert.fail("in the way"), tools })).skipped, /smo_/);
+  await db.query("drop table smo_trades, smo_positions, smo_daily, smo_token_hourly, smo_stocks, smo_state");
+  assert.equal((await runRebuild(db, { now: NOW, run: async () => ({ behindSeconds: 90_000 }), tools })).rebuilt, undefined);
+  assert.deepEqual([await getSmState(rebuildDb(db), "cursor"), await getSmState(rebuildDb(db), "edition"), await getSmState(db, "exchanges_since")], ["999", EDITION, String(DAY)]);
+  assert.equal((await db.query("select * from sm_trades")).length, 1);
+  const did = await runRebuild(db, { now: NOW, run: runs([trade({ wallet: BOB }), trade({ wallet: ALICE })]), tools });
+  assert.equal(did.rebuilt, true);
+  assert.deepEqual([(await db.query("select * from sm_trades")).length, (await db.query("select * from smo_trades")).length, await getSmState(db, "edition")], [2, 1, EDITION]);
+  assert.deepEqual(await runRebuild(db, { now: NOW, run: () => assert.fail("done"), tools }), { skipped: "Rebuilt already." });
+});
+
 test("ETH's rounds are read back to the hour before the start, and what is too old to keep isn't written", async () => {
   const db = await live();
   await db.tx([writeRounds([{ t: 1, usd: 1 }])]);

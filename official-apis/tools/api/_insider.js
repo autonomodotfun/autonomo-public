@@ -19,12 +19,15 @@
 //
 // Everything here states what was read and the transactions behind it. "Proven" is kept for an exempted wallet that
 // bought, and for launches that exempted the same wallets. A shared collecting wallet and a twin are "probable".
-// Wallets buying in one block with no exemption, and an exempted wallet that never bought, are only "possible":
+// Wallets buying in one block with no exemption, wallets that all send the token to one wallet, and an exempted wallet that never
+// bought, are only "possible":
 // sniping bots land in one block too.
 
-import { blockscout, BOOK_LAUNCHER, CHAINS, contractName, FACTORY, FACTORY_V3, FEE_ESCROWS, hooksOf, isWalletKind, launchedFor, loadPonsSenders, PLUMBING_V3, PONS_SENDERS, poolMoves, registeredCreator, relayedFor } from "./_lib.js";
+import { blockscout, BOOK_LAUNCHER, CHAINS, contractName, FACTORY, FACTORY_V3, FEE_ESCROWS, hooksOf, inTime, isWalletKind, launchedFor, loadPonsSenders, PLUMBING_V3, PONS_SENDERS, poolMoves, registeredCreator, relayedFor } from "./_lib.js";
 
 export const BUNDLE_BLOCKS = 300; // blocks after the first transfer looked at for bundles
+const OWN_LISTED = 20; // of the creator's own launches, how many are named
+const OWN_MS = 25_000; // for finding them, beside the rest: the longest searches cover the launchpad's whole history
 export const BUNDLE_MIN = 3; // wallets buying in one block before it is called a bundle
 export const SERVICE_TXS = 5000; // an address busier than this is an exchange, a bridge or a bot
 export const SYNC_SECONDS = 180; // fee claims this close together count as made together
@@ -291,17 +294,40 @@ export function twinScore({ claimSync = 0, sweepSync = 0, sameResidual = false }
   return { points, veryProbable: points >= 8 && claimSync > 0 && (sweepSync > 0 || sameResidual) };
 }
 
+/** How many wallets must send the token to one wallet before it is told. */
+export const GATHERED_MIN = 5;
+
+/** Addresses that at least GATHERED_MIN others sent the token to: [{ address, senders, raw, firstAt, lastAt }], most senders first. */
+export function gatheredBy(transfers, skip = new Set()) {
+  const to = new Map();
+  for (const t of transfers) {
+    const [from, at] = [low(t.from), low(t.to)];
+    if (skip.has(from) || skip.has(at) || /^0x0{40}$/.test(from) || /^0x0{36}(0000|dead)$/.test(at) || !(big(t.value) > 0n)) continue;
+    const g = to.get(at) ?? { from: new Set(), raw: 0n, times: [] };
+    g.from.add(from);
+    g.raw += big(t.value);
+    g.times.push(Number(t.timeStamp));
+    to.set(at, g);
+  }
+  const iso = (s) => (Number.isFinite(s) ? new Date(s * 1000).toISOString() : null);
+  return [...to]
+    .filter(([, g]) => g.from.size >= GATHERED_MIN)
+    .map(([address, g]) => ({ address, senders: g.from.size, raw: g.raw, firstAt: iso(Math.min(...g.times)), lastAt: iso(Math.max(...g.times)) }))
+    .sort((a, b) => b.senders - a.senders)
+    .slice(0, 5);
+}
+
 /** What the reads add up to, in two answers: does the launcher control other wallets, and has it launched before. */
-export function verdictOf({ exemptedWallets = [], bundles = [], sinks = [], others = [], twins = [] }) {
+export function verdictOf({ exemptedWallets = [], bundles = [], sinks = [], others = [], twins = [], ownLaunches = [], gathered = [] }) {
   const reasons = [];
   const say = (code, strength, text, evidence = []) => reasons.push({ code, strength, text, evidence });
-  const active = exemptedWallets.filter((w) => w.boughtPercent > 0 || w.holdsPercent > 0);
+  const active = exemptedWallets.filter((w) => w.boughtPercent > 0 || w.boughtInLaunchTxPercent > 0 || w.holdsPercent > 0);
   const idle = exemptedWallets.filter((w) => !active.includes(w));
   if (active.length) {
     say(
       "exempted_wallets",
       "proven",
-      `The launch exempted ${active.length} wallet${active.length === 1 ? "" : "s"} from the anti-snipe tax beyond its own plumbing, and ${active.length === 1 ? "it" : "they"} bought ${active.reduce((t, w) => t + w.boughtPercent, 0).toFixed(2)}% of the supply. Whoever launched chose ${active.length === 1 ? "it" : "them"}.`,
+      `The launch exempted ${active.length} wallet${active.length === 1 ? "" : "s"} from the anti-snipe tax beyond its own plumbing, and ${active.length === 1 ? "it" : "they"} bought ${active.reduce((t, w) => t + w.boughtPercent + (w.boughtInLaunchTxPercent ?? 0), 0).toFixed(2)}% of the supply. Whoever launched chose ${active.length === 1 ? "it" : "them"}.`,
       active.map((w) => w.address),
     );
   }
@@ -314,6 +340,7 @@ export function verdictOf({ exemptedWallets = [], bundles = [], sinks = [], othe
   // among themselves only ties them to each other: one owner with several wallets, not shown to be the launcher.
   for (const x of sinks.filter((k) => k.insiders >= 1 && k.outsiders >= 1)) say("shared_cash_out", "probable", `The creator and ${x.outsiders} of the exempted or bundled wallets sent ETH to the same wallet (${x.eth.toFixed(4)} ETH in all).`, [x.address]);
   for (const x of sinks.filter((k) => !k.insiders && k.outsiders >= 2)) say("buyers_share_a_wallet", "possible", `${x.outsiders} of the early buyers sent ${x.eth.toFixed(4)} ETH to the same wallet: probably one owner, not shown to be the launcher.`, [x.address]);
+  for (const g of gathered) say("tokens_gathered", "possible", `${g.senders} wallets sent ${g.percent.toFixed(2)}% of the supply to one same wallet instead of selling it themselves: probably one owner, not shown to be the launcher.`, [g.address]);
   const rank = (list) => (list.some((r) => r.strength === "proven") ? "proven" : list.some((r) => r.strength === "probable") ? "probable" : list.length ? "possible" : "none_found");
   const control = rank(reasons);
 
@@ -321,7 +348,9 @@ export function verdictOf({ exemptedWallets = [], bundles = [], sinks = [], othe
   const sameExempt = others.filter((o) => o.sharedExempted?.length);
   const sameSink = others.filter((o) => !o.sharedExempted?.length && !o.sameCreator && o.via === "cash_out");
   const sameCreator = others.filter((o) => o.sameCreator);
-  if (sameCreator.length) say("launches_same_creator", "proven", `The creator launched ${sameCreator.length} other token${sameCreator.length === 1 ? "" : "s"} found here (the Dev Wallet Tracker lists them all).`, sameCreator.map((o) => o.token));
+  // The launchpads' own events name every token a creator launched: those found by following money are only some of them.
+  const same = [...new Set([...sameCreator.map((o) => o.token), ...ownLaunches])];
+  if (same.length) say("launches_same_creator", "proven", `The creator launched ${same.length} other token${same.length === 1 ? "" : "s"} (the Dev Wallet Tracker says how they ended).`, same.slice(0, OWN_LISTED));
   if (sameExempt.length) say("launches_same_exempted_wallets", "proven", `${sameExempt.length} other launch${sameExempt.length === 1 ? "" : "es"} exempted the same wallets.`, sameExempt.map((o) => o.token));
   if (sameSink.length) say("launches_same_cash_out", "probable", `${sameSink.length} other launch${sameSink.length === 1 ? "" : "es"} came from wallets that pay the same address.`, sameSink.map((o) => o.token));
   const wei = others.filter((o) => o.sameDevBuy && !o.sameCreator);
@@ -406,6 +435,9 @@ export async function insiderCheck(token_, { io, kindsOf, chain = CHAINS.robinho
   const supply = big(info?.total_supply);
   const pct = (raw) => (supply > 0n ? Number((big(raw) * 1_000_000n) / supply) / 10_000 : 0);
 
+  const reading = Promise.resolve(io.launchesBy?.(launch.creator) ?? []).then((l) => l && l.map((x) => low(x.token)).filter((t) => t !== token)).catch(() => null);
+  const owned = inTime(reading, Math.min(OWN_MS, deadline - Date.now()));
+
   // ---- 1. exemptions: wallets or contracts?
   const beyond = launch.beyond.map((e) => e.address);
   const kinds = beyond.length ? await kindsOf(beyond, chain) : new Map();
@@ -423,7 +455,24 @@ export async function insiderCheck(token_, { io, kindsOf, chain = CHAINS.robinho
   // An exempted wallet's buys count wherever they fall in what was read, not only in the first blocks.
   const venues = new Set([launch.curve, low(chain.poolManager)]);
   const exemptBought = new Map();
-  for (const t of transfers) if (venues.has(low(t.from)) && exemptedSet.has(low(t.to)) && low(t.hash) !== low(launch.tx)) exemptBought.set(low(t.to), (exemptBought.get(low(t.to)) ?? 0n) + big(t.value));
+  const boughtInLaunch = new Map(); // bought for them inside the launch transaction itself, told apart
+  for (const t of transfers) {
+    if (!venues.has(low(t.from)) || !exemptedSet.has(low(t.to))) continue;
+    const at = low(t.hash) === low(launch.tx) ? boughtInLaunch : exemptBought;
+    at.set(low(t.to), (at.get(low(t.to)) ?? 0n) + big(t.value));
+  }
+  // Wallets that sent the token to one same wallet, without a sale: on Dec 27, 2026 67 of RushWorld's buyers did within a minute, and that
+  // wallet sold it all. Contracts are left out: they are the routers everybody sells through. So are busy wallets: an exchange's is where
+  // strangers send a token too.
+  const toOne = gatheredBy(read, new Set([...venues, launch.creator, ...launch.people, ...PLUMBING_V3]));
+  const gathered = [];
+  if (toOne.length && !late("gathered")) {
+    const toKinds = await kindsOf(toOne.map((g) => g.address), chain).catch(() => null);
+    if (!toKinds) incomplete.push("gathered");
+    const wallets = toOne.filter((g) => isWalletKind(toKinds?.get(g.address)?.kind));
+    const busy = await Promise.all(wallets.map((g) => isBusy(io, g.address)));
+    wallets.forEach(({ raw, ...g }, i) => !busy[i] && gathered.push({ ...g, percent: pct(raw) }));
+  }
   let grouped = bundlesOf(buys, new Map(), { firstBlock, exempted: exemptedSet });
   const hashes = [...new Set(grouped.flatMap((g) => g.wallets.flatMap((w) => w.txs)))].slice(0, TX_READ);
   const details = new Map();
@@ -591,6 +640,7 @@ export async function insiderCheck(token_, { io, kindsOf, chain = CHAINS.robinho
     address: a,
     kind: kinds.get(a)?.kind ?? "wallet",
     boughtPercent: pct(exemptBought.get(a) ?? boughtBy.get(a) ?? 0n),
+    ...(boughtInLaunch.has(a) ? { boughtInLaunchTxPercent: pct(boughtInLaunch.get(a)) } : {}),
     holdsPercent: holds(a),
   }));
   const bundles = grouped.map((g) => ({
@@ -600,7 +650,10 @@ export async function insiderCheck(token_, { io, kindsOf, chain = CHAINS.robinho
     holdsPercent: g.wallets.every((w) => holds(w.address) === null) ? null : g.wallets.reduce((s, w) => s + (holds(w.address) ?? 0), 0),
   }));
   const otherLaunches = [...others.values()];
-  const verdict = verdictOf({ exemptedWallets, bundles, sinks, others: otherLaunches, twins: twins?.candidates ?? [] });
+  // Every other token this creator launched, from the launchpads' events. Said to be missing when it couldn't be read, never none.
+  const own = await owned;
+  if (own === null) incomplete.push("otherLaunches.creator");
+  const verdict = verdictOf({ exemptedWallets, bundles, sinks, others: otherLaunches, twins: twins?.candidates ?? [], ownLaunches: own ?? [], gathered });
 
   return {
     status: 200,
@@ -626,12 +679,13 @@ export async function insiderCheck(token_, { io, kindsOf, chain = CHAINS.robinho
       },
       bundles: { blocksRead: BUNDLE_BLOCKS, transfersRead: read.length, list: bundles },
       cashOut: { watched: watch, sinks, bridges, alsoBoughtTogether: boughtTogether },
+      gathered,
       otherLaunches,
       twins,
       verdict,
       checks: { depth: full ? "full" : "basic", incomplete },
       note:
-        "Read from the launch transaction and public history. 'proven' is kept for wallets the launch itself exempted and launches that exempted the same wallets; a shared address and a twin are 'probable'; a same-block bundle without exemption is only 'possible'. An exempted contract (a vault, a locker) is listed apart and proves nothing. Nothing found doesn't make a launch clean: an operator who funds every wallet through an exchange and exempts none leaves little to read without depth=full.",
+        "Read from the launch transaction and public history. 'proven' is kept for wallets the launch itself exempted and launches that exempted the same wallets; a shared address and a twin are 'probable'; a same-block bundle without exemption, and wallets that all send the token to one wallet, are only 'possible'. An exempted contract (a vault, a locker) is listed apart and proves nothing. Nothing found doesn't make a launch clean: an operator who funds every wallet through an exchange and exempts none leaves little to read without depth=full.",
     },
   };
 }

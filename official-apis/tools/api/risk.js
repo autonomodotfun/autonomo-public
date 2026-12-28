@@ -34,11 +34,12 @@ import {
 } from "./_lib.js";
 import { lockedAway, readLocks, TIME_LOCKS } from "./_locks.js";
 import { UNISWAP } from "./_pools.js";
-import { fetchPairs, poolsFrom } from "./_pools.js";
+import { allPools, fetchPairs } from "./_pools.js";
 import { checkBaseRisk } from "./_riskbase.js";
 import { checkContractRisk } from "./_riskcontract.js";
 import { liquidityFlag, meaningOf, NOTHING_FOUND } from "./_riskscore.js";
 import { copyOf } from "./_stockrules.js";
+import { stockQuotes } from "./_stockquote.js";
 import { stockTokens } from "./_stocks.js";
 
 const TRANSFER = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
@@ -127,6 +128,8 @@ const feedAbi = parseAbi(["function latestRoundData() view returns (uint80,int25
 // Five minutes, so a check that finished after a Token Report gave up (report.js waits for it) is still kept when the
 // caller asks again a minute later.
 const CACHE_MS = 5 * 60_000;
+const YOUNG_CACHE_MS = 30_000; // a launch's first hour: its holders can go from 9 to 75 in five minutes (RushWorld, Dec 27, 2026)
+const cacheMs = (body) => (Date.now() - Date.parse(body?.launch?.launchedAt ?? "") < 3_600_000 ? YOUNG_CACHE_MS : CACHE_MS);
 const cache = new Map(); // token -> { at, status, body }
 
 function authorized(req) {
@@ -226,9 +229,16 @@ async function v3Moves({ token, launch, transfers, swaps, big, latest }) {
   const sold = out.filter((m) => known.has(m.hash)).reduce((s, m) => s - m.raw, 0n);
   // Tokens the creator gave away: by who was left with them at the end of a transaction that wasn't a trade of theirs, so a
   // contract that hands them on to many wallets at once doesn't hide those.
+  const handed = await handedOut(rows, creator, pooled, new Set([ZERO, DEAD, POOL_MANAGER, ...PLUMBING_V3]));
+  return { moves, sold, creatorSales, given: complete ? handed : null };
+}
+
+/** What the creator handed to other wallets without selling: { wallets, raw, to: [[wallet, raw]] }, or null when an account's code can't
+ * be read. `traded` are the transactions that were trades of theirs, `skip` accounts that are never a recipient. */
+export async function handedOut(rows, creator, traded, skip, kindsOf = addressKinds) {
   const given = new Map();
   const others = new Map();
-  for (const r of rows) if (!pooled.has(r.hash)) others.set(r.hash, [...(others.get(r.hash) ?? []), r]);
+  for (const r of rows) if (!traded.has(r.hash)) others.set(r.hash, [...(others.get(r.hash) ?? []), r]);
   for (const list of others.values()) {
     if (!list.some((r) => r.from === creator)) continue;
     const net = new Map();
@@ -237,15 +247,15 @@ async function v3Moves({ token, launch, transfers, swaps, big, latest }) {
       net.set(r.to, (net.get(r.to) ?? 0n) + r.value);
     }
     if ((net.get(creator) ?? 0n) >= 0n) continue;
-    for (const [to, v] of net) if (v > 0n && ![ZERO, DEAD, POOL_MANAGER].includes(to) && !PLUMBING_V3.has(to)) given.set(to, (given.get(to) ?? 0n) + v);
+    for (const [to, v] of net) if (v > 0n && !skip.has(to)) given.set(to, (given.get(to) ?? 0n) + v);
   }
   // Which of them are wallets: contracts (a time lock, a splitter) prove nothing either way. The biggest hundred are read,
   // and one whose code can't be read leaves the answer out rather than short.
   const biggest = [...given].sort((x, y) => (y[1] > x[1] ? 1 : -1)).slice(0, 100);
-  const kinds = await addressKinds(biggest.map(([to]) => to));
-  const read = complete && !biggest.some(([to]) => !kinds.get(to));
+  const kinds = await kindsOf(biggest.map(([to]) => to));
+  if (biggest.some(([to]) => !kinds.get(to))) return null;
   const wallets = biggest.filter(([to]) => isWalletKind(kinds.get(to)?.kind));
-  return { moves, sold, creatorSales, given: read ? { wallets: wallets.length, raw: wallets.reduce((s, [, v]) => s + v, 0n) } : null };
+  return { wallets: wallets.length, raw: wallets.reduce((s, [, v]) => s + v, 0n), to: wallets };
 }
 
 async function ethUsd() {
@@ -308,7 +318,9 @@ async function check(token) {
   }
 
   // Trades are counted in what the token launched against, and given in ETH: null when that has no price here.
-  const priced = toEth(quote, ethPrice);
+  const stocks = await stockQuotes([quote]);
+  const priced = toEth(quote, ethPrice, stocks);
+  const quoteSymbol = QUOTES[quote]?.symbol ?? stocks.get(quote)?.symbol ?? null;
   const eth = priced ?? (() => null);
   const graduationEth = curve ? eth(launch.graduation) : null;
   const opened = v3 ? await v3Moves({ token, launch, transfers, swaps, big, latest }) : null;
@@ -338,6 +350,10 @@ async function check(token) {
   let ethIn = 0n, ethOut = 0n, sellEvents = 0, sellEvents24h = 0;
   const launchBlockBuyers = new Set();
   let creatorBought = 0n, creatorSold = 0n;
+  // The creator's own tokens by transaction: a curve's Sell names the router that sold for them, so their sale is told by the tokens they
+  // sent in it (IRA, Dec 27, 2026: 9.29% sold through a router in the first 19 seconds, and no sale said).
+  const creatorSent = new Map();
+  for (const t of transfers) if (addr(t.topics[1]) === creator) creatorSent.set(t.transactionHash, (creatorSent.get(t.transactionHash) ?? 0n) + BigInt(t.data));
   for (const t of trades) {
     const w = words(t.data);
     const who = addr(t.topics[2]);
@@ -350,6 +366,11 @@ async function check(token) {
       sellEvents++;
       if (BigInt(t.blockNumber) >= dayAgo) sellEvents24h++;
       if (addr(t.topics[1]) === creator || who === creator) creatorSold += w[0];
+      else if (creatorSent.has(t.transactionHash)) {
+        const sent = creatorSent.get(t.transactionHash);
+        creatorSold += sent < w[0] ? sent : w[0];
+        creatorSent.delete(t.transactionHash);
+      }
     }
   }
   // Pons V3: the same from the pool (v3Moves).
@@ -444,11 +465,18 @@ async function check(token) {
   if (launchBlockBuyers.size > 0 && bundleShare >= 25) flag(3, `Wallets that bought in the launch block still hold ${bundleShare.toFixed(1)}% of circulating supply`);
   else if (launchBlockBuyers.size >= 3) flag(1, `${launchBlockBuyers.size} wallets bought in the launch block`);
   // Pons V3: the creator's first buy is part of the launch, so what they then handed to other wallets is worth a line.
-  const givenAway = opened?.given ? { wallets: opened.given.wallets, percent: pct(opened.given.raw, supply) } : null;
+  // On Pons V2 the trades are the curve's and the graduated pool's own events. A busy token's transfers aren't all read, so it isn't told there.
+  const handed = v3 ? opened.given : big ? null : await handedOut(transfers.map(moveRow), creator, new Set([...trades, ...swaps].map((l) => l.transactionHash)), new Set([ZERO, DEAD, POOL_MANAGER, LOCKER, curve]));
+  const givenAway = handed ? { wallets: handed.wallets, percent: pct(handed.raw, supply) } : null;
   if (givenAway) {
+    // What those wallets still hold of it, as a share of what circulates: tokens split over many wallets are still one hand's.
+    const kept = handed.to.reduce((s, [a, v]) => s + (held(a) < v ? held(a) : v), 0n);
+    const keptShare = pct(kept, circulating);
     if (givenAway.percent >= 5) flag(1, `The creator sent ${givenAway.percent.toFixed(1)}% of the supply to ${givenAway.wallets} other wallet${givenAway.wallets === 1 ? "" : "s"}, without selling it`);
+    if (keptShare >= 15) flag(keptShare >= 45 ? 5 : 2, `The wallets the creator sent tokens to still hold ${keptShare.toFixed(1)}% of circulating supply: probably one owner, not proven`);
   }
-  if (holderCount === 0) flag(2, `No wallet holds this token outside the ${v3 ? "pool" : "curve"}`);
+  // Nobody left after there were buyers is the end of a launch, not its start: it weighs as much as one wallet holding it all.
+  if (holderCount === 0) flag(buyers.size ? 4 : 2, `No wallet holds this token outside the ${v3 ? "pool" : "curve"}`);
   else if (holderCount !== null && holderCount < 20) flag(2, `Only ${holderCount} holders so far`);
   // Every buyer since launch is known only from the whole history, so a busy token's bot volume check doesn't run.
   if (!big && buyers.size >= 10 && holders.length < buyers.size * 0.25) {
@@ -458,14 +486,16 @@ async function check(token) {
   // What a seller could get out: the ETH in the curve, or once graduated the ETH or USDG side of the deepest pool
   // DexScreener lists. A graduated token it lists no such pool for is left unjudged, not flagged: the chain shows it
   // has a pool.
-  const deepest = pool ? poolsFrom(pairs, token, ethPrice)[0] ?? null : null;
+  // Without a price for what the token launched against, its main pool can't be judged, and a side pool of a few dollars isn't it: on Dec 27,
+  // 2026 IRA was said to hold $3 to sell into, while its DJT pool held $2,307.
+  const deepest = pool && priced ? allPools(pairs, token, ethPrice, stocks).find((p) => p.exitLiquidityUsd !== null) ?? null : null;
   // A V3 pool is there from the first block, before DexScreener lists it: what it holds is then read from the chain.
   const onChain = v3 && !deepest && priced ? await heldByV3Pool(pool, launch.startTick) : null;
   const exit = pool
     ? deepest
       ? { usd: deepest.exitLiquidityUsd, quoteSymbol: deepest.quoteSymbol, from: "deepest pool on DexScreener" }
-      : onChain !== null && { usd: eth(onChain) * ethPrice, quoteSymbol: QUOTES[quote].symbol, from: "the launch pool, read from the chain" }
-    : graduationEth > 0 && { usd: Math.max(0, netEth) * ethPrice, quoteSymbol: QUOTES[quote].symbol, from: "bonding curve" };
+      : onChain !== null && { usd: eth(onChain) * ethPrice, quoteSymbol, from: "the launch pool, read from the chain" }
+    : graduationEth > 0 && { usd: Math.max(0, netEth) * ethPrice, quoteSymbol, from: "bonding curve" };
   const thin = exit ? liquidityFlag({ exitUsd: exit.usd, quoteSymbol: exit.quoteSymbol, onCurve: !pool, launchPool: v3 }) : null;
   if (thin) flag(thin.points, thin.text);
   const copy = copyOf({ address: token, symbol, name }, await stockTokens());
@@ -476,7 +506,7 @@ async function check(token) {
   // What the score rests on, so a quiet answer can be told from a thin one.
   const checks = {
     ran: ["holderConcentration", "creatorHoldings", ...(noSales ? [] : ["creatorSales"]), "launchBlockBuyers", "holderCount", ...(givenAway ? ["creatorTransfers"] : []), ...(big ? [] : ["botVolume"]), "sells24h", ...(exit ? ["liquidity"] : [])],
-    notRun: [...(noSales ? ["creatorSales"] : []), ...(v3 && !givenAway ? ["creatorTransfers"] : []), ...(big ? ["botVolume"] : []), ...(exit ? [] : ["liquidity"])],
+    notRun: [...(noSales ? ["creatorSales"] : []), ...(!givenAway ? ["creatorTransfers"] : []), ...(big ? ["botVolume"] : []), ...(exit ? [] : ["liquidity"])],
   };
   // Holders are every address with a balance, smart wallets (EIP-7702) and plain wallets alike; `kind` says which.
   const topKinds = await addressKinds(holders.slice(0, 5).map(([a]) => a));
@@ -498,7 +528,7 @@ async function check(token) {
         // The relay's own contract, when the launch went through it: the event names that one, `creator` is the wallet behind.
         through: launch.through ?? null,
         pool: pool?.id ?? null,
-        quote: { address: quote, symbol: QUOTES[quote]?.symbol ?? null },
+        quote: { address: quote, symbol: quoteSymbol },
       },
       holders: {
         count: holderCount,
@@ -579,7 +609,7 @@ export default async function handler(req, res) {
   const key = asked.key(token);
   try {
     const hit = cache.get(key);
-    if (hit && Date.now() - hit.at < CACHE_MS) return res.status(hit.status).json(hit.body);
+    if (hit && Date.now() - hit.at < cacheMs(hit.body)) return res.status(hit.status).json(hit.body);
     const result = await checkOnChain(asked, token, { robinhood: check, base: checkBaseRisk });
     if (cache.size > 2000) cache.clear();
     cache.set(key, { at: Date.now(), ...result });

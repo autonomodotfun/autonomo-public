@@ -50,6 +50,15 @@ async function filled({ since = DAY, to = NOW / 1000 - 60 } = {}) {
 const facts = async (tokens) => new Map(tokens.map((t) => [t, t === TOKEN ? { symbol: "TOK", decimals: 18 } : { symbol: "OTH", decimals: 18 }]));
 const noChain = async () => assert.fail("the kind comes from the index");
 
+test("what the wallet holds now is beside what its trades say, and null when it can't be read", async () => {
+  const db = await filled();
+  const read = async (balances) => (await traderProfile(db, ALICE, { now: NOW, kindOf: noChain, facts, balances })).body.positions.find((p) => p.token === OTHER);
+  const sold = await read(async () => new Map([[OTHER, 0n]])); // sold in a trade the index had no wallet for
+  assert.deepEqual([sold.held_tokens, sold.balance_now, sold.still_holds], ["50", "0", false]);
+  const unread = await read(async () => new Map());
+  assert.deepEqual([unread.held_tokens, unread.balance_now, unread.still_holds], ["50", null, null]);
+});
+
 test("a wallet's record: totals, closed and open positions, recent trades", async () => {
   const db = await filled();
   const { status, body } = await traderProfile(db, ALICE.toUpperCase().replace("0X", "0x"), { now: NOW, kindOf: noChain, facts });

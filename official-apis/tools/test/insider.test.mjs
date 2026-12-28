@@ -180,6 +180,9 @@ test("an exempted wallet that bought is proof; one that never bought is only a l
   const idle = verdictOf({ exemptedWallets: [{ address: W[0], boughtPercent: 0, holdsPercent: 0 }] });
   assert.equal(idle.control, "possible");
   assert.equal(idle.reasons[0].code, "exempted_wallets_idle");
+  const inLaunch = verdictOf({ exemptedWallets: [{ address: W[0], boughtPercent: 0, boughtInLaunchTxPercent: 3, holdsPercent: 0 }] });
+  assert.deepEqual([inLaunch.control, inLaunch.reasons[0].code], ["proven", "exempted_wallets"], "bought for it in the launch itself, and sold since");
+  assert.match(inLaunch.reasons[0].text, /bought 3\.00%/);
 });
 
 test("wallets buying in one block with no exemption are a lead, never a link on their own", () => {
@@ -274,6 +277,28 @@ test("end to end: a token with no launch on the launchpad is a 404, and a passed
   assert.equal(late.status, 200);
   assert.ok(late.body.checks.incomplete.includes("cashOut"));
   assert.equal(late.body.exemptions.wallets.length, 3, "what the launch transaction says is always read");
+});
+
+test("end to end: wallets that send the token to one wallet are a lead, unless that wallet is a busy one", async () => {
+  const { io, kindsOf } = fakeExplorer();
+  const [ONE, EXCHANGE] = [a(0x5a), a(0x5b)];
+  const senders = [1, 2, 3, 4, 5].map((n) => a(0xe0 + n));
+  const moved = [ONE, EXCHANGE].flatMap((to, k) => senders.map((from, i) => transfer(from, to, 2_000_000, 2000 + i, `0xg${k}${i}`)));
+  const given = { ...io, transfers: async (...x) => [...(await io.transfers(...x)), ...moved], counters: async (w) => (w === EXCHANGE ? { transactions_count: "90000", token_transfers_count: "4" } : io.counters(w)) };
+  const { body } = await insiderCheck(TOKEN, { io: given, kindsOf });
+  assert.deepEqual(body.gathered.map((g) => [g.address, g.senders, g.percent]), [[ONE, 5, 1]]);
+  assert.equal(body.verdict.reasons.find((r) => r.code === "tokens_gathered").strength, "possible");
+  const unread = await insiderCheck(TOKEN, { io: given, kindsOf: async (list) => (list.includes(ONE) ? Promise.reject(new Error("no")) : kindsOf(list)) });
+  assert.deepEqual([unread.body.gathered, unread.body.checks.incomplete.includes("gathered")], [[], true]);
+});
+
+test("end to end: the creator's other launches are counted, and a search that takes too long is named", async () => {
+  const { io, kindsOf } = fakeExplorer();
+  const found = await insiderCheck(TOKEN, { io: { ...io, launchesBy: async () => [{ token: TOKEN }, { token: a(0x81) }, { token: a(0x82) }] }, kindsOf });
+  assert.match(found.body.verdict.reasons.find((r) => r.code === "launches_same_creator").text, /launched 2 other tokens/);
+  const slow = await insiderCheck(TOKEN, { io: { ...io, launchesBy: () => new Promise(() => {}) }, kindsOf, deadline: Date.now() + 300 });
+  assert.equal(slow.status, 200);
+  assert.deepEqual(slow.body.checks.incomplete, ["otherLaunches.creator"]);
 });
 
 test("the fee escrows are the launchpads', as the Dev Wallet Tracker reads them", () => {

@@ -9,11 +9,13 @@
 //   2. the blocks right after the launch where several wallets bought together, with their positions and gas price
 //   3. the address the creator, the exempted and the bundled wallets all send ETH to
 //   4. other launches that exempted the same wallets, or whose creators pay the same address
-//   ?depth=full adds 5. twins: wallets that claim creator fees and sweep to a bridge at the same moments
+//   5. the wallets that five or more others sent the token to, and how many tokens this creator launched
+//   ?depth=full adds 6. twins: wallets that claim creator fees and sweep to a bridge at the same moments
 // and ends on two answers, each "proven", "probable", "possible" or "none_found": does the launcher control other wallets
 // (`control`), and has it launched before (`serial`). Every reason comes with the addresses behind it.
 //
-// Robinhood Chain's launchpad only. Everything comes from the Blockscout PRO API (BLOCKSCOUT_KEY): about 40 to 110
+// Robinhood Chain's launchpad only. The creator's launches come from the launchpads' events (the chain's RPC, as in Dev Wallet
+// Tracker), everything else from the Blockscout PRO API (BLOCKSCOUT_KEY): about 40 to 110
 // requests a call, up to about 150 with depth=full, so it is slower and dearer than the other checks, and cached for
 // ten minutes. It needs the 60 second limit in vercel.json. A step that would start too late is left out and named
 // in `checks.incomplete`, so the answer always says what it didn't read.
@@ -21,7 +23,8 @@
 // Charged only when it answers: a bad address is a 400, a token with no launch on the launchpad a 404, and a 503
 // when the key is missing or the launch itself can't be read. It states facts, never advice.
 
-import { addressKinds, authorized, CHAINS, hasBlockscout, sendJson } from "./_lib.js";
+import { launchesBy } from "./dev.js";
+import { addressKinds, authorized, CHAINS, hasBlockscout, rh, sendJson } from "./_lib.js";
 import { blockscoutReads, insiderCheck } from "./_insider.js";
 
 export const DONE_BY_MS = 48_000; // the function may run 60 seconds; the gateway must wait as long
@@ -47,7 +50,7 @@ export default async function handler(req, res) {
   let run = pending.get(key);
   if (!run) {
     run = insiderCheck(token, {
-      io: blockscoutReads(CHAINS.robinhood),
+      io: { ...blockscoutReads(CHAINS.robinhood), launchesBy: async (wallet) => launchesBy(wallet, await rh.getBlockNumber()) },
       kindsOf: addressKinds,
       chain: CHAINS.robinhood,
       full: depth === "full",

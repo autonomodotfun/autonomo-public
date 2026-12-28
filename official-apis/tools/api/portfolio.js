@@ -12,10 +12,11 @@
 // BASE_RPC_URL), priced from DexScreener's deepest pool for each. Left out, the chain is Robinhood Chain, or Base when
 // the wallet holds nothing on Robinhood Chain but does hold something on Base.
 
+import { stockQuotes } from "./_stockquote.js";
 import { isAddress, pad, toHex } from "viem";
 import {
   AUTONOMO, authorized, badChain, blockscout, BLOCKS_PER_DAY, chainNotReady, chainReady, chainRequest, CHAINS, erc20, hasBlockscout, ethUsd,
-  EXPLORER, findLaunch, getLogs, launchPrice, rh, sendJson, tokenMeta, TRANSFER, USDG, WETH,
+  EXPLORER, findLaunch, getLogs, launchPrice, rh, sendJson, toEth, tokenMeta, TRANSFER, USDG, WETH,
 } from "./_lib.js";
 
 const SPAN = 29_000n; // log queries without an address filter may span 30,000 blocks
@@ -29,7 +30,9 @@ const USDC_BASE = "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913";
 const WETH_BASE = "0x4200000000000000000000000000000000000006";
 const GENUINE_BASE = { USDC: USDC_BASE, WETH: WETH_BASE, ETH: "eth-native" };
 const MIN_LIQUIDITY_USD = 1_000; // a Base price only counts from a pool at least this deep
-const BASE_LISTED = 150; // tokens Alchemy lists that get priced; spam airdrops can run into the hundreds
+const BASE_LISTED = 600; // tokens Alchemy lists that get priced: at most 20 requests to DexScreener, which allows 300 a minute for all our APIs together
+const AT_ONCE = 10; // of those requests
+const LIST_MS = 6_000; // for reading that list, a page of 100 at a time
 const PICKED = "This wallet holds nothing on Robinhood Chain, so this is what it holds on Base. Pass chain=robinhood to look on Robinhood Chain only.";
 
 export default async function handler(req, res) {
@@ -118,6 +121,8 @@ async function portfolio(wallet, days) {
     candidates.map(async (token) => ({ token, raw: await rh.readContract({ address: token, abi: erc20, functionName: "balanceOf", args: [wallet] }).catch(() => 0n) })),
   );
   const held = balances.filter((b) => b.raw > 0n).slice(0, MAX_TOKENS);
+  // The live price of each one's deepest pool. The price Blockscout shows can be hours old (DARWIN, Dec 27, 2026: 12% off).
+  const live = await dexPrices(held.map((b) => b.token).filter((t) => t !== USDG && t !== WETH), "robinhood");
 
   const holdings = await Promise.all(
     held.map(async ({ token, raw }) => {
@@ -132,11 +137,18 @@ async function portfolio(wallet, days) {
         const lookup = (async () => {
           // Only recent launches: a wallet can hold many tokens, and each older search costs more requests.
           const launch = await findLaunch(token, latest, { recentOnly: true }).catch(() => null);
-          return launch ? await launchPrice(token, launch, latest).catch(() => null) : null;
+          return launch ? await launchPrice(token, launch, latest).then((l) => l && { ...l, quote: launch.quote }).catch(() => null) : null;
         })();
         const last = await Promise.race([lookup, new Promise((r) => setTimeout(() => r(null), 6_000))]);
+        // Launched against one of Robinhood's Stock Tokens: worth what that one is.
+        if (last && last.priceEth == null && last.ratio && last.quote) {
+          const stocks = await stockQuotes([last.quote]);
+          if (stocks.has(last.quote)) last.priceEth = toEth(last.quote, eth, stocks)(last.ratio) * 1e18;
+        }
         if (last?.priceEth != null) {
           [priceUsd, source] = [last.priceEth * 10 ** (meta.decimals - 18) * eth, last.venue === "curve" ? "launchpad curve" : "launchpad Uniswap v4 pool"];
+        } else if (live.has(token)) {
+          [priceUsd, source] = [live.get(token).priceUsd, `DexScreener (${live.get(token).dex})`];
         } else if (indexed?.market.get(token)?.priceUsd) {
           // Not a recent launch: fall back to the market price Blockscout shows for the token.
           [priceUsd, source] = [indexed.market.get(token).priceUsd, "market price shown by Blockscout"];
@@ -169,10 +181,11 @@ async function portfolio(wallet, days) {
 }
 
 /** Every ERC-20 Alchemy lists for a wallet on Base with a balance, up to BASE_LISTED. Null when the RPC can't list. */
-async function baseListed(wallet) {
+export async function baseListed(wallet) {
   const client = CHAINS.base.client;
   const found = [];
   let pageKey;
+  const started = Date.now();
   try {
     do {
       const r = await client.request({ method: "alchemy_getTokenBalances", params: [wallet, "erc20", ...(pageKey ? [{ pageKey }] : [])] });
@@ -181,36 +194,39 @@ async function baseListed(wallet) {
         if (raw > 0n) found.push({ token: b.contractAddress.toLowerCase(), raw });
       }
       pageKey = r?.pageKey;
-    } while (pageKey && found.length < BASE_LISTED);
-    return found.slice(0, BASE_LISTED);
+    } while (pageKey && found.length < BASE_LISTED && Date.now() - started < LIST_MS);
+    return Object.assign(found.slice(0, BASE_LISTED), { more: Boolean(pageKey) || found.length > BASE_LISTED });
   } catch {
     return null;
   }
 }
 
 /** USD prices on Base from DexScreener: each token's deepest pool, 30 tokens a request. Tokens with no pool, or only
- * pools under MIN_LIQUIDITY_USD, are left out: a scam token's price on a near-empty pool would inflate the total. */
-async function dexPrices(tokens) {
-  const prices = new Map();
+ * pools under MIN_LIQUIDITY_USD, are left out: a scam token's price on a near-empty pool would inflate the total. `unread` on the
+ * answer is how many tokens DexScreener didn't answer for. */
+async function dexPrices(tokens, on = "base") {
+  const prices = Object.assign(new Map(), { unread: 0 });
   const batches = [];
   for (let i = 0; i < tokens.length; i += 30) batches.push(tokens.slice(i, i + 30));
-  await Promise.all(
-    batches.map(async (batch) => {
-      try {
-        const res = await fetch(`https://api.dexscreener.com/tokens/v1/base/${batch.join(",")}`, { signal: AbortSignal.timeout(6_000), headers: { accept: "application/json" } });
-        if (!res.ok) return;
-        for (const p of await res.json()) {
-          const t = String(p.baseToken?.address ?? "").toLowerCase();
-          const price = Number(p.priceUsd);
-          const liquidity = Number(p.liquidity?.usd ?? 0);
-          if (!(price > 0) || liquidity < MIN_LIQUIDITY_USD || (prices.get(t)?.liquidity ?? -1) >= liquidity) continue;
-          prices.set(t, { priceUsd: price, liquidity, dex: p.dexId ?? "dex" });
-        }
-      } catch {
-        // a slow batch just leaves its tokens unpriced
+  const read = async (batch) => {
+    try {
+      const res = await fetch(`https://api.dexscreener.com/tokens/v1/${on}/${batch.join(",")}`, { signal: AbortSignal.timeout(6_000), headers: { accept: "application/json" } });
+      if (!res.ok) throw new Error(`DexScreener answered ${res.status}`);
+      for (const p of await res.json()) {
+        const t = String(p.baseToken?.address ?? "").toLowerCase();
+        const price = Number(p.priceUsd);
+        const liquidity = Number(p.liquidity?.usd ?? 0);
+        if (!(price > 0) || liquidity < MIN_LIQUIDITY_USD || (prices.get(t)?.liquidity ?? -1) >= liquidity) continue;
+        prices.set(t, { priceUsd: price, liquidity, dex: p.dexId ?? "dex" });
       }
-    }),
-  );
+    } catch {
+      prices.unread += batch.length; // left unpriced, and the answer says so
+    }
+  };
+  let next = 0;
+  await Promise.all(Array.from({ length: AT_ONCE }, async () => {
+    while (next < batches.length) await read(batches[next++]);
+  }));
   return prices;
 }
 
@@ -256,7 +272,7 @@ async function basePortfolio(wallet) {
     unpriced: holdings.filter((h) => h.priceUsd === null).length,
     warnings: holdings.filter((h) => h.warning).length,
     coverage: listed
-      ? `Every token the wallet holds on Base, as Alchemy lists them${holdings.length > shown.length ? ` (${holdings.length} in all: the ${MAX_TOKENS} most valuable shown)` : ""}${listed.length >= BASE_LISTED ? ` (the first ${BASE_LISTED} it listed were priced)` : ""}. Prices from DexScreener; a token with no pool there of at least $1,000 is unpriced.`
+      ? `Every token the wallet holds on Base, as Alchemy lists them${holdings.length > shown.length ? ` (${holdings.length} in all: the ${MAX_TOKENS} most valuable shown)` : ""}${listed.more ? ` (only the first ${listed.length} it listed were read: the total may be too low)` : ""}${prices.unread ? ` (prices couldn't be read for ${prices.unread} of them just now: the total may be too low)` : ""}. Prices from DexScreener; a token with no pool there of at least $1,000 is unpriced.`
       : "ETH, USDC and WETH only: Alchemy didn't list the wallet's other tokens just now.",
     ethUsd: eth,
     explorer: `${chain.explorer}/address/${wallet}`,
