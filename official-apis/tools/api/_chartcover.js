@@ -23,6 +23,8 @@ export const MIN_READ_PERCENT = 1;
 export const FROZEN_SECONDS = 3_600;
 export const FROZEN_OFF_PCT = 3;
 const MAX_LISTED = 10;
+/** A pool paired with a Stock Token is looked for again, not a day later, from this share (percent) of the volume on. */
+const MISSING_PERCENT = 5;
 const KEEP_MS = 300_000;
 const kept = new Map(); // token -> { until, value }
 
@@ -51,19 +53,21 @@ export async function tradingOf(token, { pairsOf = fetchPairs, pairOf = otherPai
  *   main      the token's main pool when it isn't read: { paired_with, exchange, coming, priceUsd }, else null; `priceUsd` as DexScreener has it, or null; `coming` when it is one the
  *             index reads and doesn't have yet, `wanted` when it could: it is paired with a Stock Token (`stocks`) whose price isn't kept yet. The main pool is the one with the most volume that day, then the most liquidity. A launch paired with something the index doesn't read trades on a
  *             curve DexScreener may not list: that is then the main one, and what the listed pools add up to says nothing
+ *   missing   whether a Uniswap v4 pool paired with a Stock Token isn't read and holds MISSING_PERCENT of that volume or more
  * `shares` are the Stock Tokens whose prices are kept, `against` what the pools in `read` are paired with, all of them Sets of
  * addresses.
  */
 export function coverOf({ pairs, pair = null }, token, read, { shares = new Set(), stocks = new Set(), against = new Set() } = {}) {
   const own = (pairs ?? []).filter((p) => low(p.baseToken?.address) === token);
   const others = new Map();
-  let [all, seen, top] = [0, 0, null];
+  let [all, seen, top, unread] = [0, 0, null, 0];
   for (const p of own) {
     const quote = low(p.quoteToken?.address);
     const [volume, liquidity] = [num(p.volume?.h24), num(p.liquidity?.usd)];
     const version = (p.labels ?? []).find((l) => /^v\d+$/.test(l)) ?? null;
     const pool = { quote, volume, liquidity, priceUsd: num(p.priceUsd) || null, read: read.has(low(p.pairAddress)), paired_with: p.quoteToken?.symbol ?? quote, exchange: [p.dexId, version].filter(Boolean).join(" ") || "unknown" };
     all += volume;
+    if (!pool.read && pool.exchange === "uniswap v4" && !QUOTED.has(quote) && (shares.has(quote) || stocks.has(quote))) unread = Math.max(unread, volume);
     if (!top || volume > top.volume || (volume === top.volume && liquidity > top.liquidity)) top = pool;
     if (pool.read) {
       seen += volume;
@@ -82,6 +86,7 @@ export function coverOf({ pairs, pair = null }, token, read, { shares = new Set(
     notRead: pairs === null && !unlisted ? null : [...(unlisted ? [{ paired_with: unlisted.paired_with, exchange: unlisted.exchange, pools: null, volume_24h_usd: null }] : []), ...notRead].slice(0, MAX_LISTED),
     main,
     unlisted: Boolean(unlisted),
+    missing: !stocks.has(token) && unread > 0 && (unread / all) * 100 >= MISSING_PERCENT,
   };
 }
 

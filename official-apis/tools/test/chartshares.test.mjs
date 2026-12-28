@@ -10,7 +10,7 @@ import { POOL_MANAGER, tradesFrom, V4_INITIALIZE, V4_SWAP } from "../api/_chart.
 import { coverNotes, coverOf } from "../api/_chartcover.js";
 import { quotesWith, runIndex, v4Pool } from "../api/_chartindex.js";
 import { addShare, POINT_BLOCKS, reachBack, readShare, sharePricer, sharesOf, storedPoints, unpricedAt, V3_SWAP, writePoints, writeUnpriced } from "../api/_chartshares.js";
-import { ensureSchema, getState, lock, poolsById, poolsOfToken, resetSchemaFlag, setState } from "../api/_chartstore.js";
+import { addPools, ensureSchema, getState, lock, poolsById, poolsOfToken, resetSchemaFlag, setDiscovered, setState } from "../api/_chartstore.js";
 import { poolId } from "../api/_depth.js";
 import { FACTORY, FACTORY_V3, USDG, WETH } from "../api/_lib.js";
 import { ETH } from "../api/_pools.js";
@@ -167,6 +167,19 @@ test("a token paired with a Stock Token gets its chart the first time it is aske
   const [pool] = await poolsOfToken(db, TOKEN);
   assert.equal(pool.quote, SHARE);
   assert.ok((await storedPoints(db, [SHARE], 0, Number(L))).length >= 2);
+});
+
+test("a pool paired with a Stock Token that isn't the token's main one is looked for the same day too", async () => {
+  // MUSEBOOK on Dec 28, 2026: its pools were looked up that morning, before Stock Tokens were read, and its biggest one is on v3.
+  globalThis.fetch = chain;
+  const db = await memoryDb();
+  await db.tx([setState("start_block", L - 36_000n), setState("cursor", L - 2n), setDiscovered(TOKEN, (NOW - 3_600) * 1000)]);
+  await addPools(db, [{ id: `0x${"e".repeat(64)}`, venue: "uniswap-v4", token: TOKEN, quote: ETH, tokenDecimals: 18, quoteDecimals: 18, tokenIs0: false, fee: 3000, hooks: ETH, createdBlock: null, historyFrom: Number(L) - 36_000 }]);
+  const pairs = [listed({ labels: ["v3"], pairAddress: OWN, quoteToken: { address: WETH, symbol: "WETH" }, volume: { h24: 2_000 } }), listed()];
+  const { status, body } = await chart(db, { trading: async () => ({ pairs, pair: null }) });
+  assert.equal(status, 200, JSON.stringify(body));
+  assert.deepEqual([body.pools.map((p) => p.paired_with), body.coverage.volume_read_percent], [["NVDA"], 33.3]);
+  assert.deepEqual(body.coverage.not_read.map((o) => [o.paired_with, o.exchange]), [["WETH", "uniswap v3"]]);
 });
 
 test("once a share is kept, the index prices the pools paired with it by itself", async () => {
@@ -331,6 +344,9 @@ test("the main pool: one paired with a kept share is on its way, one paired with
   const curve = { pairs: [], pair: { address: SHARE, symbol: "NVDA" } };
   assert.equal(main({ stocks: new Set([SHARE]) }, curve).wanted, true);
   assert.equal(main({ against: new Set([SHARE]) }, curve), null);
+  // Not the main one, but busy enough to look for: from 5% of the volume, and never for a Stock Token's own chart.
+  const beside = (volume, o = {}) => coverOf({ pairs: [listed({ labels: ["v3"], pairAddress: OWN, quoteToken: { address: WETH, symbol: "WETH" }, volume: { h24: 1_000 } }), listed({ volume: { h24: volume } })], pair: null }, TOKEN, new Set(), { stocks: new Set([SHARE]), ...o }).missing;
+  assert.deepEqual([beside(400), beside(40), beside(400, { stocks: new Set() }), beside(400, { stocks: new Set([SHARE, TOKEN]) })], [true, false, false, false]);
 });
 
 test("the schema can be made again over a database that has it", async () => {

@@ -245,7 +245,7 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
 - Launches against a Stock Token (`api/_stockquote.js`). Token Lookup, New Launches, Wallet Portfolio and the Risk Checker price them
   through the share's reference price, for tokens on Robinhood's own list only. One paired with any other token still has no
   dollar price there.
-- Insider Check, what is only a lead. Wallets that send the token to one same wallet are `possible`: probably one owner, not shown to
+- Insider Check, what is only a lead. Wallets that send the token to one same wallet are `possible`: possibly one owner, not shown to
   be the launcher. A contract, or an address busier than 5,000 transactions, is no such wallet. The search for the creator's own
   launches gets 25 s (`OWN_MS`); past that, `checks.incomplete` names `otherLaunches.creator`.
 - Quiet answers say what they rest on. Dev Wallet Tracker and Holders & Bundles answer `nothing_stands_out` only

@@ -40,7 +40,10 @@ test("a Stock Token is judged by its price, how old that is, and the money to se
 test("a share price that can't be read is said, and never throws", async () => {
   const down = await stockState(stock, { gapOf: async () => { throw new Error("no"); } });
   assert.deepEqual([codes(down.flags), down.report], [["caution:reference_unread"], null]);
+  // Its time limit doesn't keep the process open, and on Node 22 the file ended before it was up.
+  const open = setTimeout(() => {}, 5_000);
   const slow = await stockState(stock, { gapOf: () => new Promise(() => {}), ms: 5 });
+  clearTimeout(open);
   assert.deepEqual(codes(slow.flags), ["caution:reference_unread"]);
   assert.equal((await stockState(stock, { gapOf: async () => gap() })).report.reference_usd, 141);
 });

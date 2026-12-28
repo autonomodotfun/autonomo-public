@@ -339,8 +339,8 @@ export function verdictOf({ exemptedWallets = [], bundles = [], sinks = [], othe
   // The creator and an early buyer paying one wallet ties the buyer to the launch. Early buyers paying one wallet
   // among themselves only ties them to each other: one owner with several wallets, not shown to be the launcher.
   for (const x of sinks.filter((k) => k.insiders >= 1 && k.outsiders >= 1)) say("shared_cash_out", "probable", `The creator and ${x.outsiders} of the exempted or bundled wallets sent ETH to the same wallet (${x.eth.toFixed(4)} ETH in all).`, [x.address]);
-  for (const x of sinks.filter((k) => !k.insiders && k.outsiders >= 2)) say("buyers_share_a_wallet", "possible", `${x.outsiders} of the early buyers sent ${x.eth.toFixed(4)} ETH to the same wallet: probably one owner, not shown to be the launcher.`, [x.address]);
-  for (const g of gathered) say("tokens_gathered", "possible", `${g.senders} wallets sent ${g.percent.toFixed(2)}% of the supply to one same wallet instead of selling it themselves: probably one owner, not shown to be the launcher.`, [g.address]);
+  for (const x of sinks.filter((k) => !k.insiders && k.outsiders >= 2)) say("buyers_share_a_wallet", "possible", `${x.outsiders} of the early buyers sent ${x.eth.toFixed(4)} ETH to the same wallet: possibly one owner, not shown to be the launcher.`, [x.address]);
+  for (const g of gathered) say("tokens_gathered", "possible", `${g.senders} wallets sent ${g.percent.toFixed(2)}% of the supply to one same wallet instead of selling it themselves: possibly one owner, not shown to be the launcher.`, [g.address]);
   const rank = (list) => (list.some((r) => r.strength === "proven") ? "proven" : list.some((r) => r.strength === "probable") ? "probable" : list.length ? "possible" : "none_found");
   const control = rank(reasons);
 

@@ -33,7 +33,7 @@ const BACKFILL_MS = 8_000; // of a request's time, for reading a pool's past; th
 const SEARCH_MS = 4_000; // for finding the keys of a new token's pools
 const ANSWER_MS = 16_000; // from the start of a request, no more past is read after this
 const REDISCOVER_MS = 86_400_000; // a token's pools are looked up again after a day
-const LOOK_AGAIN_MS = 300_000; // or after this long when its main pool is missing
+const LOOK_AGAIN_MS = 300_000; // or after this long when its main pool, or a busy one, is missing
 const SHARES = 3; // Stock Tokens looked up for one token
 const SHARE_MS = 7_000; // for finding the pool that prices one
 const cache = new Map(); // key -> { until, body }
@@ -140,8 +140,8 @@ export async function chartFor(db, { token, interval, limit, names, now = Date.n
     return { found, shares, cover: coverOf(traded, token, read, { shares: new Set(shares.keys()), stocks: new Set(list?.byAddress.keys()), against }) };
   };
   let { found, shares, cover } = await look();
-  // Its main pool can be read and isn't yet: looked for now, not tomorrow.
-  if (cover?.main?.coming || cover?.main?.wanted) ({ found, shares, cover } = await look(LOOK_AGAIN_MS));
+  // Its main pool, or a busy one paired with a Stock Token, can be read and isn't yet: looked for now, not tomorrow.
+  if (cover?.main?.coming || cover?.main?.wanted || cover?.missing) ({ found, shares, cover } = await look(LOOK_AGAIN_MS));
   if (!found.pools) return found;
   let { pools } = found;
 
