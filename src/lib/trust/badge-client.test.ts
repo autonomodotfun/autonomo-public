@@ -4,12 +4,12 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { decodeFunctionData, encodeFunctionResult, erc20Abi, getAddress, multicall3Abi, type Hex } from "viem";
+import { decodeFunctionData, encodeAbiParameters, encodeEventTopics, encodeFunctionResult, erc20Abi, getAddress, multicall3Abi, toHex, type Hex } from "viem";
 
 // The provider's address is read when the modules load, so it is set first and the modules imported after.
 process.env.ROBINHOOD_RPC_URL = "https://provider.example/robinhood";
 const { badgeClient } = await import("@/lib/trust/badge-client");
-const { readBondState } = await import("@/lib/trust/bond");
+const { readBondState, readSlashes } = await import("@/lib/trust/bond");
 const { bondAbi } = await import("@/lib/trust/bond-rules");
 const { TOKEN } = await import("@/lib/constants");
 
@@ -85,4 +85,64 @@ test("balances go in the same call, and one that fails only fails its own read",
     balances.map((b) => b.status),
     ["fulfilled", "rejected", "fulfilled"],
   );
+});
+
+test("the slash list is searched once, then only the new blocks, and a refused search goes on where it stopped", async (t) => {
+  const START = 1_000_000n;
+  let [latest, refuseAfter, searches, nextSlashId] = [START + 11_999_999n, 5, 0, 1n];
+  const asked: [bigint, bigint][] = [];
+  const proposedAt = latest - 10n; // among the blocks that are searched again
+  const topics = encodeEventTopics({ abi: bondAbi, eventName: "SlashProposed", args: { id: 1n, provider: WALLETS[0] as Hex, payer: WALLETS[1] as Hex } });
+  const log = {
+    address: BOND,
+    topics,
+    data: encodeAbiParameters([{ type: "uint256" }, { type: "bytes32" }, { type: "uint256" }], [5n, `0x${"0".repeat(64)}`, 9n]),
+    blockNumber: toHex(proposedAt),
+    blockHash: `0x${"a".repeat(64)}`,
+    transactionHash: `0x${"b".repeat(64)}`,
+    transactionIndex: "0x0",
+    logIndex: "0x0",
+    removed: false,
+  };
+  t.mock.method(globalThis, "fetch", async (_url: string, init?: RequestInit) => {
+    const { id, method, params } = JSON.parse(String(init?.body));
+    const reply = (body: object) => new Response(JSON.stringify({ jsonrpc: "2.0", id, ...body }), { headers: { "content-type": "application/json" } });
+    if (method === "eth_call") {
+      const { args } = decodeFunctionData({ abi: multicall3Abi, data: params[0].data });
+      const calls = args![0] as readonly { callData: Hex }[];
+      assert.deepEqual(calls.map((c) => decodeFunctionData({ abi: bondAbi, data: c.callData }).functionName), ["nextSlashId"]);
+      const returnData = encodeFunctionResult({ abi: bondAbi, functionName: "nextSlashId", result: nextSlashId });
+      return reply({ result: encodeFunctionResult({ abi: multicall3Abi, functionName: "aggregate3", result: [{ success: true, returnData }] }) });
+    }
+    if (method === "eth_blockNumber") return reply({ result: toHex(latest) });
+    if (method === "eth_getBlockByNumber") return reply({ result: { number: params[0], timestamp: "0x64", transactions: [] } });
+    assert.equal(method, "eth_getLogs");
+    if (searches >= refuseAfter) return reply({ error: { code: -32602, message: "no" } });
+    searches++;
+    const [from, to] = [BigInt(params[0].fromBlock), BigInt(params[0].toBlock)];
+    if (!asked.some(([f]) => f === from)) asked.push([from, to]);
+    return reply({ result: params[0].topics[0] === topics[0] && from <= proposedAt && proposedAt <= to ? [log] : [] });
+  });
+  const again = (from: bigint) => from - 1_000n;
+
+  // Never a slash: nothing to search.
+  assert.deepEqual(await readSlashes(BOND, String(START)), []);
+  assert.equal(searches, 0);
+  nextSlashId = 2n;
+
+  // Refused in the second stretch: the first one isn't searched again, but for its last thousand blocks.
+  await assert.rejects(readSlashes(BOND, String(START)));
+  assert.deepEqual(asked.splice(0).map(([from]) => from - START), [0n, 5_000_000n]);
+  refuseAfter = Infinity;
+  const first = await readSlashes(BOND, String(START));
+  assert.deepEqual(asked.splice(0).map(([from]) => from - START), [again(5_000_000n), again(10_000_000n)]);
+
+  // Five minutes later: one short stretch, and the slash in it is counted once.
+  searches = 0;
+  latest += 2_500n;
+  const second = await readSlashes(BOND, String(START));
+  assert.deepEqual(asked, [[again(START + 12_000_000n), latest]]);
+  assert.equal(searches, 4);
+  assert.deepEqual(first.map((s) => [s.id, s.amount, s.proposedAt]), [[1, "5", 100]]);
+  assert.deepEqual(second, first);
 });

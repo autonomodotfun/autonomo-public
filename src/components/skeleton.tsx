@@ -6,10 +6,11 @@ export function Bone({ className = "" }: { className?: string }) {
   return <div aria-hidden className={`rounded bg-line/60 motion-safe:animate-pulse ${className}`} />;
 }
 
-/** Tells screen readers the page is loading; the bones themselves are hidden from them. */
+/** Tells screen readers the page is loading; the bones themselves are hidden from them. Only for loading.tsx files: a page
+ * that still shows this seconds after a click is loaded again (data-page-loading, in src/lib/page-change.ts). */
 export function Loading({ children, className = "" }: { children: React.ReactNode; className?: string }) {
   return (
-    <div role="status" aria-busy className={className}>
+    <div role="status" aria-busy data-page-loading className={className}>
       <span className="sr-only">Loading…</span>
       {children}
     </div>

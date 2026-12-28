@@ -7,6 +7,10 @@ repo gets a copy of each release.
 
 - **"List your API" is as wide as the site's header.** On a computer its three panels ran on to the right edge of the
   screen. They now start under the logo and end under the last button, so the page sits in the middle.
+- **Pages no longer get stuck while loading.** If a page's data never arrives after you click a link, the site now loads
+  the page again by itself after 6 seconds. Before, the grey placeholder could stay until you reloaded.
+- **Project pages open faster when the chain is busy.** They no longer wait for the Verified and Bonded badges to be
+  checked again: they show the last ones known.
 
 ## December 27, 2026
 

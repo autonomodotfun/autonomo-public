@@ -7,6 +7,7 @@ import { limitedAtBuild } from "@/lib/prerender";
 import { SLASH_EVIDENCE, type SlashEvidence } from "@/data/bond-evidence";
 import { bondAbi, bondStanding, bondTokensFor, foldSlashLogs, lockStanding, type BondState, type FoldedSlash } from "@/lib/trust/bond-rules";
 import { badgeClient } from "@/lib/trust/badge-client";
+import { shortWait } from "@/lib/trust/badge-wait";
 import { weeklyPriceUsd } from "@/lib/trust/verified";
 
 // The provider bond, read from the chain (contracts/robinhood/src/ProviderBondV2.sol). A creator locks $AUTONOMO from the
@@ -272,12 +273,25 @@ async function logsIn(bond: Address, from: bigint, to: bigint): Promise<BondLog[
   }
 }
 
-async function readSlashes(bond: Address, startBlock: string): Promise<SlashRecord[]> {
+// What this server has searched so far. The whole search is 4 requests for every week since the bond was deployed, and
+// the badges' refresh runs it every 5 minutes (a cached read inside another one isn't served from the cache), so it
+// goes on from here instead. One that was refused halfway goes on too. The newest blocks are searched again.
+let searched: { of: string; next: bigint; logs: BondLog[] } | null = null;
+const SEARCH_AGAIN = 1_000n;
+
+export async function readSlashes(bond: Address, startBlock: string): Promise<SlashRecord[]> {
+  // Slashes are numbered from 1, so the contract itself says when there has never been one: then nothing is searched.
+  if ((await badgeClient.readContract({ address: bond, abi: bondAbi, functionName: "nextSlashId" })) === 1n) return [];
   const latest = await badgeClient.getBlockNumber({ cacheTime: 0 });
-  const logs: BondLog[] = [];
-  for (let from = BigInt(startBlock); from <= latest; from += LOG_RANGE) {
+  const of = `${bond}-${startBlock}`;
+  const before = searched?.of === of ? searched : { next: BigInt(startBlock), logs: [] };
+  const logs = [...before.logs];
+  for (let from = before.next; from <= latest; from += LOG_RANGE) {
     const to = from + LOG_RANGE - 1n < latest ? from + LOG_RANGE - 1n : latest;
     logs.push(...(await logsIn(bond, from, to)));
+    const settled = to + 1n - SEARCH_AGAIN;
+    const next = settled > from ? settled : from;
+    searched = { of, next, logs: logs.filter((l) => l.blockNumber < next) };
   }
   logs.sort((x, y) => (x.blockNumber === y.blockNumber ? x.logIndex - y.logIndex : x.blockNumber < y.blockNumber ? -1 : 1));
 
@@ -303,10 +317,10 @@ async function readSlashes(bond: Address, startBlock: string): Promise<SlashReco
   return out;
 }
 
-// Slashes are rare, so the list is read once an hour: 4 log searches for every 5 million blocks since the bond was
-// deployed. A slash that runs still takes the slashed wallet's badge down within 5 minutes (nextSlashAt, read with its
-// bond); only an API that carries one from a wallet it was paid at before waits for the list (bond-carry.ts).
-const cachedSlashes = unstable_cache(readSlashes, ["bond-slashes-2"], { revalidate: 3_600, tags: [BOND_TAG] });
+// Slashes are rare, so the list is read once an hour. A slash that runs still takes the slashed wallet's badge down
+// within 5 minutes (nextSlashAt, read with its bond); only an API that carries one from a wallet it was paid at before
+// waits for the list (bond-carry.ts).
+const cachedSlashes = unstable_cache(shortWait(readSlashes), ["bond-slashes-2"], { revalidate: 3_600, tags: [BOND_TAG] });
 
 /**
  * Every slash ever opened, newest first, kept for an hour. Empty while the bond is off. Throws if the chain can't

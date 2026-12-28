@@ -18,6 +18,7 @@ export const bondAbi = parseAbi([
   "function bonds(address) view returns (uint128 amount, uint128 pendingWithdraw, uint64 withdrawReadyAt)",
   "function nextSlashAt(address) view returns (uint64)",
   "function activeSlashOf(address) view returns (uint256)",
+  "function nextSlashId() view returns (uint256)",
   "function slashes(uint256) view returns (address provider, uint64 proposedAt, uint16 refundBps, address payer, uint128 amount, uint64 executableAt, bytes32 reason)",
   "function minBond() view returns (uint128)",
   "function cooldown() view returns (uint64)",

@@ -7,6 +7,7 @@ import { CATEGORIES, type Category } from "@/db/schema";
 import { TOKEN } from "@/lib/constants";
 import { limitedAtBuild, retrySoon, untilLocalDbIsFree } from "@/lib/prerender";
 import { RETIRED_SLUGS } from "@/lib/gateway/retired";
+import { shortWait } from "@/lib/trust/badge-wait";
 import { bondEnabled, readWalletBonds, type WalletBond } from "@/lib/trust/bond";
 import { carriedSlashesOf, type CarriedSlashes } from "@/lib/trust/bond-carry";
 import { holdsMinimum } from "@/lib/trust/verified";
@@ -631,7 +632,7 @@ export const getThanks = cachedRead(thanksFresh, "thanks", 3600, CATALOG_TAGS.ga
 /** An API's latest paid calls for the receipts on its page, refreshed every 5 minutes. */
 export const getLatestPaidCalls = cachedRead(latestPaidCallsFresh, "latest-paid-calls", 300, CATALOG_TAGS.gateways);
 export const getNewestPaidCalls = cachedRead(newestPaidCallsFresh, "newest-paid-calls", 120, CATALOG_TAGS.gateways);
-const verifiedGatewaysCached = cachedRead(verifiedGatewaysFresh, "verified-gateways", 300, CATALOG_TAGS.gateways);
+const verifiedGatewaysCached = cachedRead(shortWait(verifiedGatewaysFresh), "verified-gateways", 300, CATALOG_TAGS.gateways);
 
 /** Slugs of Verified gateways and their projects; empty while balances can't be read, so a badge never blocks a page. */
 export const getVerifiedGateways = cache(async () => {
@@ -643,7 +644,7 @@ export const getVerifiedGateways = cache(async () => {
     return { slugs: [] as string[], projectSlugs: [] as string[] };
   }
 });
-const gatewayBondsCached = cachedRead(gatewayBondsFresh, "gateway-bonds", 300, CATALOG_TAGS.gateways);
+const gatewayBondsCached = cachedRead(shortWait(gatewayBondsFresh), "gateway-bonds", 300, CATALOG_TAGS.gateways);
 
 /** Bonded gateways and each project's bond; empty while the chain can't be read, so a badge never blocks a page. */
 export const getGatewayBonds = cache(async (): Promise<GatewayBonds> => {
