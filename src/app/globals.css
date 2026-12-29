@@ -317,6 +317,30 @@ textarea:focus-visible {
 }
 
 /*
+ * The directory while a filter, a tab or a page of it loads (PageLink marks the clicked link): the list stays, dimmed,
+ * and a small sign beside its title says so. Both wait a moment, so a quick switch shows neither.
+ */
+.list-loading {
+  display: none;
+}
+main:has([data-link-loading]) .list-loading {
+  display: inline-flex;
+  animation: list-loading 0.15s ease-out 0.2s backwards;
+}
+.list-waits {
+  transition: opacity 0.15s ease-out;
+}
+main:has([data-link-loading]) .list-waits {
+  opacity: 0.45;
+  transition-delay: 0.2s;
+}
+@keyframes list-loading {
+  from {
+    opacity: 0;
+  }
+}
+
+/*
  * The Playground's wall (src/app/playground/wall.tsx). A tile turns over to show its question, the tiles the agent
  * didn't pick dim, and a paid one lights up.
  */

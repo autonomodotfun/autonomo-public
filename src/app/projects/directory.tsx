@@ -410,6 +410,10 @@ function Bar({ title, clear, oneRow = false, children }: { title: React.ReactNod
     <div className="mt-7 mb-3.5 flex flex-wrap items-center gap-2.5 sm:mt-[34px] sm:mb-4">
       <h2 className={`text-[21px] leading-[1.3] font-semibold tracking-[-0.015em] break-words lg:mr-auto lg:max-w-xl ${oneRow ? "min-w-0 flex-1" : "max-lg:w-full"}`}>
         {title}
+        <span role="status" className="list-loading ml-3 items-center gap-2 align-middle text-base font-normal tracking-normal text-muted">
+          <span aria-hidden className="size-4 animate-spin rounded-full border-2 border-faint/50 border-t-accent motion-reduce:animate-none" />
+          Loading
+        </span>
         {clear && (
           <>
             {" "}
@@ -496,7 +500,7 @@ function SortMenu({ s, sort, sorts }: { s: State; sort: Sort; sorts: Sort[] }) {
 
 // ---------- the lists ----------
 
-const GRID = "grid gap-2.5 sm:grid-cols-2 sm:gap-3.5 lg:grid-cols-3";
+const GRID = "list-waits grid gap-2.5 sm:grid-cols-2 sm:gap-3.5 lg:grid-cols-3";
 
 function Cards({ empty, clear, children }: { empty: boolean; clear: string; children: React.ReactNode }) {
   if (!empty) return <ul className={GRID}>{children}</ul>;

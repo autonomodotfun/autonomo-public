@@ -11,6 +11,8 @@ repo gets a copy of each release.
   wallets paid. Before, a card could show the text of one address with the price of another.
 - **Test calls and fees no longer lift an API to the top.** The order leaves them out, and a second copy of the same API
   by the same maker goes to the end.
+- **Switching a filter keeps your place on a slow connection.** The list stays on screen with a small loading sign, and
+  the new one starts to load while you point at a choice. A late answer no longer makes the page load again.
 - **Token Report and Safe Swap measure a round trip for real.** They now run the buy and the sale back in a simulation,
   as Trade Check does. Before, the sale was priced as if you hadn't bought yet, so a token with a nearly
   empty pool "would lose 99%" or had "no route to sell", when 96% to 98% would have come back.
