@@ -67,17 +67,26 @@ export default async function DirectoryGuidePage() {
             <Link href="/projects?category=sdk">SDKs</Link>, extensions, tools and explorers.
           </li>
           <li>
-            <b>Live APIs first.</b> The list opens on services with a paid call in the last 30 days. Untick that filter
-            to see every service.
+            <b>Topics.</b> The page opens on seven topics, each with the logos of well-paid APIs in it. An API can be in
+            several topics and on several chains.
           </li>
           <li>
-            <b>Filter</b> by topic, chain and price per call. Each filter shows how many APIs it has, and filters
-            combine with a search. An API can be in several topics and on several chains.
+            <b>Only APIs in use.</b> The list holds services with a paid call in the last 30 days. The link under the list
+            shows every service.
           </li>
           <li>
-            <b>Sort</b> by <b>Most used</b> (paid calls in the last 30 days, the default), <b>Newest</b>,{" "}
-            <b>Cheapest</b> (lowest price per call) or <b>A–Z</b>. When you search, <b>Relevance</b> is added and used
-            first.
+            <b>Filter</b> by topic, chain and price per call. Each choice shows how many APIs it has, and filters combine
+            with a search.
+          </li>
+          <li>
+            <b>Sort</b> by <b>Wallets that paid</b> (different wallets in the last 30 days, the usual order),{" "}
+            <b>Most calls</b>, <b>Newest</b>, <b>Cheapest</b> or <b>A–Z</b>. When you search, <b>Relevance</b> is added and
+            used first.
+          </li>
+          <li>
+            <b>What a card says.</b> The text, price and wallets are those of the address most wallets pay for. Addresses
+            that only test a payment or charge a fee don&apos;t count for the order, and a second copy of the same API by the
+            same maker goes to the end.
           </li>
           <li>
             <b>Tags</b> on a project page, like <code>#weather</code>, open a search for similar projects.

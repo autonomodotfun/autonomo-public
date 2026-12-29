@@ -11,7 +11,8 @@ import type { AutonomoApi } from "@/components/api-card";
 import { ApiProduct } from "@/components/api-product";
 import { BondBlock, BondedBadge } from "@/components/bonded";
 import { VerifiedBadge } from "@/components/verified";
-import { Avatar, compact, NetworkChips } from "@/components/project-row";
+import { ApiLogo } from "@/components/api-logo";
+import { compact, NetworkChips } from "@/components/project-row";
 import { TrackRecordBlock } from "@/components/track-record";
 
 type Props = { params: Promise<{ slug: string }> };
@@ -82,7 +83,7 @@ export default async function ProjectPage({ params }: Props) {
       <header className="mt-6 grid gap-8 border-b border-line pb-8 lg:grid-cols-[1fr_auto]">
         <div className="min-w-0">
           <div className="flex items-center gap-4">
-            <Avatar name={p.name} src={p.logoUrl} size="lg" />
+            <ApiLogo name={p.name} host={p.host} src={p.logoUrl} className="size-14 rounded-[13px]" />
             <h1 className="heading page-title min-w-0 break-words">{p.name}</h1>
           </div>
           {(verified || bonded) && (

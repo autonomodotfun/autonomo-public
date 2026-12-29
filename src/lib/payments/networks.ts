@@ -18,8 +18,9 @@ const NETWORKS: Record<string, NetworkInfo> = {
   "eip155:1328": { key: "sei-testnet", label: "Sei Testnet", testnet: true },
   "eip155:4689": { key: "iotex", label: "IoTeX", testnet: false },
   "eip155:196": { key: "xlayer", label: "X Layer", testnet: false },
-  // Key kept as the CAIP-2 id so existing rows and filters keep working.
+  // These two keep the CAIP-2 id as their key, so existing rows and filters keep working.
   "eip155:4663": { key: "eip155:4663", label: "Robinhood Chain", testnet: false },
+  "eip155:5042": { key: "eip155:5042", label: "Arc", testnet: false },
   "eip155:2741": { key: "abstract", label: "Abstract", testnet: false },
   "eip155:3338": { key: "peaq", label: "peaq", testnet: false },
   "eip155:56": { key: "bnb", label: "BNB Chain", testnet: false },
@@ -100,5 +101,6 @@ export function formatUsd(value: number | string | null | undefined): string {
   const n = typeof value === "string" ? Number(value) : value;
   if (n === 0) return "Free";
   if (n < 0.01) return `$${n.toPrecision(2).replace(/0+$/, "")}`;
-  return `$${n.toFixed(n < 1 ? 3 : 2).replace(/0$/, "")}`;
+  if (n >= 1) return `$${n.toFixed(2).replace(/\.00$/, "")}`;
+  return `$${n.toFixed(3).replace(/0$/, "")}`;
 }

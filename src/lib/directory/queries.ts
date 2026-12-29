@@ -1,5 +1,5 @@
 import "server-only";
-import { and, asc, desc, eq, gte, ilike, notInArray, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gte, ilike, inArray, notInArray, or, sql, type SQL } from "drizzle-orm";
 import { revalidateTag, unstable_cache } from "next/cache";
 import { cache } from "react";
 import { getDb, schema } from "@/db";
@@ -16,6 +16,7 @@ import { GLOAM_VAULT } from "@/lib/payments/gloam-check";
 import { fundersOnFile } from "@/lib/directory/payer-funding";
 import { payerHistory, pastPayees } from "@/lib/directory/customers";
 import { internalWallets, OFFICIAL_OWNER, summarize, TRACK_RECORD_DAYS, type PayerFacts, type TrackRecord } from "@/lib/directory/track-record";
+import { RANK_CHECK_FROM, TEST_TEXT, TEST_URL } from "@/lib/directory/lead-line";
 import { summarizeThanks } from "@/lib/directory/thanks";
 import { PRICE_BANDS, priceBand, topic, TOPICS, topicTsQuery, type PriceBand, type Topic } from "@/lib/directory/topics";
 
@@ -64,7 +65,18 @@ export type ProjectListItem = {
 } & {
   /** Set by searchProjects: the project has a live, listed Autonomo gateway (the ones on the Autonomo tab). */
   autonomo?: boolean;
+  /** Set by searchCards: the paid address most wallets pay for, tests and fees left out (lead-line.ts). */
+  lead?: { text: string; priceUsd: string | null; payers: number };
+  /** Set by searchCards: wallets paid this service for nothing but tests or fees. */
+  testsOnly?: boolean;
 };
+
+/**
+ * What the directory page's ranking corrects: for a service whose most paid address is a test or a fee, the wallets
+ * that paid for its best real one, by project id; and the projects that are a copy of a better paid one by the same
+ * maker (same payout wallet and path, and the same name or text), which go last.
+ */
+export type DirectoryRanks = { paid: [id: number, wallets: number][]; copies: number[] };
 
 // Same rule as listAutonomoGateways, so the rows tagged "Autonomo" are exactly the APIs on the Autonomo tab.
 // The project's id is written with its table: in a select from projects alone, drizzle prints ${projects.id} as a bare
@@ -116,7 +128,76 @@ function textArray(words: string[]): string {
 const MADE_UP_SEARCHES = 120;
 const madeUpSearches = minuteBudget(MADE_UP_SEARCHES);
 
-async function searchProjectsFresh(query: ProjectQuery) {
+/** A paid address that only tests a payment or charges a fee: isTestLine in lead-line.ts, as Postgres reads it. */
+const testLine = (e: SQL) => sql`(${e}.url ~* ${TEST_URL} or ${e}.description ~* ${TEST_TEXT})`;
+
+const rowsOf = <T>(r: unknown): T[] => (r && typeof r === "object" && "rows" in r ? (r as { rows: T[] }).rows : (r as T[]));
+
+async function directoryRanksFresh(): Promise<DirectoryRanks> {
+  const db = await getDb();
+  const e = sql`e`;
+  const listed = sql`p.status = 'approved' and p.category = 'service' and p.payers_30d >= ${RANK_CHECK_FROM} and e.payers_30d > 0`;
+  const real = sql`coalesce(max(e.payers_30d) filter (where not ${testLine(e)}), 0)`;
+  const [paid, copies] = await Promise.all([
+    db.execute(sql`
+      select p.id, ${real}::int as wallets
+      from ${endpoints} e join ${projects} p on p.id = e.project_id
+      where ${listed} group by p.id having ${real} < p.payers_30d order by p.id`),
+    db.execute(sql`
+      with lead as (
+        select distinct on (p.id) p.id, p.name, p.payers_30d as wallets, lower(e.pay_to) as pay_to, e.description,
+          regexp_replace(e.url, '^https?://[^/]+', '') as path
+        from ${endpoints} e join ${projects} p on p.id = e.project_id
+        where ${listed} and e.pay_to is not null
+        order by p.id, e.payers_30d desc, e.calls_30d desc, e.id)
+      select a.id from lead a where a.path not in ('', '/') and exists (
+        select 1 from lead b where b.pay_to = a.pay_to and b.path = a.path and (b.name = a.name or b.description = a.description)
+          and (b.wallets, b.id) > (a.wallets, a.id)) order by a.id`),
+  ]);
+  return {
+    paid: rowsOf<{ id: number; wallets: number }>(paid).map((r) => [Number(r.id), Number(r.wallets)]),
+    copies: rowsOf<{ id: number }>(copies).map((r) => Number(r.id)),
+  };
+}
+
+/** How many wallets a project is ranked by on the directory page. */
+const rankedWallets = (ranks: DirectoryRanks): SQL =>
+  ranks.paid.length
+    ? sql`case ${projects.id} ${sql.join(ranks.paid.map(([id, wallets]) => sql`when ${id}::int then ${wallets}::int`), sql` `)} else ${projects.payers30d} end`
+    : sql`${projects.payers30d}`;
+
+/** Copies of a better paid project go last, whatever the order. */
+const copiesLast = (ranks: DirectoryRanks): SQL[] => (ranks.copies.length ? [sql`(${inArray(projects.id, ranks.copies)}) asc`] : []);
+
+/** For each project, the paid address most wallets pay for that isn't a test or a fee. */
+async function leadLines(ids: number[]) {
+  if (!ids.length) return new Map<number, NonNullable<ProjectListItem["lead"]>>();
+  const db = await getDb();
+  const rows = await db
+    .selectDistinctOn([endpoints.projectId], { id: endpoints.projectId, text: sql<string>`left(${endpoints.description}, 400)`, priceUsd: endpoints.priceUsd, payers: endpoints.payers30d })
+    .from(endpoints)
+    .where(and(inArray(endpoints.projectId, ids), sql`not ${testLine(sql`${endpoints}`)}`))
+    .orderBy(endpoints.projectId, desc(endpoints.payers30d), desc(endpoints.calls30d), asc(endpoints.id));
+  return new Map(rows.map(({ id, ...lead }) => [id, lead]));
+}
+
+/** The services of each topic that most wallets paid, by host, for the logos on its tile. */
+async function topicLeadersFresh(ranks: DirectoryRanks): Promise<Record<string, string[]>> {
+  const db = await getDb();
+  const lists = await Promise.all(
+    TOPICS.map((t) =>
+      db
+        .select({ host: projects.host })
+        .from(projects)
+        .where(and(eq(projects.status, "approved"), eq(projects.category, "service"), hasRecentCalls, sql`${projects.host} is not null`, inTopic(t)))
+        .orderBy(...copiesLast(ranks), desc(rankedWallets(ranks)), desc(projects.calls30d))
+        .limit(40),
+    ),
+  );
+  return Object.fromEntries(TOPICS.map((t, i) => [t.id, lists[i].map((r) => r.host!)]));
+}
+
+async function searchProjectsFresh(query: ProjectQuery, ranks?: DirectoryRanks) {
   const { q, category, network, page = 1, limit = 30 } = query;
   if ((q || network || page > 1 || limit !== 30) && !madeUpSearches.take()) throw new TooBusy("new searches");
   const db = await getDb();
@@ -154,11 +235,12 @@ async function searchProjectsFresh(query: ProjectQuery) {
       ? [desc(projects.featured), desc(projects.calls30d), desc(projects.endpointCount)]
       : [desc(projects.calls30d), desc(projects.endpointCount)],
     // Different wallets that paid, so one wallet calling a million times can't come first.
-    payers: [desc(projects.payers30d), desc(projects.calls30d)],
+    payers: [desc(ranks ? rankedWallets(ranks) : projects.payers30d), desc(projects.calls30d)],
     new: [desc(projects.createdAt), desc(projects.id)],
     name: [asc(sql`lower(${projects.name})`)],
     price: [sql`${projects.minPriceUsd} asc nulls last`, desc(projects.calls30d)],
   }[sort];
+  if (ranks) order.unshift(...copiesLast(ranks));
 
   const [rows, [{ count }]] = await Promise.all([
     db
@@ -170,7 +252,16 @@ async function searchProjectsFresh(query: ProjectQuery) {
       .offset((page - 1) * limit),
     db.select({ count: sql<number>`count(*)::int` }).from(projects).where(and(...where)),
   ]);
-  return { rows: rows as ProjectListItem[], total: count, page, limit, sort };
+  const found = rows as ProjectListItem[];
+  if (ranks) {
+    const paid = new Map(ranks.paid);
+    const leads = await leadLines(found.map((p) => p.id));
+    for (const p of found) {
+      p.lead = leads.get(p.id);
+      p.testsOnly = paid.get(p.id) === 0;
+    }
+  }
+  return { rows: found, total: count, page, limit, sort };
 }
 
 // The homepage's list: paid services by how many different wallets paid them, since calls alone can come from one.
@@ -633,7 +724,13 @@ function cachedRead<A extends unknown[], R>(fn: (...args: A) => Promise<R>, key:
   };
 }
 
-export const searchProjects = cachedRead(searchProjectsFresh, "search-projects", DAY, CATALOG_TAGS.directory);
+export const searchProjects = cachedRead((query: ProjectQuery) => searchProjectsFresh(query), "search-projects", DAY, CATALOG_TAGS.directory);
+const directoryRanks = cachedRead(directoryRanksFresh, "directory-ranks", DAY, CATALOG_TAGS.directory);
+const cardsRead = cachedRead((query: ProjectQuery, ranks: DirectoryRanks) => searchProjectsFresh(query, ranks), "search-cards", DAY, CATALOG_TAGS.directory);
+const topicLeadersRead = cachedRead(topicLeadersFresh, "topic-leaders", DAY, CATALOG_TAGS.directory);
+/** The directory page's list: searchProjects with each service's most paid address, and the ranking of lead-line.ts. */
+export const searchCards = async (query: ProjectQuery) => cardsRead(query, await directoryRanks());
+export const getTopicLeaders = async () => topicLeadersRead(await directoryRanks());
 export const getTopServices = cachedRead(topServicesFresh, "top-services", DAY, CATALOG_TAGS.directory);
 export const getStats = cachedRead(getStatsFresh, "stats", DAY, CATALOG_TAGS.directory);
 export const getDirectoryFacets = cachedRead(directoryFacetsFresh, "directory-facets", DAY, CATALOG_TAGS.directory);

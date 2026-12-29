@@ -23,7 +23,7 @@ export const TOPICS: Topic[] = [
     label: "Crypto and tokens",
     words: ["crypto", "defi", "token", "onchain", "wallet", "solana", "evm", "nft", "dex", "swap", "blockchain", "trading", "bitcoin", "ethereum"],
     tags: ["crypto", "defi", "token", "onchain", "on-chain", "wallet", "market-data", "crypto-data", "solana", "evm", "nft", "dex", "trading"],
-    example: "Token checks, prices, wallets, swaps",
+    example: "Token checks, prices, wallets",
     icon: "M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M9 8h4.5a2 2 0 0 1 0 4H9zM9 12h5a2 2 0 0 1 0 4H9zM10.5 6v2M10.5 16v2",
   },
   {
@@ -64,7 +64,7 @@ export const TOPICS: Topic[] = [
     label: "Compliance and risk",
     words: ["compliance", "sanction", "ofac", "aml", "kyc", "audit", "cve", "vulnerability", "fraud", "security"],
     tags: ["compliance", "sanctions", "ofac", "aml", "kyc", "audit", "risk", "security", "due-diligence", "verification", "software-security"],
-    example: "Sanctions, security, trust scores",
+    example: "Sanctions, security, trust",
     icon: "M12 3l7 3v5c0 4.5-3 8.3-7 10-4-1.7-7-5.5-7-10V6l7-3z",
   },
   {
