@@ -171,7 +171,7 @@ test("ETH and addresses are read, anything else isn't", () => {
 
 // ---------------------------------------------------------------- quote and build, with KyberSwap and the chain stubbed
 
-function stub({ out = 4890703884012608290816n, back = 980000n, built = {}, balance = 10n ** 30n, allowance = 0n, routeError, shave = 0n, builds = [] } = {}) {
+function stub({ out = 4890703884012608290816n, back = 980000n, built = {}, balance = 10n ** 30n, allowance = 0n, routeError, shave = 0n, builds = [], usd = ["1", "0.97"] } = {}) {
   const calls = [];
   const word = (n) => `0x${BigInt(n).toString(16).padStart(64, "0")}`;
   globalThis.fetch = async (url, init = {}) => {
@@ -183,7 +183,7 @@ function stub({ out = 4890703884012608290816n, back = 980000n, built = {}, balan
         if (routeError) return json({ code: 4008, message: routeError }, 400);
         const selling = u.searchParams.get("tokenIn").toLowerCase() === TOKEN;
         const amountOut = selling ? back : out;
-        return json({ code: 0, data: { routerAddress: ROUTER, routeSummary: { amountIn: u.searchParams.get("amountIn"), amountOut: String(amountOut), amountInUsd: "1", amountOutUsd: "0.97" } } });
+        return json({ code: 0, data: { routerAddress: ROUTER, routeSummary: { amountIn: u.searchParams.get("amountIn"), amountOut: String(amountOut), amountInUsd: usd[0], amountOutUsd: usd[1] } } });
       }
       const req = JSON.parse(init.body);
       // Like KyberSwap, the build can price the route a little lower and take the slippage off that.
@@ -414,6 +414,58 @@ test("a sell route that can't be checked fails the quote; one that doesn't exist
   assert.equal(none.status, 200);
   assert.equal(none.body.verdict, "block");
   assert.ok(none.body.flags.some((f) => f.code === "no_sell_route"));
+});
+
+// Buying TOKEN with healthy reports, with the buy and the sale back run as given (_roundtrip.js), and KyberSwap's quote for the way back.
+async function buyAndRun(trip, { back = 980_000n, routeBack = null, tokenIn = USDG, usd } = {}) {
+  stub({ back, usd });
+  const base = globalThis.fetch;
+  if (routeBack) globalThis.fetch = async (url, init) => (new URL(String(url)).searchParams.get("tokenIn")?.toLowerCase() === TOKEN ? routeBack() : base(url, init));
+  const asked = [];
+  const tripsOf = (chain, token, options) => async (size) => (asked.push({ chain, token, options, size }), trip);
+  const r = await quote({ token_in: tokenIn, token_out: TOKEN, amount_in: "1000000", taker: TAKER }, NOW, async () => ({ holders: holders(), dev: dev(), risk: risk() }), { list: async () => null, tripsOf });
+  return { ...r, asked };
+}
+const RAN = { from: "run", paidIn: "USDG", paidUsd: 1, percent: 1.99, backUsd: 0.98, othersUsd: 0.97, othersShare: 0.99, poolUsd: 5_000, stuck: null, trap: false };
+const codesOf = (r) => r.body.flags.map((f) => [f.level, f.code]);
+const NO_ROUTE = () => answer({ code: 4008, message: "route not found" }, 400);
+
+test("the loss is the run's, with the buyer's money counted, and whose money comes back is a warning of its own", async () => {
+  const fine = await buyAndRun(RAN);
+  assert.deepEqual([fine.body.verdict, fine.body.round_trip_loss_pct, fine.body.round_trip_from, fine.body.exit_money_usd], ["ok", 1.99, "run", 0.97]);
+  assert.deepEqual(fine.asked, [{ chain: "robinhood", token: TOKEN, options: { quotes: false, only: "kyberswap" }, size: { usd: 1, paid: USDG, amount: 1_000_000n } }]);
+  // HOLIDAYS on Dec 28, 2026: KyberSwap has no route back into an empty pool, and the run gets out.
+  const empty = await buyAndRun({ ...RAN, othersUsd: 0, othersShare: 0, poolUsd: 0 }, { routeBack: NO_ROUTE });
+  assert.deepEqual([empty.body.verdict, empty.body.round_trip_loss_pct, empty.body.exit_money_usd, codesOf(empty)], ["caution", 1.99, 0, [["caution", "exit_money"]]]);
+  assert.match(empty.body.flags[0].message, /^The pool holds no money from anyone else\. .* only if nobody sells before you\.$/);
+  assert.match(empty.body.next, /Build it within/);
+  // Coming back whole says nothing about the price paid: a buy far over it is still blocked, whatever KyberSwap's dollars say.
+  const dear = await buyAndRun({ ...RAN, othersUsd: 0, othersShare: 0, poolUsd: 0, buyLoss: 90 }, { routeBack: NO_ROUTE, usd: ["1", "0"] });
+  assert.deepEqual([dear.body.verdict, dear.body.price_impact_pct, dear.body.round_trip_loss_pct], ["block", 90, 1.99]);
+  // And KyberSwap's late dollar price doesn't block a buy the run made at the pool's own.
+  assert.equal((await buyAndRun({ ...RAN, buyLoss: 1.07 }, { routeBack: NO_ROUTE, usd: ["1", "0.5"] })).body.price_impact_pct, 1.07);
+});
+
+test("a sale that was run and failed blocks, a buy that failed is said, and a run stands in for a quote that didn't come", async () => {
+  const stuck = await buyAndRun({ ...RAN, percent: null, backUsd: null, othersUsd: 0, othersShare: null, stuck: { sure: true, curveDone: false, reason: "Reverted: no" } });
+  assert.deepEqual([stuck.body.verdict, stuck.body.round_trip_loss_pct, codesOf(stuck)], ["block", null, [["block", "sale_reverts"]]]);
+  const trap = await buyAndRun({ ...RAN, trap: true });
+  assert.deepEqual(codesOf(trap), [["caution", "main_pool_refuses"]]);
+  const shut = await buyAndRun({ ...RAN, percent: null, backUsd: null, othersUsd: null, othersShare: null, buyReverts: "Trading isn't open." });
+  assert.deepEqual([shut.body.round_trip_loss_pct, shut.body.round_trip_from, codesOf(shut)], [2, "quotes", [["caution", "buy_reverts"]]]);
+  const busy = await buyAndRun(RAN, { routeBack: () => answer("busy", 429) });
+  assert.deepEqual([busy.status, busy.body.round_trip_loss_pct], [200, 1.99]);
+  assert.equal((await buyAndRun(null, { routeBack: () => answer("busy", 429) })).status, 503, "neither");
+});
+
+test("with nothing run, a heavy loss by the quotes is the most it can be, or other people's money missing", async () => {
+  const some = await buyAndRun(null, { back: 700_000n });
+  assert.deepEqual([some.body.round_trip_loss_pct, some.body.round_trip_from], [null, "quotes"]);
+  assert.match(some.body.flags.find((f) => f.code === "round_trip").message, /could lose up to about 30\.0%/);
+  const heavy = await buyAndRun(null, { back: 600_000n });
+  assert.deepEqual([heavy.body.verdict, some.body.verdict, codesOf(heavy)], ["caution", "ok", [["caution", "round_trip_unsure"]]]);
+  const little = await buyAndRun(null, { back: 100_000n });
+  assert.deepEqual([little.body.verdict, little.body.exit_money_usd, codesOf(little)], ["caution", 0.1, [["caution", "exit_money"]]]);
 });
 
 test("when KyberSwap's build prices a unit lower, it's built again so the quoted minimum holds", async () => {

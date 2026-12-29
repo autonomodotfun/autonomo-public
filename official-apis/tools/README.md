@@ -291,12 +291,24 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
   - **Verdict.** Only the token being bought is checked; selling is never blocked, and ETH, WETH and USDG (plus
     `SWAP_TRUSTED_TOKENS`, comma-separated) are never checked. Thresholds, caution then block: largest wallet 8% / 15%,
     top 10 wallets 25% / 40%, wallets with a shared funder 5% / 15%, snipers still holding 3% / 10%, price impact 10% /
-    25%, round-trip loss 15% / 35%. A high Risk Checker score blocks and a medium one cautions. No route back blocks.
+    25%, round-trip loss 15% / 35%. A high Risk Checker score blocks and a medium one cautions. A sale that reverts blocks.
     Cautions only: unnamed contracts from 20% (real contracts only: smart wallets are wallets), under 50 holders, under an hour old, a creator
     who sold or sent at least half of what they bought, a creator with 10 other launches or more, a price impact that isn't
     known when the way back isn't either, and a token the Risk Checker couldn't score. Any block blocks; two cautions make a
-    caution, and so does a share price that has stopped moving, alone (`ENOUGH_ALONE`): nothing then says what the Stock Token
-    should cost, and Trade Check says to look first too.
+    caution, and so does any of these alone (`ENOUGH_ALONE`): a share price that has stopped moving, since nothing then says what the
+    Stock Token should cost, and a pool with little money but the buyer's own (`exit_money`): Trade Check says to look first at both too. The
+    third is a loss that couldn't be run and may be 35% or more (`round_trip_unsure`).
+  - **Way out** (`api/_roundtrip.js`, for Token Report too). Two answers, never mixed. The round trip: the buy and the sale back, run one after
+    the other with Trade Check's parts (`tradeOf`) from a made-up wallet that is lent the money for the run (`api/_testwallet.js`: the first call
+    of the simulation, from Uniswap's PoolManager), so the buyer's own money is in the pool when the sale comes. The exit money: what the same tokens would have sold for before the buy, so what other people's money
+    pays (the token's own pools, or KyberSwap when they hold little); under half of what comes back, it is said. Until Dec 29, 2026 both came
+    from two KyberSwap quotes, the sale asked for as if there had been no buy: LEZ "would lose 99.4%" where the run loses 3.96%.
+    - `round_trip_loss_pct` and `exit_money_usd`, with `round_trip_from`: `run`, or `quotes` when nothing could be run in 11 s. Quotes know the
+      exit money, and only the most a round trip can lose: from 15% on, the loss is null and the caution says "up to". No route back and no run
+      blocks (`no_sell_route`).
+    - Coming back whole says nothing about the price paid, so a buy that loses 25% on price still blocks: by KyberSwap's dollars, or by the
+      pool's own price when it gives none.
+    - About 9 simulations a quote, on `ROBINHOOD_RPC_URL`; twice that for a Token Report, which has two sizes.
   - **Stock Tokens** (`api/_stockrules.js`, for Token Report, Risk Checker, Trade Check and Token Compare too). A token on Robinhood's own
     list, by address, skips the three checks. Instead: a paused price or a chain that stands still blocks; a halt, a share price that has
     stopped moving, more than 2% above the share's price (over 10% blocks) or 10% below, and under $1,000 to sell into are cautions. A
@@ -306,8 +318,8 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
     gateway key, so nobody who can call the API can sign a verdict. Without it the API answers 503. Nothing is kept
     between the two calls, so any instance builds it. It expires after 60 seconds.
   - **Fails closed.** A check that couldn't run answers 503 rather than a caution. That covers a Dev Wallet 404 from
-    failed reads (only "no creator found" is a caution), a launchpad token the Risk Checker couldn't find, and a route
-    back that errored, timed out or was malformed. The taker can't be the zero or dead address, either token, or the
+    failed reads (only "no creator found" is a caution), a launchpad token the Risk Checker couldn't find, and a way back
+    that could neither be run nor quoted. The taker can't be the zero or dead address, either token, or the
     router.
   - **Build.** A fresh route that must still meet the quoted minimum. Slippage defaults to 1% and is capped at 5% (`slippage_capped` says when it was lowered). The
     swap has a 2-minute deadline. Approvals are for the exact amount, to the router the swap goes to. The router must
@@ -461,7 +473,7 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
     have run short of shared gas. Beside KyberSwap, where its route was the same single pool: within 0.002% on Dec 2, 2026.
   - **Cost and impact.** `cost_pct` is everything lost against `price`. `impact_pct` is the size's effect alone, against
     the pool's own price after its fees. A hook's take can't be read, so it's measured with a quote of $1 or less.
-  - **Round trip.** `loss_pct` quotes each leg on the pools as they are, as Safe Swap does: a buy and a later sell, if the
+  - **Round trip.** `loss_pct` quotes each leg on the pools as they are: a buy and a later sell, if the
     price came back in between. Selling back in the same moment would lose about `fees_pct`.
   - **Largest size.** Searched in the three deepest pools within 5% of the price: a grid, then two narrower ones, so about
     1% apart. `capped` means the search ended before the impact did: it's at least that.
@@ -648,7 +660,7 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
     wallets the launch exempted from its own anti-snipe tax that used it (`launch_exempted_wallets`, from Holders'
     `launchExemptions`; a block while they still hold 5% of the supply or more, `EXEMPT_HOLD_BLOCK_PERCENT`).
     Any block is red. The last four are things that already happened, and one of them alone turns the light orange
-    (`HARD_CAUTIONS`, `lightOf`), as do `no_sell_route_at_size` and `round_trip_at_size` (see **Cost**). The softer cautions (thin liquidity, the holders, the age, the round trip) need
+    (`HARD_CAUTIONS`, `lightOf`), as do `exit_money`, `sale_reverts`, `main_pool_refuses`, `round_trip_unsure` and the three `_at_size` flags (see **Cost**). The softer cautions (thin liquidity, the holders, the age, the round trip) need
     company: two cautions of any kind are orange, one soft one alone stays green, as in Safe Swap, which keeps its
     own rule. The `line` is the flags' sentences first (blocks, then the cautions that turn the light, then the
     rest), then plain facts (exit liquidity, concentration, the creator, holders, age), three in all.
@@ -657,18 +669,25 @@ All need `x-api-key: <TOOLS_API_KEY>` (open when the variable isn't set, for loc
     finds exempted wallets that used it, a bundle or same-block buys at a launchpad launch, `insiderCheck` gives the
     paid Insider Check address for the token and why; it adds no flag. Insider Check reads launchpad launches only, so
     a token Holders read no launch for never gets it.
-  - **Cost.** `cost` is what buying $100 of the token and selling it straight back would lose: `forUsd`,
-    `roundTripLossPercent`, `roundTripLossUsd`, `sizes` (the same for $10 and for $100, with `noRoute` where there is
-    none), `paidIn` (USDG on Robinhood Chain, USDC on Base), `source` and `measuredAt`. When only $10 could be measured
-    the figures are for $10, `forUsd` says 10 and `costNote` why. Each size is two KyberSwap routes (`roundTrip` in
-    `api/swap.js`), the same measure as a Safe Swap quote's `round_trip_loss_pct`, with no wallet behind it; nothing is
-    built or sent. They run beside the checks, are kept a minute per token when both answered, and get 8 s: without an answer `cost` is null and `costNote` says why, and the report still
-    goes out. A token still on its bonding curve has no route, so no cost. The loss depends on the size, so it is
-    always given with `forUsd`. It is judged as Safe Swap judges a quote: from 15% a caution (`round_trip`), from 35%
-    a block, and a route to buy with none to sell back blocks (`no_sell_route`). $10 is tried before either is said:
-    when $10 gets out and doesn't itself lose 35%, the pool is too small for $100, not the token stuck, and the flag is a
-    caution with both figures (`no_sell_route_at_size`, `round_trip_at_size`). KyberSwap not answering is never read as
-    "no route".
+  - **Cost.** Two answers for a $100 trade and a $10 one, as Safe Swap has them (its **Way out**): what buying and selling straight back
+    would lose (`roundTripLossPercent`, `roundTripLossUsd`), and what the same tokens would have sold for before the buy (`exitMoneyUsd`: other
+    people's money). `forUsd` says which size the block's own figures are for, 100 unless only $10 could be measured (`costNote` says why), and
+    `sizes` has both. `poolMoneyUsd` is what the deepest pool held, `paidIn` what the trade was paid in, and `source` `simulation` or `KyberSwap`.
+    - On Base the token's own pools are read by `api/_basepools.js`: Uniswap v2, v3 and v4 and Aerodrome's, the three deepest by the money a
+      seller could be paid. The trade is made in what the pool is paid in (ZORA, VIRTUAL, cbBTC and so on), so the loss needs no price. A pool
+      must come from a factory named in the file, or its v4 key must hash to its id. Not read: a token with over twice as much money on another
+      exchange, and a v4 pool without a hook that keeps over 10% of a trade. Of 24 known tokens tried on Dec 29, 2026, 22 could be run. From
+      15% on KyberSwap's quotes are asked too, and a smaller loss there counts. 8 to 36 requests a size, on `BASE_RPC_URL`.
+    - What can't be run is left to KyberSwap's two quotes, with no wallet behind them. They don't count the buyer's own money: from 15% on the
+      loss is null and `roundTripLossAtMostPercent` says the most it can be. When that is 35% or more, the caution turns the light on its own
+      (`round_trip_unsure`): BLU3S read "at most 65%" by quotes, and loses 0.3%.
+    - They run beside the checks, are kept a minute per token when both sizes answered, and get 15 s: without an answer `cost` is null and
+      `costNote` says why, and the report still goes out.
+    - Flags. A sale that reverts blocks (`sale_reverts`), or cautions when only the $100 one does (`sale_reverts_at_size`: a limit on size) or
+      when the pool runs code of its own. The loss is a caution from 15% and a block from 35% (`round_trip`; `round_trip_at_size` when $10 loses
+      less). Little of other people's money is a caution that turns the light on its own: `exit_money` when it is so for $10 already,
+      `exit_money_at_size` for $100 only. No route to sell and nothing run blocks (`no_sell_route`). KyberSwap not answering, a buy that reverts
+      and the launch curve's last tokens are never a flag.
   - **Scorecard.** The site keeps one row for each report it sells (the light, the flags' codes, the price) and
     reads the price again 6, 24 and 72 hours later (`src/lib/scorecard`, shown on `/scorecard`). Nothing in this
     project knows about it: the site reads the answer it forwards.

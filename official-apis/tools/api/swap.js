@@ -5,8 +5,9 @@
 //                                      (header: x-api-key: <TOOLS_API_KEY>)
 //
 // Quote: runs Holders & Bundles, Dev Wallet Tracker and the Risk Checker on the token being bought, asks the KyberSwap
-// aggregator for the best route, asks for the route back to see that the token can be sold again and at what loss,
-// and turns all of it into a verdict: ok, caution or block. The answer carries a quote_id, valid for 60 seconds.
+// aggregator for the best route, runs the buy and the sale back in a simulation to see that the token can be sold again, at
+// what loss and with whose money (_roundtrip.js), and turns all of it into a verdict: ok, caution or block. The answer
+// carries a quote_id, valid for 60 seconds.
 // Build: unsigned transactions for that quote (an exact approval when one is missing, then the swap), with a minimum
 // output and a 2-minute deadline that the router enforces on-chain. The agent signs and sends them itself.
 //
@@ -25,6 +26,7 @@ import { authorized, rh, sendJson, USDG, WETH } from "./_lib.js";
 import devHandler from "./dev.js";
 import holdersHandler from "./holders.js";
 import riskHandler from "./risk.js";
+import { ownMoneyMostly, ownMoneyText, quotedAnswer, roundTrips, stuckText, TRAP_TEXT } from "./_roundtrip.js";
 import { copyOf, stockState } from "./_stockrules.js";
 import { stockTokens } from "./_stocks.js";
 
@@ -83,7 +85,9 @@ export function level(value, key) {
 
 // A caution that makes the verdict one by itself: with the share's price not moving, nothing here says what a Stock Token should cost
 // (SPCX, Dec 27, 2026: "ok" here while Trade Check said to look first).
-const ENOUGH_ALONE = new Set(["reference_stale"]);
+// So does a pool with little money but the buyer's own (HOLIDAYS, Dec 28, 2026: blocked here for having "no route to sell", with nothing in its
+// pool before a $2 buy that gives $1.96 back), and a loss that couldn't be run and may be one that blocks.
+const ENOUGH_ALONE = new Set(["reference_stale", "exit_money", "round_trip_unsure"]);
 
 /** Any block flag blocks; two or more cautions make a caution, or one of ENOUGH_ALONE; another single caution is shown but the verdict stays ok. */
 export function verdictOf(flags) {
@@ -230,17 +234,17 @@ async function kyber(path, { params, body, base = KYBER } = {}) {
 export const route = (tokenIn, tokenOut, amountIn, taker, base) =>
   kyber("/routes", { params: { tokenIn, tokenOut, amountIn: amountIn.toString(), origin: taker }, base });
 
-// Where a round trip can be measured with no wallet behind it (Token Report's cost block): KyberSwap's address for the
+// Where the two routes of a round trip can be asked for with no wallet behind them (Token Report's cost block): KyberSwap's address for the
 // chain and the dollar token paid in, 6 decimals each. Swaps themselves stay on Robinhood Chain.
-const ROUND_TRIPS = {
+export const ROUND_TRIPS = {
   robinhood: { base: KYBER, stable: USDG, symbol: "USDG" },
   base: { base: "https://aggregator-api.kyberswap.com/base/api/v1", stable: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913", symbol: "USDC" },
 };
 
 /**
- * What buying `usd` dollars of a token and selling it straight back would lose, in percent: the pools' fees, any token
- * tax and the price impact, both ways. The same measure as a quote's round_trip_loss_pct. Two routes, quotes only:
- * nothing is built, signed or sent.
+ * What buying `usd` dollars of a token would lose if it were sold at the prices from before the buy, in percent: two routes, quotes only. The
+ * sale doesn't count the buyer's own money, so a round trip loses this at most, and in a small pool far less. _roundtrip.js reads it for
+ * what it is; nothing else should call it a loss.
  *
  * Answers { percent, paidIn }, or { noRoute: "buy" | "sell", paidIn } when KyberSwap has no route that way. Throws
  * when KyberSwap didn't answer or its answer can't be read, so "couldn't measure" is never taken for "no route".
@@ -394,7 +398,15 @@ async function wayBack(there, tokenOut, tokenIn, taker) {
   }
 }
 
-export async function quote(query, now = Date.now(), checksFor = runChecks, { list = stockTokens, stateOf = stockState } = {}) {
+/** The buy and the sale back, run (_roundtrip.js), or null: paid in what the swap is paid in, or for as many dollars in ETH or USDG. It takes
+ * KyberSwap's way in whenever that went through, since that is what build() hands back. Never throws. */
+function runBack({ tokenIn, tokenOut, amountIn, there, tripsOf }) {
+  const usd = Number(there?.routeSummary?.amountInUsd);
+  const paid = tokenIn === NATIVE || tokenIn === WETH ? { usd, paid: "0x0000000000000000000000000000000000000000", amount: amountIn } : tokenIn === USDG ? { usd, paid: USDG, amount: amountIn } : usd > 0 ? { usd } : null;
+  return paid && there ? Promise.resolve(tripsOf("robinhood", tokenOut, { quotes: false, only: "kyberswap" })(paid)).catch(() => null) : null;
+}
+
+export async function quote(query, now = Date.now(), checksFor = runChecks, { list = stockTokens, stateOf = stockState, tripsOf = roundTrips } = {}) {
   const tokenIn = normalizeToken(query.token_in);
   const tokenOut = normalizeToken(query.token_out);
   const taker = String(query.taker ?? "").trim().toLowerCase();
@@ -415,10 +427,11 @@ export async function quote(query, now = Date.now(), checksFor = runChecks, { li
   // the route says how much there would be to sell.
   const routing = route(tokenIn, tokenOut, amountIn, taker).then((r) => ({ r }), (e) => ({ e }));
   const returning = buying ? routing.then(({ r }) => wayBack(r, tokenOut, tokenIn, taker)) : null;
+  const running = buying ? routing.then(({ r }) => runBack({ tokenIn, tokenOut, amountIn, there: r, tripsOf })) : null;
   // A real Stock Token is judged by its price against the share's, not by who holds it.
   const stocks = buying ? await list() : null;
   const stock = stocks?.byAddress.get(tokenOut) ?? null;
-  const [checks, state, routed, returned] = await Promise.all([buying && !stock ? checksFor(tokenOut) : null, stock ? stateOf(stock) : null, routing, returning]);
+  const [checks, state, routed, returned, ran] = await Promise.all([buying && !stock ? checksFor(tokenOut) : null, stock ? stateOf(stock) : null, routing, returning, running]);
   if (checks?.late) {
     return {
       ...fail(503, "checks_slow", "The token checks are taking longer than usual. Try again in a minute: they'll be ready.", { retry_after_seconds: CHECKS_RETRY_SEC }),
@@ -444,29 +457,41 @@ export async function quote(query, now = Date.now(), checksFor = runChecks, { li
   const outUsd = Number(rs.amountOutUsd);
   let impact = inUsd > 0 && outUsd > 0 ? Math.max(0, (1 - outUsd / inUsd) * 100) : null;
 
-  // Can what's bought be sold back, and at what loss?
-  let roundTrip = null;
+  // Can what's bought be sold back, at what loss, and with whose money? Both were run, one after the other. KyberSwap's quote for the way back
+  // doesn't know of the buy: it says what other people's money would pay, and stands in when nothing could be run.
+  let quoted = null;
+  let trip = null;
   if (buying) {
     try {
       if (returned.e) throw returned.e;
-      const back = returned.r;
-      const backOut = BigInt(back?.routeSummary?.amountOut ?? "x"); // a malformed answer throws, and the quote fails
-      roundTrip = Math.max(0, (1 - Number((backOut * 1_000_000n) / amountIn) / 1_000_000) * 100);
-      flag(level(roundTrip, "roundTripLoss"), "round_trip", `Buying then selling right away would lose about ${roundTrip.toFixed(1)}% (tax, fees, price impact).`);
+      const backOut = BigInt(returned.r?.routeSummary?.amountOut ?? "x"); // a malformed answer throws, and the quote fails
+      quoted = { percent: Math.max(0, (1 - Number((backOut * 1_000_000n) / amountIn) / 1_000_000) * 100) };
     } catch (e) {
-      if (!(e instanceof KyberError)) {
-        return fail(503, "checks_failed", "Couldn't check that this token can be sold back, and a token isn't quoted unchecked. Try again shortly.");
-      }
-      flag("block", "no_sell_route", "No route to sell this token back: you might not be able to get out.");
+      if (e instanceof KyberError) quoted = { noRoute: "sell" };
     }
+    const wentThrough = ran && ran.noRoute === undefined && ran.buyReverts === undefined;
+    if (!wentThrough && !quoted) return fail(503, "checks_failed", "Couldn't check that this token can be sold back, and a token isn't quoted unchecked. Try again shortly.");
+    trip = wentThrough ? ran : quotedAnswer(quoted, inUsd > 0 ? inUsd : null);
+    if (ran?.buyReverts !== undefined) flag("caution", "buy_reverts", `This buy reverted when it was run from a test wallet. ${ran.buyReverts}`.trim());
+    if (trip.stuck) flag(trip.stuck.sure ? "block" : "caution", "sale_reverts", stuckText(trip.stuck));
+    if (trip.noRoute) flag("block", "no_sell_route", "No route to sell this token back, and a sale couldn't be run: you might not be able to get out.");
+    if (trip.trap) flag("caution", "main_pool_refuses", TRAP_TEXT);
+    if (trip.percent !== null) flag(level(trip.percent, "roundTripLoss"), "round_trip", `Buying then selling right away would lose about ${trip.percent.toFixed(1)}% (tax and fees).`);
+    if (!trip.noRoute && ownMoneyMostly(trip)) flag("caution", "exit_money", ownMoneyText(trip));
+    else if (trip.percent === null && trip.upTo) flag("caution", level(trip.upTo, "roundTripLoss") === "block" ? "round_trip_unsure" : "round_trip", `Buying then selling right away could lose up to about ${trip.upTo.toFixed(1)}%. The sale couldn't be run, so this comes from quotes, which don't count your own money in the pool.`);
   }
+  const roundTrip = trip?.percent ?? null;
 
   // More dollars out than in is that same price being wrong, not a free swap.
   const wrongUsd = impact !== null && outUsd > inUsd * 1.005;
   if (wrongUsd) impact = null;
+  // With no dollar value to go by, or nothing to hold it against, what the run's buy lost at the pool's own price is the better figure.
+  const buyLoss = typeof trip?.buyLoss === "number" ? trip.buyLoss : null;
+  if (buyLoss !== null && (impact === null || (typeof quoted?.percent !== "number" && buyLoss < impact))) impact = buyLoss;
   // KyberSwap's dollar price of a new token lags behind it. One way can't lose more than both together, so a bigger figure is that lag
   // (RushWorld, Dec 27, 2026: 8.4% one way, 4% there and back).
-  if (impact !== null && roundTrip !== null && impact > roundTrip) impact = roundTrip;
+  // Both together are the two quotes here, not the run: that one gets back what the price impact took.
+  if (impact !== null && typeof quoted?.percent === "number" && impact > quoted.percent) impact = quoted.percent;
   if (impact !== null) flag(level(impact, "priceImpact"), "price_impact", `You'd lose about ${impact.toFixed(1)}% to price impact, tax and fees.`);
   else flag(roundTrip === null ? "caution" : "info", "price_impact_unknown", `${wrongUsd ? "KyberSwap values what you'd receive above what you pay, which can't be right" : "KyberSwap gave no dollar value for this swap"}, so the price impact isn't known${roundTrip === null ? "" : ". round_trip_loss_pct covers both ways"}.`);
 
@@ -492,6 +517,8 @@ export async function quote(query, now = Date.now(), checksFor = runChecks, { li
       amount_out_usd: outUsd > 0 ? outUsd : null, // KyberSwap says 0 for a token it has no price for
       price_impact_pct: impact === null ? null : Number(impact.toFixed(2)),
       round_trip_loss_pct: roundTrip === null ? null : Number(roundTrip.toFixed(2)),
+      round_trip_from: trip?.from ?? null,
+      exit_money_usd: typeof trip?.othersUsd === "number" ? Number(trip.othersUsd.toFixed(2)) : null,
       router: String(r.routerAddress ?? "").toLowerCase(),
       next: verdict === "block" ? "Blocked: Autonomo won't build this swap. See flags." : `Build it within ${QUOTE_TTL_SEC} seconds: /swap/build/<quote_id>`,
       selling_note: trusted().has(tokenIn) ? null : "Selling is never blocked: getting out of a risky token must always be possible.",

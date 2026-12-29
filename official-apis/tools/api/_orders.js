@@ -2,7 +2,8 @@
 // curve for a token still on it. Used by Sell Check (_sellcheck.js), which only runs them, and Trade Check (_tradecheck.js), which also
 // hands them out. Built here from nothing but the pool that was read on chain, so there is no third party's data to check.
 //
-// Left as they are, `min` and `deadline` ask for nothing: right for seeing what comes out, never for a transaction to sign.
+// Left as they are, `min` and `deadline` ask for nothing: right for seeing what comes out, never for a transaction to sign. `router` is the same
+// router's address on another chain (_basepools.js).
 
 import { encodeAbiParameters, encodeFunctionData, parseAbi } from "viem";
 import { WETH } from "./_lib.js";
@@ -67,30 +68,30 @@ export const routerPlan = (token, pool, amount, more = {}) => swapPlan({ from: t
 export const APPROVALS = ["exact", "unlimited", "from_zero"];
 
 const approveCall = (token, spender, value) => ({ to: token, value: 0n, data: encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [spender, value] }) });
-const approving = (token, spender, amount, approval) =>
+export const approving = (token, spender, amount, approval) =>
   approval === "from_zero" ? [approveCall(token, spender, 0n), approveCall(token, spender, amount)] : [approveCall(token, spender, approval === "unlimited" ? 2n ** 256n - 1n : amount)];
-const throughPermit2 = (token, amount, approval, deadline) => [
+const throughPermit2 = (token, amount, approval, deadline, router) => [
   ...approving(token, PERMIT2, amount, approval),
   // The router may take this much, and only until the deadline.
-  { to: PERMIT2, value: 0n, data: encodeFunctionData({ abi: permit2Abi, functionName: "approve", args: [token, UNIVERSAL_ROUTER, amount, Number(deadline > FAR ? FAR : deadline)] }) },
+  { to: PERMIT2, value: 0n, data: encodeFunctionData({ abi: permit2Abi, functionName: "approve", args: [token, router, amount, Number(deadline > FAR ? FAR : deadline)] }) },
 ];
-const execute = ({ commands, inputs }, deadline, value = 0n) => ({ to: UNIVERSAL_ROUTER, value, data: encodeFunctionData({ abi: routerAbi, functionName: "execute", args: [commands, inputs, deadline] }) });
+const execute = ({ commands, inputs }, deadline, router, value = 0n) => ({ to: router, value, data: encodeFunctionData({ abi: routerAbi, functionName: "execute", args: [commands, inputs, deadline] }) });
 
 /** The unsigned calls that sell `amount` of a token into one pool, from `wallet`, the swap last. `unwrap`: a WETH pool pays in ETH. */
-export function saleCalls(token, pool, amount, wallet, approval = "exact", { min = 0n, deadline = FAR, unwrap = false } = {}) {
+export function saleCalls(token, pool, amount, wallet, approval = "exact", { min = 0n, deadline = FAR, unwrap = false, router = UNIVERSAL_ROUTER } = {}) {
   if (pool.version === "curve") return [...approving(token, pool.id, amount, approval), { to: pool.id, value: 0n, data: encodeFunctionData({ abi: curveAbi, functionName: "sell", args: [amount, min, wallet] }) }];
-  return [...throughPermit2(token, amount, approval, deadline), execute(routerPlan(token, pool, amount, { min, unwrap: unwrap && pool.quote === WETH }), deadline)];
+  return [...throughPermit2(token, amount, approval, deadline, router), execute(routerPlan(token, pool, amount, { min, unwrap: unwrap && pool.quote === WETH }), deadline, router)];
 }
 
 /** The unsigned calls that spend `amount` of ETH (`inEth`) or of what the pool trades against on a token, for `wallet`, the swap last. `approval` is
  * one of APPROVALS: USDG and the Stock Tokens take the exact one, another token may not. */
-export function buyCalls(token, pool, amount, wallet, { inEth = false, min = 0n, deadline = FAR, approval = "exact" } = {}) {
+export function buyCalls(token, pool, amount, wallet, { inEth = false, min = 0n, deadline = FAR, approval = "exact", router = UNIVERSAL_ROUTER } = {}) {
   const value = inEth ? amount : 0n;
   if (pool.version === "curve") {
     return [...(inEth ? [] : approving(pool.quote, pool.id, amount, approval)), { to: pool.id, value, data: encodeFunctionData({ abi: curveAbi, functionName: "buy", args: [amount, min, wallet] }) }];
   }
   const plan = swapPlan({ from: pool.quote, to: token, pool, amount, min, wrap: inEth && pool.quote === WETH, refund: inEth });
-  return [...(inEth ? [] : throughPermit2(pool.quote, amount, approval, deadline)), execute(plan, deadline, value)];
+  return [...(inEth ? [] : throughPermit2(pool.quote, amount, approval, deadline, router)), execute(plan, deadline, router, value)];
 }
 
 /** Whether a pool can be paid in ETH, whatever it calls it. */

@@ -235,7 +235,7 @@ export const BAZAAR_LISTINGS: Record<keyof typeof EXAMPLES, Listing> = {
   "token-report": {
     routeTemplate: "/x/token-report/report/:token",
     description:
-      "One report on a token, on Robinhood Chain or Base: a green, orange or red light with the three facts behind it, the rug-risk score, who holds it and which wallets share a funder, what the creator holds, sold and launched before, the website's age and certificate, price, liquidity and 1 hour and 24 hour change, what buying $10 or $100 of it and selling straight back would lose, and whether anyone is building the project (HEY Research Lab). With since, the creator's token moves after that time.",
+      "One report on a token, on Robinhood Chain or Base: a green, orange or red light with the three facts behind it, the rug-risk score, who holds it and which wallets share a funder, what the creator holds, sold and launched before, the website's age and certificate, price, liquidity and 1 h and 24 h change, what buying $10 or $100 and selling it back would lose, with whose money, and whether anyone is building the project (HEY Research Lab). With since, the creator's token moves after that time.",
     tags: ["token-report", "token-safety", "holders", "base", "robinhood-chain"],
     ...token("The", "on Robinhood Chain or Base"),
     query: {},
@@ -342,7 +342,7 @@ export const BAZAAR_LISTINGS: Record<keyof typeof EXAMPLES, Listing> = {
   "safe-swap": {
     routeTemplate: "/x/safe-swap/swap/quote",
     description:
-      "A checked swap quote on Robinhood Chain. Before an agent buys a token it checks the holders, the creator's wallet and the rug risk, finds KyberSwap's best route and quotes the way back to see that the token can be sold and at what loss, then answers ok, caution or block with a quote id. Building that quote returns unsigned transactions checked against it. Selling is never blocked.",
+      "A checked swap quote on Robinhood Chain. Before an agent buys a token it checks the holders, the creator's wallet and the rug risk, finds KyberSwap's best route and runs the buy and the sale back in a simulator to see that the token can be sold, at what loss and with whose money, then answers ok, caution or block with a quote id. Building that quote returns unsigned transactions checked against it. Selling is never blocked.",
     tags: ["swap", "dex", "token-safety", "kyberswap", "robinhood-chain"],
     query: {
       token_in: "0x5fc5360d0400a0fd4f2af552add042d716f1d168",

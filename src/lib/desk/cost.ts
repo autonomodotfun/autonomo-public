@@ -3,8 +3,9 @@ import { USDG_TOKEN } from "@/lib/desk/desk-run";
 
 // What a trade costs, measured for free before the desk pays for a report: a KyberSwap route from USDG into the token
 // and a second one straight back. What doesn't come back is the pool's fees, any token tax and the price impact, both
-// ways. It is the same measure as Safe Swap's `round_trip_loss_pct` (official-apis/tools/api/swap.js), which the desk
-// gets later with its paid quote. Routes are quotes only: nothing is built, signed or sent.
+// ways. The sale is priced as if the buy hadn't happened, so in a small pool this says more than would really be lost:
+// what the desk wants, since it sells later, after others may have. Safe Swap's `round_trip_loss_pct`, which it gets with
+// its paid quote, counts the desk's own money. Routes are quotes only: nothing is built, signed or sent.
 
 const KYBER = "https://aggregator-api.kyberswap.com/robinhood/api/v1";
 const KYBER_TIMEOUT_MS = 10_000;

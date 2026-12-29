@@ -3,6 +3,18 @@
 What shipped on [autonomo.fun](https://autonomo.fun), newest first. Development happens in a private repo; this
 repo gets a copy of each release.
 
+## December 29, 2026
+
+- **Token Report and Safe Swap measure a round trip for real.** They now run the buy and the sale back in a simulation,
+  as Trade Check does. Before, the sale was priced as if you hadn't bought yet, so a token with a nearly
+  empty pool "would lose 99%" or had "no route to sell", when 96% to 98% would have come back.
+- **They also tell you whose money you'd get back.** When a pool holds little money from anyone else, you get your own
+  back only if nobody sells before you. That is now a warning of its own, with what other people's money would pay.
+- **Token Report does this on Base too.** It reads the token's own Uniswap and Aerodrome pools there, whatever they are
+  paid in, and trades in those.
+- **A loss that can't be measured is no longer taken lightly.** When the trade can't be run, only the most you could lose
+  is known, and both say so. If that is 35% or more, it turns the light orange on its own.
+
 ## December 28, 2026
 
 - **Insider Check finds more.** It now says when five or more wallets sent their tokens to one wallet. That points to

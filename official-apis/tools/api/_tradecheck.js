@@ -243,10 +243,10 @@ export function buyChecks({ assessed, reference, chosen, taken, back, lostPct, r
 }
 
 /** One pool's answer to selling it all back right after the buy: runCalls's, with `pool` and whether its own code may be what refused. */
-async function backThrough(pool, { request, wallet, token, calls, received }) {
+async function backThrough(pool, { request, wallet, token, calls, received, saleOf }) {
   let first = null;
   for (const approval of APPROVALS) {
-    const sale = saleCalls(token.address, pool, received, wallet, approval);
+    const sale = saleOf(token.address, pool, received, wallet, approval);
     const r = await runCalls({ request, wallet, calls: [...calls, ...sale], gives: token.address, gets: pool.quote });
     if (r.status !== "reverts") return { ...r, pool };
     if (r.at < calls.length) return { status: "unread", why: "The buy didn't go through again.", pool };
@@ -275,8 +275,9 @@ export function buyOrder(pools, outs, main) {
 /**
  * Everything bought, sold back right after the buy, in the pool it was bought in and in those that quote best: the one that brings the
  * most, with `usd`, and `others`, what they would have brought before it. The pool bought in always counts, though it may quote nothing beforehand: the buy is what puts money in it.
+ * `saleOf` makes the sale's calls, for a chain with other exchanges (_basepools.js).
  */
-export async function soldBack({ request, wallet, token, calls, run, paid, pools, bought, quoteMany, inUsd }) {
+export async function soldBack({ request, wallet, token, calls, run, paid, pools, bought, quoteMany, inUsd, saleOf = saleCalls }) {
   const { received, spent } = run;
   const asks = pools.map((pool) => ({ pool, side: "sell", amountIn: received }));
   let quoted = true;
@@ -288,7 +289,7 @@ export async function soldBack({ request, wallet, token, calls, run, paid, pools
   const mute = pools.filter((p) => p !== bought && !order.includes(p));
   const tried = [...(bought ? [bought] : []), ...order, ...mute].slice(0, POOLS_TRIED);
   if (!tried.length) return { status: "unread", why: "None of its pools could be read." };
-  const all = await Promise.all(tried.map((pool) => backThrough(pool, { request, wallet, token, calls, received })));
+  const all = await Promise.all(tried.map((pool) => backThrough(pool, { request, wallet, token, calls, received, saleOf })));
   const ran = all.filter((r) => r.status === "ok");
   // Paid back in what the buy was paid with, that balance moved twice: the price paid is added back.
   const usd = (r) => inUsd(r.pool.quote === paid ? r.received + spent : r.received, r.pool);
@@ -300,38 +301,13 @@ export async function soldBack({ request, wallet, token, calls, run, paid, pools
   return trap ?? all.find((r) => r.status === "unread") ?? all.find((r) => r.curveDone || r.open) ?? all[0];
 }
 
-/** Checks a buy and prepares it: { status, body, retryAfter? }. `asked`: { token, wallet, usd, pay ("auto", "eth", "usdg"), slippageBps,
- * maxCostPct }. The readers are arguments so the tests can stand in for the outside. */
-export async function prepareBuy({ token: address, wallet, usd, pay = "auto", slippageBps = 100, maxCostPct = DEFAULT_MAX_COST_PCT }, deps = {}) {
-  const { client = codeClient(CHAINS.robinhood), pairsOf = fetchPairs, ethPriceOf = ethUsd, checksFor = runChecks, kyberFor = kyberWay, stockDeps = {}, now = Date.now } = deps;
-  const { list = stockTokens, referencesOf = readReferences } = stockDeps;
-  const left = clock();
-  const stocks = await within(list().catch(() => null), LIST_MS, null);
-  const stock = stocks?.byAddress.get(address) ?? null;
-  // The slowest part, and it needs nothing else: started first.
-  const checking = stock ? null : Promise.resolve(checksFor(address)).catch((e) => (quiet("token checks", e), { broke: true }));
-
-  const [pairs, ethPrice, token] = await Promise.all([pairsOf(address), ethPriceOf().catch(() => null), readToken(address, client)]);
-  if (!token) return refuse(404, "not_found", "No token found at this address on Robinhood Chain.");
-  if (!ethPrice) return unavailable("Couldn't read the ETH price right now. Try again in a moment.");
-  const at = { blockNumber: token.block };
-  const [market, eth, usdg] = await Promise.all([
-    marketFor(token, { pairs, ethPrice, client, stockDeps }),
-    client.getBalance({ address: wallet, ...at }).then(BigInt),
-    client.readContract({ address: USDG, abi: erc20, functionName: "balanceOf", args: [wallet], ...at }).then(BigInt),
-  ]);
-  if (market.refusal) return market.refusal;
-  const { pools, listed, skipped } = market;
+/**
+ * A buy, run in every way it can be made, and everything it brings sold right back: { both, chosen, back }. `both` is the token's own pools and KyberSwap,
+ * `chosen` the better one that went through, or null, and `back` is soldBack's answer. `pools` are marketFor's. `only` names the way to take
+ * whenever it went through, for whoever can only trade that way. Shared with _roundtrip.js, which runs it from a made-up wallet.
+ */
+export async function tradeOf({ client, token, request = heldTo(client, token.block), pools, paid, amount, wallet, slippageBps, only = null, kyberFor = kyberWay, left = clock(), now = Date.now }) {
   const symbol = token.symbol ?? "this token";
-
-  // Paid in what its deepest pool takes, when the wallet has enough of it, and otherwise in the other.
-  const ways = pay === "auto" ? (pools[0].quote === USDG ? [USDG, ETH] : [ETH, USDG]) : [pay === "usdg" ? USDG : ETH];
-  const needs = (currency) => (currency === USDG ? units(usd, 6) : units(usd / ethPrice, 18));
-  const paid = ways.find((c) => (c === USDG ? usdg : eth) >= needs(c));
-  if (!paid) return refuse(400, "balance_too_low", `This wallet holds ${sig(amountOf(eth, 18), 6)} ETH and ${round(amountOf(usdg, 6), 2)} USDG, less than $${usd}${pay === "auto" ? " of either" : ` in ${nameOf(ways[0])}`}.`);
-  const amount = needs(paid);
-
-  const request = heldTo(client, token.block);
   const quoteMany = quoterFor(token, client);
   const deadline = Math.floor(now() / 1000) + DEADLINE_SEC;
   const inUsd = (raw, pool) => amountOf(raw, pool.quoteDecimals) * pool.quoteUsd;
@@ -366,17 +342,51 @@ export async function prepareBuy({ token: address, wallet, usd, pay = "auto", sl
     const k = await kyberFor({ from: paid, to: token.address, amount, wallet, slippageBps, client });
     return k.status === "ok" ? runBuy(k) : k;
   };
-  const trading = async () => {
-    const both = await Promise.all([within(direct().catch((e) => (quiet("own pools", e), UNREAD)), left(RUN_MS), slow), within(kyber(), left(KYBER_MS), slow)]);
-    const ran = both.filter((w) => w.run?.status === "ok");
-    const chosen = better(ran[0], ran[1]);
-    if (!chosen) return { both };
-    // Bought through KyberSwap, the pool to come back to is still the one that would have sold it: a pool that takes its own buyers'
-    // money and keeps it does so whoever routed them there.
-    const back = await within(soldBack({ request, wallet, token, calls: chosen.calls, run: chosen.run, paid, pools, bought: homePool(chosen, both[0]), quoteMany, inUsd }), left(RUN_MS), slow);
-    return { both, chosen, back };
-  };
-  const [traded, checks, references] = await Promise.all([trading(), checking && within(checking, left(ALL_MS), { late: true }), stock ? referencesOf([{ address, symbol: stock.symbol }], { client }).catch(() => new Map()) : null]);
+  const both = await Promise.all([within(direct().catch((e) => (quiet("own pools", e), UNREAD)), left(RUN_MS), slow), within(kyber(), left(KYBER_MS), slow)]);
+  const ran = both.filter((w) => w.run?.status === "ok");
+  const chosen = ran.find((w) => w.way === only) ?? better(ran[0], ran[1]);
+  if (!chosen) return { both };
+  // Bought through KyberSwap, the pool to come back to is still the one that would have sold it: a pool that takes its own buyers'
+  // money and keeps it does so whoever routed them there.
+  const back = await within(soldBack({ request, wallet, token, calls: chosen.calls, run: chosen.run, paid, pools, bought: homePool(chosen, both[0]), quoteMany, inUsd }), left(RUN_MS), slow);
+  return { both, chosen, back };
+}
+
+/** Checks a buy and prepares it: { status, body, retryAfter? }. `asked`: { token, wallet, usd, pay ("auto", "eth", "usdg"), slippageBps,
+ * maxCostPct }. The readers are arguments so the tests can stand in for the outside. */
+export async function prepareBuy({ token: address, wallet, usd, pay = "auto", slippageBps = 100, maxCostPct = DEFAULT_MAX_COST_PCT }, deps = {}) {
+  const { client = codeClient(CHAINS.robinhood), pairsOf = fetchPairs, ethPriceOf = ethUsd, checksFor = runChecks, kyberFor = kyberWay, stockDeps = {}, now = Date.now } = deps;
+  const { list = stockTokens, referencesOf = readReferences } = stockDeps;
+  const left = clock();
+  const stocks = await within(list().catch(() => null), LIST_MS, null);
+  const stock = stocks?.byAddress.get(address) ?? null;
+  // The slowest part, and it needs nothing else: started first.
+  const checking = stock ? null : Promise.resolve(checksFor(address)).catch((e) => (quiet("token checks", e), { broke: true }));
+
+  const [pairs, ethPrice, token] = await Promise.all([pairsOf(address), ethPriceOf().catch(() => null), readToken(address, client)]);
+  if (!token) return refuse(404, "not_found", "No token found at this address on Robinhood Chain.");
+  if (!ethPrice) return unavailable("Couldn't read the ETH price right now. Try again in a moment.");
+  const at = { blockNumber: token.block };
+  const [market, eth, usdg] = await Promise.all([
+    marketFor(token, { pairs, ethPrice, client, stockDeps }),
+    client.getBalance({ address: wallet, ...at }).then(BigInt),
+    client.readContract({ address: USDG, abi: erc20, functionName: "balanceOf", args: [wallet], ...at }).then(BigInt),
+  ]);
+  if (market.refusal) return market.refusal;
+  const { pools, listed, skipped } = market;
+  const symbol = token.symbol ?? "this token";
+
+  // Paid in what its deepest pool takes, when the wallet has enough of it, and otherwise in the other.
+  const ways = pay === "auto" ? (pools[0].quote === USDG ? [USDG, ETH] : [ETH, USDG]) : [pay === "usdg" ? USDG : ETH];
+  const needs = (currency) => (currency === USDG ? units(usd, 6) : units(usd / ethPrice, 18));
+  const paid = ways.find((c) => (c === USDG ? usdg : eth) >= needs(c));
+  if (!paid) return refuse(400, "balance_too_low", `This wallet holds ${sig(amountOf(eth, 18), 6)} ETH and ${round(amountOf(usdg, 6), 2)} USDG, less than $${usd}${pay === "auto" ? " of either" : ` in ${nameOf(ways[0])}`}.`);
+  const amount = needs(paid);
+
+  const price = pools[0].priceUsd;
+  const worth = (raw) => amountOf(raw, token.decimals) * price;
+  const trading = tradeOf({ client, token, pools, paid, amount, wallet, slippageBps, kyberFor, left, now });
+  const [traded, checks, references] = await Promise.all([trading, checking && within(checking, left(ALL_MS), { late: true }), stock ? referencesOf([{ address, symbol: stock.symbol }], { client }).catch(() => new Map()) : null]);
 
   if (checks?.late) return { ...refuse(503, "checks_slow", "The token checks are taking longer than usual. Try again in a minute: they'll be ready.", { retry_after_seconds: CHECKS_RETRY_SEC }), retryAfter: CHECKS_RETRY_SEC };
   const assessed = stock ? null : checks.broke ? { failed: "token" } : assessToken(checks, now(), stocks);

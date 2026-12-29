@@ -14,7 +14,7 @@
 //            real project's site. A site that doesn't show the token's address raises a caution
 // plus price, liquidity, 1 h and 24 h change and volume from the token's deepest DexScreener pool (for a Robinhood
 // Chain token still on its bonding curve, the ETH in the curve), the trading cost (what buying $100 of the token and
-// selling it straight back would lose, from two KyberSwap routes) and a verdict: green, orange or red, with the
+// selling it straight back would lose, both run in a simulation, and how much of what comes back is other people's money) and a verdict: green, orange or red, with the
 // three facts that matter most in one line. Beside them, HEY Research Lab's builder card: whether anyone is building the
 // project behind the token, in HEY's own words and with its link (heyCard, builderOf). It never moves the light.
 //
@@ -37,10 +37,11 @@ import holdersHandler from "./holders.js";
 import { dayOf, fetchPairs } from "./_pools.js";
 import pageHandler from "./page.js";
 import riskHandler from "./risk.js";
+import { ownMoneyMostly, ownMoneyText, roundTrips, stuckText, TRAP_TEXT } from "./_roundtrip.js";
 import siteHandler from "./site.js";
 import { stockState } from "./_stockrules.js";
 import { stockTokens } from "./_stocks.js";
-import { assessToken, level, roundTrip } from "./swap.js";
+import { assessToken, level } from "./swap.js";
 
 // The gateway waits 25 s; past this the report answers 503 instead of timing out. The checks then carry on (waitUntil,
 // up to the function's 60 s) and keep their results in their own caches (risk 5 minutes, holders and dev 10), so the
@@ -56,23 +57,23 @@ export const PAGE_TIMEOUT_MS = 6_000;
 // Report-only flags, on top of Safe Swap's. Each is a caution.
 export const THIN_EXIT_USD = 1_000; // what a seller could get out of the pool, in dollars
 export const CRASH_24H_PERCENT = -30;
-// The trading cost: what buying this many dollars of the token and selling it straight back would lose. Measured
-// beside the checks and best effort: past this wait, or when KyberSwap doesn't answer, the report goes out without it.
-// Measured for a small trade too, since one size can mislead: on Dec 28, 2026 SNOOPY lost 97.8% on $100 and 4.6% on $10, and
-// CrazyFrog had no way back for $100 and lost 2.7% on $10.
+// The trading cost: what buying this many dollars of the token and selling it straight back would lose, and how much of what comes back is
+// other people's money (_roundtrip.js). Measured beside the checks and best effort: past this wait the report goes out without it. Measured
+// for a small trade too, since a pool can have money enough for $10 and not for $100.
 export const COST_USD = 100;
 export const SMALL_COST_USD = 10;
-export const COST_TIMEOUT_MS = 8_000;
+export const COST_TIMEOUT_MS = 15_000; // the run gets 11 s of it, then the quotes that stand in for it
 const COST_CACHE_MS = 60_000;
 const SHOWN_HOLDERS = 10;
 
 export const DISCLAIMER = "Data, not financial advice. Do your own research.";
 
 // These cautions turn the light orange on their own: each is something that already happened to the token, or to the
-// website it lists, or says that $100 of it can't be sold, or only at a heavy loss, while $10 can. The softer ones (thin
-// liquidity, the holders, the age, the round trip) say what could happen, and one of them alone keeps the light green,
+// website it lists, or says that a buy would get its own money back and little else, that a sale fails, or that a heavy loss
+// can't be ruled out. The softer ones
+// (thin liquidity, the holders, the age, the round trip) say what could happen, and one of them alone keeps the light green,
 // as in Safe Swap.
-export const HARD_CAUTIONS = new Set(["price_crash", "site_warning", "site_does_not_show_token", "launch_exempted_wallets", "no_sell_route_at_size", "round_trip_at_size"]);
+export const HARD_CAUTIONS = new Set(["price_crash", "site_warning", "site_does_not_show_token", "launch_exempted_wallets", "exit_money", "exit_money_at_size", "sale_reverts", "sale_reverts_at_size", "main_pool_refuses", "round_trip_at_size", "round_trip_unsure"]);
 
 // Wallets the launch exempted from its own anti-snipe tax bought before everyone, without paying it. Holding this
 // share of the supply or more, they can still sell it into the buyers who paid: the light is red.
@@ -409,46 +410,107 @@ export function movesSince(devBody, since) {
   };
 }
 
+const cents = (n) => (typeof n === "number" ? Number(n.toFixed(2)) : null);
+
 /** One size's round trip as the answer shows it, or null when it wasn't measured. */
 function sizeRow(usdIn, c) {
-  if (typeof c?.percent === "number") {
-    const percent = Number(c.percent.toFixed(2));
-    return { usd: usdIn, roundTripLossPercent: percent, roundTripLossUsd: Number(((usdIn * percent) / 100).toFixed(2)) };
-  }
-  return c?.noRoute ? { usd: usdIn, roundTripLossPercent: null, roundTripLossUsd: null, noRoute: c.noRoute } : null;
+  if (!c || c.from === undefined) return null;
+  const percent = cents(c.percent);
+  return {
+    usd: usdIn,
+    roundTripLossPercent: percent,
+    roundTripLossUsd: percent === null ? null : cents((usdIn * percent) / 100),
+    ...(percent === null && c.upTo !== undefined ? { roundTripLossAtMostPercent: cents(c.upTo) } : {}),
+    exitMoneyUsd: cents(c.othersUsd),
+    ...(c.noRoute ? { noRoute: c.noRoute } : {}),
+    ...(c.buyReverts !== undefined ? { reverts: "buy" } : c.stuck ? { reverts: "sell" } : {}),
+  };
+}
+
+/** Why a size has no loss of its own, in a few words. */
+function whyNot(c) {
+  if (!c || c.from === undefined) return "it couldn't be measured this time";
+  if (c.noRoute) return `KyberSwap has no route to ${c.noRoute === "sell" ? "sell it back" : "buy it"}`;
+  if (c.buyReverts !== undefined) return `the buy reverts when it is run${c.buyReverts ? ` (${c.buyReverts.replace(/\.$/, "")})` : ""}`;
+  if (c.stuck?.curveDone) return "it would take the last tokens of the launch curve, where selling stops until its Uniswap pool opens";
+  if (c.stuck) return "selling it right back reverts when it is run";
+  return `the most it can lose is ${pct(c.upTo)}. That comes from quotes, which don't count the buyer's own money in the pool`;
 }
 
 /**
- * The cost block from a measured round trip (swap.js roundTrip, with the time it was measured: `at`, and the same for
- * SMALL_COST_USD as `small`), or null and the reason. What a round trip loses depends on its size: `forUsd` says which one the
- * block's own figures are for, COST_USD unless only the small one could be measured, and `sizes` has both.
+ * The cost block from the measured round trips (measureCost: the one for COST_USD, with the one for SMALL_COST_USD as `small` and the time as
+ * `at`), or null and the reason. What a round trip loses depends on its size: `forUsd` says which one the block's own figures are for,
+ * COST_USD unless only the small one could be measured, and `sizes` has both. `exitMoneyUsd` is another question: what the same tokens would
+ * have sold for before the buy, so out of other people's money.
  */
 export function costOf(cost, price = null) {
-  const sizes = [sizeRow(SMALL_COST_USD, cost?.small), sizeRow(COST_USD, cost)].filter(Boolean);
-  const block = (row) => ({
-    forUsd: row.usd,
-    roundTripLossPercent: row.roundTripLossPercent,
-    roundTripLossUsd: row.roundTripLossUsd,
-    sizes,
-    paidIn: cost.paidIn ?? null,
-    source: "KyberSwap",
-    measuredAt: new Date(cost.at ?? Date.now()).toISOString(),
-  });
-  const measured = sizes.findLast((r) => r.roundTripLossPercent !== null);
-  if (measured?.usd === COST_USD) return { cost: block(measured), costNote: null };
-  if (measured) {
-    const way = cost.noRoute === "sell" ? "none to sell it back" : "none to buy it";
-    return { cost: block(measured), costNote: cost.noRoute ? `The figures are for ${usd(SMALL_COST_USD)}: for ${usd(COST_USD)}, KyberSwap has ${way}, so the pool is too small for that size.` : `The figures are for ${usd(SMALL_COST_USD)}: ${usd(COST_USD)} couldn't be measured this time.` };
+  const small = cost?.small ?? null;
+  const sizes = [sizeRow(SMALL_COST_USD, small), sizeRow(COST_USD, cost)].filter(Boolean);
+  const shown = sizes.findLast((r) => r.roundTripLossPercent !== null) ?? sizes.findLast((r) => r.roundTripLossAtMostPercent !== undefined);
+  if (shown) {
+    const from = shown.usd === COST_USD ? cost : small;
+    const block = {
+      forUsd: shown.usd,
+      roundTripLossPercent: shown.roundTripLossPercent,
+      roundTripLossUsd: shown.roundTripLossUsd,
+      ...(shown.roundTripLossAtMostPercent !== undefined ? { roundTripLossAtMostPercent: shown.roundTripLossAtMostPercent } : {}),
+      exitMoneyUsd: shown.exitMoneyUsd,
+      poolMoneyUsd: cents(from.poolUsd),
+      sizes,
+      paidIn: from.paidIn ?? null,
+      source: from.from === "run" ? "simulation" : "KyberSwap",
+      measuredAt: new Date(cost.at ?? Date.now()).toISOString(),
+    };
+    if (shown.usd !== COST_USD) return { cost: block, costNote: `The figures are for ${usd(SMALL_COST_USD)}. For ${usd(COST_USD)}, ${whyNot(cost)}.` };
+    return { cost: block, costNote: shown.roundTripLossPercent === null ? `For ${usd(COST_USD)}, ${whyNot(cost)}.` : null };
   }
-  if (cost?.noRoute === "sell") {
-    const both = cost.small?.noRoute ? `${usd(COST_USD)} or for ${usd(SMALL_COST_USD)}` : `${usd(COST_USD)}`;
-    return { cost: null, costNote: `KyberSwap has a route to buy this token and none to sell it back, for ${both}, so what a round trip loses can't be measured.` };
+  if (!sizes.length) return { cost: null, costNote: "The trading cost couldn't be measured this time." };
+  const from = sizeRow(COST_USD, cost) ? cost : small;
+  const curve = from.noRoute === "buy" && price?.venue === "bonding curve" ? " The token is still on its bonding curve." : "";
+  return { cost: null, costNote: `What a round trip loses isn't known: for ${usd(from === small ? SMALL_COST_USD : COST_USD)}, ${whyNot(from)}.${curve}` };
+}
+
+/**
+ * The flags of the round trips: whether the sale works, what it loses, and with whose money. When only the size stands in the way, that is
+ * said instead: a small trade that gets out shows the token can be sold. Pure.
+ */
+export function costFlags(cost) {
+  const large = cost?.from === undefined ? null : cost;
+  const small = cost?.small ?? null;
+  const flags = [];
+  const flag = (level, code, message) => flags.push({ level, code, message });
+  const buy = (dollars) => `a ${usd(dollars)} buy`;
+  const lossText = (percent, dollars) => `Buying ${usd(dollars)} of it and selling right away would lose about ${pct(percent)}`;
+  const smallOut = typeof small?.percent === "number" && level(small.percent, "roundTripLoss") !== "block";
+
+  // A sale that was run and failed. The launch curve's last tokens are no sign against the token: the note says it.
+  const [stuck, at] = small?.stuck && !small.stuck.curveDone ? [small.stuck, SMALL_COST_USD] : large?.stuck && !large.stuck.curveDone ? [large.stuck, COST_USD] : [null, null];
+  if (stuck?.sure && at === COST_USD && smallOut) flag("caution", "sale_reverts_at_size", `Selling ${buy(COST_USD)} right back reverts, and ${buy(SMALL_COST_USD)} gets out: the token or its pool may limit how much is sold at once.${stuck.reason ? ` ${stuck.reason}` : ""}`);
+  else if (stuck) flag(stuck.sure ? "block" : "caution", "sale_reverts", stuckText(stuck, buy(at)));
+  if (!stuck && (small?.trap || large?.trap)) flag("caution", "main_pool_refuses", TRAP_TEXT);
+
+  // Only quotes, and none of them finds a way out: that may be the token, and nothing here says otherwise.
+  const noWay = large?.noRoute === "sell" && (small === null || small.noRoute === "sell");
+  if (noWay) flag("block", "no_sell_route", `No route to sell this token back, for ${usd(COST_USD)}${small ? ` or for ${usd(SMALL_COST_USD)}` : ", and a smaller sale couldn't be tried"}, and a sale couldn't be run: you might not be able to get out.`);
+
+  // What it loses, the buyer's own money counted: fees and a tax, whatever the size.
+  const [percent, dollars] = typeof large?.percent === "number" ? [large.percent, COST_USD] : typeof small?.percent === "number" ? [small.percent, SMALL_COST_USD] : [null, null];
+  const lvl = level(percent, "roundTripLoss");
+  if (lvl) {
+    const sized = lvl === "block" && dollars === COST_USD && smallOut;
+    flag(sized ? "caution" : lvl, sized ? "round_trip_at_size" : "round_trip", `${lossText(percent, dollars)} (tax and fees)${sized ? `, and with ${usd(SMALL_COST_USD)} about ${pct(small.percent)}` : ""}.`);
   }
-  if (cost?.noRoute === "buy") {
-    const curve = price?.venue === "bonding curve" ? " The token is still on its bonding curve." : "";
-    return { cost: null, costNote: `KyberSwap has no route to buy this token, so what a round trip loses isn't known.${curve}` };
+
+  // Whose money comes back. For the small trade already, or for the larger one only.
+  if (!noWay && ownMoneyMostly(small)) flag("caution", "exit_money", ownMoneyText(small, `even ${buy(SMALL_COST_USD)}`));
+  else if (!noWay && ownMoneyMostly(large)) flag("caution", small ? "exit_money_at_size" : "exit_money", ownMoneyText(large, buy(COST_USD)));
+  else if (percent === null) {
+    // Only the most it can be is known. Where a loss that size would block, not knowing turns the light on its own.
+    const [most, of] = large?.upTo ? [large.upTo, COST_USD] : [small?.upTo, SMALL_COST_USD];
+    const heavy = level(most, "roundTripLoss") === "block";
+    if (most) flag("caution", heavy ? "round_trip_unsure" : "round_trip", `Buying ${usd(of)} of it and selling right away could lose up to about ${pct(most)}. The sale couldn't be run, so this comes from quotes, which don't count the buyer's own money in the pool.`);
   }
-  return { cost: null, costNote: "The trading cost couldn't be measured this time." };
+  return flags;
 }
 
 /**
@@ -534,29 +596,9 @@ export function buildReport({ token, risk, holders, dev, site, siteUrl, page = n
       message: `The launch exempted ${wallets} from its own anti-snipe tax: ${exempted.used === 1 ? "it" : "they"} bought ${pct(exempted.boughtPercent + (exempted.boughtInLaunchTxPercent ?? 0))} of the supply and still ${exempted.used === 1 ? "holds" : "hold"} ${pct(exempted.holdPercent)}${held ? ", which can still be sold into buyers who paid the tax" : ""}.`,
     });
   }
-  // The trading cost, judged as Safe Swap judges a quote's round trip: no way back out blocks, a heavy loss cautions.
+  // The trading cost, judged as Safe Swap judges a quote's: a sale that fails blocks, a heavy loss or other people's money missing cautions.
   const { cost: costBlock, costNote } = costOf(cost, price);
-  // When only the size stands in the way, that is said instead: a small trade that gets out shows the token can be sold.
-  const small = typeof cost?.small?.percent === "number" ? cost.small.percent : null;
-  const smallLevel = small === null ? null : level(small, "roundTripLoss");
-  const lossOf = (percent, dollars) => `Buying ${usd(dollars)} of it and selling right away would lose about ${pct(percent)}`;
-  if (cost?.noRoute === "sell" && small !== null) {
-    flags.push({ level: smallLevel === "block" ? "block" : "caution", code: "no_sell_route_at_size", message: `No route to sell ${usd(COST_USD)} of it back, because the pool is too small for that. ${lossOf(small, SMALL_COST_USD)}.` });
-  } else if (cost?.noRoute === "sell") {
-    const sizes = cost.small?.noRoute ? `for ${usd(COST_USD)} or for ${usd(SMALL_COST_USD)}` : `for ${usd(COST_USD)}, and a smaller sale couldn't be tried`;
-    flags.push({ level: "block", code: "no_sell_route", message: `No route to sell this token back, ${sizes}: you might not be able to get out.` });
-  }
-  const loss = typeof cost?.percent === "number" ? costBlock.roundTripLossPercent : null;
-  const costLevel = loss === null ? null : level(loss, "roundTripLoss");
-  if (costLevel) {
-    // A heavy loss for COST_USD that a small trade doesn't have is the pool's size, not the token: a caution, with both figures.
-    const sized = costLevel === "block" && small !== null && smallLevel !== "block";
-    flags.push({
-      level: sized ? "caution" : costLevel,
-      code: sized ? "round_trip_at_size" : "round_trip",
-      message: `${lossOf(loss, COST_USD)} (tax, fees, price impact)${sized ? `, and with ${usd(SMALL_COST_USD)} about ${pct(small)}: the pool is too small for the larger trade` : ""}.`,
-    });
-  }
+  flags.push(...costFlags(cost));
   // HEY's builder card goes beside the checks: it adds no flag and never moves the light.
   const { builder, builderNote } = builderOf(hey);
   const light = lightOf(flags);
@@ -633,14 +675,15 @@ const late = (ms) => new Promise((resolve) => setTimeout(() => resolve(null), ms
 const costs = new Map(); // chain:token -> { at, value }
 
 /** The round trip for COST_USD, with the one for SMALL_COST_USD as `small` (null when that one failed), kept a minute per token. Null
- * when KyberSwap didn't answer in time: never an error. */
-export async function measureCost(chainKey, token, measure = roundTrip, now = Date.now()) {
+ * when neither could be measured in time: never an error. `trips` is _roundtrip.js's, which reads the token's pools once for both. */
+export async function measureCost(chainKey, token, trips = roundTrips, now = Date.now()) {
   const key = `${chainKey}:${token}`;
   const hit = costs.get(key);
   if (hit && now - hit.at < COST_CACHE_MS) return hit.value;
+  const trip = trips(chainKey, token);
   const one = (dollars) =>
-    Promise.race([measure(chainKey, token, dollars), late(COST_TIMEOUT_MS)]).catch((e) => {
-      console.error("cost", e?.message);
+    Promise.race([trip({ usd: dollars }), late(COST_TIMEOUT_MS)]).catch((e) => {
+      console.error("cost", e?.shortMessage ?? e?.message);
       return null;
     });
   const [large, small] = await Promise.all([one(COST_USD), one(SMALL_COST_USD)]);
