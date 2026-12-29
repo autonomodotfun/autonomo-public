@@ -65,5 +65,6 @@ export const GET = cachedRoute(async () => {
       official: g.owner.toLowerCase() === OFFICIAL_OWNER,
     };
   };
-  return NextResponse.json({ ...giftsAt(now, find), call: await latestCall(now, wanted), made: Date.now() });
+  const gifts = giftsAt(now, find);
+  return NextResponse.json({ ...gifts, call: await latestCall(now, wanted), made: Date.now() });
 });

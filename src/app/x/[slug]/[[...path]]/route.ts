@@ -65,6 +65,7 @@ const QUOTA_CORS = {
   "Access-Control-Expose-Headers": `${HEADERS["Access-Control-Expose-Headers"]}, X-Autonomo-Quota-Left, X-Autonomo-Quota-Reason`,
 };
 
+
 function withHeaders(res: Response, slug?: string) {
   const out = new NextResponse(res.body, { status: res.status, headers: res.headers });
   for (const [k, v] of Object.entries(HEADERS)) out.headers.set(k, v);

@@ -38,6 +38,9 @@ const NAV: NavItem[] = [
   { href: "/arena", label: "Arena" },
 ];
 
+/** Pages the robot stays away from, besides its own list. */
+const ROBOT_AWAY: string[] = [];
+
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
     <html lang="en" className={`dark ${geist.variable} ${geistMono.variable} ${barlow.variable}`}>
@@ -80,7 +83,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <SiteFooter />
         <RevealFallback />
         <Snowfall />
-        <HolidayRobot />
+        <HolidayRobot away={ROBOT_AWAY} />
       </body>
     </html>
   );

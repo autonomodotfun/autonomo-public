@@ -11,14 +11,15 @@ import type { Gifts } from "@/lib/gifts";
 // robot that is really for a link or a button behind it goes to that. About once a minute, while the page is being looked
 // at, it asks /api/gifts whether someone paid for a call to an API just now, and tells the visitor.
 
-const AWAY_FROM = ["/admin", "/dashboard", "/dashboard-start"];
+const AWAY_FROM = ["/admin", "/dashboard", "/dashboard-start", "/connect", "/mcp/allowance"];
 const HEARD_KEY = "autonomo-robot-heard";
 const ASK_EVERY_MS = 60_000;
 const FRESH_MS = 15 * 60_000;
 
-export function HolidayRobot() {
+/** `away`: more pages it stays away from. */
+export function HolidayRobot({ away = [] }: { away?: string[] }) {
   const path = usePathname();
-  const hidden = AWAY_FROM.some((p) => path === p || path.startsWith(`${p}/`));
+  const hidden = [...AWAY_FROM, ...away].some((p) => path === p || path.startsWith(`${p}/`));
   const layer = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const bubble = useRef<HTMLDivElement>(null);

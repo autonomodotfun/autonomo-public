@@ -35,13 +35,13 @@ test("a gift whose API isn't set or listed yet is still being wrapped", () => {
   assert.equal(giftsAt(now, api, giftSlugs(""), "").gifts[1].state, "wrapping");
 });
 
-test("the gold gift lands on 30 December, and opens on 1 January once it has a note", () => {
+test("the gold gift lands on 30 December, ready to open once it has a note", () => {
   const gold = (iso: string, note: string) => giftsAt(at(iso), api, slugs, note).gold;
   assert.deepEqual(gold("2026-12-30T14:59:59Z", "hi"), { state: "hidden" });
-  assert.deepEqual(gold("2026-12-30T15:00:00Z", "hi"), { state: "closed" });
-  assert.deepEqual(gold("2027-01-01T14:59:59Z", "hi"), { state: "closed" });
-  assert.deepEqual(gold("2027-01-01T15:00:00Z", ""), { state: "wrapping" });
-  assert.deepEqual(gold("2027-01-01T15:00:00Z", "hi"), { state: "open", note: "hi" });
+  assert.deepEqual(gold("2026-12-30T15:00:00Z", ""), { state: "wrapping" });
+  assert.deepEqual(gold("2026-12-30T15:00:00Z", "hi"), { state: "open", note: "hi" });
+  assert.deepEqual(giftsAt(at("2026-12-30T15:00:00Z"), api, slugs, "hi", { href: "/page", text: "Go" }).gold, { state: "open", note: "hi", link: { href: "/page", text: "Go" } });
+  assert.deepEqual(giftsAt(at("2026-12-30T14:59:59Z"), api, slugs, "hi", { href: "/page", text: "Go" }).gold, { state: "hidden" });
 });
 
 test("slugs are read in order, with gaps kept, and the preview time never counts in production", () => {

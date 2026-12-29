@@ -116,7 +116,7 @@ export function HolidayTree({ className = "" }: { className?: string }) {
     const gift = i === GOLD ? null : now.gifts[i];
     if (gift?.state === "locked") return refuse(i, `Opens ${dayText(gift.day)}, ${OPENS_AT}`);
     if (gift?.state === "wrapping") return refuse(i, "Still being wrapped. Back soon!");
-    if (!gift && now.gold.state !== "open") return refuse(i, now.gold.state === "wrapping" ? "For holders. Any moment now!" : `For holders. Opens 1 January, ${OPENS_AT}`);
+    if (!gift && now.gold.state !== "open") return refuse(i, "For holders. Any moment now!");
     const show = () => {
       coming.current = false;
       setShown(i);
@@ -254,6 +254,11 @@ function Inside({ i, gifts, opened, close }: { i: number; gifts: Gifts; opened: 
                 {gift ? "Back in a moment." : "It's open."}
               </h2>
               <p className="mt-3 whitespace-pre-line text-muted">{gift ? "This one is being wrapped again." : gifts.gold.state === "open" ? gifts.gold.note : ""}</p>
+              {!gift && gifts.gold.state === "open" && gifts.gold.link && (
+                <Link href={gifts.gold.link.href} className="btn-brand mt-5 inline-flex h-11 items-center px-5 text-sm">
+                  {gifts.gold.link.text}
+                </Link>
+              )}
             </>
           )}
           {gift && (
