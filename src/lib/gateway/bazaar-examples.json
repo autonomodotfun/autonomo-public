@@ -836,39 +836,43 @@
   },
   "safe-swap": {
     "chain_id": 4663,
-    "quote_id": "eyJ0b2tlbkluIjoiMHg1ZmM1MzYwZDA0MDBhMGZkNGYyYWY1NTJhZGQwNDJkNzE2ZjFkMTY4IiwidG9rZW5PdXQiOiIweGU4M2M4NWUxZWFkMTZmY2ZlODU0MDFlMmIzMzdmYjRmYjViNWNjOTYiLCJhbW91bnRJbiI6IjEwMDAwMDAiLCJ0YWtlciI6IjB4OTJhOTlmYmQzODZmODcyNzdiNjAwOWJmZjRjNTY3MjhlYzVmNzM1NCIsIm1pbk91dCI6IjQzMTY0MjcwMDY3MzIyOTgyMzkzNDQiLCJzbGlwcGFnZUJwcyI6MTAwLCJ2ZXJkaWN0Ijoib2siLCJleHBpcmVzIjoxNzk1MDc3NzkwfQ.J783oInc1moTBqEvSsC7hv_pvJjA_-qngPMyscILFdc",
-    "expires_at": 1795077790,
+    "quote_id": "eyJ0b2tlbkluIjoiMHg1ZmM1MzYwZDA0MDBhMGZkNGYyYWY1NTJhZGQwNDJkNzE2ZjFkMTY4IiwidG9rZW5PdXQiOiIweGU4M2M4NWUxZWFkMTZmY2ZlODU0MDFlMmIzMzdmYjRmYjViNWNjOTYiLCJhbW91bnRJbiI6IjEwMDAwMDAwMDAiLCJ0YWtlciI6IjB4Y2ZhYjZjMTI2MTIyY2MwMmM1MTM0ZDA2N2JlNTczMzg5OGQzZjEzOSIsIm1pbk91dCI6Ijk1NDM4NjIzNDIwMDg2NjM0Nzk5MTE3MTAiLCJzbGlwcGFnZUJwcyI6MTAwLCJ2ZXJkaWN0Ijoib2siLCJleHBpcmVzIjoxNzk4NTIwMjA5fQ.XTRtIhWpQvGF7bNsUvJ2Z_UxU9bBdmfY5rKTkIeQonk",
+    "expires_at": 1798520209,
     "verdict": "ok",
     "flags": [
       {
         "level": "caution",
-        "code": "unknown_contracts",
-        "message": "Unnamed contracts hold 32.2% (smart wallets count here too)."
+        "code": "price_impact",
+        "message": "You'd lose about 10.9% to price impact, tax and fees."
       }
     ],
     "token_in": "0x5fc5360d0400a0fd4f2af552add042d716f1d168",
     "token_out": "0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96",
-    "amount_in": "1000000",
-    "expected_out": "4360027279527573979136",
-    "min_out": "4316427006732298239344",
+    "amount_in": "1000000000",
+    "expected_out": "9640264991927942909001728",
+    "min_out": "9543862342008663479911710",
     "slippage_bps": 100,
-    "amount_in_usd": 0.9949098871276048,
-    "amount_out_usd": 0.9707646862071447,
-    "price_impact_pct": 2.43,
-    "round_trip_loss_pct": 5.93,
+    "amount_in_usd": 999.9205258144598,
+    "amount_out_usd": 891.3616508026961,
+    "price_impact_pct": 10.86,
+    "round_trip_loss_pct": 5.68,
+    "round_trip_from": "run",
+    "exit_money_usd": 800.06,
     "router": "0x6131b5fae19ea4f9d964eac0408e4408b66337b5",
     "next": "Build it within 60 seconds: /swap/build/<quote_id>",
     "selling_note": null,
     "checks": {
       "holders": {
-        "count": 358,
-        "poolLaunchBurnPercent": 17.546899999999997,
-        "unknownContractsPercent": 32.1832,
-        "largestWalletPercent": 2.9154,
-        "top10WalletsPercent": 15.7911,
+        "count": 465,
+        "poolLaunchBurnPercent": 21.3434,
+        "unknownContractsPercent": 2.8961,
+        "largestWalletPercent": 3.3457,
+        "top10WalletsPercent": 23.795099999999998,
         "snipersBoughtPercent": 6.777,
         "snipersStillHoldPercent": 0,
-        "linkedGroupsPercent": 0
+        "linkedGroupsPercent": 0,
+        "smartWalletsPercent": 25.768900000000002,
+        "namedContractsPercent": 1
       },
       "dev": {
         "creator": {
@@ -877,16 +881,16 @@
           "launchTx": "0x4584a8397ac28201d8369769617d199f1a59c053a819fa2e3ae42ca4c592fae1",
           "launchedAt": "2026-10-28T08:10:16.000000Z"
         },
-        "holdsPercent": 0.1,
-        "holdsTokens": 1000000,
-        "boughtPercent": 1.1415,
+        "holdsPercent": 0.1023,
+        "holdsTokens": 1023364.2906272814,
+        "boughtPercent": 2.1439,
         "mintedPercent": 0,
         "receivedPercent": 0,
         "soldPercent": 0,
         "pooledPercent": 0,
         "burnedPercent": 1.0415,
         "lockedPercent": 0,
-        "sentPercent": 0
+        "sentPercent": 1
       },
       "risk": {
         "level": "low",
