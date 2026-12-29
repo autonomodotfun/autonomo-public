@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { BAZAAR_LISTINGS } from "@/lib/gateway/bazaar";
+import EXAMPLES from "@/lib/gateway/bazaar-examples.json";
 import { buildOpenApi, OPENAPI_CONTACT, schemaOf } from "@/lib/gateway/openapi";
 
 const ORIGIN = "https://autonomo.fun";
@@ -97,6 +98,13 @@ test("operation ids are unique and the whole document is plain JSON", () => {
   assert.equal(new Set(ids).size, ids.length);
   for (const id of ids) assert.match(id, /^[a-z][A-Za-z0-9]+$/);
   assert.deepEqual(JSON.parse(JSON.stringify(doc)), doc);
+});
+
+test("Token Report's warnings have a shape in the schema, also when its sample has none", () => {
+  const { schema, example } = operations.find(([p]) => p.startsWith("/x/token-report/"))![1].get.responses["200"].content!["application/json"];
+  const { flags } = (schema as { properties: { verdict: { properties: Record<string, unknown> } } }).properties.verdict.properties;
+  assert.deepEqual(flags, { type: "array", items: { type: "object", properties: { level: { type: "string" }, code: { type: "string" }, message: { type: "string" } } } });
+  assert.deepEqual(example, EXAMPLES["token-report"], "the sample itself stays as the API gave it");
 });
 
 test("schemaOf describes a sample without marking anything required", () => {

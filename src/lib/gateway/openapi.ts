@@ -32,6 +32,19 @@ export function schemaOf(value: Json, depth = 0): Schema {
   return { type: typeof value === "number" ? "number" : typeof value === "boolean" ? "boolean" : "string" };
 }
 
+// A sample is a real answer, and a real list can be empty: Token Report's is of a token without warnings. An empty list says nothing about what
+// it holds, so an item is given here, for the schema only. The sample itself stays as the API gave it.
+const WHEN_EMPTY: Record<string, { at: string[]; item: Json }> = {
+  "token-report": { at: ["verdict", "flags"], item: { level: "caution", code: "concentrated", message: "The ten largest wallets hold 27.3%." } },
+};
+
+/** The sample with `item` in the list at `at`, when that list is empty. */
+function withItem(value: Json, at: string[], item: Json): Json {
+  if (!at.length) return Array.isArray(value) && !value.length ? [item] : value;
+  if (value === null || typeof value !== "object" || Array.isArray(value) || !(at[0] in value)) return value;
+  return { ...value, [at[0]]: withItem(value[at[0]], at.slice(1), item) };
+}
+
 const operationId = (slug: string) => slug.replace(/-([a-z0-9])/g, (_, c: string) => c.toUpperCase());
 
 /** "0.01" as the catalogues want it: decimal US dollars with six places. */
@@ -79,6 +92,7 @@ export function buildOpenApi(gateways: OpenApiGateway[], { origin, contactEmail 
     const l = BAZAAR_LISTINGS[g.slug as keyof typeof BAZAAR_LISTINGS];
     if (!l) continue;
     const example = EXAMPLES[g.slug as keyof typeof EXAMPLES] as Json;
+    const empty = WHEN_EMPTY[g.slug];
     const input = [...parameters("path", l.pathParamsSchema, l.pathParams), ...parameters("query", l.querySchema, l.query)];
     // A route with no declared input can't be called by a catalogue's agents, so it is left out rather than listed broken.
     if (input.length === 0) continue;
@@ -96,7 +110,7 @@ export function buildOpenApi(gateways: OpenApiGateway[], { origin, contactEmail 
         responses: {
           "200": {
             description: "The answer. The payment settles only when the API answers.",
-            content: { "application/json": { schema: schemaOf(example), example } },
+            content: { "application/json": { schema: schemaOf(empty ? withItem(example, empty.at, empty.item) : example), example } },
           },
           "402": { description: "Payment Required" },
         },

@@ -907,42 +907,61 @@
       "symbol": "AUTONOMO",
       "chain": "robinhood",
       "launchedAt": "2026-10-28T08:10:16.000Z",
-      "ageHours": 822.6,
+      "ageHours": 1485.2,
       "creator": "0x46a84847300b93c147cb47e6bd9eac3eb3477616"
     },
     "verdict": {
       "light": "green",
-      "line": "The ten largest wallets hold 27.3%. A seller can get about $15.9k out of the pool. The creator holds 1.1% and has sold 0.0%.",
+      "line": "A seller can get about $11.2k out of the pool. The largest wallet holds 3.3% and the top 10 hold 23.8%. The creator holds 0.1% and has sold 0.0%.",
       "facts": [
-        "The ten largest wallets hold 27.3%.",
-        "A seller can get about $15.9k out of the pool.",
-        "The creator holds 1.1% and has sold 0.0%."
+        "A seller can get about $11.2k out of the pool.",
+        "The largest wallet holds 3.3% and the top 10 hold 23.8%.",
+        "The creator holds 0.1% and has sold 0.0%."
       ],
-      "flags": [
-        {
-          "level": "caution",
-          "code": "concentrated",
-          "message": "The ten largest wallets hold 27.3%."
-        }
-      ]
+      "flags": []
     },
     "price": {
-      "usd": 0.0001737,
-      "marketCapUsd": 171903,
-      "liquidityUsd": 31799.56,
-      "exitLiquidityUsd": 15856.601883285548,
-      "change1hPercent": 2.75,
-      "change24hPercent": -28.67,
-      "volume24hUsd": 36287.46,
+      "usd": 0.0000923,
+      "marketCapUsd": 91342,
+      "liquidityUsd": 22366.43,
+      "exitLiquidityUsd": 11178.26144218878,
+      "change1hPercent": null,
+      "change24hPercent": -14.84,
+      "volume24hUsd": 5083.3,
       "trades24h": {
-        "buys": 133,
-        "sells": 135
+        "buys": 39,
+        "sells": 37
       },
+      "volumeFrom": "6 pools on DexScreener",
       "venue": "uniswap v4",
       "pool": "0x0785dca2d20352f173f88dd63a0d052ce017a7ba729f5d2a78fdb77a535f7195",
-      "pools": 1,
+      "pools": 6,
       "from": "DexScreener",
       "url": "https://dexscreener.com/robinhood/0x0785dca2d20352f173f88dd63a0d052ce017a7ba729f5d2a78fdb77a535f7195"
+    },
+    "cost": {
+      "forUsd": 100,
+      "roundTripLossPercent": 5.88,
+      "roundTripLossUsd": 5.88,
+      "exitMoneyUsd": 92.46,
+      "poolMoneyUsd": 11178.26,
+      "sizes": [
+        {
+          "usd": 10,
+          "roundTripLossPercent": 5.91,
+          "roundTripLossUsd": 0.59,
+          "exitMoneyUsd": 9.39
+        },
+        {
+          "usd": 100,
+          "roundTripLossPercent": 5.88,
+          "roundTripLossUsd": 5.88,
+          "exitMoneyUsd": 92.46
+        }
+      ],
+      "paidIn": "ETH",
+      "source": "simulation",
+      "measuredAt": "2026-12-29T05:22:22.020Z"
     },
     "risk": {
       "level": "low",
@@ -956,21 +975,21 @@
       ]
     },
     "holders": {
-      "count": 434,
-      "poolLaunchBurnPercent": 18.546599999999998,
-      "unknownContractsPercent": 0,
-      "largestWalletPercent": 3.945,
-      "top10WalletsPercent": 27.2747,
+      "count": 465,
+      "poolLaunchBurnPercent": 21.3434,
+      "unknownContractsPercent": 2.8961,
+      "largestWalletPercent": 3.3457,
+      "top10WalletsPercent": 23.795099999999998,
       "snipersBoughtPercent": 6.777,
       "snipersStillHoldPercent": 0,
       "linkedGroupsPercent": 0,
-      "smartWalletsPercent": 34.429199999999994,
+      "smartWalletsPercent": 25.768900000000002,
       "namedContractsPercent": 1,
       "top": [
         {
           "address": "0x8366a39cc670b4001a1121b8f6a443a643e40951",
           "name": "PoolManager",
-          "percent": 9.3418,
+          "percent": 12.1353,
           "kind": "pool"
         },
         {
@@ -987,6 +1006,12 @@
         "stillHoldPercent": 0
       },
       "sameBlockBuys": 0,
+      "exemptedAtLaunch": {
+        "wallets": 0,
+        "used": 0,
+        "boughtPercent": 0,
+        "holdPercent": 0
+      },
       "flags": [
         {
           "code": "repeat_snipers",
@@ -997,8 +1022,8 @@
     },
     "dev": {
       "creator": "0x46a84847300b93c147cb47e6bd9eac3eb3477616",
-      "holdsPercent": 1.1023,
-      "holdsTokens": 11023364.290627282,
+      "holdsPercent": 0.1023,
+      "holdsTokens": 1023364.2906272814,
       "boughtPercent": 2.1439,
       "mintedPercent": 0,
       "receivedPercent": 0,
@@ -1006,7 +1031,7 @@
       "pooledPercent": 0,
       "burnedPercent": 1.0415,
       "lockedPercent": 0,
-      "sentPercent": 0,
+      "sentPercent": 1,
       "locks": null,
       "otherLaunches": 0,
       "earlierLaunches": null,
@@ -1014,19 +1039,18 @@
         {
           "code": "creator_burned",
           "severity": "info",
-          "text": "The creator burned 1.04% of the supply",
+          "text": "The creator burned 1.04% of the supply. Burning the visible buy says nothing about other wallets",
           "evidence": [
             "0x6b1f37ae05668a82fea57878bf6b64dbfe1797a67c3f91cd0aee32b7ca8761c4",
             "0xc39b1bb02724eac8ff8bc6afcccbb2c13bf748276ec5b0a8c4bdcd9ff9197309"
           ]
         },
         {
-          "code": "creator_fees_claimed",
+          "code": "creator_sent_tokens",
           "severity": "info",
-          "text": "The creator has claimed 18.1425 ETH in creator fees since this launch, for all their tokens together",
+          "text": "The creator sent 1.00% of the supply to other addresses: check who received it",
           "evidence": [
-            "0x18bc787b7b2133c6ab9fe064b31ad6bf20aa357b207fb30b2e0b032d43cc0343",
-            "0xf0a41e8f3dbce5aaa65206fc26c12f5d3736ea7e89d681b7c2b2d5415d54a205"
+            "0xe66278a9f3e02297a36218cbed43a0197f650363a9250daa20c22758e4f1ee24"
           ]
         }
       ]
@@ -1035,14 +1059,14 @@
       "url": "https://autonomo.fun/",
       "domain": "autonomo.fun",
       "caution": "low",
-      "summary": "Nothing stands out about autonomo.fun, registered 34 days ago.",
-      "ageDays": 34,
+      "summary": "Nothing stands out about autonomo.fun, registered 62 days ago.",
+      "ageDays": 62,
       "answers": true,
       "showsToken": true,
       "flags": [
         {
           "severity": "info",
-          "text": "The domain is 34 days old"
+          "text": "The domain is 62 days old"
         },
         {
           "severity": "good",
@@ -1060,18 +1084,18 @@
       "appliesToToken": true,
       "tokenCheck": "Project names this contract",
       "latestShip": {
-        "title": "Code changes, week starting 2026-12-07 (to 2026-12-09)",
-        "at": "2026-12-08T09:16:13.000Z",
-        "evidence": "https://heyresearch.xyz/evidence/ship:b75e6796-e4fd-46ad-9491-758fe5c81d27?utm_source=autonomo-token-report&utm_medium=partner_api&utm_campaign=builder_card"
+        "title": "Code changes, week starting 2026-12-28 (to 2026-12-29)",
+        "at": "2026-12-29T03:16:58.000Z",
+        "evidence": "https://heyresearch.xyz/evidence/ship:a9cb5971-5b9a-426e-ad4d-7cb9ffb51473?utm_source=autonomo-token-report&utm_medium=partner_api&utm_campaign=builder_card"
       },
-      "ships30d": 2,
+      "ships30d": 5,
       "latestChange": {
-        "summary": "Code changes, week starting 2026-12-07 (to 2026-12-09)",
-        "at": "2026-12-08T09:16:13.000Z",
+        "summary": "Code changes, week starting 2026-12-28 (to 2026-12-29)",
+        "at": "2026-12-29T03:16:58.000Z",
         "observed": false,
-        "evidence": "https://heyresearch.xyz/evidence/ship:b75e6796-e4fd-46ad-9491-758fe5c81d27?utm_source=autonomo-token-report&utm_medium=partner_api&utm_campaign=builder_card"
+        "evidence": "https://heyresearch.xyz/evidence/ship:a9cb5971-5b9a-426e-ad4d-7cb9ffb51473?utm_source=autonomo-token-report&utm_medium=partner_api&utm_campaign=builder_card"
       },
-      "scoredAt": "2026-12-08T23:23:30.555Z",
+      "scoredAt": "2026-12-29T04:50:11.660Z",
       "link": "https://heyresearch.xyz/project/autonomopad?utm_source=autonomo-token-report&utm_medium=partner_api&utm_campaign=builder_card",
       "disclaimer": "HEY reports what a team shipped and how it knows. It is not a rating, not a verdict, and says nothing about what a token will do."
     },
@@ -1080,7 +1104,7 @@
       "chart": "https://dexscreener.com/robinhood/0x0785dca2d20352f173f88dd63a0d052ce017a7ba729f5d2a78fdb77a535f7195"
     },
     "disclaimer": "Data, not financial advice. Do your own research.",
-    "updatedAt": "2026-12-01T14:44:30.833Z"
+    "updatedAt": "2026-12-29T05:22:25.270Z"
   },
   "address-profile": {
     "address": "0x92a99fbd386f87277b6009bff4c56728ec5f7354",
