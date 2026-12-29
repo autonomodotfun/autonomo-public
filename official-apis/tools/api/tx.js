@@ -21,6 +21,7 @@ import {
 } from "./_lib.js";
 import { V4_SWAP } from "./_chart.js";
 import { v4Keys } from "./_chartindex.js";
+import { poolsHere, poolTrades } from "./_smpools.js";
 import { perWallet } from "./_smtrades.js";
 import { controlEvents, isBurnAddress, methodOf, mintsAndBurns, v4Trades } from "./_txfacts.js";
 
@@ -151,6 +152,38 @@ export function bothSides(tx, logs) {
   }
   const moved = [...net.values()];
   return (tx.value > 0n || moved.some((v) => v < 0n)) && moved.some((v) => v > 0n);
+}
+
+/**
+ * The part of a v4 trade's token that was sold into, or bought from, pools outside Uniswap v4 in the same transaction. What the
+ * trader parted with is then for all the pools together: on Base, Dec 28, 2026, a sale of 146,772 $Surplus was said to have
+ * brought 0.0193 ETH, which is what the 94,114 of the v4 pool brought. The rest went into a Uniswap v3 pool.
+ *
+ * Null when the token touched no other pool. Else [{ address, amount, against: { asset, amount } }], largest first, and empty when
+ * the pools together don't come to what the trader moved (within a tenth): part of it is then someone else's. `trades` are all
+ * the v4 trades of the transaction. Pure.
+ */
+export function otherPools(logs, t, trades) {
+  const [mine, theirs] = t.kind === "sell" ? ["gave", "got"] : ["got", "gave"];
+  const token = t[mine].asset;
+  if (t.kind === "swap" || t.split || t.traderAmount === null || !/^0x/.test(token)) return null;
+  const pools = poolsHere(logs);
+  const touched = logs.some((l) => l.address.toLowerCase() === token && l.topics[0] === TRANSFER && l.topics.length === 3 && pools.has(addr(l.topics[t.kind === "sell" ? 2 : 1])));
+  if (!touched) return null;
+  const rest = poolTrades(logs).filter((p) => p[mine].asset === token).map((p) => ({ address: p.pool, amount: p[mine].amount, against: p[theirs] }));
+  const all = [...trades.filter((x) => x.kind === t.kind && x[mine].asset === token).map((x) => x[mine].amount), ...rest.map((p) => p.amount)].reduce((n, v) => n + v, 0n);
+  if (all * 10n < t.traderAmount * 9n || t.traderAmount * 10n < all * 9n) return [];
+  return rest.sort((p, q) => (q.amount > p.amount ? 1 : q.amount < p.amount ? -1 : 0));
+}
+
+/** These v4 trades (v4Trades) without a pool outside v4 as the trader: a route took the token on into it, or out of it, and the
+ * trader never held it. Pure. */
+export function notPools(trades, logs) {
+  const pools = poolsHere(logs);
+  return trades.map((t) => {
+    const kept = t.kept.filter((k) => !pools.has(k.address));
+    return pools.has(t.trader) ? { ...t, trader: null, traderAmount: null, kept } : { ...t, kept };
+  });
 }
 
 /** The tokens these v4 trades (v4Trades) took through more than one pool: Set(address). Pure. */
@@ -427,8 +460,9 @@ async function explain(tx, receipt, chain = CHAINS.robinhood) {
   if (!swapped && !actions.some((a) => a.type === "launch")) {
     const tradedTokens = new Set();
     let sentSaid = false; // a grouped buy names who sent the transaction once
-    const trades = v4Trades(logs, chain.poolManager, wrapped, { pools }).flatMap((x) => perWallet(x, logs, chain.poolManager));
+    const trades = notPools(v4Trades(logs, chain.poolManager, wrapped, { pools }), logs).flatMap((x) => perWallet(x, logs, chain.poolManager));
     const several = inSeveralPools(trades);
+    const restSaid = new Set(); // the part traded outside v4 is said once, however many v4 pools there were
     for (const t of trades) {
       if (t.rest) {
         const [what, forWhat] = t.kind === "buy" ? [t.got, t.gave] : [t.gave, t.got];
@@ -440,14 +474,30 @@ async function explain(tx, receipt, chain = CHAINS.robinhood) {
       const token = first.asset === "eth" || first.asset === "unknown" ? null : first.asset;
       const details = { venue: "uniswap-v4", pool: t.pool, trader: who, sentBy: sender, gave: sideOut(t.gave), got: sideOut(t.got) };
       // Said from the trader's side: what they ended up with, or parted with. The pool's own figure follows when it differs.
-      // Not for a token that went through several pools: what they parted with is then the sum of them, not this one's.
-      const theirs = t.kind !== "swap" && token && !several.has(token) && t.traderAmount !== null && t.traderAmount !== first.amount ? { asset: token, amount: t.traderAmount } : first;
+      // Not for a token that went through several pools, in v4 or outside it: what they parted with is then the sum of them.
+      const differs = t.kind !== "swap" && token && t.traderAmount !== null && t.traderAmount !== first.amount;
+      const rest = differs ? otherPools(logs, t, trades) : null;
+      const theirs = differs && !several.has(token) && !rest ? { asset: token, amount: t.traderAmount } : first;
       if (theirs !== first) {
         details.poolAmount = sideAmount(first);
         details[t.kind === "buy" ? "got" : "gave"] = sideOut(theirs);
       }
       let text = `${cap(label(who))} ${t.kind === "buy" ? "bought" : t.kind === "sell" ? "sold" : "swapped"} ${sideText(theirs)} for ${sideText(second)} in a Uniswap v4 pool.`;
       if (theirs !== first) text += t.kind === "buy" ? ` The pool paid out ${sideText(first)}.` : ` ${cap(sideText(first))} of it reached the pool.`;
+      const more = rest && !restSaid.has(`${t.kind} ${token}`);
+      if (more) restSaid.add(`${t.kind} ${token}`);
+      if (more && !rest.length && t.traderAmount > first.amount) {
+        // Pools we can't read took the rest: only the total is known.
+        const total = { asset: token, amount: t.traderAmount };
+        details.traderTotal = sideAmount(total);
+        text += ` In the whole transaction ${label(who)} ${t.kind === "buy" ? "got" : "parted with"} ${sideText(total)}.`;
+      }
+      if (more && rest.length) {
+        details.otherPools = rest.map((p) => ({ address: p.address, amount: sideAmount({ asset: token, amount: p.amount }), against: sideOut(p.against) }));
+        const [most, ...others] = rest;
+        const at = label(most.address);
+        text += ` Another ${sideText({ asset: token, amount: most.amount })} was ${t.kind === "buy" ? "bought" : "sold"} for ${sideText(most.against)} in ${/^0x/.test(at) ? `another pool (${at})` : at}${others.length ? `, and more in ${others.length} other pool${others.length > 1 ? "s" : ""}` : ""}.`;
+      }
       if (who !== sender && !sentSaid) text += ` The transaction was sent by ${label(sender)}.`;
       sentSaid ||= who !== sender;
       if (t.kind === "buy" && who === sender && tx.value > 0n) {
@@ -480,7 +530,8 @@ async function explain(tx, receipt, chain = CHAINS.robinhood) {
   const routed = actions.filter((a) => (a.type === "buy" || a.type === "sell") && router && a.text.startsWith(`${label(router)} `));
   let routedTrade = false;
   for (const a of routed) {
-    a.text = a.text.replace(`${label(router)} `, `${label(sender)} `).replace(/\.$/, " via a router.");
+    // The sender is then the one who traded: that they sent it needn't be said again.
+    a.text = a.text.replace(`${label(router)} `, `${label(sender)} `).replace(` The transaction was sent by ${label(sender)}.`, "").replace(/\.$/, " via a router.");
     routedTrade = true;
   }
   if (routedTrade) {

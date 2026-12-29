@@ -20,6 +20,8 @@ repo gets a copy of each release.
   Risk Checker, which use the share's price.
 - **Tx Explainer names the right token.** A token that went straight from one pool into another was read as ETH, which
   could make an amount far too high. When a token is sold in several pools, each line now shows that pool's amount.
+  A part traded in a pool outside Uniswap v4 is now said on its own, with what it was traded for. Such a pool is no
+  longer named as the buyer or seller.
 - **Wallet Portfolio reads more on Base.** It prices up to 600 tokens instead of 150, so a large holding isn't missed
   in a wallet full of airdrops. When something couldn't be read, it says so. On Robinhood Chain, prices are more up to
   date.

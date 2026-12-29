@@ -14,7 +14,7 @@ import { poolId } from "../api/_depth.js";
 import { ETH } from "../api/_pools.js";
 import portfolio, { baseListed } from "../api/portfolio.js";
 import { quote } from "../api/swap.js";
-import { bothSides, inSeveralPools } from "../api/tx.js";
+import { bothSides, inSeveralPools, notPools, otherPools } from "../api/tx.js";
 
 const real = JSON.parse(readFileSync(new URL("./fixtures/v4-hops-dec27.json", import.meta.url), "utf8"));
 const PM = "0x8366a39cc670b4001a1121b8f6a443a643e40951";
@@ -195,4 +195,54 @@ test("a token that never opens a pool keeps its window at the mint, however many
   const rows = await firstSeconds(WALLET, { block: 100n, time: 100, latest: 5_000n, tx: "0x1", sender: from(900), mintedTo: null, launch: null }, { ...CHAINS.base, client }).catch((e) => e);
   assert.ok(Array.isArray(rows), String(rows));
   assert.ok(looked < 200, `stopped looking (${looked})`);
+});
+
+// Three trades of Dec 28, 2026 that went through a v4 pool and pools outside v4. Every wallet is a made-up address here too.
+const mixed = JSON.parse(readFileSync(new URL("./fixtures/v4-other-pools-dec28.json", import.meta.url), "utf8"));
+const PM_BASE = "0x498581ff718922c3f8e6a244956af099b2652b2b";
+const WETH_BASE = "0x4200000000000000000000000000000000000006";
+
+test("a token sold in a v4 pool and in a Uniswap v3 pool: the v3 part is told apart, with what it brought ($Surplus, Base)", () => {
+  const { logs, pools } = mixed.surplus; // the third pool, which only passed the sale on to the others, couldn't be named
+  const trades = notPools(v4Trades(logs, PM_BASE, WETH_BASE, { pools: new Map(Object.entries(pools)) }), logs);
+  assert.equal(trades.length, 1);
+  const [t] = trades;
+  assert.deepEqual([t.kind, Math.floor(Number(t.gave.amount) / 1e18), Math.floor(Number(t.traderAmount) / 1e18)], ["sell", 94_114, 146_771]);
+  const rest = otherPools(logs, t, trades);
+  assert.equal(rest.length, 1);
+  assert.equal(rest[0].address, "0xb3f215979c372e76a6d7fdd47a6c78d33faec721");
+  assert.equal(rest[0].amount + t.gave.amount, t.traderAmount);
+  assert.deepEqual([rest[0].against.asset, (Number(rest[0].against.amount) / 1e18).toFixed(4)], [WETH_BASE, "0.0108"]);
+  // The wallet parted with much more, or much less, than the pools took: part of it is someone else's, or went elsewhere.
+  assert.deepEqual(otherPools(logs, { ...t, traderAmount: t.traderAmount * 2n }, trades), []);
+  assert.deepEqual(otherPools(logs, { ...t, traderAmount: t.traderAmount / 2n }, trades), []);
+  // One wallet of a grouped trade isn't given what the others did outside v4.
+  assert.equal(otherPools(logs, { ...t, split: true }, trades), null);
+});
+
+test("a pool outside v4 that the route went on to is never the trader, and neither is who kept a crumb", () => {
+  const { logs } = mixed.routed;
+  const before = v4Trades(logs, PM_BASE, WETH_BASE);
+  assert.equal(before[0].trader, "0xb4cb800910b228ed3d0834cf79d697127bbb00e5"); // a Uniswap v3 pool
+  const [t] = notPools(before, logs);
+  assert.deepEqual([t.trader, t.traderAmount, t.kept.length], [null, null, 1]);
+  assert.equal(otherPools(logs, t, [t]), null);
+});
+
+test("when a pool that can't be read took a part, that part isn't guessed", () => {
+  const { logs } = mixed.unread;
+  const trades = notPools(v4Trades(logs, PM, WETH), logs);
+  assert.deepEqual([trades[0].gave.amount, trades[0].traderAmount], [479_420_754n, 6_000_259_754n]); // $USDG, 6 decimals
+  assert.deepEqual(otherPools(logs, trades[0], trades), []);
+});
+
+test("a token tax isn't a pool outside v4, and a swap event without the transfers behind it isn't a sale", () => {
+  const word = (a) => `0x${a.slice(2).padStart(64, "0")}`;
+  const [TOKEN, WHO, TAX, FAKE] = ["11", "a7", "c3", "d4"].map((x) => `0x${x.repeat(20)}`);
+  const moved = (from, to, v) => ({ address: TOKEN, topics: [TRANSFER, word(from), word(to)], data: `0x${v.toString(16).padStart(64, "0")}` });
+  const sale = { kind: "sell", gave: { asset: TOKEN, amount: 90n }, got: { asset: "eth", amount: 5n }, trader: WHO, traderAmount: 100n, kept: [] };
+  assert.equal(otherPools([moved(WHO, PM_BASE, 90n), moved(WHO, TAX, 10n)], sale, [sale]), null);
+  // The contract took 10 tokens and says it paid 3 of something, which no transfer shows.
+  const event = { address: FAKE, topics: ["0xc42079f94a6350d7e6235f29174924f928cc2ac818eb64fed8004e115fbcca67", word(WHO), word(WHO)], data: `0x${[10n, 2n ** 256n - 3n, 0n, 0n, 0n].map((v) => v.toString(16).padStart(64, "0")).join("")}` };
+  assert.deepEqual(otherPools([moved(WHO, PM_BASE, 90n), moved(WHO, FAKE, 10n), event], sale, [sale]), []);
 });
