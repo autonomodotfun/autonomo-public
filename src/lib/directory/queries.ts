@@ -169,16 +169,22 @@ const rankedWallets = (ranks: DirectoryRanks): SQL =>
 /** Copies of a better paid project go last, whatever the order. */
 const copiesLast = (ranks: DirectoryRanks): SQL[] => (ranks.copies.length ? [sql`(${inArray(projects.id, ranks.copies)}) asc`] : []);
 
-/** For each project, the paid address most wallets pay for that isn't a test or a fee. */
+/**
+ * For each project, the paid address most wallets pay for that isn't a test or a fee. Some projects have thousands of
+ * addresses, so each one's are put in order first (`offset 0` keeps Postgres from checking them before that), and the
+ * slow text check stops at the first that passes.
+ */
 async function leadLines(ids: number[]) {
   if (!ids.length) return new Map<number, NonNullable<ProjectListItem["lead"]>>();
   const db = await getDb();
-  const rows = await db
-    .selectDistinctOn([endpoints.projectId], { id: endpoints.projectId, text: sql<string>`left(${endpoints.description}, 400)`, priceUsd: endpoints.priceUsd, payers: endpoints.payers30d })
-    .from(endpoints)
-    .where(and(inArray(endpoints.projectId, ids), sql`not ${testLine(sql`${endpoints}`)}`))
-    .orderBy(endpoints.projectId, desc(endpoints.payers30d), desc(endpoints.calls30d), asc(endpoints.id));
-  return new Map(rows.map(({ id, ...lead }) => [id, lead]));
+  const found = await db.execute(sql`
+    select p.id, line.* from ${projects} p cross join lateral (
+      select left(e.description, 400) as text, e.price_usd as "priceUsd", e.payers_30d as payers from (
+        select url, description, price_usd, payers_30d from ${endpoints} where project_id = p.id
+        order by payers_30d desc, calls_30d desc, id offset 0) e
+      where not ${testLine(sql`e`)} limit 1) line
+    where ${inArray(sql`p.id`, ids)}`);
+  return new Map(rowsOf<{ id: number } & NonNullable<ProjectListItem["lead"]>>(found).map(({ id, ...lead }) => [id, lead]));
 }
 
 /** The services of each topic that most wallets paid, by host, for the logos on its tile. */

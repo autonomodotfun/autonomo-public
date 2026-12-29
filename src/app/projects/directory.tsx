@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { CATEGORIES, type Category } from "@/db/schema";
 import { shelve } from "@/lib/directory/api-shelves";
 import { CATEGORY_INFO } from "@/lib/directory/categories";
@@ -383,7 +382,7 @@ const maker = (host: string) => host.split(".").slice(-2).join(".");
 function Tile({ href, label, example, count, icon, own = false, children }: { href: string; label: string; example: string; count: number; icon: string; own?: boolean; children: React.ReactNode }) {
   return (
     <li className="min-w-0">
-      <Link href={href} className={TILE}>
+      <PageLink wait href={href} className={TILE}>
         <span className="flex items-center gap-3">
           <span className={`grid size-9 shrink-0 place-items-center rounded-[7px] max-sm:hidden ${own ? "bg-logo text-on-brand" : "bg-accent-soft text-accent"}`}>
             <Drawing d={icon} className="size-5" />
@@ -398,7 +397,7 @@ function Tile({ href, label, example, count, icon, own = false, children }: { hr
           </span>
         </span>
         <span className="mt-2 block text-[15px] leading-snug text-muted sm:mt-3">{example}</span>
-      </Link>
+      </PageLink>
     </li>
   );
 }
@@ -429,11 +428,11 @@ function Bar({ title, clear, oneRow = false, children }: { title: React.ReactNod
 function Choice({ href, label, count, active }: { href: string; label: string; count?: number; active: boolean }) {
   return (
     <li>
-      <Link href={href} scroll={false} aria-current={active ? "true" : undefined} className={`flex min-h-11 items-center gap-2.5 rounded-[7px] px-3 py-1.5 hover:bg-line/60 ${active ? "font-medium text-ink" : "text-ink/85"}`}>
+      <PageLink wait href={href} scroll={false} aria-current={active ? "true" : undefined} className={`flex min-h-11 items-center gap-2.5 rounded-[7px] px-3 py-1.5 hover:bg-line/60 ${active ? "font-medium text-ink" : "text-ink/85"}`}>
         <span className="min-w-0 flex-1">{label}</span>
         {count !== undefined && <span className="text-[15px] font-normal text-muted">{count.toLocaleString("en")}</span>}
         <Drawing d="m5 12.5 4.5 4.5L19 7.5" className={`size-4 shrink-0 text-accent ${active ? "" : "invisible"}`} />
-      </Link>
+      </PageLink>
     </li>
   );
 }
@@ -551,14 +550,14 @@ function Pages({ s, result }: { s: State; result: Awaited<ReturnType<typeof sear
       </span>
       <span className="flex gap-6">
         {result.page > 1 && (
-          <Link href={href({ ...s, page: result.page - 1 })} className={step}>
+          <PageLink wait href={href({ ...s, page: result.page - 1 })} className={step}>
             ← Previous
-          </Link>
+          </PageLink>
         )}
         {result.page < pages && (
-          <Link href={href({ ...s, page: result.page + 1 })} className={step}>
+          <PageLink wait href={href({ ...s, page: result.page + 1 })} className={step}>
             Next page →
-          </Link>
+          </PageLink>
         )}
       </span>
     </nav>
@@ -566,22 +565,23 @@ function Pages({ s, result }: { s: State; result: Awaited<ReturnType<typeof sear
 }
 
 const TextLink = ({ href, className = "", children }: { href: string; className?: string; children: React.ReactNode }) => (
-  <Link href={href} className={`text-muted underline underline-offset-4 hover:text-ink ${className}`}>
+  <PageLink wait href={href} className={`text-muted underline underline-offset-4 hover:text-ink ${className}`}>
     {children}
-  </Link>
+  </PageLink>
 );
 
 function Tab({ href, label, count, active }: { href: string; label: string; count: number; active: boolean }) {
   return (
     <li>
-      <Link
+      <PageLink
+        wait
         href={href}
         aria-current={active ? "page" : undefined}
         className={`-mb-px flex items-baseline gap-[7px] border-b-2 pt-2.5 pb-[11px] ${active ? "border-brand font-semibold text-ink" : "border-transparent text-muted hover:text-ink"}`}
       >
         {label}
         <span className="text-[15px] font-normal text-muted">{count.toLocaleString("en")}</span>
-      </Link>
+      </PageLink>
     </li>
   );
 }
@@ -590,14 +590,15 @@ function Tab({ href, label, count, active }: { href: string; label: string; coun
 function Chip({ href, label, count, active }: { href: string; label: string; count: number; active: boolean }) {
   return (
     <li>
-      <Link
+      <PageLink
+        wait
         href={href}
         aria-current={active ? "true" : undefined}
         className={`flex h-11 items-center gap-2 rounded-[6px] border px-3.5 ${active ? "border-brand font-medium text-ink" : "border-line text-muted hover:border-faint hover:text-ink"}`}
       >
         {label}
         <span className="text-[15px] font-normal text-muted">{count}</span>
-      </Link>
+      </PageLink>
     </li>
   );
 }

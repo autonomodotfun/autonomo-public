@@ -1,7 +1,7 @@
-import Link from "next/link";
 import type { ReactNode } from "react";
 import { ApiLogo } from "@/components/api-logo";
 import type { AutonomoApi } from "@/components/api-card";
+import { PageLink } from "@/components/page-link";
 import { compact } from "@/components/project-row";
 import { TOKEN } from "@/lib/constants";
 import { apiInfo } from "@/lib/directory/api-jobs";
@@ -27,7 +27,7 @@ function Card({ href, logo, name, where, marks = [], text, left, right }: {
 }) {
   return (
     <li className="min-w-0">
-      <Link href={href} className="flex h-full flex-col rounded-[10px] border border-line bg-surface p-[18px] hover:border-faint">
+      <PageLink wait href={href} className="flex h-full flex-col rounded-[10px] border border-line bg-surface p-[18px] hover:border-faint">
         <span className="flex min-w-0 items-center gap-[13px]">
           {logo}
           <span className="min-w-0 flex-1">
@@ -43,7 +43,7 @@ function Card({ href, logo, name, where, marks = [], text, left, right }: {
             <span>{right}</span>
           </span>
         )}
-      </Link>
+      </PageLink>
     </li>
   );
 }
