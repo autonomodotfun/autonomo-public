@@ -3,6 +3,16 @@
 What shipped on [autonomo.fun](https://autonomo.fun), newest first. Development happens in a private repo; this
 repo gets a copy of each release.
 
+## December 30, 2026
+
+- **A wheel for $AUTONOMO holders.** That's what was in the gold gift. If you held 500,000 $AUTONOMO on average over the
+  day before, you can spin once a day at [autonomo.fun/wheel](https://autonomo.fun/wheel), for free. You sign a message,
+  and nothing leaves your wallet. Every spin gives 5 to 100 API calls, good for 7 days on Autonomo's own APIs that cost
+  up to $0.05 a call.
+- **One ticket wins $200 in USDG.** Every spin also gives you a ticket. The wheel stops without notice, on January 31 at
+  the latest, and a public random number then picks the winner. All tickets are published when it stops, so anyone can
+  check the draw.
+
 ## December 29, 2026
 
 - **A new look for the x402 directory.** The topics are now tiles with the logos of real APIs in them, and the list
