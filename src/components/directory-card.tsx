@@ -27,18 +27,18 @@ function Card({ href, logo, name, where, marks = [], text, left, right }: {
 }) {
   return (
     <li className="min-w-0">
-      <PageLink wait href={href} className="flex h-full flex-col rounded-[10px] border border-line bg-surface p-[18px] hover:border-faint">
-        <span className="flex min-w-0 items-center gap-[13px]">
+      <PageLink wait href={href} className="flex h-full flex-col rounded-[10px] border border-line bg-surface p-3.5 hover:border-faint">
+        <span className="flex min-w-0 items-center gap-2.5">
           {logo}
           <span className="min-w-0 flex-1">
-            <b className="block truncate text-[17px] leading-snug font-semibold tracking-[-0.01em]">{name}</b>
-            <span className="block truncate text-[15px] leading-snug text-muted">{where}</span>
+            <b className="block truncate text-[15px] leading-tight font-semibold tracking-[-0.01em]">{name}</b>
+            <span className="mt-0.5 block truncate text-sm leading-tight text-muted">{where}</span>
           </span>
         </span>
-        <span className="mt-3 mb-4 last:mb-0 line-clamp-2 leading-normal break-words text-ink/85">{text}</span>
-        {marks.length > 0 && <span className="-mt-1.5 mb-3 text-[15px] text-accent">{marks.join(" · ")}</span>}
+        <span className="mt-2.5 mb-3 last:mb-0 line-clamp-2 text-sm leading-[1.45] break-words text-ink/85">{text}</span>
+        {marks.length > 0 && <span className="-mt-1 mb-2.5 text-sm text-accent">{marks.join(" · ")}</span>}
         {(left || right) && (
-          <span className="mt-auto flex flex-wrap items-baseline justify-between gap-x-3 text-[15px] whitespace-nowrap text-muted">
+          <span className="mt-auto flex flex-wrap items-baseline justify-between gap-x-2 text-sm whitespace-nowrap text-muted">
             <span>{left}</span>
             <span>{right}</span>
           </span>
@@ -48,7 +48,7 @@ function Card({ href, logo, name, where, marks = [], text, left, right }: {
   );
 }
 
-const Price = ({ children }: { children: ReactNode }) => <span className="font-mono text-base font-medium text-ink">{children}</span>;
+const Price = ({ children }: { children: ReactNode }) => <span className="font-mono text-sm font-medium text-ink">{children}</span>;
 
 const marksOf = (verified: boolean, bonded: boolean) => [verified && "✓ Verified", bonded && "Bonded"].filter((m) => typeof m === "string");
 

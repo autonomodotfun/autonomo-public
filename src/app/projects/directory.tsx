@@ -5,6 +5,7 @@ import { CATEGORY_INFO } from "@/lib/directory/categories";
 import { TOKEN } from "@/lib/constants";
 import { networkLabel } from "@/lib/payments/networks";
 import {
+  CARDS,
   getDirectoryFacets,
   getGatewayBonds,
   getStats,
@@ -93,7 +94,7 @@ function href(s: State): string {
 
 /** The search the list runs for a state. */
 function searchFor(s: State): ProjectQuery {
-  const shared = { q: s.q, sort: s.sort, page: s.page };
+  const shared = { q: s.q, sort: s.sort, page: s.page, limit: s.view === "ecosystem" ? CARDS.ecosystem : CARDS.apis };
   return s.view === "ecosystem"
     ? { ...shared, category: s.category, ecosystem: true }
     : // Without a search, paid APIs are ranked by how many different wallets paid them.
@@ -174,25 +175,24 @@ export async function Directory({ params }: { params: Params }) {
 
   return (
     <div className="mx-auto max-w-6xl px-4 sm:px-6">
-      <header className="flex-wrap items-end justify-between gap-x-10 pt-8 sm:flex sm:pt-12">
+      <header className="flex-wrap items-end justify-between gap-x-10 gap-y-2 pt-7 sm:flex sm:pt-9">
         <div className="min-w-0">
           <p className="font-mono text-xs tracking-wide text-accent uppercase">x402 Directory</p>
-          <h1 className="heading mt-3 text-[29px] leading-[1.15] tracking-[-0.03em] text-balance sm:text-[38px]">{title}</h1>
-          <p className="mt-2 max-w-3xl text-muted sm:text-[17px]">{lead}</p>
+          <h1 className="heading mt-2 text-[27px] leading-[1.15] tracking-[-0.03em] text-balance sm:text-[32px]">{title}</h1>
+          <p className="mt-1.5 max-w-3xl text-[15px] text-muted sm:text-base">{lead}</p>
         </div>
         {s.view === "apis" && (
-          <p className="mt-2.5 text-muted sm:mt-0 sm:text-right">
+          <p className="mt-2 text-[15px] text-muted sm:mt-0">
             <span aria-hidden className="mr-2 inline-block size-2 -translate-y-px rounded-full bg-green-500" />
-            <b className="font-semibold text-ink">{compact(stats.calls30d)}</b> paid calls <br className="max-sm:hidden" />
-            in the last 30 days
+            <b className="font-semibold text-ink">{compact(stats.calls30d)}</b> paid calls in the last 30 days
           </p>
         )}
       </header>
 
       {s.view !== "autonomo" && <Search s={s} />}
 
-      <nav aria-label="Directory" className="-mx-4 mt-5 overflow-x-auto px-4 [scrollbar-width:none] sm:mx-0 sm:mt-6 sm:px-0">
-        <ul className="flex gap-[22px] border-b border-line whitespace-nowrap sm:gap-7">
+      <nav aria-label="Directory" className="-mx-4 mt-4 overflow-x-auto px-4 [scrollbar-width:none] sm:mx-0 sm:px-0">
+        <ul className="flex gap-[22px] border-b border-line text-[15px] whitespace-nowrap sm:gap-6">
           <Tab active={s.view === "apis"} href={href({ view: "apis", all: s.all })} label="All APIs" count={facets.total} />
           {autonomoApis.length > 0 && <Tab active={s.view === "autonomo"} href={AUTONOMO_VIEW} label="Autonomo" count={autonomoApis.length} />}
           {ecosystemCount > 0 && <Tab active={s.view === "ecosystem"} href={href({ view: "ecosystem" })} label="Ecosystem" count={ecosystemCount} />}
@@ -203,7 +203,7 @@ export async function Directory({ params }: { params: Params }) {
 
       {s.view === "ecosystem" && result && (
         <>
-          <ul className="mt-6 flex flex-wrap gap-2">
+          <ul className="mt-5 flex flex-wrap gap-2">
             <Chip active={!s.category} href={href({ view: "ecosystem", q: s.q })} label="All" count={ecosystemCount} />
             {ECOSYSTEM.filter((c) => stats.categories[c]).map((c) => (
               <Chip
@@ -298,7 +298,7 @@ function Found({ s, total }: { s: State; total: number }) {
 
 function Search({ s }: { s: State }) {
   return (
-    <form action="/projects" role="search" className="mt-[18px] flex gap-2 sm:mt-6 sm:gap-2.5">
+    <form action="/projects" role="search" className="mt-4 flex gap-2 sm:mt-5">
       {s.view === "ecosystem" && !s.category && <input type="hidden" name="view" value="ecosystem" />}
       {s.category && <input type="hidden" name="category" value={s.category} />}
       {s.network && <input type="hidden" name="network" value={s.network} />}
@@ -306,17 +306,17 @@ function Search({ s }: { s: State }) {
       {s.price && <input type="hidden" name="price" value={s.price} />}
       {s.all && <input type="hidden" name="all" value="1" />}
       <span className="relative min-w-0 flex-1">
-        <Drawing d="M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 1 0 0-13M15.5 15.5 20 20" className="pointer-events-none absolute top-1/2 left-3.5 size-5 -translate-y-1/2 text-muted sm:left-[18px]" />
+        <Drawing d="M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 1 0 0-13M15.5 15.5 20 20" className="pointer-events-none absolute top-1/2 left-3.5 size-[18px] -translate-y-1/2 text-muted" />
         <input
           name="q"
           type="search"
           defaultValue={s.q}
           placeholder={s.view === "ecosystem" ? "Facilitators, SDKs, tools" : "Weather, images, prices"}
           aria-label="Search the directory"
-          className="h-[50px] w-full rounded-[6px] border border-faint/50 bg-surface pr-3 pl-[46px] text-base placeholder:text-muted sm:h-[54px] sm:pl-[52px] sm:text-[17px]"
+          className="h-[46px] w-full rounded-[6px] border border-faint/50 bg-surface pr-3 pl-[42px] text-base placeholder:text-muted sm:h-11"
         />
       </span>
-      <button type="submit" className="btn-brand h-[50px] rounded-[6px] px-4 text-sm sm:h-[54px] sm:px-7 sm:text-[15px]">
+      <button type="submit" className="btn-brand h-[46px] rounded-[6px] px-4 text-sm sm:h-11 sm:px-6">
         Search
       </button>
     </form>
@@ -325,8 +325,8 @@ function Search({ s }: { s: State }) {
 
 // ---------- the topics ----------
 
-const TILE = "block h-full rounded-[12px] border border-line bg-surface p-3 pt-[13px] hover:border-faint sm:p-[18px] sm:pb-[17px]";
-const FACE = "size-8 rounded-[8px] sm:size-[39px] sm:rounded-[9px]";
+const TILE = "block h-full rounded-[10px] border border-line bg-surface p-3 hover:border-faint sm:p-3.5";
+const FACE = "size-7 rounded-[7px]";
 const AUTONOMO_ICON = "M12 5 20 19H4z";
 
 /** Autonomo's own APIs and the topics as tiles, the biggest topic first, each with the logos of APIs in it and how many
@@ -335,8 +335,8 @@ function TopicTiles({ s, facets, apis, best, leaders }: { s: State; facets: Dire
   const topics = [...TOPICS].sort((a, b) => (facets.topics[b.id] ?? 0) - (facets.topics[a.id] ?? 0));
   const faces = facesOf(topics.map((t) => leaders[t.id] ?? []));
   return (
-    <section aria-label="Topics" className="mt-[18px] sm:mt-6">
-      <ul className="grid grid-cols-2 gap-2.5 sm:gap-3.5 lg:grid-cols-4">
+    <section aria-label="Topics" className="mt-4 sm:mt-5">
+      <ul className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
         {apis.length > 0 && (
           <Tile href={AUTONOMO_VIEW} label="From Autonomo" example="Token checks, wallets, trades" count={apis.length} icon={AUTONOMO_ICON} own>
             {best.map((g) => (
@@ -383,20 +383,18 @@ function Tile({ href, label, example, count, icon, own = false, children }: { hr
   return (
     <li className="min-w-0">
       <PageLink wait href={href} className={TILE}>
-        <span className="flex items-center gap-3">
-          <span className={`grid size-9 shrink-0 place-items-center rounded-[7px] max-sm:hidden ${own ? "bg-logo text-on-brand" : "bg-accent-soft text-accent"}`}>
-            <Drawing d={icon} className="size-5" />
+        <span className="flex items-center gap-2.5">
+          <span className={`grid size-7 shrink-0 place-items-center rounded-[6px] max-sm:hidden lg:max-xl:hidden ${own ? "bg-logo text-on-brand" : "bg-accent-soft text-accent"}`}>
+            <Drawing d={icon} className="size-4" />
           </span>
-          <b className="leading-tight font-semibold tracking-[-0.01em] sm:text-[17px]">{label}</b>
-        </span>
-        <span className="mt-2.5 flex items-center gap-[5px] sm:mt-3.5 sm:gap-[7px]">
-          {children}
-          <span className="ml-auto text-[15px] text-muted max-sm:sr-only">
+          <b className="min-w-0 flex-1 text-[15px] leading-tight font-semibold tracking-[-0.01em]">{label}</b>
+          <span className="text-sm text-muted max-sm:sr-only">
             {count.toLocaleString("en")}
             <span className="sr-only"> APIs</span>
           </span>
         </span>
-        <span className="mt-2 block text-[15px] leading-snug text-muted sm:mt-3">{example}</span>
+        <span className="mt-2.5 flex gap-1.5">{children}</span>
+        <span className="mt-2 block text-sm leading-snug text-muted">{example}</span>
       </PageLink>
     </li>
   );
@@ -407,17 +405,17 @@ function Tile({ href, label, example, count, icon, own = false, children }: { hr
 /** Above the list: what it holds, and the menus. They go under the title on phones, unless there is one small one. */
 function Bar({ title, clear, oneRow = false, children }: { title: React.ReactNode; clear?: string; oneRow?: boolean; children: React.ReactNode }) {
   return (
-    <div className="mt-7 mb-3.5 flex flex-wrap items-center gap-2.5 sm:mt-[34px] sm:mb-4">
-      <h2 className={`text-[21px] leading-[1.3] font-semibold tracking-[-0.015em] break-words lg:mr-auto lg:max-w-xl ${oneRow ? "min-w-0 flex-1" : "max-lg:w-full"}`}>
+    <div className="mt-6 mb-3 flex flex-wrap items-center gap-2">
+      <h2 className={`text-lg leading-[1.3] font-semibold tracking-[-0.015em] break-words lg:mr-auto lg:max-w-xl ${oneRow ? "min-w-0 flex-1" : "max-lg:w-full"}`}>
         {title}
-        <span role="status" className="list-loading ml-3 items-center gap-2 align-middle text-base font-normal tracking-normal text-muted">
+        <span role="status" className="list-loading ml-3 items-center gap-2 align-middle text-[15px] font-normal tracking-normal text-muted">
           <span aria-hidden className="size-4 animate-spin rounded-full border-2 border-faint/50 border-t-accent motion-reduce:animate-none" />
           Loading
         </span>
         {clear && (
           <>
             {" "}
-            <TextLink href={clear} className="ml-1.5 text-base font-normal tracking-normal">
+            <TextLink href={clear} className="ml-1.5 text-[15px] font-normal tracking-normal">
               Clear
             </TextLink>
           </>
@@ -432,9 +430,9 @@ function Bar({ title, clear, oneRow = false, children }: { title: React.ReactNod
 function Choice({ href, label, count, active }: { href: string; label: string; count?: number; active: boolean }) {
   return (
     <li>
-      <PageLink wait href={href} scroll={false} aria-current={active ? "true" : undefined} className={`flex min-h-11 items-center gap-2.5 rounded-[7px] px-3 py-1.5 hover:bg-line/60 ${active ? "font-medium text-ink" : "text-ink/85"}`}>
+      <PageLink wait href={href} scroll={false} aria-current={active ? "true" : undefined} className={`flex min-h-11 items-center gap-2.5 rounded-[7px] px-3 py-1.5 text-[15px] hover:bg-line/60 sm:min-h-9 sm:py-1 ${active ? "font-medium text-ink" : "text-ink/85"}`}>
         <span className="min-w-0 flex-1">{label}</span>
-        {count !== undefined && <span className="text-[15px] font-normal text-muted">{count.toLocaleString("en")}</span>}
+        {count !== undefined && <span className="text-sm font-normal text-muted">{count.toLocaleString("en")}</span>}
         <Drawing d="m5 12.5 4.5 4.5L19 7.5" className={`size-4 shrink-0 text-accent ${active ? "" : "invisible"}`} />
       </PageLink>
     </li>
@@ -500,7 +498,7 @@ function SortMenu({ s, sort, sorts }: { s: State; sort: Sort; sorts: Sort[] }) {
 
 // ---------- the lists ----------
 
-const GRID = "list-waits grid gap-2.5 sm:grid-cols-2 sm:gap-3.5 lg:grid-cols-3";
+const GRID = "list-waits grid gap-2.5 sm:grid-cols-2 sm:gap-3 lg:grid-cols-3 xl:grid-cols-4";
 
 function Cards({ empty, clear, children }: { empty: boolean; clear: string; children: React.ReactNode }) {
   if (!empty) return <ul className={GRID}>{children}</ul>;
@@ -523,9 +521,9 @@ function AutonomoShelves({ apis, badges }: { apis: AutonomoApi[]; badges: (slug:
   return (
     <>
       {shelve(apis).map(({ shelf, apis: onShelf }) => (
-        <section key={shelf.id} className="mt-9 first-of-type:mt-7">
-          <h2 className="text-[21px] leading-[1.3] font-semibold tracking-[-0.015em]">{shelf.title}</h2>
-          <p className="mt-1 mb-4 text-muted">
+        <section key={shelf.id} className="mt-7 first-of-type:mt-5">
+          <h2 className="text-lg leading-[1.3] font-semibold tracking-[-0.015em]">{shelf.title}</h2>
+          <p className="mt-0.5 mb-3 text-[15px] text-muted">
             {shelf.about}.{shelf.onchain && " Read directly from the chain."}
           </p>
           <ul className={GRID}>
@@ -581,10 +579,10 @@ function Tab({ href, label, count, active }: { href: string; label: string; coun
         wait
         href={href}
         aria-current={active ? "page" : undefined}
-        className={`-mb-px flex items-baseline gap-[7px] border-b-2 pt-2.5 pb-[11px] ${active ? "border-brand font-semibold text-ink" : "border-transparent text-muted hover:text-ink"}`}
+        className={`-mb-px flex items-baseline gap-1.5 border-b-2 pt-2.5 pb-[11px] sm:pt-2 sm:pb-2.5 ${active ? "border-brand font-semibold text-ink" : "border-transparent text-muted hover:text-ink"}`}
       >
         {label}
-        <span className="text-[15px] font-normal text-muted">{count.toLocaleString("en")}</span>
+        <span className="text-sm font-normal text-muted">{count.toLocaleString("en")}</span>
       </PageLink>
     </li>
   );
@@ -598,10 +596,10 @@ function Chip({ href, label, count, active }: { href: string; label: string; cou
         wait
         href={href}
         aria-current={active ? "true" : undefined}
-        className={`flex h-11 items-center gap-2 rounded-[6px] border px-3.5 ${active ? "border-brand font-medium text-ink" : "border-line text-muted hover:border-faint hover:text-ink"}`}
+        className={`flex h-11 items-center gap-2 rounded-[6px] border px-3 text-[15px] sm:h-[38px] ${active ? "border-brand font-medium text-ink" : "border-line text-muted hover:border-faint hover:text-ink"}`}
       >
         {label}
-        <span className="text-[15px] font-normal text-muted">{count}</span>
+        <span className="text-sm font-normal text-muted">{count}</span>
       </PageLink>
     </li>
   );

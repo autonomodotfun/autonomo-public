@@ -48,7 +48,7 @@ export function FilterMenu({ label, value, on = false, align = "right", sort = f
       className={`group relative ${className}`}
     >
       <summary
-        className={`flex h-11 cursor-pointer list-none items-center justify-between gap-3 rounded-[6px] border bg-surface whitespace-nowrap hover:border-faint [&::-webkit-details-marker]:hidden ${on ? "border-brand" : "border-faint/50"} ${sort ? "max-sm:w-11 max-sm:justify-center sm:px-3.5" : "px-3.5"}`}
+        className={`flex h-11 cursor-pointer list-none items-center justify-between gap-2.5 rounded-[6px] border bg-surface text-[15px] whitespace-nowrap hover:border-faint sm:h-[38px] [&::-webkit-details-marker]:hidden ${on ? "border-brand" : "border-faint/50"} ${sort ? "max-sm:w-11 max-sm:justify-center sm:px-3" : "px-3"}`}
       >
         <span className={sort ? "max-sm:sr-only" : "min-w-0 truncate"}>
           <span className="sr-only">{label}: </span>

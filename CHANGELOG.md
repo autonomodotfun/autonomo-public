@@ -12,6 +12,8 @@ repo gets a copy of each release.
 - **One ticket wins $200 in USDG.** Every spin also gives you a ticket. The wheel stops without notice, on January 3 at
   the latest, and a public random number then picks the winner. All tickets are published when it stops, so anyone can
   check the draw.
+- **A more compact directory.** The blocks, icons and text in the x402 directory are smaller, on every tab. On a wide
+  screen the list shows four APIs a row instead of three, and a page holds 36 instead of 30.
 
 ## December 29, 2026
 

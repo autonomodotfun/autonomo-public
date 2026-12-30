@@ -126,6 +126,9 @@ function textArray(words: string[]): string {
 /** Searches one server instance starts in a minute for words, networks and pages anyone can make up. Those in the cache,
  * and the plain lists the site itself links to, aren't counted. Real use is a few a minute at most. */
 const MADE_UP_SEARCHES = 120;
+/** Cards on one page of the directory: full rows, whether two, three or four fit. The ecosystem fits on one page. */
+export const CARDS = { apis: 36, ecosystem: 48 };
+const PLAIN_LIMITS = [30, CARDS.apis, CARDS.ecosystem];
 const madeUpSearches = minuteBudget(MADE_UP_SEARCHES);
 
 /** A paid address that only tests a payment or charges a fee: isTestLine in lead-line.ts, as Postgres reads it. */
@@ -205,7 +208,7 @@ async function topicLeadersFresh(ranks: DirectoryRanks): Promise<Record<string, 
 
 async function searchProjectsFresh(query: ProjectQuery, ranks?: DirectoryRanks) {
   const { q, category, network, page = 1, limit = 30 } = query;
-  if ((q || network || page > 1 || limit !== 30) && !madeUpSearches.take()) throw new TooBusy("new searches");
+  if ((q || network || page > 1 || !PLAIN_LIMITS.includes(limit)) && !madeUpSearches.take()) throw new TooBusy("new searches");
   const db = await getDb();
   const sort: Sort = query.sort ?? (q ? "relevance" : "popular");
 

@@ -17,7 +17,7 @@ export const hostLogo = (host: string | null): string | null => (host && LOGOS.g
 
 const BOX = "grid shrink-0 place-items-center overflow-hidden";
 
-export function ApiLogo({ name, host, src, autonomo, className = "size-[46px] rounded-[11px]" }: {
+export function ApiLogo({ name, host, src, autonomo, className = "size-[34px] rounded-[8px]" }: {
   name: string;
   host?: string | null;
   /** A logo set in /admin comes before the collected one. */

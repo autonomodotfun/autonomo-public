@@ -4,25 +4,25 @@ import { Bone, Loading } from "@/components/skeleton";
 // tiles, the menus and the cards. The same heights, so a filter picked halfway down the page doesn't move it.
 export default function ProjectsLoading() {
   return (
-    <Loading className="mx-auto max-w-6xl px-4 pt-8 sm:px-6 sm:pt-12">
+    <Loading className="mx-auto max-w-6xl px-4 pt-7 sm:px-6 sm:pt-9">
       <Bone className="h-4 w-28" />
-      <Bone className="mt-3 h-[34px] w-80 max-w-full max-sm:h-[67px] sm:h-[44px] sm:w-[32rem]" />
-      <Bone className="mt-3 h-5 w-full max-w-lg" />
-      <Bone className="mt-6 h-[50px] w-full rounded-[6px] sm:h-[54px]" />
-      <div className="mt-6 flex gap-7 border-b border-line py-3">
+      <Bone className="mt-2 h-[31px] w-80 max-w-full max-sm:h-[62px] sm:h-[37px] sm:w-[27rem]" />
+      <Bone className="mt-2 h-5 w-full max-w-lg" />
+      <Bone className="mt-5 h-[46px] w-full rounded-[6px] sm:h-11" />
+      <div className="mt-4 flex gap-6 border-b border-line py-2.5">
         {Array.from({ length: 3 }, (_, i) => (
           <Bone key={i} className="h-5 w-24" />
         ))}
       </div>
-      <div className="mt-[18px] grid grid-cols-2 gap-2.5 sm:mt-6 sm:gap-3.5 lg:grid-cols-4">
+      <div className="mt-4 grid grid-cols-2 gap-2.5 sm:mt-5 sm:gap-3 lg:grid-cols-4">
         {Array.from({ length: 8 }, (_, i) => (
-          <Bone key={i} className="h-[140px] rounded-[12px] sm:h-[159px]" />
+          <Bone key={i} className="h-[129px] rounded-[10px] sm:h-[123px] lg:max-xl:h-[115px]" />
         ))}
       </div>
-      <Bone className="mt-[34px] ml-auto h-11 w-full rounded-[6px] sm:w-[28rem]" />
-      <div className="mt-4 grid gap-2.5 sm:grid-cols-2 sm:gap-3.5 lg:grid-cols-3">
-        {Array.from({ length: 30 }, (_, i) => (
-          <Bone key={i} className="h-[184px] rounded-[10px]" />
+      <Bone className="mt-6 ml-auto h-11 w-full rounded-[6px] sm:h-[38px] sm:w-[25rem]" />
+      <div className="mt-3 grid gap-2.5 sm:grid-cols-2 sm:gap-3 lg:grid-cols-3 xl:grid-cols-4">
+        {Array.from({ length: 36 }, (_, i) => (
+          <Bone key={i} className="h-[151px] rounded-[10px]" />
         ))}
       </div>
     </Loading>
