@@ -5,6 +5,9 @@ import { getDb, schema } from "@/db";
 // Edits a directory listing's text and links from /admin: for fixing what a submission got wrong (a website that is
 // an API address, a guide link left in the description) and for giving a listing its logo. Autonomo gateways keep
 // their name, description and website from the gateway itself, so only their logo and links can be changed here.
+//
+// The import (bazaar-import.ts) refreshes the description of every listing whose source starts with "bazaar:". Once
+// someone has written a new one here, the source gets "edited:" in front, and the import leaves the text alone.
 
 export type ListingFields = {
   description: string;
@@ -18,6 +21,8 @@ export type ListingFields = {
 export type EditResult = { ok: true; message: string } | { ok: false; error: string };
 
 const MAX_DESCRIPTION = 1000;
+
+const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
 /** An https:// address, or nothing. */
 function httpsUrl(raw: string, label: string): { value: string | null } | { error: string } {
@@ -59,7 +64,7 @@ export function parseListingFields(form: {
   twitter: string;
   logoUrl: string;
 }): { ok: true; fields: ListingFields } | { ok: false; error: string } {
-  const description = form.description.replace(/\s+/g, " ").trim();
+  const description = oneLine(form.description);
   if (description.length > MAX_DESCRIPTION) return { ok: false, error: `The description is over ${MAX_DESCRIPTION} characters.` };
   const checks = {
     website: httpsUrl(form.website, "Website"),
@@ -87,7 +92,7 @@ export function parseListingFields(form: {
 export async function editListing(slug: string, fields: ListingFields): Promise<EditResult> {
   const db = await getDb();
   const [project] = await db
-    .select({ id: schema.projects.id, source: schema.projects.source })
+    .select({ id: schema.projects.id, source: schema.projects.source, description: schema.projects.description })
     .from(schema.projects)
     .where(eq(schema.projects.slug, slug.trim()))
     .limit(1);
@@ -95,9 +100,16 @@ export async function editListing(slug: string, fields: ListingFields): Promise<
   const { description, website, ...links } = fields;
   const gateway = project.source === "gateway";
   if (!gateway && !description) return { ok: false, error: "The description can't be empty." };
+  // Only for a new text: after a change of logo or links alone, the import goes on refreshing the description.
+  const rewritten = project.source.startsWith("bazaar:") && description !== oneLine(project.description);
   await db
     .update(schema.projects)
-    .set({ ...links, ...(gateway ? {} : { description, website }), updatedAt: new Date() })
+    .set({
+      ...links,
+      ...(gateway ? {} : { description, website }),
+      ...(rewritten ? { source: `edited:${project.source}` } : {}),
+      updatedAt: new Date(),
+    })
     .where(eq(schema.projects.id, project.id));
   return { ok: true, message: `/projects/${slug} saved.` };
 }

@@ -264,7 +264,8 @@ export async function importBazaar({ dryRun = false, max = Infinity, log = conso
       )
       .onConflictDoUpdate({
         target: schema.projects.host,
-        // Keep curated/edited name, category and status; refresh stats and imported descriptions.
+        // Keep curated/edited name, category and status; refresh stats and imported descriptions. A description edited
+        // in /admin stays: its source starts with "edited:" (edit-listing.ts), and the source is never set here.
         set: {
           description: sql`case when ${schema.projects.source} like 'bazaar:%' then excluded.description else ${schema.projects.description} end`,
           networks: sql`excluded.networks`,
