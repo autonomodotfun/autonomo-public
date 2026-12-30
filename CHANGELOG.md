@@ -12,6 +12,11 @@ repo gets a copy of each release.
 - **One ticket wins $200 in USDG.** Every spin also gives you a ticket. The wheel stops without notice, on January 3 at
   the latest, and a public random number then picks the winner. All tickets are published when it stops, so anyone can
   check the draw.
+- **Holder calls now work in your AI app.** Hold enough $AUTONOMO, add Autonomo to Claude, ChatGPT, Grok or Cursor at
+  [autonomo.fun/connect](https://autonomo.fun/connect) and sign once. Your calls are there every day for 180 days, paid
+  for by the project, with no budget and no ETH: 10 a day for 1 million $AUTONOMO, 50 a day for 5 million.
+- **Holder calls come first.** With a budget as well, it only pays for what is past your holder calls. The app says how
+  many are left, and when new ones come.
 - **A more compact directory.** The blocks, icons and text in the x402 directory are smaller, on every tab. On a wide
   screen the list shows four APIs a row instead of three, and a page holds 36 instead of 30.
 

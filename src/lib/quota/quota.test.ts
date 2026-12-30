@@ -17,6 +17,8 @@ import {
   QUOTA_HEADER,
   QUOTA_LEFT_HEADER,
   quotaCallsFor,
+  quotaCallsOf,
+  starterCalls,
   quotaEnabled,
   quotaExpiry,
   quotaLeftText,
@@ -192,6 +194,46 @@ test("10 calls are taken, the 11th is refused, and the next day starts again", a
   assert.equal(next.used, 1);
 });
 
+test("starter calls: from 1 to 9 a day, for a wallet's own tokens at the holder price's minimum, never less than its tier", () => {
+  for (const [raw, n] of [[undefined, 0], ["", 0], ["0", 0], ["3", 3], [" 3 ", 3], ["9", 9], ["10", 0], ["-1", 0], ["2.5", 0], ["on", 0]] as const) assert.equal(starterCalls(raw), n, String(raw));
+  const at = (averageTokens: number, minTokens = 164_000) => quotaCallsOf({ averageTokens, minTokens }, 3);
+  assert.deepEqual([at(163_999), at(164_000), at(999_999), at(1_000_000), at(5_000_000)], [0, 3, 3, 10, 50]);
+  assert.equal(quotaCallsOf({ averageTokens: 500_000, minTokens: 164_000 }, 0), 0, "off");
+  // A token price so low that $20 is more than the first tier: the tier still counts.
+  assert.equal(at(1_000_000, 2_000_000), 10);
+  for (const min of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) assert.equal(at(500_000, min), 0, `minimum ${min}`);
+  assert.equal(at(Number.NaN), 0);
+});
+
+test("a call that counts for more than a day's calls: once in 7 days, beside the day's calls", async () => {
+  const db = await testDb();
+  const [g, report] = [await gateway(db), await gateway(db)];
+  const holder = wallet();
+  const take = (day: string, weight: number, over: object = {}) =>
+    takeQuotaCall(db, { gatewayId: weight > 1 ? report.id : g.id, holder, caller: holder, day, priceAtomic: weight > 1 ? 100_000n : 5_000n, weight, calls: 3, weekly: true, poolAtomic: 63_000_000n, ...over });
+  assert.equal((await take("2026-10-01", 1)).ok, true);
+  assert.deepEqual(await take("2026-10-01", 5, { weekly: false }), { ok: false, reason: "too-few-left", used: 1 }, "only while there are starter calls");
+  const big = await take("2026-10-01", 5);
+  assert.deepEqual([big.ok, big.used], [true, 1], "the report leaves the day's calls as they were");
+  assert.deepEqual(await take("2026-10-01", 5), { ok: false, reason: "weekly-used", used: 1 });
+  assert.equal((await take("2026-10-01", 1)).used, 2);
+  assert.equal((await take("2026-10-01", 1)).used, 3);
+  assert.deepEqual(await take("2026-10-01", 1), { ok: false, reason: "used", used: 3 });
+  assert.equal(await quotaUsed(db, holder, "2026-10-01", 3), 3);
+  assert.equal(await quotaUsed(db, holder, "2026-10-01"), 8, "all of it, at its weight");
+  assert.deepEqual(await take("2026-10-07", 5), { ok: false, reason: "weekly-used", used: 0 });
+  const next = await take("2026-10-08", 5);
+  assert.equal(next.ok, true);
+  // One the API failed is given back, and can be asked again.
+  if (next.ok) await returnQuotaCall(db, next.id);
+  assert.deepEqual(await take("2026-10-08", 5, { poolAtomic: 90_000n }), { ok: false, reason: "daily-limit", used: 0 }, "the pool counts it");
+  assert.equal((await take("2026-10-08", 5)).ok, true);
+  // For a wallet with 10 a day the same report is five of them, as ever.
+  const more = wallet();
+  const five = () => takeQuotaCall(db, { gatewayId: report.id, holder: more, caller: more, day: "2026-10-08", priceAtomic: 100_000n, weight: 5, calls: 10, weekly: true, poolAtomic: 63_000_000n });
+  assert.deepEqual([(await five()).used, (await five()).used, await five()], [5, 10, { ok: false, reason: "used", used: 10 }]);
+});
+
 test("the day's pool stops every holder's calls once it is spent", async () => {
   const db = await testDb();
   const g = await gateway(db);
@@ -350,6 +392,16 @@ test("a call the API fails uses nothing and costs the pool nothing", async () =>
     assert.equal(r.response.status, 502, "the API's own answer goes back");
     assert.equal(r.response.headers.get(QUOTA_LEFT_HEADER), "10/10");
   }
+  assert.equal(await quotaUsed(db, holder, "2026-11-12"), 0);
+
+  // One that counts for more than the day's calls was never taken off them, so nothing is added back either.
+  const report = await gateway(db, { priceUsd: "0.20" });
+  const ask = () => tryQuotaCall(request({ [QUOTA_HEADER]: issuePass({ wallet: holder, day: "2026-11-12", calls: 3 }, KEY)! }), report, "/v1/price", h.deps);
+  const off = await ask();
+  assert.equal(off.kind === "refused" && off.reason, "too-few-left", "only while there are starter calls");
+  process.env.HOLDER_QUOTA_STARTER_CALLS = "3";
+  const big = await ask().finally(() => delete process.env.HOLDER_QUOTA_STARTER_CALLS);
+  assert.equal(big.kind === "served" && big.response.headers.get(QUOTA_LEFT_HEADER), "3/3");
   assert.equal(await quotaUsed(db, holder, "2026-11-12"), 0);
 });
 

@@ -2,12 +2,13 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { ALLOWANCE_AUDIT_REPORT, TOKEN } from "@/lib/constants";
 import { connectOn } from "@/lib/connect/http";
-import { getOfficialPayees, listAutonomoGateways } from "@/lib/directory/queries";
+import { getOfficialPayees } from "@/lib/directory/queries";
 import { allowanceEnv, hasPayeeRule } from "@/lib/mcp/allowance-rules";
 import { MCP_URL } from "@/lib/mcp/hosted-info";
 import { retrySoon } from "@/lib/prerender";
-import { AgentKeys, type Prices } from "./allowance";
+import { AgentKeys } from "./allowance";
 import { MAX_TOTAL } from "./limits";
+import { todaysPrices } from "./prices";
 
 // Agent keys for the hosted MCP server: each is an agent allowance (src/lib/mcp/allowance-rules.ts). An agent with no
 // wallet calls https://autonomo.fun/mcp with its key, and each paid call is charged from the developer's wallet. The
@@ -33,28 +34,6 @@ export function generateMetadata(): Metadata {
 
 // The same page for everyone (a wallet's keys are read in the browser), so it is stored and made again every five minutes.
 export const revalidate = 300;
-
-/**
- * Today's price of a Token Report in each token, from the listed gateways (cached for five minutes): the hint by the
- * cap per call, and the sizes in $AUTONOMO, which pay for the same calls as the USDG ones. If it can't be read, USDG
- * falls back to the price of Dec 2026 and $AUTONOMO offers only your own limits.
- */
-async function todaysPrices(): Promise<Prices> {
-  const fallback: Prices = { usdg: { report: "0.2" }, autonomo: null };
-  try {
-    const report = (await listAutonomoGateways()).find((g) => g.slug === "token-report");
-    const usd = Number(report?.priceUsd);
-    const aut = Number(report?.autonomoAmount);
-    if (!(usd > 0)) {
-      await retrySoon();
-      return fallback;
-    }
-    return { usdg: { report: String(usd) }, autonomo: aut > 0 ? { report: String(aut), perDollar: aut / usd } : null };
-  } catch {
-    await retrySoon();
-    return fallback;
-  }
-}
 
 /**
  * What the page calls the payees it knows, by lowercased address: the wallets the listed official APIs are paid to

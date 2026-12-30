@@ -12,7 +12,7 @@ import {
   ABI, dailyLimited, FIRST_ABI, fundsOf, keyName, keysAndPayees, listedPayees, openAllowances, reader, send, short, show, TOKENS, USDG_PICKS, utcDate, walletError,
   type Eip1193, type Open, type Payee, type Payees, type Pick, type TokenKey,
 } from "./keys";
-import { checkLimits, DailyField, Field } from "./limits";
+import { checkLimits, DailyField, Field, picksFor, type Prices } from "./limits";
 
 // Agent keys: each is an agent allowance (src/lib/mcp/allowance-rules.ts), opened from the developer's own browser
 // wallet. The page lists the wallet's open ones as cards, with what each has left and a way to close it. With none, it
@@ -40,32 +40,8 @@ import { checkLimits, DailyField, Field } from "./limits";
 // when a moment was signed, and one still to come would accept whatever becomes payable by then. The first version
 // pays any payable payee, so there the page shows neither.
 
-/** Today's price of a Token Report, in whole tokens; in $AUTONOMO with how many pay for a dollar of calls, when known. */
-export type Prices = {
-  usdg: { report: string };
-  autonomo: { report: string; perDollar: number } | null;
-};
-
 /** The choice that shows the four fields. */
 const OWN = "Your own limits";
-
-/** Up to two significant figures, rounding up, so a size in $AUTONOMO is a round number that pays for the same calls. */
-function roundUp(n: number): number {
-  const step = 10 ** (Math.floor(Math.log10(n)) - 1);
-  return Number((Math.ceil(n / step - 1e-9) * step).toPrecision(12));
-}
-
-/** The sizes in a token: the USDG ones, or the same calls paid in $AUTONOMO at today's prices, kept under the cap. */
-function picksFor(token: TokenKey, prices: Prices, max: number): Pick[] {
-  if (token === "usdg") return USDG_PICKS;
-  const rate = prices.autonomo?.perDollar;
-  if (!rate || !(rate > 0)) return [];
-  return USDG_PICKS.map((p) => {
-    const total = Math.min(roundUp(Number(p.total) * rate), max);
-    const perCall = Math.min(roundUp(Number(p.perCall) * rate), total);
-    return { ...p, total: String(total), perCall: String(perCall) };
-  });
-}
 
 /** The payees a key doesn't pay yet and would after acceptPayees: payable now, and only since after the key's moment. */
 const newerPayees = (o: Open, payees: Payees | null): Payee[] =>

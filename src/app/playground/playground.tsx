@@ -103,7 +103,7 @@ export function Playground({
   freeDaily,
   paymentsOn,
   orbioOn,
-  connectOn,
+  connect,
   research: setup,
 }: {
   /** Every API the agent can pay, in the order the wall shows them. */
@@ -112,8 +112,8 @@ export function Playground({
   paymentsOn: boolean;
   /** Sign in with Orbio is set up, so questions and reports can go on past the free ones (see orbio.tsx). */
   orbioOn: boolean;
-  /** People can add Autonomo to their own AI app (src/lib/connect). */
-  connectOn: boolean;
+  /** People can add Autonomo to their own AI app; `free`: holders have free calls there. Null while that is off. */
+  connect: { free: boolean } | null;
   research: ResearchSetup;
 }) {
   const [mode, setMode] = useState<PlaygroundMode>("ask");
@@ -261,7 +261,7 @@ export function Playground({
   // The same question in the visitor's own app: once it is answered, or can't be here today. Then it comes before the box,
   // which has no more free questions to take.
   const noMore = free === 0 && left === null; // Signed in with Orbio, there are more.
-  const inApp = !connectOn
+  const inApp = !connect
     ? null
     : view === "report"
       ? research.run && !research.busy && (research.run.report || noMore)
@@ -270,7 +270,7 @@ export function Playground({
       : asked && (asked.state === "answer" || (asked.state === "fail" && noMore))
         ? questionForApp(turns.map((t) => t.question), turns.length - 1)
         : null;
-  const inAppPanel = inApp && <AskInApp key={inApp} text={inApp} used={noMore} what={what} />;
+  const inAppPanel = inApp && <AskInApp key={inApp} text={inApp} used={noMore} what={what} free={connect!.free} />;
   const label = (name: string) => apis.find((a) => a.name === name)?.label ?? name;
   // What the empty box says, on a wide screen and on a phone.
   const [full, brief] =

@@ -3,8 +3,6 @@ import { isHex } from "viem";
 import { getDb } from "@/db";
 import { TOKEN } from "@/lib/constants";
 import { signedBy } from "@/lib/arena/arena-chain";
-import { teamWallets } from "@/lib/arena/team-wallets";
-import { holderStatus } from "@/lib/payments/holder-price";
 import { dayName, dayOf, payerHint } from "@/lib/payments/holder-rules";
 import {
   issuePass,
@@ -12,11 +10,12 @@ import {
   QUOTA_MAX_AGENTS,
   QUOTA_TIERS,
   quotaAgentsEnabled,
-  quotaCallsFor,
   quotaEnabled,
   quotaExpiry,
   quotaMessage,
+  starterCalls,
 } from "@/lib/quota/quota-rules";
+import { standing } from "@/lib/quota/quota-standing";
 import { agentsOf, holdersOf, quotaUsed } from "@/lib/quota/quota-store";
 
 // A wallet's holder quota (src/lib/quota/quota-rules.ts), and its day pass.
@@ -42,19 +41,14 @@ const answer = (data: unknown, status = 200, extra: Record<string, string> = {})
 const off = () => answer({ error: "not_found" }, 404);
 const today = () => dayName(dayOf(Date.now() / 1000));
 const fmt = (n: number) => Math.floor(n).toLocaleString("en-US");
-const lowest = QUOTA_TIERS[QUOTA_TIERS.length - 1].minTokens;
+/** The average the quota starts at today: the holder price's minimum while there are starter calls, else the first tier. */
+const lowestOf = (s: { minTokens: number }) => {
+  const first = QUOTA_TIERS[QUOTA_TIERS.length - 1].minTokens;
+  return starterCalls() > 0 ? Math.min(s.minTokens, first) : first;
+};
 
 type Refusal = { ok: false; status: number; error: string; message: string };
 const refuse = (status: number, error: string, message: string): Refusal => ({ ok: false, status, error, message });
-
-/** The calls a wallet has today from its own holding, or why it can't be told. */
-async function standing(wallet: string) {
-  if (teamWallets().has(wallet)) return refuse(403, "team_wallet", "Autonomo's own wallets have no quota.");
-  const s = await holderStatus(wallet);
-  if (!s) return refuse(503, "unavailable", "This wallet's holding can't be read right now. Try again in a minute.");
-  const calls = quotaCallsFor(s.averageTokens);
-  return { ok: true as const, calls, averageTokens: Math.floor(s.averageTokens), measuredDay: s.day };
-}
 
 /**
  * Whose quota a wallet uses: its own when it has one and names no holder; otherwise that of the holder that linked it
@@ -111,7 +105,8 @@ async function handle(request: NextRequest, ctx: RouteContext<"/api/v1/quota/[ad
     return answer({ error: s.error, message: s.message, ...(linkedBy.length ? { linkedBy } : {}) }, s.status, extra);
   }
   const db = await getDb();
-  const used = s.calls > 0 ? await quotaUsed(db, s.holder, day) : 0;
+  const lowest = lowestOf(s);
+  const used = s.calls > 0 ? await quotaUsed(db, s.holder, day, s.calls) : 0;
   const linking = quotaAgentsEnabled();
   const agents = linking && s.holder === wallet ? await agentsOf(db, wallet) : [];
   const data = {
@@ -126,6 +121,7 @@ async function handle(request: NextRequest, ctx: RouteContext<"/api/v1/quota/[ad
     averageTokens: own.ok ? own.averageTokens : s.averageTokens,
     holderAverageTokens: s.averageTokens,
     tiers: QUOTA_TIERS.map((t) => ({ minTokens: t.minTokens, calls: t.calls })),
+    ...(starterCalls() > 0 ? { starter: { minTokens: s.minTokens, calls: starterCalls() } } : {}),
     expires: quotaExpiry(day),
     ...(linking ? { agents, maxAgents: QUOTA_MAX_AGENTS, linkedBy } : {}),
   };

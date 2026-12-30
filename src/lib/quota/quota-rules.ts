@@ -20,9 +20,13 @@ export { linkMessage, quotaMessage, unlinkMessage } from "@/lib/quota/quota-mess
 //
 // A call counts as one of the day's calls per two full cents of its holder price, and at least one (quotaWeight): most
 // official APIs cost $0.005 to $0.015 at the holder price and count as one, a $0.10 Token Report counts as five. So a
-// dearer API uses more of the day's calls.
+// dearer API uses more of the day's calls. A call that counts for more than a whole day's calls (a Token Report, for a
+// wallet with 3 a day) is served once in 7 days instead, beside the day's calls: takeQuotaCall in quota-store.ts.
 //
 // Env: HOLDER_QUOTA                "on" turns the quota on; anything else, or nothing, leaves it off.
+//      HOLDER_QUOTA_STARTER_CALLS  the calls a day for a wallet below the first tier that held enough for the holder
+//                                  price ($20 of the token on average, holder-rules.ts): 0 (the default) to 9. A
+//                                  Partner Pass gives the holder price only, never these.
 //      HOLDER_QUOTA_AGENTS         "on" also lets holders link agent wallets (needs HOLDER_QUOTA on too).
 //      HOLDER_QUOTA_POOL_USD       what all quota calls of a UTC day may add up to, in dollars (default 63).
 //      HOLDER_QUOTA_MAX_CALL_USD   the dearest call the quota covers, at the holder price, in dollars (default 0.10).
@@ -55,10 +59,11 @@ export const QUOTA_LEFT_HEADER = "x-autonomo-quota-left";
 export const QUOTA_REASON_HEADER = "x-autonomo-quota-reason";
 
 /**
- * used: no calls left today. too-few-left: some left, but fewer than this call counts for. daily-limit: the day's pool is
- * spent. not-covered: the quota doesn't cover this API.
+ * used: no calls left today. too-few-left: some left, but fewer than this call counts for. weekly-used: it counts for more
+ * than a day's calls, and the one in 7 days was used. daily-limit: the day's pool is spent. not-covered: the quota doesn't
+ * cover this API.
  */
-export type QuotaRefusal = "used" | "too-few-left" | "daily-limit" | "not-covered";
+export type QuotaRefusal = "used" | "too-few-left" | "weekly-used" | "daily-limit" | "not-covered";
 
 function secret(raw = process.env.SESSION_SECRET) {
   return raw && raw.length >= 32 ? raw : null;
@@ -103,7 +108,23 @@ export function quotaCallsFor(averageTokens: number) {
   return QUOTA_TIERS.find((t) => averageTokens >= t.minTokens)?.calls ?? 0;
 }
 
+/** The calls a day for a wallet that held enough for the holder price and less than the first tier. 0: there are none. */
+export function starterCalls(raw = process.env.HOLDER_QUOTA_STARTER_CALLS) {
+  return /^[1-9]$/.test(raw?.trim() ?? "") ? Number(raw) : 0;
+}
 
+/**
+ * The calls a day for a wallet as holder-price.ts measured it: its tier's, or the starter calls. `minTokens` is what the
+ * holder price asks for, in whole tokens. It is compared with the wallet's own tokens, so a Partner Pass doesn't count.
+ */
+export function quotaCallsOf(s: { averageTokens: number; minTokens: number }, starter = starterCalls()) {
+  if (!Number.isFinite(s.averageTokens)) return 0;
+  const enough = Number.isFinite(s.minTokens) && s.minTokens > 0 && s.averageTokens >= s.minTokens;
+  return Math.max(quotaCallsFor(s.averageTokens), enough ? starter : 0);
+}
+
+/** A call that counts for more than a whole day's calls is served once in this many UTC days. */
+export const QUOTA_BIG_CALL_DAYS = 7;
 
 /**
  * The time a link or unlink signature was made, when it is a plain ISO time from the last ten minutes: older ones are

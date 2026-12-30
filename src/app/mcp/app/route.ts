@@ -1,9 +1,11 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import type { Hex } from "viem";
 import { getDb } from "@/db";
-import { appPayer } from "@/lib/connect/app-payer";
+import { appPayer, holderPayer, USED_UP } from "@/lib/connect/app-payer";
 import { bearerOf, challengeHeader, issuer } from "@/lib/connect/connect-rules";
 import { grantOf, revoke } from "@/lib/connect/connect-store";
+import { freeCalls, isFreeGrant } from "@/lib/connect/free-calls";
+import { freeCallsOn, freeDeps } from "@/lib/connect/free-chain";
 import { connectOn } from "@/lib/connect/http";
 import { allowanceDeps } from "@/lib/mcp/allowance-chain";
 import { rater, withFeedback } from "@/lib/feedback/feedback-mcp";
@@ -20,6 +22,8 @@ import { cantPay } from "@/lib/mcp/payable";
 // credentials.
 //
 // A connected call is an agent key's call: the same payer, limits, lock and charges (src/lib/mcp/allowance-mode.ts).
+// While free holder calls are on (src/lib/connect/free-calls.ts), a wallet that has some uses those first, and it can
+// connect with a signature and no budget at all.
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 150;
@@ -89,27 +93,35 @@ export async function POST(request: Request) {
     if (await mcpOverLimit(request.headers, Date.now(), grant?.allowanceId, Math.max(1, messages.length), true)) return rpcError(429, "Too many requests. Try again in a minute.", { "Retry-After": "60" });
     // A credential that isn't good is refused for every message, so the app refreshes it or asks the user again.
     if (sent && !grant) return signIn(messages, "This connection has ended.", true);
-    if (!grant && messages.some(needsUser)) return signIn(messages, "This tool is paid from your budget.");
+    const holders = freeCallsOn();
+    if (!grant && messages.some(needsUser)) return signIn(messages, holders ? "This tool uses your holder calls or your budget." : "This tool is paid from your budget.");
 
     let allowance = NOBODY;
     let key = { id: "" };
-    if (grant) {
+    const free = grant && holders ? freeCalls({ owner: grant.owner, origin: issuer(), deps: freeDeps() }) : null;
+    if (grant && isFreeGrant(grant)) {
+      // Switched off since: the user is asked to connect again, with a budget. The connection stays, for when it's back.
+      if (!free) return signIn(messages, "Holder calls are switched off.");
+      allowance = holderPayer({ free, budget: null });
+    } else if (grant) {
       const deps = allowanceDeps();
       const mine = { owner: grant.owner as Hex, keyHash: grant.keyHash as Hex, id: grant.allowanceId as Hex };
       const payer = withFeedback(appPayer({ key: mine, origin: issuer(), deps }), mine);
       key = mine;
       if (messages.some(buys)) {
         // A budget that is closed or used up can never pay again: the user is asked to connect with a new one. Asking
-        // what is left still works, and gives an answer that was paid for but got lost.
+        // what is left still works, and gives an answer that was paid for but got lost. A holder whose budget is only used
+        // up keeps the connection for the free calls, tomorrow's too. A budget its owner closed was meant to stop, so that
+        // always ends the connection.
         const over = await payer.finished();
-        if (over) {
+        if (over && !(free && over === USED_UP && (await free.today())?.calls !== 0)) {
           await revoke(db, grant.id);
           return signIn(messages, over);
         }
       }
-      allowance = payer;
+      allowance = free ? holderPayer({ free, budget: payer }) : payer;
     }
-    const server = hostedServer({ origin: issuer(), allowance, app: true, rate: rater(key), cantPay: () => cantPay(key.id ? (key.id as Hex) : null) });
+    const server = hostedServer({ origin: issuer(), allowance, app: true, holders, rate: rater(key), cantPay: () => cantPay(key.id ? (key.id as Hex) : null) });
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     await server.connect(transport);
     return withCors(await transport.handleRequest(request, { parsedBody: body }));

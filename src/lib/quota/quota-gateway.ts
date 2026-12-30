@@ -11,6 +11,7 @@ import {
   quotaPriceAtomic,
   quotaWeight,
   readPass,
+  starterCalls,
   QUOTA_HEADER,
   QUOTA_LEFT_HEADER,
   type QuotaRefusal,
@@ -80,7 +81,7 @@ export async function tryQuotaCall(request: Request, g: Gateway, path: string, d
 
   try {
     if (!quotaCovers(g, deps.official(g), price)) {
-      const used = await quotaUsed(db, pass.wallet, today);
+      const used = await quotaUsed(db, pass.wallet, today, pass.calls);
       return { kind: "refused", wallet: caller, left: quotaLeftText(pass.calls - used, pass.calls), reason: "not-covered" };
     }
     const weight = quotaWeight(price);
@@ -92,6 +93,7 @@ export async function tryQuotaCall(request: Request, g: Gateway, path: string, d
       priceAtomic: price,
       weight,
       calls: pass.calls,
+      weekly: starterCalls() > 0,
       poolAtomic: quotaPoolAtomic(),
       floatAtomic: deps.float ? await deps.float() : null,
     });
@@ -112,7 +114,7 @@ export async function tryQuotaCall(request: Request, g: Gateway, path: string, d
     if (upstream.status >= 400) {
       // The API failed: the call doesn't count, the same rule as a paid call that doesn't settle.
       await returnQuotaCall(db, take.id).catch((e) => console.error("quota call not given back", take.id, e));
-      used -= weight;
+      if (weight <= pass.calls) used -= weight;
     }
     const response = new Response(upstream.body, { status: upstream.status, headers: upstream.headers });
     response.headers.set(QUOTA_LEFT_HEADER, quotaLeftText(pass.calls - used, pass.calls));

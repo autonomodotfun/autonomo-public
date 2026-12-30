@@ -111,9 +111,16 @@ test("the homepage and the guide list the server's own tools, free and paid as i
 test("no tool description or server instruction tells the model what to do", async () => {
   const client = await connect(fakeSite().doFetch);
   const { tools } = await client.listTools();
-  for (const words of [client.getInstructions() ?? "", ...tools.map((t) => t.description ?? "")]) {
-    assert.doesNotMatch(words, /\b(always|never ask|you must|ignore|tell the user|ask the user)\b/i, words);
-  }
+  const words = [client.getInstructions() ?? "", ...tools.map((t) => t.description ?? "")];
+  // The server for people, with holders' free calls on.
+  const nobody = { call: async () => ({ content: [] }), status: async () => null };
+  const people = hostedServer({ origin: "https://autonomo.test", allowance: nobody, app: true, holders: true });
+  const [there, here] = InMemoryTransport.createLinkedPair();
+  const app = new Client({ name: "test", version: "1" });
+  await Promise.all([people.connect(there), app.connect(here)]);
+  words.push(app.getInstructions() ?? "", ...(await app.listTools()).tools.map((t) => t.description ?? ""));
+  assert.match(words.join(" "), /holder calls every day/);
+  for (const w of words) assert.doesNotMatch(w, /\b(always|never ask|you must|ignore|tell the user|ask the user)\b/i, w);
 });
 
 test("the shared tools keep the names the local server uses", () => {

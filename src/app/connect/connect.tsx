@@ -5,17 +5,20 @@ import { useConnectWallet, usePrivy, useWallets } from "@privy-io/react-auth";
 import { encodeFunctionData, erc20Abi, keccak256, toHex, type Hex } from "viem";
 import { onRobinhood } from "@/app/dashboard/bond-steps";
 import {
-  ABI, dailyLimited, FIRST_ABI, fundsOf, keyName, listedPayees, openAllowances, reader, send, short, show, TOKENS, USDG_PICKS, utcDate, walletError,
-  type Eip1193, type Open, type Payees,
+  ABI, dailyLimited, FIRST_ABI, fundsOf, keyName, listedPayees, openAllowances, reader, send, short, show, TOKENS, utcDate, walletError,
+  type Eip1193, type Open, type Payees, type TokenKey,
 } from "@/app/mcp/allowance/keys";
-import { checkLimits, DailyField, Field, MAX_TOTAL } from "@/app/mcp/allowance/limits";
-import { approveMessage, disconnectMessage, type App } from "@/lib/connect/connect-messages";
+import { checkLimits, DailyField, Field, MAX_TOTAL, picksFor, type Prices } from "@/app/mcp/allowance/limits";
+import { approveMessage, disconnectMessage, freeMessage, type App } from "@/lib/connect/connect-messages";
 import { ALLOWANCE_AUDIT_REPORT, TOKEN } from "@/lib/constants";
 
 // The page's working part. A new budget is an agent key made exactly as on /mcp/allowance: a random secret made here,
 // an approval for the token, and `open` on the contract. The secret proves to the server that this browser made the key,
 // once, and is then dropped: the app gets tokens, never the key. A key the wallet already has is used with a signature
 // instead, so connecting a second app, or the same one again, sends no transaction.
+//
+// A wallet with free holder calls connects those with one signature: no budget, no key, nothing on chain. With a budget
+// as well, the free calls come first and the budget pays for what is past them.
 
 export type ConnectProps = {
   app: App;
@@ -26,7 +29,13 @@ export type ConnectProps = {
   startBlock: string;
   officialPayees: string[];
   cancelUrl: string;
+  /** With `autonomo`, a new budget can be in $AUTONOMO too. */
+  prices: Prices;
+  /** Free holder calls are on. */
+  free: boolean;
 };
+/** What /api/v1/quota says of a wallet, or null when it couldn't be read: then the page only offers a budget. */
+type Free = { calls: number; left: number; needs: { minTokens: number; calls: number } } | null;
 type Wallet = { address: Hex; provider: () => Promise<Eip1193> };
 type Made = { owner: Hex; keyHash: Hex; secret: Hex };
 
@@ -81,25 +90,35 @@ function useBrowserLink(): Link {
 export const ConnectPrivy = (props: ConnectProps) => <Connect {...props} {...usePrivyLink()} />;
 export const ConnectBrowser = (props: ConnectProps) => <Connect {...props} {...useBrowserLink()} />;
 
-export type AppsProps = Pick<ConnectProps, "contract" | "payeeRule" | "startBlock">;
+export type AppsProps = Pick<ConnectProps, "contract" | "payeeRule" | "startBlock" | "free">;
 export const AppsPrivy = (props: AppsProps) => <Apps {...props} {...usePrivyLink()} />;
 export const AppsBrowser = (props: AppsProps) => <Apps {...props} {...useBrowserLink()} />;
 
-const usdg = TOKENS.usdg;
+const TOKEN_KEYS = Object.keys(TOKENS) as TokenKey[];
 
-/** The most a budget can hold, as shown. */
-const MOST = Number(MAX_TOTAL.usdg).toLocaleString("en-US");
+/** The choice of the free calls alone. */
+const FREE = "Holder calls";
 
 /** The choice where the user types the budget. */
 const OWN = "Your own";
 
-/** The cap per answer that goes with a typed budget until the user types one too, as in the sizes to pick. */
-function fitting(total: string): string {
+/** The cap per answer that goes with a typed budget until the user types one too, as in the sizes to pick. `perDollar`: 1 for USDG. */
+function fitting(total: string, perDollar: number): string {
   const t = Number(total);
-  return t > 0 ? String(Math.max(0.01, Math.floor(Math.min(t, t >= 100 ? 1 : 0.5) * 100) / 100)) : "0.5";
+  const floor = (n: number) => String(perDollar === 1 ? Math.max(0.01, Math.floor(n * 100) / 100) : Math.max(1, Math.floor(n)));
+  if (!(t > 0)) return floor(perDollar / 2);
+  return floor(Math.min(t, t >= 100 * perDollar ? perDollar : perDollar / 2));
 }
 
-function Connect({ app, request, challenge, contract, payeeRule, startBlock, officialPayees, cancelUrl, wallets, ready, connect, leave }: ConnectProps & Link) {
+async function freeOf(owner: Hex): Promise<Free> {
+  const res = await fetch(`/api/v1/quota/${owner}`, { cache: "no-store", signal: AbortSignal.timeout(10_000) });
+  const { data } = (await res.json()) as { data?: { calls: number; left: number; tiers: { minTokens: number; calls: number }[]; starter?: { minTokens: number; calls: number } } };
+  if (!res.ok || !data) return null;
+  const last = data.tiers[data.tiers.length - 1];
+  return { calls: data.calls, left: data.left, needs: data.starter && data.starter.minTokens < last.minTokens ? data.starter : last };
+}
+
+function Connect({ app, request, challenge, contract, payeeRule, startBlock, officialPayees, cancelUrl, prices, free: freeOn, wallets, ready, connect, leave }: ConnectProps & Link) {
   const [address, setAddress] = useState<Hex | null>(null);
   const [keys, setKeys] = useState<{ owner: Hex; list: Open[] } | null>(null);
   const [payees, setPayees] = useState<Payees | null>(null);
@@ -108,7 +127,11 @@ function Connect({ app, request, challenge, contract, payeeRule, startBlock, off
   const [error, setError] = useState<string | null>(null);
   const [leaving, setLeaving] = useState(false);
   const [looks, setLooks] = useState(0);
-  const [held, setHeld] = useState<{ owner: Hex; usdg: bigint } | null>(null);
+  const [held, setHeld] = useState<{ owner: Hex; token: TokenKey; amount: bigint } | null>(null);
+  const [freeRead, setFreeRead] = useState<{ owner: Hex; free: Free } | null>(null);
+  // The token a new budget pays in, and whether a holder asked to see the budgets.
+  const [tokenKey, setTokenKey] = useState<TokenKey>("usdg");
+  const [more, setMore] = useState(false);
   // A typed budget. The cap per answer follows it until it is typed too. No daily limit until one is typed.
   const [total, setTotal] = useState("10");
   const [perCall, setPerCall] = useState<string | null>(null);
@@ -120,16 +143,28 @@ function Connect({ app, request, challenge, contract, payeeRule, startBlock, off
   const wallet = wallets.find((w) => w.address === address) ?? wallets[0] ?? null;
   const owner = wallet?.address ?? null;
   const mine = keys && owner && keys.owner === owner ? keys.list : null;
-  // Until the user picks: a key they already have, since it only takes a signature, or else the smallest budget.
-  const known = picked === OWN || USDG_PICKS.some((p) => p.name === picked) || mine?.some((o) => o.id === picked);
-  const choice = (known && picked) || mine?.[0]?.id || USDG_PICKS[0].name;
+  const pays = TOKENS[tokenKey];
+  // Its longer name leaves no room for the amount on a phone: there "Pay in" and the line under the first field say it.
+  const unit = tokenKey === "usdg" ? pays.symbol : "";
+  const perDollar = tokenKey === "usdg" ? 1 : (prices.autonomo?.perDollar ?? 1);
+  /** The most a budget can hold, as shown. */
+  const most = Number(MAX_TOTAL[tokenKey]).toLocaleString("en-US");
+  const picks = picksFor(tokenKey, prices, Number(MAX_TOTAL[tokenKey]));
+  const free = freeRead && owner && freeRead.owner === owner ? freeRead.free : null;
+  const hasFree = freeOn && free !== null && free.calls > 0;
+  // Until the user picks: their free calls when some are left today, or a key they already have, since either only takes a
+  // signature, or else the smallest budget.
+  const known = picked === OWN || (picked === FREE && hasFree) || picks.some((p) => p.name === picked) || mine?.some((o) => o.id === picked);
+  const choice = (known && picked) || (hasFree && free.left > 0 && FREE) || mine?.[0]?.id || picks[0].name;
+  const isFree = choice === FREE;
   const busy = status !== null || leaving;
   const existing = mine?.find((o) => o.id === choice);
-  const limits = choice === OWN ? { total, days, perCall: perCall ?? fitting(total), daily } : { ...(USDG_PICKS.find((p) => p.name === choice) ?? USDG_PICKS[0]), daily: "" };
-  const checked = checkLimits(limits, "usdg", MAX_TOTAL.usdg, "answer");
-  const problem = existing ? null : checked.problem;
-  // A key the wallet already has becomes the choice once it's read, so nothing is allowed on the old one until then.
-  const reading = wallet !== null && mine === null && !known;
+  const limits = choice === OWN ? { total, days, perCall: perCall ?? fitting(total, perDollar), daily } : { ...(picks.find((p) => p.name === choice) ?? picks[0]), daily: "" };
+  const checked = checkLimits(limits, tokenKey, MAX_TOTAL[tokenKey], "answer");
+  const problem = existing || isFree ? null : checked.problem;
+  // The free calls, or a key the wallet already has, become the choice once they're read, so nothing is allowed on the old
+  // one until then. A holder doesn't wait for the keys.
+  const reading = wallet !== null && !known && ((freeOn && freeRead?.owner !== owner) || (mine === null && !hasFree));
 
   useEffect(() => {
     if (payeeRule) listedPayees(contract, BigInt(startBlock)).then(setPayees, () => {});
@@ -146,14 +181,25 @@ function Connect({ app, request, challenge, contract, payeeRule, startBlock, off
     return () => void (live = false);
   }, [owner, contract, startBlock, payeeRule, looks]);
 
+  // The wallet's free calls today. When they can't be read, the page offers a budget, as without them.
+  useEffect(() => {
+    if (!owner || !freeOn) return;
+    let live = true;
+    freeOf(owner).then(
+      (f) => live && setFreeRead({ owner, free: f }),
+      () => live && setFreeRead({ owner, free: null }),
+    );
+    return () => void (live = false);
+  }, [owner, freeOn]);
+
   // What the wallet holds, to pick a budget by, read again when the user comes back to the page: they may have just added
   // some. If it can't be read, the page says nothing of it.
   useEffect(() => {
     if (!owner) return;
     let live = true;
     const read = () =>
-      reader.readContract({ address: usdg.address, abi: erc20Abi, functionName: "balanceOf", args: [owner] }).then(
-        (v) => live && setHeld({ owner, usdg: v }),
+      reader.readContract({ address: TOKENS[tokenKey].address, abi: erc20Abi, functionName: "balanceOf", args: [owner] }).then(
+        (v) => live && setHeld({ owner, token: tokenKey, amount: v }),
         () => {},
       );
     void read();
@@ -162,7 +208,7 @@ function Connect({ app, request, challenge, contract, payeeRule, startBlock, off
       live = false;
       window.removeEventListener("focus", read);
     };
-  }, [owner, looks]);
+  }, [owner, looks, tokenKey]);
 
   async function link() {
     setError(null);
@@ -178,17 +224,17 @@ function Connect({ app, request, challenge, contract, payeeRule, startBlock, off
     const { totalCap, perCallCap, dailyCap, days: lasts } = checked;
     if (totalCap === null || perCallCap === null || dailyCap === null || lasts === null) throw new Error("Check your budget first.");
     setStatus("Checking your wallet…");
-    const most = await reader.readContract({ address: contract, abi: ABI, functionName: "maxTotalCap", args: [usdg.address] });
-    if (totalCap > most) throw new Error(`The most a budget can hold for now is ${show(most, usdg.decimals)} USDG.`);
+    const most = await reader.readContract({ address: contract, abi: ABI, functionName: "maxTotalCap", args: [pays.address] });
+    if (totalCap > most) throw new Error(`The most a budget can hold for now is ${show(most, pays.decimals)} ${pays.symbol}.`);
     await onRobinhood(provider);
-    await fundsOf(account, usdg);
+    await fundsOf(account, pays);
     const others = await openAllowances(contract, account, BigInt(startBlock), payeeRule);
-    const need = others.filter((o) => o.token.toLowerCase() === usdg.address.toLowerCase()).reduce((s, o) => s + o.left, 0n) + totalCap;
-    const approved = await reader.readContract({ address: usdg.address, abi: erc20Abi, functionName: "allowance", args: [account, contract] });
+    const need = others.filter((o) => o.token.toLowerCase() === pays.address.toLowerCase()).reduce((s, o) => s + o.left, 0n) + totalCap;
+    const approved = await reader.readContract({ address: pays.address, abi: erc20Abi, functionName: "allowance", args: [account, contract] });
     const asOf = payeeRule ? (payees ?? (await listedPayees(contract, BigInt(startBlock)))).now : null;
     if (approved < need) {
-      setStatus(`1 of 2: allow up to ${show(need, usdg.decimals)} USDG in your wallet…`);
-      await send(provider, account, usdg.address, encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [contract, need] }));
+      setStatus(`1 of 2: allow up to ${show(need, pays.decimals)} ${pays.symbol} in your wallet…`);
+      await send(provider, account, pays.address, encodeFunctionData({ abi: erc20Abi, functionName: "approve", args: [contract, need] }));
     }
     const secret = toHex(crypto.getRandomValues(new Uint8Array(32)));
     const keyHash = keccak256(secret);
@@ -199,14 +245,14 @@ function Connect({ app, request, challenge, contract, payeeRule, startBlock, off
       account,
       contract,
       asOf === null
-        ? encodeFunctionData({ abi: FIRST_ABI, functionName: "open", args: [keyHash, usdg.address, totalCap, perCallCap, dailyCap, expiry] })
-        : encodeFunctionData({ abi: ABI, functionName: "open", args: [keyHash, usdg.address, totalCap, perCallCap, dailyCap, expiry, asOf] }),
+        ? encodeFunctionData({ abi: FIRST_ABI, functionName: "open", args: [keyHash, pays.address, totalCap, perCallCap, dailyCap, expiry] })
+        : encodeFunctionData({ abi: ABI, functionName: "open", args: [keyHash, pays.address, totalCap, perCallCap, dailyCap, expiry, asOf] }),
     );
     return { owner: account, keyHash, secret };
   }
 
   /** Tells the server, which answers with the address to go back to. The chain can take a moment to show a new budget. */
-  async function approve(proof: Record<string, string>) {
+  async function approve(proof: Record<string, string | boolean>) {
     setStatus(`Connecting ${app.local ? "the app" : app.name}…`);
     for (let i = 0; ; i++) {
       const res = await fetch("/oauth/approve", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ request, ...proof }) });
@@ -226,7 +272,13 @@ function Connect({ app, request, challenge, contract, payeeRule, startBlock, off
     setError(null);
     try {
       const provider = await wallet.provider();
-      if (made && made.owner === wallet.address) await approve({ ...made });
+      if (isFree) {
+        setStatus("Sign in your wallet. It's free…");
+        const issued = new Date().toISOString();
+        const message = freeMessage({ app, owner: wallet.address, challenge, issued });
+        const signature = (await provider.request({ method: "personal_sign", params: [toHex(message), wallet.address] })) as string;
+        await approve({ free: true, owner: wallet.address, issued, signature });
+      } else if (made && made.owner === wallet.address) await approve({ ...made });
       else if (existing) {
         setStatus("Sign in your wallet. It's free…");
         const issued = new Date().toISOString();
@@ -251,7 +303,16 @@ function Connect({ app, request, challenge, contract, payeeRule, startBlock, off
   const listed = payees?.list.filter((p) => p.from <= payees.now) ?? [];
   const outside = listed.filter((p) => !officialPayees.includes(p.address.toLowerCase()));
   const opened = made !== null && made.owner === owner;
-  const balance = held && held.owner === owner ? held.usdg : null;
+  const balance = held && held.owner === owner && held.token === tokenKey ? held.amount : null;
+  /** The budgets show at once, except to a holder, whose free calls are enough until they ask for more. */
+  const budgets = !hasFree || more || !isFree;
+  function payIn(k: TokenKey) {
+    setTokenKey(k);
+    // What was typed was in the other token.
+    setTotal(picksFor(k, prices, Number(MAX_TOTAL[k]))[1]?.total ?? "10");
+    setPerCall(null);
+    setDaily("");
+  }
   const token = (o: Open) => Object.values(TOKENS).find((x) => x.address.toLowerCase() === o.token.toLowerCase())!;
 
   return (
@@ -264,23 +325,47 @@ function Connect({ app, request, challenge, contract, payeeRule, startBlock, off
         </p>
         <ul className="mt-7 space-y-4 leading-relaxed text-muted">
           <Rule ok>
-            <span className="font-medium text-ink">It can</span> buy data from Autonomo&apos;s APIs, a few cents an answer, within your budget.
+            <span className="font-medium text-ink">It can</span>{" "}
+            {isFree ? "get data from Autonomo's APIs with your holder calls." : "buy data from Autonomo's APIs, a few cents an answer, within your budget."}
           </Rule>
           <Rule>
-            <span className="font-medium text-ink">It can&apos;t</span> send, swap or withdraw anything. Your money stays in your wallet until an answer arrives.
+            <span className="font-medium text-ink">It can&apos;t</span>{" "}
+            {isFree ? "spend, send, swap or withdraw anything. No money is connected." : "send, swap or withdraw anything. Your money stays in your wallet until an answer arrives."}
           </Rule>
         </ul>
       </div>
 
       <div className="border-line px-5 pt-7 pb-7 sm:px-8 sm:pb-9 lg:row-span-2 lg:border-l lg:pt-9">
         <div className="flex min-h-11 flex-wrap items-center justify-between gap-x-6 gap-y-3">
-          <h2 className="heading text-2xl">Your budget</h2>
-          {wallet && <WalletChip wallet={wallet} wallets={wallets} busy={busy} choose={(a) => (setAddress(a), setChoice(null))} leave={() => (setChoice(null), setError(null), void leave(wallet))} />}
+          <h2 className="heading text-2xl">{isFree ? "Your holder calls" : "Your budget"}</h2>
+          {wallet && <WalletChip wallet={wallet} wallets={wallets} busy={busy} choose={(a) => (setAddress(a), setChoice(null), setMore(false))} leave={() => (setChoice(null), setMore(false), setError(null), void leave(wallet))} />}
         </div>
 
         <fieldset disabled={busy || opened} className="mt-5 min-w-0">
-          <legend className="sr-only">Your budget</legend>
-          {mine && mine.length > 0 && (
+          <legend className="sr-only">{hasFree ? "Your holder calls or your budget" : "Your budget"}</legend>
+          {hasFree && (
+            <>
+              <label className={`${TILE} flex items-center justify-between gap-4 px-4 py-4`}>
+                <input type="radio" name="budget" checked={isFree} onChange={() => setChoice(FREE)} className="sr-only" />
+                <span className="min-w-0">
+                  <span className="block font-medium text-ink">Calls for holding {TOKEN.symbol}</span>
+                  <span className="mt-0.5 block text-sm text-muted">No budget needed: the project pays for them. New ones at midnight UTC.</span>
+                </span>
+                <span className="shrink-0 text-right">
+                  <span className="heading block text-3xl leading-none text-ink">{free.calls}</span>
+                  <span className="mt-1 block text-xs text-muted">a day</span>
+                </span>
+              </label>
+              {budgets ? (
+                <p className="mt-6 mb-2 text-sm text-muted">Or add a budget. Your holder calls still come first, and it pays for the rest.</p>
+              ) : (
+                <button type="button" onClick={() => setMore(true)} className="mt-2 min-h-11 cursor-pointer text-sm text-muted underline decoration-faint underline-offset-4 hover:text-ink">
+                  Add a budget for more calls
+                </button>
+              )}
+            </>
+          )}
+          {budgets && mine && mine.length > 0 && (
             <>
               <div className="grid gap-2">
                 {mine.map((o) => (
@@ -301,24 +386,44 @@ function Connect({ app, request, challenge, contract, payeeRule, startBlock, off
               <p className="mt-5 mb-2 text-sm text-muted">Or make a new one</p>
             </>
           )}
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            {USDG_PICKS.map((p) => (
-              <Size key={p.name} on={choice === p.name} set={() => setChoice(p.name)} name={p.name} figure={p.total} unit="USDG" note={`${p.days} days`} />
-            ))}
-            <Size on={choice === OWN} set={() => setChoice(OWN)} name={OWN} figure="Any" note={`up to ${MOST}`} />
-          </div>
+          {budgets && (
+            <>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {picks.map((p) => (
+                  <Size key={p.name} on={choice === p.name} set={() => setChoice(p.name)} name={p.name} figure={figure(p.total)} unit={unit} note={`${p.days} days`} />
+                ))}
+                <Size on={choice === OWN} set={() => setChoice(OWN)} name={OWN} figure="Any" note={`up to ${most}`} />
+              </div>
+              {prices.autonomo && !existing && (
+                <div className="mt-2 flex flex-wrap items-center text-sm text-muted">
+                  Pay in
+                  {TOKEN_KEYS.map((k) => (
+                    <button
+                      key={k}
+                      type="button"
+                      aria-pressed={tokenKey === k}
+                      onClick={() => payIn(k)}
+                      className="min-h-11 cursor-pointer px-2 underline-offset-4 hover:text-ink aria-pressed:text-ink aria-pressed:underline aria-pressed:decoration-brand aria-pressed:decoration-2"
+                    >
+                      {TOKENS[k].symbol}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </>
+          )}
 
-          {choice === OWN ? (
+          {isFree ? null : choice === OWN ? (
             <div className="mt-5 grid grid-cols-2 gap-x-3 gap-y-5 sm:gap-x-4">
-              <Field id="budget-all" label="In all" hint={`At most ${MOST}.`} error={checked.errors.total} value={total} set={setTotal} unit="USDG" />
+              <Field id="budget-all" label="In all" hint={`At most ${most}${unit ? "" : ` ${pays.symbol}`}.`} error={checked.errors.total} value={total} set={setTotal} unit={unit} />
               <Field id="budget-days" label="Lasts" hint="From 1 to 365 days." error={checked.errors.days} value={days} set={setDays} unit="days" mode="numeric" />
-              <Field id="budget-answer" label="Per answer" hint="It can't buy an answer that costs more." error={checked.errors.perCall} value={limits.perCall} set={setPerCall} unit="USDG" />
-              <DailyField id="budget-day" label="Per day" error={checked.errors.daily} value={limits.daily} set={setDaily} unit="USDG" />
+              <Field id="budget-answer" label="Per answer" hint="It can't buy an answer that costs more." error={checked.errors.perCall} value={limits.perCall} set={setPerCall} unit={unit} />
+              <DailyField id="budget-day" label="Per day" error={checked.errors.daily} value={limits.daily} set={setDaily} unit={unit} />
             </div>
           ) : (
             !existing && (
               <dl className="mt-5 grid grid-cols-3 gap-4 text-sm">
-                <Fact name="Per answer">up to {limits.perCall}</Fact>
+                <Fact name="Per answer">up to {figure(limits.perCall)}</Fact>
                 <Fact name="Per day">no limit</Fact>
                 <Fact name="Ends">after {limits.days} days</Fact>
               </dl>
@@ -327,9 +432,23 @@ function Connect({ app, request, challenge, contract, payeeRule, startBlock, off
         </fieldset>
 
         <div className="mt-6 space-y-2 border-t border-line pt-5 text-sm leading-relaxed text-muted">
-          {balance !== null && !(existing && token(existing) !== usdg) && (
+          {isFree && free && (
             <p>
-              Your wallet holds <span className="text-ink">{show(balance, usdg.decimals, 2)} USDG</span>
+              <span className="text-ink">{free.left} left today.</span> Most answers count as one, a Token Report as 5{free.calls < 5 && ": you get one of those every 7 days"}.
+            </p>
+          )}
+          {freeOn && free && !hasFree && (
+            <p>
+              Holder calls: hold {free.needs.minTokens.toLocaleString("en-US")} {TOKEN.symbol} for a whole day (UTC) and get {free.needs.calls} every day from the next.
+            </p>
+          )}
+          {freeOn && !wallet && <p>Hold {TOKEN.symbol}? Connect your wallet to see your holder calls: one signature, no budget.</p>}
+          {!isFree && balance !== null && !(existing && token(existing) !== pays) && (
+            <p>
+              Your wallet holds{" "}
+              <span className="text-ink">
+                {show(balance, pays.decimals, 2)} {pays.symbol}
+              </span>
               {balance === 0n
                 ? `. Add some on ${TOKEN.chainName} first.`
                 : balance < (existing ? existing.left : (checked.totalCap ?? 0n))
@@ -337,14 +456,14 @@ function Connect({ app, request, challenge, contract, payeeRule, startBlock, off
                   : "."}
             </p>
           )}
-          {!existing && !opened && checked.totalCap !== null && !problem && (
+          {!isFree && !existing && !opened && checked.totalCap !== null && !problem && (
             <p>
-              {!checked.limited && `With no daily limit, all ${show(checked.totalCap, usdg.decimals)} USDG can be spent in one day. `}
+              {!checked.limited && `With no daily limit, all ${show(checked.totalCap, pays.decimals)} ${pays.symbol} can be spent in one day. `}
               These limits can&apos;t be changed later, but you can close the budget at any time.
             </p>
           )}
-          <p>{existing || opened ? "Your wallet asks for one free signature. Nothing is sent." : `Your wallet asks twice, and needs a little ETH on ${TOKEN.chainName} for the network fee.`}</p>
-          {outside.length > 0 && (
+          <p>{existing || opened || isFree ? "Your wallet asks for one free signature. Nothing is sent." : `Your wallet asks twice, and needs a little ETH on ${TOKEN.chainName} for the network fee.`}</p>
+          {!isFree && outside.length > 0 && (
             <p>
               Besides Autonomo&apos;s own APIs, it can pay: <span className="font-mono text-ink">{outside.map((p) => short(p.address)).join(", ")}</span>.
             </p>
@@ -365,7 +484,7 @@ function Connect({ app, request, challenge, contract, payeeRule, startBlock, off
               aria-busy={busy}
               className="btn-brand h-12 cursor-pointer text-sm sm:flex-1 aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
             >
-              {leaving ? "Going back…" : busy ? "Working…" : reading ? "Reading your keys…" : opened ? "Try again" : `Allow ${app.local ? "this app" : app.name}`}
+              {leaving ? "Going back…" : busy ? "Working…" : reading ? "Reading your wallet…" : opened ? "Try again" : `Allow ${app.local ? "this app" : app.name}`}
             </button>
           )}
           {!busy && (
@@ -400,7 +519,7 @@ function Connect({ app, request, challenge, contract, payeeRule, startBlock, off
 }
 
 /** Where a budget is stopped, with the same wallets as the page that opens one. */
-function Apps({ contract, payeeRule, startBlock, wallets, ready, connect, leave }: AppsProps & Link) {
+function Apps({ contract, payeeRule, startBlock, free, wallets, ready, connect, leave }: AppsProps & Link) {
   const [address, setAddress] = useState<Hex | null>(null);
   const [keys, setKeys] = useState<{ owner: Hex; list: Open[] } | null>(null);
   const [looks, setLooks] = useState(0);
@@ -458,7 +577,7 @@ function Apps({ contract, payeeRule, startBlock, wallets, ready, connect, leave 
     <>
       <h1 className="heading text-2xl sm:text-3xl">Connected apps</h1>
       <p className="mt-2 text-sm leading-relaxed text-muted">
-        Stop Claude, ChatGPT or another app from using your budget. Use the wallet you connected with.
+        Stop Claude, ChatGPT or another app from using your budget{free && " or your holder calls"}. Use the wallet you connected with.
       </p>
       {!wallet ? (
         <button type="button" onClick={() => connect().catch((e) => setError(walletError(e)))} disabled={!ready} className="btn-brand mt-8 h-12 w-full cursor-pointer text-sm">
@@ -514,6 +633,9 @@ function Apps({ contract, payeeRule, startBlock, wallets, ready, connect, leave 
 /** What can be picked as the budget: a key, or a size. */
 const TILE =
   "cursor-pointer rounded-lg border border-line bg-bg transition-colors hover:border-faint has-[:checked]:border-brand has-[:checked]:bg-accent-soft has-[:disabled]:cursor-not-allowed has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-accent";
+
+/** "2,500" for "2500". */
+const figure = (v: string) => (Number(v) >= 1_000 ? Number(v).toLocaleString("en-US") : v);
 
 function Size({ on, set, name, figure, unit, note }: { on: boolean; set: () => void; name: string; figure: string; unit?: string; note: string }) {
   return (

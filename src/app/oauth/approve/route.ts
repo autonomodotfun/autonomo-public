@@ -3,7 +3,9 @@ import { approve } from "@/lib/connect/approve";
 import { issuer } from "@/lib/connect/connect-rules";
 import { bodyOf, connectOn } from "@/lib/connect/http";
 import { connectChain } from "@/lib/connect/connect-chain";
+import { freeCallsOn } from "@/lib/connect/free-chain";
 import { mcpOverLimit } from "@/lib/mcp/limit";
+import { standing } from "@/lib/quota/quota-standing";
 
 // POST /oauth/approve, from Autonomo's own pages only: no CORS headers, so another site's script can't read the answer.
 // The rules are in src/lib/connect/approve.ts.
@@ -22,7 +24,7 @@ export async function POST(request: Request) {
   }
   if (!body || typeof body !== "object") return answer({ message: "Nothing to read." }, 400);
   try {
-    const r = await approve(body, { db: await getDb(), contract, issuer: issuer(), now: () => new Date(), ...connectChain });
+    const r = await approve(body, { db: await getDb(), contract, issuer: issuer(), now: () => new Date(), ...connectChain, standing: freeCallsOn() ? standing : null });
     return r.ok ? answer(r.body) : answer({ message: r.message }, r.status);
   } catch (e) {
     console.error("connect approve failed", (e as Error)?.name);

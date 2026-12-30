@@ -6,6 +6,7 @@ import { allowanceEnv, hasPayeeRule } from "@/lib/mcp/allowance-rules";
 import { AppButtons } from "@/app/connect/app-buttons";
 import { MAX_TOTAL } from "@/app/mcp/allowance/limits";
 import { PageLink } from "@/components/page-link";
+import { freeCallsOn } from "@/lib/connect/free-chain";
 import { connectOn } from "@/lib/connect/http";
 import { ALLOWANCE_PAGE, CLAUDE_CODE_ADD, claudeCodeAddWithKey, HOSTED_TOOLS, MCP_JSON, MCP_URL } from "@/lib/mcp/hosted-info";
 import { Code, Page, Section, Step, Table } from "../ui";
@@ -147,6 +148,13 @@ export default function HostedMcpPage() {
             Add Autonomo to your app with its button. The free tools work at once. At your first paid question the app shows a
             Connect button: you pick a budget, confirm it in your wallet, and come back to your answer.
           </p>
+          {freeCallsOn() && (
+            <p>
+              Hold {TOKEN.symbol}? Then you may not need a budget. Connect your wallet and sign once: your holder calls work in
+              the app every day for 180 days, as long as you hold. Then you sign again. The number comes from what your wallet held on average the day before.
+              When they are used, the app says when new ones come, or goes on with your budget if you set one.
+            </p>
+          )}
           <AppButtons />
           <p>
             The app can only buy data within that budget. There is no daily limit unless you set one, so the whole budget can be

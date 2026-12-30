@@ -17,6 +17,12 @@ export function connectOn() {
   return connectSwitch() && env.on && env.contract ? env.contract : null;
 }
 
+/**
+ * Whether a new budget on /connect can also be in $AUTONOMO. Off unless CONNECT_AUTONOMO_BUDGETS=on. Only for new ones: a
+ * key the wallet already has in $AUTONOMO can be connected either way.
+ */
+export const autonomoBudgetsOn = () => process.env.CONNECT_AUTONOMO_BUDGETS?.trim() === "on";
+
 export const answer = (body: unknown, status = 200) => Response.json(body, { status, headers: OAUTH_HEADERS });
 export const refuse = (error: string, description: string, status = 400) => answer({ error, error_description: description }, status);
 export const off = () => refuse("not_found", "Connecting an app isn't switched on.", 404);

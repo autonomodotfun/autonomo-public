@@ -1,8 +1,10 @@
 import { isHex, keccak256, type Hex } from "viem";
 import type { DB } from "@/db";
-import { approveMessage, disconnectMessage } from "@/lib/connect/connect-messages";
-import { answerUrl, checkRequest, freshProof } from "@/lib/connect/connect-rules";
+import { approveMessage, disconnectMessage, freeMessage } from "@/lib/connect/connect-messages";
+import { answerUrl, checkRequest, freshProof, type AuthRequest } from "@/lib/connect/connect-rules";
 import { addGrant, disconnectAll } from "@/lib/connect/connect-store";
+import { FREE_GRANT_MS, freeGrantId } from "@/lib/connect/free-calls";
+import type { Standing } from "@/lib/quota/quota-standing";
 import { allowanceId, over, type Allowance } from "@/lib/mcp/allowance-rules";
 
 // The user's yes on /connect, and their "disconnect every app". Both come from the page with a proof that the sender
@@ -17,6 +19,8 @@ export type ApproveDeps = {
   allowanceOf(id: Hex): Promise<Allowance>;
   /** Wallets with code included (EIP-1271, 6492). */
   verify(p: { address: Hex; message: string; signature: Hex }): Promise<boolean>;
+  /** A wallet's free holder calls today. Null while they are off: then only a budget can be connected. */
+  standing: ((wallet: string) => Promise<Standing>) | null;
 };
 type Out = { ok: true; body: Record<string, unknown> } | { ok: false; status: number; message: string };
 const no = (status: number, message: string): Out => ({ ok: false, status, message });
@@ -31,6 +35,7 @@ export async function approve(body: Record<string, unknown>, deps: ApproveDeps):
   if (!check.ok) return no(400, check.message);
   const { request } = check;
   const { owner, keyHash, secret, signature, issued } = body;
+  if (body.free === true) return approveFree(request, body, deps);
   if (typeof owner !== "string" || !ADDRESS.test(owner) || typeof keyHash !== "string" || !HASH.test(keyHash)) return no(400, "The key is missing.");
 
   if (typeof secret === "string") {
@@ -55,6 +60,26 @@ export async function approve(body: Record<string, unknown>, deps: ApproveDeps):
   const code = await addGrant(
     deps.db,
     { contract: deps.contract, allowanceId: id, owner, keyHash, app: request.app.name, clientId: request.clientId, redirectUri: request.redirectUri, challenge: request.challenge, endsAt: new Date(Number(a.expiry) * 1000) },
+    deps.now(),
+  );
+  return { ok: true, body: { redirect: answerUrl(request.redirectUri, { code, state: request.state, issuer: deps.issuer }) } };
+}
+
+/** Connects a wallet's free holder calls: no key and no money, only the wallet's signature for this app and request. */
+async function approveFree(request: AuthRequest, { owner, signature, issued }: Record<string, unknown>, deps: ApproveDeps): Promise<Out> {
+  if (!deps.standing) return no(404, "Holder calls aren't switched on.");
+  if (typeof owner !== "string" || !ADDRESS.test(owner)) return no(400, "The wallet is missing.");
+  if (!freshProof(issued, deps.now().getTime()) || !signatureOk(signature)) return no(401, "The signature is missing or too old. Sign again.");
+  const message = freeMessage({ app: request.app, owner, challenge: request.challenge, issued });
+  if (!(await deps.verify({ address: owner as Hex, message, signature }).catch(() => false))) return no(401, "The signature isn't this wallet's.");
+
+  const s = await deps.standing(owner.toLowerCase());
+  if (!s.ok) return no(s.status, s.message);
+  if (s.calls === 0) return no(403, "This wallet has no holder calls today. Pick a budget instead.");
+
+  const code = await addGrant(
+    deps.db,
+    { contract: deps.contract, allowanceId: freeGrantId(owner), owner, keyHash: "", app: request.app.name, clientId: request.clientId, redirectUri: request.redirectUri, challenge: request.challenge, endsAt: new Date(deps.now().getTime() + FREE_GRANT_MS) },
     deps.now(),
   );
   return { ok: true, body: { redirect: answerUrl(request.redirectUri, { code, state: request.state, issuer: deps.issuer }) } };

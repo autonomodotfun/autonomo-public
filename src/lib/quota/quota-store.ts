@@ -1,7 +1,7 @@
 import { sql, type SQL } from "drizzle-orm";
 import type { PgliteDatabase } from "drizzle-orm/pglite";
 import type { DB } from "@/db";
-import { QUOTA_MAX_AGENTS, type QuotaRefusal } from "@/lib/quota/quota-rules";
+import { QUOTA_BIG_CALL_DAYS, QUOTA_MAX_AGENTS, type QuotaRefusal } from "@/lib/quota/quota-rules";
 
 // The holder quota's rows. quota_calls: one per call served from a quota, with the number of the day's calls it counts
 // for (its weight). A call takes its row before it goes upstream and gives it back when the API fails. agent_links: the
@@ -43,6 +43,9 @@ export type QuotaTake =
  * calls are counted one after the other (countAlone), so a burst can't go past its calls; the pool and the float, which
  * all holders share, can be passed by the few calls of different holders that run in the very same instant. `used` is
  * the calls the holder used that day, this one's weight included when it was taken.
+ *
+ * With `weekly`, a call that counts for more than `calls`, and so could never fit in a day, is served once in
+ * QUOTA_BIG_CALL_DAYS days instead, and isn't counted in `used`. The pool and the float limit it like any other.
  */
 export async function takeQuotaCall(
   db: DB,
@@ -54,6 +57,7 @@ export async function takeQuotaCall(
     priceAtomic: bigint;
     weight: number;
     calls: number;
+    weekly?: boolean;
     poolAtomic: bigint;
     floatAtomic?: bigint | null;
   },
@@ -63,11 +67,14 @@ export async function takeQuotaCall(
   const caller = c.caller.toLowerCase();
   const price = c.priceAtomic.toString();
   const float = c.floatAtomic == null ? null : c.floatAtomic.toString();
-  const rows = rowsOf<{ id: number | null; used: number; linked: boolean; spent: string }>(
+  const big = c.weekly === true && c.calls > 0 && c.weight > c.calls;
+  const rows = rowsOf<{ id: number | null; used: number; bigs: number; linked: boolean; spent: string }>(
     await countAlone(db, holder, sql`
       with counts as (
         select
-          (select coalesce(sum(weight), 0)::int from quota_calls where day = ${c.day}::date and holder = ${holder}) as used,
+          (select coalesce(sum(weight), 0)::int from quota_calls where day = ${c.day}::date and holder = ${holder} and weight <= ${c.calls}) as used,
+          (select count(*)::int from quota_calls
+            where holder = ${holder} and weight > ${c.calls} and day > ${c.day}::date - ${QUOTA_BIG_CALL_DAYS}::int and day <= ${c.day}::date) as bigs,
           (select coalesce(sum(price_atomic), 0)::numeric from quota_calls where day = ${c.day}::date) as spent,
           (${caller}::text = ${holder}::text or exists (
             select 1 from agent_links where holder = ${holder} and agent = ${caller} and unlinked_at is null
@@ -84,18 +91,19 @@ export async function takeQuotaCall(
         select ${c.gatewayId}, ${holder}, ${caller}, ${c.day}::date, ${price}::bigint, ${c.weight}
         from counts
         where counts.linked
-          and counts.used + ${c.weight} <= ${c.calls}
+          and case when ${big}::boolean then counts.bigs = 0 else counts.used + ${c.weight} <= ${c.calls} end
           and counts.spent + ${price}::numeric <= ${c.poolAtomic.toString()}::numeric
           and (${float}::numeric is null or counts.owed + ${price}::numeric <= ${float}::numeric)
         returning id
       )
-      select (select id from taken) as id, used, linked, spent::text as spent from counts
+      select (select id from taken) as id, used, bigs, linked, spent::text as spent from counts
     `),
   );
   const row = rows[0];
   const used = Number(row?.used ?? 0);
-  if (row?.id != null) return { ok: true, id: Number(row.id), used: used + c.weight };
+  if (row?.id != null) return { ok: true, id: Number(row.id), used: big ? used : used + c.weight };
   if (row && !row.linked) return { ok: false, reason: "unlinked", used };
+  if (big) return { ok: false, reason: Number(row?.bigs ?? 0) > 0 ? "weekly-used" : "daily-limit", used };
   return { ok: false, reason: used >= c.calls ? "used" : used + c.weight > c.calls ? "too-few-left" : "daily-limit", used };
 }
 
@@ -104,11 +112,14 @@ export async function returnQuotaCall(db: DB, id: number) {
   await db.execute(sql`delete from quota_calls where id = ${id}`);
 }
 
-/** The calls a holder used on `day`, each counted at its weight, its agents' calls included. */
-export async function quotaUsed(db: DB, holder: string, day: string) {
+/**
+ * The calls a holder used on `day`, each counted at its weight, its agents' calls included. `calls` is what it has that
+ * day: one that counts for more than that is its one in 7 days, and isn't counted (takeQuotaCall). Left out, every call is.
+ */
+export async function quotaUsed(db: DB, holder: string, day: string, calls = 1_000) {
   const rows = rowsOf<{ used: number }>(
     await db.execute(
-      sql`select coalesce(sum(weight), 0)::int as used from quota_calls where day = ${day}::date and holder = ${holder.toLowerCase()}`,
+      sql`select coalesce(sum(weight), 0)::int as used from quota_calls where day = ${day}::date and holder = ${holder.toLowerCase()} and weight <= ${calls}`,
     ),
   );
   return Number(rows[0]?.used ?? 0);

@@ -11,7 +11,11 @@ import {
   QUOTA_TIERS,
   quotaAgentsEnabled,
   quotaEnabled,
+  starterCalls,
 } from "@/lib/quota/quota-rules";
+import { freeCallsOn } from "@/lib/connect/free-chain";
+import { PageLink } from "@/components/page-link";
+import { holderMinUsd } from "@/lib/payments/holder-rules";
 import { QuotaCheck } from "./quota-check";
 
 export const metadata: Metadata = {
@@ -26,6 +30,8 @@ const whole = (n: number) => n.toLocaleString("en-US");
 export default function QuotaPage() {
   if (!quotaEnabled()) notFound();
   const linking = quotaAgentsEnabled();
+  const [starter, inApps] = [starterCalls(), freeCallsOn()];
+  const columns = ["sm:grid-cols-2", "sm:grid-cols-3", "sm:grid-cols-2 lg:grid-cols-4"][Number(linking) + Number(starter > 0)];
   const [top, first] = [QUOTA_TIERS[0], QUOTA_TIERS[QUOTA_TIERS.length - 1]];
   const curl = [
     `# Once a day: sign "Autonomo quota · <your wallet, lower case> · <UTC day>" with the wallet, then`,
@@ -45,11 +51,22 @@ export default function QuotaPage() {
         paid: once a day the project pays each API for them, the same as any paid call, burn included.
       </p>
 
-      <div className={`reveal mt-8 grid gap-px overflow-hidden rounded-lg border border-line bg-line ${linking ? "sm:grid-cols-3" : "sm:grid-cols-2"}`}>
+      <div className={`reveal mt-8 grid gap-px overflow-hidden rounded-lg border border-line bg-line ${columns}`}>
+        {starter > 0 && <Stat label={`Hold $${holderMinUsd()} of ${TOKEN.symbol}`} value={`${starter} calls a day`} note="And one Token Report every 7 days" />}
         <Stat label={`Hold ${whole(first.minTokens)} ${TOKEN.symbol}`} value={`${first.calls} calls a day`} note="On average over the previous full UTC day" />
         <Stat label={`Hold ${whole(top.minTokens)} ${TOKEN.symbol}`} value={`${top.calls} calls a day`} note="The same average, five times as much" />
         {linking && <Stat label="Agents" value={`Up to ${QUOTA_MAX_AGENTS} wallets`} note="Linked by the holder; they share its calls" />}
       </div>
+
+      {inApps && (
+        <p className="mt-8 text-lg">
+          The easy way:{" "}
+          <PageLink href="/connect" className="text-ink underline decoration-brand decoration-2 underline-offset-4">
+            add Autonomo to Claude, ChatGPT, Grok or Cursor
+          </PageLink>
+          , connect this wallet and sign once. Your calls are there every day, and you sign again after 180 days.
+        </p>
+      )}
 
       <h2 id="check" className="heading mt-12 scroll-mt-6 text-2xl">
         Check a wallet
@@ -72,6 +89,7 @@ export default function QuotaPage() {
         </li>
         <li>
           Most calls count as one. A dearer API counts as one per two full cents of its holder price: a Token Report counts as 5.
+          {starter > 0 && <> A wallet with {starter} calls a day gets one of those every 7 days instead, beside its calls.</>}
         </li>
         <li>
           When none are left, the call gets the usual 402 at your holder price, and{" "}

@@ -1,5 +1,5 @@
 import { parseUnits } from "viem";
-import { show, TOKENS, type TokenKey } from "./keys";
+import { show, TOKENS, USDG_PICKS, type Pick, type TokenKey } from "./keys";
 
 // The limits someone types for a key or a budget, on the Agent keys page and on /connect: the rules they follow, and the
 // field each is typed in.
@@ -10,6 +10,30 @@ import { show, TOKENS, type TokenKey } from "./keys";
  * cap from the contract, so a stale number here only misleads the hint, never the check.
  */
 export const MAX_TOTAL = { usdg: "1000", autonomo: "10000000" } as const;
+
+/** Today's price of a Token Report, in whole tokens; in $AUTONOMO with how many pay for a dollar of calls, when known. */
+export type Prices = {
+  usdg: { report: string };
+  autonomo: { report: string; perDollar: number } | null;
+};
+
+/** Up to two significant figures, rounding up, so a size in $AUTONOMO is a round number that pays for the same calls. */
+function roundUp(n: number): number {
+  const step = 10 ** (Math.floor(Math.log10(n)) - 1);
+  return Number((Math.ceil(n / step - 1e-9) * step).toPrecision(12));
+}
+
+/** The sizes in a token: the USDG ones, or the same calls paid in $AUTONOMO at today's prices, kept under the cap. */
+export function picksFor(token: TokenKey, prices: Prices, max: number): Pick[] {
+  if (token === "usdg") return USDG_PICKS;
+  const rate = prices.autonomo?.perDollar;
+  if (!rate || !(rate > 0)) return [];
+  return USDG_PICKS.map((p) => {
+    const total = Math.min(roundUp(Number(p.total) * rate), max);
+    const perCall = Math.min(roundUp(Number(p.perCall) * rate), total);
+    return { ...p, total: String(total), perCall: String(perCall) };
+  });
+}
 
 /** No call costs less than this in USDG's 6 decimals: each charge is a transaction, and its gas costs about that much. */
 const CHEAPEST_USDG = 10_000n;

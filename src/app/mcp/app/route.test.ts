@@ -9,6 +9,9 @@ import { migrate } from "drizzle-orm/pglite/migrator";
 import { decodeFunctionData, encodeFunctionResult, keccak256, toHex, type Hex } from "viem";
 import { schema, type DB } from "@/db";
 import { ALLOWANCE_ABI } from "@/lib/mcp/allowance-rules";
+import { addGrant, useCode } from "@/lib/connect/connect-store";
+import { register } from "@/lib/connect/connect-rules";
+import { freeGrantId } from "@/lib/connect/free-calls";
 import { MCP_PER_MINUTE } from "@/lib/mcp/limit";
 import * as resourceMeta from "../../.well-known/oauth-protected-resource/mcp/app/route";
 import * as serverMeta from "../../.well-known/oauth-authorization-server/route";
@@ -180,6 +183,53 @@ test("a provider's address, shared by its users, isn't held to one person's limi
   let last = 0;
   for (let i = 0; i <= MCP_PER_MINUTE; i++) last = (await call(tool("nope"), `Bearer ${c.access_token}`, from)).status;
   assert.equal(last, 429);
+});
+
+const FREE_ON = { CONNECT_FREE_CALLS: "on", HOLDER_QUOTA: "on", SESSION_SECRET: "q".repeat(40) };
+/** A connection to a wallet's free calls alone, as /oauth/approve makes it once it has the signature. */
+async function connectFree() {
+  const verifier = randomBytes(32).toString("base64url");
+  const { clientId } = register([CLAUDE])!;
+  const db = await (globalThis as unknown as { __db: Promise<DB> }).__db;
+  const code = await addGrant(db, { contract: ON.AGENT_ALLOWANCE_ADDRESS, allowanceId: freeGrantId(OWNER), owner: OWNER, keyHash: "", app: "Claude", clientId, redirectUri: CLAUDE, challenge: createHash("sha256").update(verifier).digest("base64url"), endsAt: new Date(Date.now() + 86_400_000) });
+  const got = await useCode(db, { code, clientId, redirectUri: CLAUDE, verifier });
+  assert.ok(got.ok);
+  return `Bearer ${got.tokens.access_token}`;
+}
+
+// What a wallet held is read through Next's data cache, which isn't there in a test: here it always "can't be read".
+test("free calls only: a call reaches them, reads no key and pays nothing; switched off, the app is asked to connect again", async () => {
+  Object.assign(process.env, FREE_ON);
+  const who = await connectFree();
+  down = true; // Any read of a key would fail loudly.
+  const res = await call(PAID, who);
+  assert.equal(res.status, 200);
+  assert.match(JSON.stringify(await res.json()), /can't be read right now.*pick a budget/);
+  const { tools } = (await (await call({ jsonrpc: "2.0", id: 1, method: "tools/list" }, who)).json()).result as { tools: { name: string; description: string }[] };
+  assert.match(tools.find((t) => t.name === "allowance")!.description, /holder calls/);
+  assert.match(tools.find((t) => t.name === "token_report")!.description, /holder calls/);
+  assert.match(JSON.stringify(await (await call(tool("allowance"), who)).json()), /None. Holder calls only/);
+  process.env.CONNECT_FREE_CALLS = "";
+  const off = await call(PAID, who);
+  assert.equal(off.status, 401);
+  assert.match(off.headers.get("www-authenticate")!, /switched off/);
+  process.env.CONNECT_FREE_CALLS = "on";
+  assert.equal((await call(PAID, who)).status, 200, "it wasn't ended: switched on again, it works");
+  // Without connecting, the app is told of both ways.
+  assert.match((await call(PAID)).headers.get("www-authenticate")!, /holder calls or your budget/);
+  process.env.CONNECT_FREE_CALLS = "";
+  assert.match((await call(PAID)).headers.get("www-authenticate")!, /is paid from your budget/);
+});
+
+test("with free calls on: a used-up budget keeps the connection for them, a closed one still ends it", async () => {
+  Object.assign(process.env, FREE_ON);
+  const c = await connect();
+  chain.spent = 5_000_000n;
+  assert.equal((await call(PAID, `Bearer ${c.access_token}`)).status, 200);
+  chain.closed = true;
+  assert.equal((await call(PAID, `Bearer ${c.access_token}`)).status, 401);
+  assert.equal((await call(tool("find_apis"), `Bearer ${c.access_token}`)).status, 401);
+  process.env.CONNECT_FREE_CALLS = "";
 });
 
 test("switched off, every address answers 404", async () => {

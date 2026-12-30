@@ -11,8 +11,9 @@ import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 import { schema, type DB } from "@/db";
 import { allowanceId, type Allowance } from "@/lib/mcp/allowance-rules";
 import { approve, disconnect, type ApproveDeps } from "./approve";
-import { approveMessage, disconnectMessage } from "./connect-messages";
+import { approveMessage, disconnectMessage, freeMessage } from "./connect-messages";
 import { ACCESS_TTL_MS, appOf, bearerOf, checkRequest, clientRedirects, CODE_TTL_MS, connectSwitch, freshProof, fromAnApp, isResource, PROOF_TTL_MS, REFRESH_GRACE_MS, register, sameRedirect } from "./connect-rules";
+import { isFreeGrant } from "./free-calls";
 import { disconnectAll, grantOf, revokeToken, useCode, useRefresh } from "./connect-store";
 
 process.env.CONNECT = "on";
@@ -44,7 +45,7 @@ function world(over: Partial<Allowance> = {}) {
   const id = allowanceId(wallet.address.toLowerCase() as Hex, keyHash);
   const a: Allowance = { owner: wallet.address, expiry: BigInt(NOW.getTime() / 1000 + 30 * 86_400), closed: false, token: "0x5fc5360D0400a0Fd4f2af552ADD042D716F1d168", day: 0n, totalCap: 5_000_000n, spent: 0n, perCallCap: 100_000n, dailyCap: 1_000_000n, daySpent: 0n, ...over };
   const none = { ...a, owner: `0x${"0".repeat(40)}` as Hex };
-  const deps: ApproveDeps = { db, contract: CONTRACT, issuer: ISSUER, now: () => NOW, allowanceOf: async (x) => (x === id ? a : none), verify: (p) => verifyMessage(p) };
+  const deps: ApproveDeps = { db, contract: CONTRACT, issuer: ISSUER, now: () => NOW, allowanceOf: async (x) => (x === id ? a : none), verify: (p) => verifyMessage(p), standing: null };
   return { wallet, secret, keyHash, id, a, deps };
 }
 async function connected(w = world()) {
@@ -317,4 +318,73 @@ test("small readers: the bearer token and a signature's time", () => {
   assert.equal(freshProof(NOW.toISOString(), at), true);
   assert.equal(freshProof(later(120_000).toISOString(), at), false, "from the future");
   assert.equal(freshProof("today", at), false);
+});
+
+// ---------- a holder's free calls ----------
+
+const holding = (calls: number): NonNullable<ApproveDeps["standing"]> => async () => ({ ok: true, calls, averageTokens: 1_200_000, measuredDay: "2026-12-21", minTokens: 164_000 });
+
+async function free(over: Partial<ApproveDeps> = {}, change: (body: Record<string, unknown>) => Record<string, unknown> = (b) => b) {
+  await ready;
+  const w = world();
+  const q = ask();
+  const check = checkRequest(q.params, ISSUER);
+  assert.ok(check.ok);
+  const issued = NOW.toISOString();
+  const signature = await w.wallet.signMessage({ message: freeMessage({ app: check.request.app, owner: w.wallet.address, challenge: check.request.challenge, issued }) });
+  const noChain = async () => assert.fail("no key is read: there is none");
+  const r = await approve(change({ request: q.params, free: true, owner: w.wallet.address, issued, signature }), { ...w.deps, allowanceOf: noChain, standing: holding(10), ...over });
+  return { r, w, q };
+}
+
+test("free calls: one signature connects the wallet, with no key, for 180 days, and ends like any connection", async () => {
+  const { r, w, q } = await free();
+  assert.ok(r.ok, JSON.stringify(r));
+  const back = new URL(r.body.redirect as string);
+  assert.equal(back.origin + back.pathname, CLAUDE);
+  const got = await useCode(db, { code: back.searchParams.get("code")!, clientId: q.params.client_id as string, redirectUri: CLAUDE, verifier: q.verifier }, NOW);
+  assert.ok(got.ok);
+  const grant = await grantOf(db, got.tokens.access_token, CONTRACT, NOW);
+  assert.ok(grant && isFreeGrant(grant));
+  assert.deepEqual([grant.allowanceId, grant.keyHash, grant.owner], [`holder:${w.wallet.address.toLowerCase()}`, "", w.wallet.address.toLowerCase()]);
+  assert.equal(grant.endsAt.getTime(), NOW.getTime() + 180 * DAY);
+  assert.equal(await disconnectAll(db, w.wallet.address, NOW), 1);
+  assert.equal(await grantOf(db, got.tokens.access_token, CONTRACT, NOW), null);
+});
+
+test("free calls: refused without the wallet's own fresh signature of this very message, without calls, and while they are off", async () => {
+  const status = async (over: Partial<ApproveDeps>, change?: (b: Record<string, unknown>) => Record<string, unknown>) => {
+    const { r } = await free(over, change);
+    return r.ok ? 200 : r.status;
+  };
+  assert.equal(await status({}), 200);
+  assert.equal(await status({ standing: null }), 404);
+  assert.equal(await status({ standing: holding(0) }), 403);
+  assert.equal(await status({ standing: async () => ({ ok: false, status: 503, error: "unavailable", message: "later" }) }), 503);
+  assert.equal(await status({ standing: async () => ({ ok: false, status: 403, error: "team_wallet", message: "no" }) }), 403);
+  assert.equal(await status({}, (b) => ({ ...b, signature: undefined })), 401);
+  assert.equal(await status({}, (b) => ({ ...b, owner: `0x${"b".repeat(40)}` })), 401, "another wallet");
+  assert.equal(await status({}, (b) => ({ ...b, owner: "x" })), 400);
+  assert.equal(await status({}, (b) => ({ ...b, request: ask().params })), 401, "another request");
+  assert.equal(await status({ now: () => later(PROOF_TTL_MS + 1) }), 401, "too old");
+  // "free" is only the word true: anything else is a key's approval, which this isn't.
+  assert.equal(await status({}, (b) => ({ ...b, free: "true" })), 400);
+  // The signature made for a key, or for disconnecting, connects nothing.
+  const w = world();
+  const q = ask();
+  const check = checkRequest(q.params, ISSUER);
+  assert.ok(check.ok);
+  const issued = NOW.toISOString();
+  for (const message of [
+    approveMessage({ app: check.request.app, owner: w.wallet.address, keyHash: w.keyHash, challenge: check.request.challenge, issued }),
+    disconnectMessage({ owner: w.wallet.address, issued }),
+  ]) {
+    const signature = await w.wallet.signMessage({ message });
+    const r = await approve({ request: q.params, free: true, owner: w.wallet.address, issued, signature }, { ...w.deps, standing: holding(10) });
+    assert.equal(r.ok ? 200 : r.status, 401);
+  }
+  // And the other way round: a free signature never lets an app use a key.
+  const signature = await w.wallet.signMessage({ message: freeMessage({ app: check.request.app, owner: w.wallet.address, challenge: check.request.challenge, issued }) });
+  const key = await approve({ request: q.params, owner: w.wallet.address, keyHash: w.keyHash, issued, signature }, { ...w.deps, standing: holding(10) });
+  assert.equal(key.ok ? 200 : key.status, 401);
 });

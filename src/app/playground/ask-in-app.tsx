@@ -4,11 +4,12 @@ import { useState } from "react";
 import { APPS, useCopyAddress } from "@/app/connect/app-buttons";
 import { CopyButton } from "@/components/copy-button";
 import { PageLink } from "@/components/page-link";
+import { TOKEN } from "@/lib/constants";
 
 // Under an answer: how to ask the same thing in the visitor's own AI app, where Autonomo stays (src/lib/connect). One line
 // until it is opened. When the day's free questions are used, it is open, since that is the way to go on.
 
-export function AskInApp({ text, used, what }: { text: string; /** The day's free ones are used. */ used: boolean; what: "questions" | "reports" }) {
+export function AskInApp({ text, used, what, free }: { text: string; /** The day's free ones are used. */ used: boolean; what: "questions" | "reports"; /** Holders have free calls there. */ free: boolean }) {
   const [opened, setOpened] = useState(false);
   const { copied, copy } = useCopyAddress();
   if (!opened && !used) {
@@ -25,7 +26,8 @@ export function AskInApp({ text, used, what }: { text: string; /** The day's fre
       <h3 className="heading text-2xl">{used ? "Keep going in your own AI app" : "Ask this in your own AI app"}</h3>
       <p className="mt-2 max-w-3xl text-base text-pretty text-muted">
         {used && `Today's free ${what} here are used. `}
-        Add Autonomo once, and your app can use the same APIs whenever you ask. You set a budget, from 1&nbsp;USDG.
+        Add Autonomo once, and your app can use the same APIs whenever you ask.{" "}
+        {free ? <>{TOKEN.symbol} holders sign once and use their holder calls every day. Others set a budget, from 1&nbsp;USDG.</> : <>You set a budget, from 1&nbsp;USDG.</>}
       </p>
       <ol className="mt-5 grid gap-6 lg:grid-cols-2 lg:gap-8">
         <li>
@@ -45,7 +47,9 @@ export function AskInApp({ text, used, what }: { text: string; /** The day's fre
             ))}
           </div>
           <p className="mt-2 text-sm text-muted" aria-live="polite">
-            {copied ? `Address copied. ${APPS.find((a) => a.name === copied)?.about} Then press Connect.` : "Then press Connect in your app and pick a budget. Done already? Go to step 2."}
+            {copied
+              ? `Address copied. ${APPS.find((a) => a.name === copied)?.about} Then press Connect.`
+              : `Then press Connect in your app and ${free ? "connect your wallet" : "pick a budget"}. Done already? Go to step 2.`}
           </p>
         </li>
         <li className="min-w-0">
@@ -54,7 +58,7 @@ export function AskInApp({ text, used, what }: { text: string; /** The day's fre
             <p className="min-w-0 flex-1 text-base leading-relaxed [overflow-wrap:anywhere] select-all">{text}</p>
             <CopyButton text={text} label="Copy the question" className="min-h-11 shrink-0 cursor-pointer rounded-md border border-line px-4 text-base font-medium hover:border-faint" />
           </div>
-          <p className="mt-2 text-sm text-muted">Each answer costs a few cents, from your budget.</p>
+          <p className="mt-2 text-sm text-muted">{free ? "Holder calls come first. Past them, each answer costs a few cents, from your budget." : "Each answer costs a few cents, from your budget."}</p>
         </li>
       </ol>
       <p className="mt-5 text-sm text-muted">

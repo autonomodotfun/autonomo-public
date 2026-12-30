@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Providers } from "@/app/dashboard/privy";
 import { privyAppId } from "@/lib/auth/privy-config";
+import { freeCallsOn } from "@/lib/connect/free-chain";
 import { connectOn } from "@/lib/connect/http";
 import { hasPayeeRule } from "@/lib/mcp/allowance-rules";
 import { AppsBrowser, AppsPrivy, type AppsProps } from "../connect";
@@ -18,7 +19,7 @@ export const generateMetadata = (): Metadata => (connectOn() ? { title: "Connect
 export default function ConnectedAppsPage() {
   const contract = connectOn();
   if (!contract) notFound();
-  const props: AppsProps = { contract, payeeRule: hasPayeeRule(contract), startBlock: process.env.AGENT_ALLOWANCE_START_BLOCK?.trim() || "0" };
+  const props: AppsProps = { contract, payeeRule: hasPayeeRule(contract), startBlock: process.env.AGENT_ALLOWANCE_START_BLOCK?.trim() || "0", free: freeCallsOn() };
   return (
     <Shell>
       {privyAppId ? (
