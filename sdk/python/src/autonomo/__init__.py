@@ -196,6 +196,9 @@ class Receipt:
     holder_price: bool = False
     # What the holder quota did, when a day pass went with the call.
     quota: Optional[QuotaUse] = None
+    # Where to say whether the answer was right: open it with /good or /bad?why=... at the end, once, within 24 hours.
+    # Free and optional. None when the call can't be rated (private calls and calls the holder quota covered).
+    rate_url: Optional[str] = None
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -806,6 +809,7 @@ class Autonomo:
                 chain=token.chain,
                 holder_price=holder_price and route != "gloam",
                 quota=quota_use,
+                rate_url=self._rate_url(res),
             )
             return CallResult(data=data, receipt=receipt)
 
@@ -1100,6 +1104,12 @@ class Autonomo:
         res = self.http.get(url, headers=headers, timeout=60)
         settled = _unb64(res.headers.get("payment-response") or res.headers.get("x-payment-response")) or {}
         return res, settled.get("transaction"), {"approve_tx": approve_tx, "pay_to": to_checksum_address(offer["payTo"])}
+
+    def _rate_url(self, res: httpx.Response) -> Optional[str]:
+        """The link to rate a paid answer, from X-Autonomo-Feedback. Only Autonomo's own: no other address goes on a receipt."""
+        link = res.headers.get("x-autonomo-feedback") or ""
+        start = f"{self.base}/f/"
+        return link if link.startswith(start) and re.fullmatch(r"[0-9A-Z]{10}", link[len(start) :]) else None
 
     def _borrow(self, url: str, offer: dict) -> list[str]:
         """Asks Borro for the borrow that covers what the wallet is short, sends it and waits for the USDG to land."""

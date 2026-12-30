@@ -28,8 +28,9 @@ const autonomoOffer = (amount = "36000000000000000000") => ({ scheme: "exact", n
 /**
  * Starts the stand-in and the server, runs `fn`, and stops both. `balances` are in each token's smallest unit, keyed
  * by token address; `offers` may be a function of the request number, to change the price list between two requests.
+ * `rateAt`: the site a paid answer's rating link names, the stand-in itself unless given.
  */
-async function withServer({ offers, balances = {}, env = {}, holders = [] }, fn) {
+async function withServer({ offers, balances = {}, env = {}, holders = [], rateAt = null }, fn) {
   const paid = [];
   const named = []; // the wallet each unpaid request named in X-Autonomo-Payer
 
@@ -55,6 +56,7 @@ async function withServer({ offers, balances = {}, env = {}, holders = [] }, fn)
     if (signature) {
       paid.push(JSON.parse(Buffer.from(signature, "base64").toString()));
       res.setHeader("payment-response", Buffer.from(JSON.stringify({ success: true, transaction: `0x${"cd".repeat(32)}` })).toString("base64"));
+      res.setHeader("x-autonomo-feedback", `${rateAt ?? origin}/f/K7Q2M9XD4T`);
       res.setHeader("content-type", "application/json");
       return res.end(JSON.stringify({ ok: true }));
     }
@@ -137,7 +139,16 @@ test("pays with USDC on Base when asked: signed for Base, with a Basescan link",
     assert.deepEqual(r.json.paid, { amount: "0.01", token: "USDC on Base", chain: "Base", from: WALLET, to: PAY_TO, holderPrice: false });
     assert.match(r.json.tx, /^https:\/\/basescan\.org\/tx\/0x/);
     assert.equal(r.json.spentToday, "0.01 of 5 dollars (USDG and USDC)");
+    assert.match(r.json.rate.good, /^http:\/\/127\.0\.0\.1:\d+\/f\/K7Q2M9XD4T\/good$/, "where to say the answer was right");
     assert.deepEqual(r.json.data, { ok: true });
+  });
+});
+
+test("a rating link that isn't Autonomo's own is not passed on", async () => {
+  await withServer({ offers: [usdcOffer()], balances: { [USDC.toLowerCase()]: 50_000n }, rateAt: "https://elsewhere.test" }, async ({ tool }) => {
+    const r = await tool("call_api", call("usdc"));
+    assert.deepEqual(r.json.data, { ok: true });
+    assert.equal(r.json.rate, undefined);
   });
 });
 

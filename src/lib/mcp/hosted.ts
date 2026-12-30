@@ -356,7 +356,7 @@ export function hostedServer({ origin, fetch: doFetch = fetch, allowance = null,
         title: "Rate a paid answer",
         description:
           `Tells an API's provider whether ${allowance ? "the last paid answer" : "a paid answer"} was right. Free and optional, once per answer, within 24 hours. ` +
-          "For when an answer turned out wrong, out of date or incomplete, or when the user says how it was.",
+          "For when it is clear how an answer was: right (it fits what else is known, or the user is happy with it), or wrong, out of date or incomplete.",
         inputSchema: allowance
           ? { good, why, api: z.string().max(80).optional().describe("Optional: the slug of the API, to rate its last answer instead of the very last one.") }
           : { good, why, code: z.string().max(40).describe("The code that came with the answer.") },

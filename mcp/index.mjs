@@ -308,10 +308,18 @@ async function pay(url, payWith) {
   return {
     paid: { amount: formatUnits(amount, token.decimals), token: token.label, chain: token.chain, from: account.address, to: choice.payTo, holderPrice: required.holderPrice },
     tx: tx ? `${token.explorer}/tx/${tx}` : null,
+    ...rateLinks(res),
     approveTx: approveTx ? `${EXPLORER}/tx/${approveTx}` : null,
     spentToday: `${formatUnits(spentOnBudget(name), token.decimals)} of ${formatUnits(token.daily, token.decimals)} ${usd ? "dollars (USDG and USDC)" : token.symbol}`,
     data,
   };
+}
+
+/** Where to say whether a paid answer was right, from X-Autonomo-Feedback. Only a link of Autonomo's own is passed on. */
+function rateLinks(res) {
+  const link = res.headers.get("x-autonomo-feedback") ?? "";
+  if (!link.startsWith(`${BASE}/f/`) || !/^[0-9A-Z]{10}$/.test(link.slice(BASE.length + 3))) return {};
+  return { rate: { good: `${link}/good`, bad: `${link}/bad?why=wrong`, note: "Optional and free: opening one of these, once, within 24 hours, says whether the answer was right." } };
 }
 
 /** The wallet's balances on both chains, today's spending and the limits. Reads only. */

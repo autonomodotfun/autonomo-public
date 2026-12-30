@@ -231,6 +231,11 @@ export type Receipt = {
   holderPrice: boolean;
   /** What the holder quota did, when a day pass went with the call. */
   quota?: QuotaUse;
+  /**
+   * Where to say whether the answer was right: open it with /good or /bad?why=… at the end, once, within 24 hours. Free
+   * and optional. Missing when the call can't be rated (private calls and calls the holder quota covered).
+   */
+  rateUrl?: string;
 };
 
 export type CallResult<T = unknown> = { data: T; receipt: Receipt };
@@ -619,6 +624,7 @@ export class Autonomo {
         holderPrice: holderPrice && route !== "gloam",
         ...(quota ? { quota } : {}),
         ...extra,
+        ...this.rateUrlOf(res),
       };
       return { data: data as T, receipt };
     };
@@ -967,6 +973,13 @@ export class Autonomo {
     });
     const settled = unb64<{ transaction?: string }>(res.headers.get("payment-response") ?? res.headers.get("x-payment-response"));
     return { res, tx: settled?.transaction ?? null, extra: { approveTx, payTo: getAddress(offer.payTo) } as Partial<Receipt> };
+  }
+
+  /** The link to rate a paid answer, from X-Autonomo-Feedback. Only Autonomo's own: no other address goes on a receipt. */
+  private rateUrlOf(res: Response): { rateUrl?: string } {
+    const link = res.headers.get("x-autonomo-feedback") ?? "";
+    const start = `${this.base}/f/`;
+    return link.startsWith(start) && /^[0-9A-Z]{10}$/.test(link.slice(start.length)) ? { rateUrl: link } : {};
   }
 
   /** Asks Borro for the borrow that covers what the wallet is short, sends it and waits for the USDG to land. */

@@ -131,6 +131,7 @@ still checked against your caps first.
 | `borrow_txs`, `approve_tx` | Borro borrows and the one-time Permit2 approval, when there were any |
 | `spent_today` | Today's total against the daily budget |
 | `quota` | When a day pass went with the call: `covered`, whose quota (`holder`), the calls `left`, and the `reason` it didn't cover the call |
+| `rate_url` | A link to say whether the answer was right: open it with `/good` or `/bad?why=stale` at the end, once, within 24 hours. Free and optional. Not there for private calls or calls the holder quota covered |
 
 Errors are `AutonomoError` with a `code` such as `cannot_pay`, `over_limit`, `no_private_option`, `payment_refused`
 or `api_error` (an API that failed on a call the holder quota covered: nothing paid, and the call doesn't count).

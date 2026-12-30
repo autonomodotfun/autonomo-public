@@ -442,3 +442,23 @@ def test_a_keyless_quote_can_name_a_wallet():
     assert q["holder_price"] is True and [o["amount"] for o in q["offers"]] == ["0.015"]
     q = a.quote("newest launches")
     assert q["holder_price"] is False and named[-1] is None
+
+
+def test_the_receipt_says_where_to_rate_the_answer():
+    """Only a link at Autonomo's own address goes on a receipt, and the answer itself is untouched."""
+
+    def rated(link):
+        def paid(request):
+            settled = base64.b64encode(json.dumps({"transaction": "0x" + "cd" * 32}).encode()).decode()
+            return httpx.Response(200, json={"ok": 1}, headers={"payment-response": settled, **({"x-autonomo-feedback": link} if link else {})})
+
+        client, _ = _fake([_usdc()], on_paid=paid)
+        a = Autonomo(quota=False, private_key=KEY, pay_with="usdc", http=client, spend_store=MemoryStore())
+        a._base_balance = lambda token, owner: 50_000
+        return a.call("newest launches")
+
+    good = rated("https://autonomo.fun/f/K7Q2M9XD4T")
+    assert good.receipt.rate_url == good.receipt.to_dict()["rate_url"] == "https://autonomo.fun/f/K7Q2M9XD4T"
+    assert good.data == {"ok": 1}
+    for other in (None, "https://elsewhere.test/f/K7Q2M9XD4T", "https://autonomo.fun/f/../x/other", "https://autonomo.fun.elsewhere.test/f/K7Q2M9XD4T", "K7Q2M9XD4T"):
+        assert rated(other).receipt.rate_url is None

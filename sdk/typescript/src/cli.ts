@@ -514,6 +514,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
     print(data);
     io.err(receiptLine(receipt));
     if (receipt.explorer) io.err(receipt.explorer);
+    if (receipt.rateUrl) io.err(`Was the answer right? Open ${receipt.rateUrl}/good or ${receipt.rateUrl}/bad (free, once, within 24 hours).`);
     return EXIT.ok;
   } catch (e) {
     const code = e instanceof AutonomoError ? e.code : e instanceof UsageError || (e as { code?: string })?.code?.startsWith?.("ERR_PARSE_ARGS") ? "usage" : "failed";

@@ -194,7 +194,7 @@ test("USDC on Base signs with Base's chain id and recovers to the wallet", async
 });
 
 // A fake Autonomo, Robinhood Chain RPC and Base RPC. Balances are per RPC; a paid request answers 200 with a receipt.
-function chainFetch({ accepts, balances }) {
+function chainFetch({ accepts, balances, feedback }) {
   const paid = [];
   const f = async (url, init = {}) => {
     const u = String(url);
@@ -214,7 +214,7 @@ function chainFetch({ accepts, balances }) {
     if (sig) {
       paid.push(JSON.parse(Buffer.from(sig, "base64").toString()));
       const receipt = Buffer.from(JSON.stringify({ success: true, transaction: `0x${"cd".repeat(32)}` })).toString("base64");
-      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "payment-response": receipt } });
+      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: { "payment-response": receipt, ...(feedback ? { "x-autonomo-feedback": feedback } : {}) } });
     }
     return new Response("{}", { status: 402, headers: { "payment-required": Buffer.from(JSON.stringify({ x402Version: 2, accepts, resource: { url: u } })).toString("base64") } });
   };
@@ -374,4 +374,17 @@ test("a quote without a key can be priced for a named wallet, and names none oth
   assert.equal(f.named.at(-1), null, "no wallet, no header");
   await keyless.quote("risk", { slug: "token-risk", path: "/risk/0xe83c85e1ead16fcfe85401e2b337fb4fb5b5cc96", payer: "not-a-wallet" });
   assert.equal(f.named.at(-1), null, "a malformed wallet isn't sent");
+});
+
+test("the receipt says where to rate the answer, and only at Autonomo's own address", async () => {
+  const rated = async (feedback) => {
+    const f = chainFetch({ accepts: [usdcOffer()], balances: { "https://base.test/": { [USDC_BASE.toLowerCase()]: 50_000n } }, feedback });
+    return withGlobalFetch(f, () => client(f, { payWith: "usdc" }).call("newest launches", { slug: "new-launches" }));
+  };
+  const { data, receipt } = await rated("https://autonomo.test/f/K7Q2M9XD4T");
+  assert.equal(receipt.rateUrl, "https://autonomo.test/f/K7Q2M9XD4T");
+  assert.deepEqual(data, { ok: true }, "the answer itself is untouched");
+  for (const other of [undefined, "https://elsewhere.test/f/K7Q2M9XD4T", "https://autonomo.test/f/../x/other", "https://autonomo.test.elsewhere.test/f/K7Q2M9XD4T", "K7Q2M9XD4T"]) {
+    assert.equal("rateUrl" in (await rated(other)).receipt, false, String(other));
+  }
 });
