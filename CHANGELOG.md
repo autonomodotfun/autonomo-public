@@ -9,7 +9,7 @@ repo gets a copy of each release.
   day before, you can spin once a day at [autonomo.fun/wheel](https://autonomo.fun/wheel), for free. You sign a message,
   and nothing leaves your wallet. Every spin gives 5 to 100 API calls, good for 7 days on Autonomo's own APIs that cost
   up to $0.05 a call.
-- **One ticket wins $200 in USDG.** Every spin also gives you a ticket. The wheel stops without notice, on January 31 at
+- **One ticket wins $200 in USDG.** Every spin also gives you a ticket. The wheel stops without notice, on January 3 at
   the latest, and a public random number then picks the winner. All tickets are published when it stops, so anyone can
   check the draw.
 
