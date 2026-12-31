@@ -39,7 +39,7 @@ const ABI = parseAbi([
 ]);
 const USDG = TOKENS.usdg;
 const PAGE = 1_000;
-/** Below this many passes, the page says plainly that there are few people to hide among. */
+/** From this many passes on, the page says how many there are. That more passes hide you better stands under "Good to know". */
 const SMALL_CROWD = 50;
 
 /** The whole list of passes, in order. */
@@ -419,12 +419,8 @@ export function PrivatePass({ home, apis, holderPrice, holderUsd, line }: { home
           {buying ? busy.text : ""}
         </p>
         {say("buy")}
-        {crowd !== null && (
-          <p className={`mt-5 border-t border-line pt-4 text-sm ${crowd < SMALL_CROWD ? "text-warn" : "text-muted"}`}>
-            {crowd === 0
-              ? "No pass sold yet. The first buyers have nobody to hide among."
-              : `${crowd.toLocaleString("en-US")} ${crowd === 1 ? "pass" : "passes"} sold.${crowd < SMALL_CROWD ? " That is few to hide among: someone could guess who asks." : " Your calls hide among them."}`}
-          </p>
+        {crowd !== null && crowd >= SMALL_CROWD && (
+          <p className="mt-5 border-t border-line pt-4 text-sm text-muted">{crowd.toLocaleString("en-US")} passes sold. Your calls hide among them.</p>
         )}
       </section>
 
