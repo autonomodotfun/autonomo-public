@@ -58,6 +58,7 @@ const ROADMAP: Stage[] = [
             title: "Base payments in the agent tools",
             note: "The SDK, CLI, MCP server, LangChain tools and elizaOS plugin pay in USDC on Base too, from the same wallet and budget",
           },
+          { title: "Private calls", note: "Buy a pass once, then call the official APIs with a zero-knowledge proof instead of your wallet" },
           { title: "Spending caps", note: "Per call and per day, and failed calls aren't charged" },
           { title: "llms.txt", note: "A plain-text map of Autonomo for AI agents" },
           { title: "Agent identity", note: "The official APIs are agent 26170 in the ERC-8004 registry on Robinhood Chain" },
@@ -135,7 +136,6 @@ const ROADMAP: Stage[] = [
       { title: "API reputation score", note: "Uptime, success rate and real payers, with an open formula and no paid placement" },
       { title: "Router", note: "One endpoint per need, the best provider picked automatically, fallback if one fails, payment only for valid answers. An API is left out for 30 days after a slash" },
       { title: "Verifier network", note: "Anyone stakes $AUTONOMO to check API quality" },
-      { title: "ZK private payments", note: "Private for the agent, with public proof" },
     ],
   },
 ];

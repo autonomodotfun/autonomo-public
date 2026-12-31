@@ -4,6 +4,7 @@ import { bondEnabled } from "@/lib/trust/bond";
 import { burnFactory } from "@/lib/payments/burn";
 import { holderPriceEnabled } from "@/lib/payments/holder-rules";
 import { rewardsEnabled } from "@/lib/rewards/rewards";
+import { passHome } from "@/lib/private/pass-chain";
 import { quotaEnabled } from "@/lib/quota/quota-rules";
 import { allowanceEnv } from "@/lib/mcp/allowance-rules";
 import { ALLOWANCE_PAGE } from "@/lib/mcp/hosted-info";
@@ -27,6 +28,7 @@ function columns(): { title: string; links: FooterLink[] }[] {
       links: [
         { label: "Explore", href: "/projects" },
         { label: "Playground", href: "/playground" },
+        ...(passHome() ? [{ label: "Private calls", href: "/private" }] : []),
         { label: "Proof", href: "/proof" },
         { label: "Numbers", href: "/numbers" },
         { label: "Scorecard", href: "/scorecard" },

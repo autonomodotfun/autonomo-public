@@ -31,6 +31,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${base}/docs/token`, changeFrequency: "monthly", priority: 0.6 },
     { url: `${base}/docs/self-hosted`, changeFrequency: "monthly", priority: 0.4 },
     { url: `${base}/docs/safe`, changeFrequency: "monthly", priority: 0.5 },
+    { url: `${base}/docs/private`, changeFrequency: "monthly", priority: 0.5 },
     { url: `${base}/docs/gloam`, changeFrequency: "monthly", priority: 0.5 },
     { url: `${base}/docs/borro`, changeFrequency: "monthly", priority: 0.5 },
     { url: `${base}/docs/tokyo-futuro`, changeFrequency: "monthly", priority: 0.5 },

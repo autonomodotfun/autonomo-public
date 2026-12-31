@@ -57,6 +57,7 @@ export const NAV: NavGroup[] = [
     title: "Ways to pay",
     side: "agents",
     items: [
+      { href: "/docs/private", label: "Private calls", about: "Buy a pass once, then call the official APIs without showing your wallet." },
       { href: "/docs/gloam", label: "Privately, with Gloam", about: "The payment doesn't link back to the agent's wallet." },
       { href: "/docs/borro", label: "On credit, with Borro", about: "Borrow what the wallet is short and pay in the same request." },
       { href: "/docs/qwallet", label: "Savings in a QWallet", about: "Keep savings behind two keys and pay from a small wallet." },

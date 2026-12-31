@@ -3,6 +3,18 @@
 What shipped on [autonomo.fun](https://autonomo.fun), newest first. Development happens in a private repo; this
 repo gets a copy of each release.
 
+## December 31, 2026
+
+- **Private calls.** Buy a pass once at [autonomo.fun/private](https://autonomo.fun/private), then call Autonomo's own
+  APIs without showing which wallet is asking. Each call proves that you have a pass, not which one, and the proof is
+  made on your own device.
+- **Without your IP address, if you want.** A private call can go through public relays, so your question reaches us
+  without your address. That's on by default.
+- **100 credits for 2 USDG.** Most calls take one credit, a Token Report ten. A pass is 1 USDG if you held $20 of
+  $AUTONOMO on average the day before. Half of every pass buys back and burns $AUTONOMO.
+- **A guide for it.** [autonomo.fun/docs/private](https://autonomo.fun/docs/private) has the steps, what stays hidden
+  and what doesn't, and how to call from the command line.
+
 ## December 30, 2026
 
 - **A wheel for $AUTONOMO holders.** That's what was in the gold gift. If you held 500,000 $AUTONOMO on average over the

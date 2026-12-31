@@ -18,7 +18,7 @@ import { PrivatePass, type PassApi } from "./private-pass";
 
 export function generateMetadata(): Metadata {
   if (!passHome()) return { robots: { index: false } };
-  return { title: "Private calls", description: "Call Autonomo's APIs without showing which wallet is asking.", robots: { index: false }, referrer: "no-referrer" };
+  return { title: "Private calls", description: "Call Autonomo's APIs without showing which wallet is asking.", referrer: "no-referrer" };
 }
 
 export const revalidate = 300;
