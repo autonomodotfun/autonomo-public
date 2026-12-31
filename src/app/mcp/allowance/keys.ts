@@ -225,8 +225,10 @@ export async function fundsOf(account: Hex, t: (typeof TOKENS)[TokenKey]): Promi
   return held;
 }
 
-export async function send(provider: Eip1193, from: Hex, to: Hex, data: Hex) {
+export async function send(provider: Eip1193, from: Hex, to: Hex, data: Hex, onSent?: () => void) {
   const hash = (await provider.request({ method: "eth_sendTransaction", params: [{ from, to, data, value: "0x0" }] })) as Hex;
+  // Confirmed in the wallet, not yet on the chain.
+  onSent?.();
   const receipt = await reader.waitForTransactionReceipt({ hash, timeout: 120_000 });
   if (receipt.blockNumber > landed) landed = receipt.blockNumber;
   if (receipt.status !== "success") throw new Error("The transaction failed on-chain.");
@@ -252,6 +254,10 @@ export const keyName = (keyHash: string) => `…${keyHash.slice(-4)}`;
 export function walletError(e: unknown) {
   // 5000: the same refusal, from a wallet connected through WalletConnect. Its errors aren't always an Error.
   const { code, message } = (e ?? {}) as { code?: number; message?: unknown };
+  // The site isn't connected to that address in the wallet. The wallets' own text doesn't say what to do about it.
+  if (code === 4100 || (typeof message === "string" && /has not been authorized by the user/i.test(message))) {
+    return "Your wallet hasn't let this page use that address. Disconnect this site in your wallet, then try again and choose the address.";
+  }
   return code === 4001 || code === 5000 ? "Rejected in your wallet." : typeof message === "string" && message ? message : "That didn't work.";
 }
 

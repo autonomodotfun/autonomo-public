@@ -90,6 +90,8 @@ test("a refusal, and a phone wallet connected without the network, are said plai
   assert.equal(walletError({ code: 5000, message: "User rejected." }), "Rejected in your wallet.");
   assert.equal(walletError({ code: -32000, message: "insufficient funds" }), "insufficient funds");
   assert.equal(walletError(new Error("x")), "x");
+  const raw = "The requested account and/or method has not been authorized by the user.";
+  for (const e of [{ code: 4100, message: raw }, { code: 4100 }, new Error(raw)]) assert.match(walletError(e), /^Your wallet hasn't let this page use that address\. Disconnect this site/);
   for (const e of [null, undefined, {}, "text", { message: 5 }]) assert.equal(walletError(e), "That didn't work.");
 });
 

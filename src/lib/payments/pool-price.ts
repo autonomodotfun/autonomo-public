@@ -49,6 +49,22 @@ async function swapsBetween(from: bigint, to: bigint): Promise<SwapLog[]> {
   }
 }
 
+/**
+ * The last item before a block, or undefined when there is none back to `first`. `read` gives the items of a range of
+ * blocks, both ends included, oldest first. It looks just before the block and then further back in growing steps, so it
+ * reads a few items instead of everything since `first`.
+ */
+export async function lastBefore<T>(block: bigint, first: bigint, read: (from: bigint, to: bigint) => Promise<T[]>): Promise<T | undefined> {
+  let to = block - 1n;
+  for (let step = 50_000n; to >= first; step *= 4n) {
+    const from = to - step + 1n > first ? to - step + 1n : first;
+    const last = (await read(from, to)).at(-1);
+    if (last) return last;
+    to = from - 1n;
+  }
+  return undefined;
+}
+
 /** The block closest to a unix time, estimated from block spacing and corrected against the chain. */
 export async function blockAt(time: number) {
   const latest = await client.getBlock();
@@ -72,10 +88,8 @@ export async function averagePriceEth(start: number, end: number) {
   const [first, to] = await Promise.all([blockAt(start), blockAt(end)]);
   if (to <= POOL_BLOCK) throw new Error("the pool didn't exist yet");
   const from = first > POOL_BLOCK ? first : POOL_BLOCK;
-  const swaps = await swapsBetween(from, to);
-
   // The price going into the window is the last swap before it.
-  const opening = from > POOL_BLOCK ? (await swapsBetween(POOL_BLOCK, from - 1n)).at(-1) : undefined;
+  const [swaps, opening] = await Promise.all([swapsBetween(from, to), lastBefore(from, POOL_BLOCK, swapsBetween)]);
 
   const points = opening ? [{ ...opening, blockNumber: toHex(from) }, ...swaps] : swaps;
   if (!points.length) throw new Error("no swaps to price $AUTONOMO from");

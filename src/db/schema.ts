@@ -953,3 +953,6 @@ export const callFeedback = pgTable(
   ],
 );
 
+
+// Private calls: their tables are in a file of their own.
+export { passSpends, passUsage } from "@/db/pass-schema";
