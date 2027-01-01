@@ -52,6 +52,9 @@ repo gets a copy of each release.
   pick an API, paste a token or wallet address, and read the answer there. No code needed.
 - **The wheel's calls work on all of our own APIs.** Token Report and Insider Check are in now: the limit of $0.05 a call
   is gone, also for calls already won. One answer takes one call, whatever the API costs.
+- **Each won call you use adds a ticket.** On the wheel, a spin gives one ticket for the $200 draw. From today, every call
+  you won there and use while the wheel is open gives one more. A call that fails adds none, and paid calls don't count:
+  a ticket can't be bought.
 
 ## December 30, 2026
 
