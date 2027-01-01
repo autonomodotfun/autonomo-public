@@ -78,6 +78,19 @@ export function officialPathAllowed(g: { slug: string; upstreamUrl: string }, pa
   return host !== TOOLS_HOST;
 }
 
+/** Only answer with a query, which a form with one field can't give. Sell Check and Trade Check also ask for the caller's
+ * own wallet, which must not be asked for on the page for private calls. */
+const NEEDS_QUERY = new Set(["sell-check", "trade-check", "token-compare", "tx-preview", "endpoint-health", "website-check", "page-reader", "tokyo-futuro-job-finder", "public-data", "safe-swap"]);
+
+/** How a form with one field asks an official API: its path, and what goes in it, null when it takes nothing. Null for an API that needs more. */
+export function oneFieldPath(slug: string): { path: string; needs: string | null } | null {
+  if (NEEDS_QUERY.has(slug)) return null;
+  // The path that takes something first (/gap/:token), and only then the one without (/gap, which needs a query).
+  const paths = OFFICIAL_PATHS[slug]?.filter((p) => p.split(":").length <= 2) ?? [];
+  const path = paths.find((p) => p.includes(":")) ?? paths[0];
+  return path ? { path, needs: /:(\w+)/.exec(path)?.[1] ?? null } : null;
+}
+
 /** The paths an official API serves, as a caller reads them: /report/<token>. */
 export function officialPathsText(slug: string) {
   return (OFFICIAL_PATHS[slug] ?? []).map((p) => p.replace(/:(\w+)/g, "<$1>")).join(", ");

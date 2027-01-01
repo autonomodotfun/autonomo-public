@@ -48,6 +48,10 @@ repo gets a copy of each release.
   $AUTONOMO on average the day before. Half of every pass buys back and burns $AUTONOMO.
 - **A guide for it.** [autonomo.fun/docs/private](https://autonomo.fun/docs/private) has the steps, what stays hidden
   and what doesn't, and how to call from the command line.
+- **Use the calls you won, right on the wheel's page.** After a spin at [autonomo.fun/wheel](https://autonomo.fun/wheel),
+  pick an API, paste a token or wallet address, and read the answer there. No code needed.
+- **The wheel's calls work on all of our own APIs.** Token Report and Insider Check are in now: the limit of $0.05 a call
+  is gone, also for calls already won. One answer takes one call, whatever the API costs.
 
 ## December 30, 2026
 

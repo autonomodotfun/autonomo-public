@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { GATEWAY_USAGE } from "@/lib/agent/playground";
 import { BAZAAR_LISTINGS } from "@/lib/gateway/bazaar";
-import { OFFICIAL_PATHS, officialPathAllowed, officialPathsText, pathMatches } from "@/lib/gateway/official-paths";
+import { OFFICIAL_PATHS, officialPathAllowed, officialPathsText, oneFieldPath, pathMatches } from "@/lib/gateway/official-paths";
 import { RETIRED_SLUGS } from "@/lib/gateway/retired";
 import { OFFICIAL_ROUTES } from "@/lib/router/router-apis";
 
@@ -25,6 +25,13 @@ test("each official API serves its own paths, and another API's path is refused"
   assert.ok(officialPathAllowed(official("safe-swap"), "/swap/quote"));
   assert.ok(officialPathAllowed(official("safe-swap"), "/swap/build/eyJ0b2tlbkluIjoiMHg1.J783oInc1moTBqEvSsC7hv_pvJjA"));
   assert.ok(officialPathAllowed(official("token-lookup"), "/price/$autonomo"));
+});
+
+test("a form with one field gets a path it can fill in, and none for an API that needs more", () => {
+  assert.deepEqual(oneFieldPath("token-report"), { path: "/report/:token", needs: "token" });
+  assert.deepEqual(oneFieldPath("stock-company"), { path: "/company/:token", needs: "token" }, "the one without a field needs a query");
+  assert.deepEqual(oneFieldPath("gas-now"), { path: "/gas", needs: null });
+  for (const slug of ["sell-check", "trade-check", "safe-swap", "token-compare", "public-data", "page-reader", "no-such-api"]) assert.equal(oneFieldPath(slug), null, slug);
 });
 
 test("a path that only looks like its own is refused: extra or missing segments, encoded or dot segments", () => {

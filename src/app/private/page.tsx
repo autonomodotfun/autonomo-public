@@ -5,7 +5,7 @@ import { reportShareOn } from "@/lib/agent/report-share";
 import { TOKEN } from "@/lib/constants";
 import { listAutonomoGateways } from "@/lib/directory/queries";
 import { isOfficial } from "@/lib/gateway/gateway";
-import { OFFICIAL_PATHS } from "@/lib/gateway/official-paths";
+import { oneFieldPath } from "@/lib/gateway/official-paths";
 import { holderMinUsd } from "@/lib/payments/holder-rules";
 import { retrySoon } from "@/lib/prerender";
 import { holderCallsOn } from "@/lib/private/holder-gateway";
@@ -27,20 +27,14 @@ export function generateMetadata(): Metadata {
 
 export const revalidate = 300;
 
-/** Need a query, which the page has no fields for. Sell Check and Trade Check ask for the caller's own wallet, which would say who is asking. */
-const NEEDS_QUERY = new Set(["sell-check", "trade-check", "token-compare", "tx-preview", "endpoint-health", "website-check", "page-reader", "tokyo-futuro-job-finder", "public-data", "safe-swap"]);
-
 /** The APIs the page can ask: those with one path that takes one thing or nothing. The others take a pass from code. */
 async function apis(): Promise<PassApi[]> {
   try {
     const all = await listAutonomoGateways();
     return all.flatMap((g) => {
       const credits = passCredits({ slug: g.slug, status: "active", priceUsd: g.priceUsd }, isOfficial(g));
-      // The path that takes something first (/gap/:token), and only then the one without (/gap, which needs a query).
-      const paths = OFFICIAL_PATHS[g.slug]?.filter((p) => p.split(":").length <= 2) ?? [];
-      const path = paths.find((p) => p.includes(":")) ?? paths[0];
-      if (!credits || !path || NEEDS_QUERY.has(g.slug)) return [];
-      return [{ slug: g.slug, name: g.name, credits, path, needs: /:(\w+)/.exec(path)?.[1] ?? null }];
+      const ask = oneFieldPath(g.slug);
+      return credits && ask ? [{ slug: g.slug, name: g.name, credits, ...ask }] : [];
     });
   } catch {
     await retrySoon();
