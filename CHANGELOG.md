@@ -16,6 +16,9 @@ repo gets a copy of each release.
   $AUTONOMO, without saying which wallet is yours. No purchase, so nothing about it is on the chain. It starts at 20
   calls a week with 250,000 $AUTONOMO and goes up to 200 with 5 million, on your average of the last seven days. The
   steps are at [autonomo.fun/private](https://autonomo.fun/private#holders).
+- **The roadmap is up to date.** [/roadmap](https://autonomo.fun/roadmap) now shows what shipped since November 21: 31
+  official APIs and five from other teams, the Router (moved up from Later), Autonomo in your AI app, agent keys, the
+  holder price and holder calls, monthly rewards, the token page and eight more partners.
 
 ## December 31, 2026
 
