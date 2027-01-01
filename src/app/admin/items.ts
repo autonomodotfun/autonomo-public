@@ -1,5 +1,5 @@
 import "server-only";
-import { asc, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, notInArray, sql } from "drizzle-orm";
 import { getDb, schema } from "@/db";
 import type { Gateway } from "@/db/schema";
 import type { Category } from "@/lib/constants";
@@ -52,13 +52,30 @@ export const apiSteps = (g: Gateway): Step[] => [...API_STEPS, ...(isOfficial(g)
 export const pricesOf = (g: Pick<Gateway, "acceptUsdg" | "acceptBase" | "priceUsd" | "autonomoAmount">) =>
   [g.acceptUsdg ? `$${Number(g.priceUsd)} USDG` : "", g.autonomoAmount ? `${g.autonomoAmount} $AUTONOMO` : "", g.acceptBase ? `$${Number(g.priceUsd)} USDC on Base` : ""].filter(Boolean);
 
-/** Everything waiting, the longest first: what was asked first is decided first. */
-export async function waitingItems(): Promise<ReviewItem[]> {
+/** What was sent in for the directory, the longest waiting first. Anyone can send one, so a flood of them may be
+ * waiting: then the newest ones come along too, and `hidden` is how many are left out between the two. */
+async function waitingSubmissions() {
   const db = await getDb();
-  const { gateways, gatewayCalls, submissions, payToRequests } = schema;
-  const [apis, subs, payouts] = await Promise.all([
+  const { submissions } = schema;
+  const waiting = eq(submissions.status, "pending");
+  const oldest = await db.select().from(submissions).where(waiting).orderBy(asc(submissions.createdAt), asc(submissions.id)).limit(LIMIT);
+  if (oldest.length < LIMIT) return { subs: oldest, hidden: 0 };
+  const rest = and(waiting, notInArray(submissions.id, oldest.map((s) => s.id)));
+  const [newest, [{ n }]] = await Promise.all([
+    db.select().from(submissions).where(rest).orderBy(desc(submissions.createdAt), desc(submissions.id)).limit(LIMIT),
+    db.select({ n: sql<number>`count(*)::int` }).from(submissions).where(rest),
+  ]);
+  return { subs: [...oldest, ...newest.reverse()], hidden: Math.max(0, n - newest.length) };
+}
+
+/** Everything waiting, the longest first: what was asked first is decided first. `hidden` is how many more
+ * submissions are waiting than are given here. */
+export async function waitingItems(): Promise<{ items: ReviewItem[]; hidden: number }> {
+  const db = await getDb();
+  const { gateways, gatewayCalls, payToRequests } = schema;
+  const [apis, { subs, hidden }, payouts] = await Promise.all([
     db.select().from(gateways).where(eq(gateways.listing, "pending")).orderBy(asc(gateways.updatedAt)).limit(LIMIT),
-    db.select().from(submissions).where(eq(submissions.status, "pending")).orderBy(asc(submissions.createdAt)).limit(LIMIT),
+    waitingSubmissions(),
     db.select().from(payToRequests).where(eq(payToRequests.status, "pending")).orderBy(asc(payToRequests.createdAt)).limit(LIMIT),
   ]);
 
@@ -150,5 +167,5 @@ export async function waitingItems(): Promise<ReviewItem[]> {
       nowPays: [...new Set(own.map(payeeOf))],
     };
   });
-  return [...apiItems, ...subItems, ...payoutItems].sort((a, b) => a.waitingSince.localeCompare(b.waitingSince));
+  return { items: [...apiItems, ...subItems, ...payoutItems].sort((a, b) => a.waitingSince.localeCompare(b.waitingSince)), hidden };
 }

@@ -20,10 +20,12 @@ const CHECKED = 30;
 // The same for the listing text the model drafts.
 const DRAFTED = 10;
 
-/** What's waiting, beside the one being looked at. Deciding one shows the next. `now` is when the page was made. */
-export function Inbox({ items, now }: { items: ReviewItem[]; now: number }) {
+/** What's waiting, beside the one being looked at. Deciding one shows the next. `items` come oldest first, and
+ * `hidden` is how many more were sent in than are in them. `now` is when the page was made. */
+export function Inbox({ items, hidden, now }: { items: ReviewItem[]; hidden: number; now: number }) {
   const { run, started, resultOf } = useChecks();
   const [kind, setKind] = useState<ReviewKind | "all">("all");
+  const [newestFirst, setNewestFirst] = useState(false);
   // Not in the address: changing that while an action is finishing has Next load the page again.
   const [chosen, setChosen] = useState<string | undefined>();
   // On a phone the list and the item take turns.
@@ -32,7 +34,8 @@ export function Inbox({ items, now }: { items: ReviewItem[]; now: number }) {
   const [ticked, setTicked] = useState<ReadonlySet<number>>(new Set());
 
   const left = items.filter((i) => !decided.has(i.key));
-  const shown = kind === "all" ? left : left.filter((i) => i.kind === kind);
+  const ofKind = kind === "all" ? left : left.filter((i) => i.kind === kind);
+  const shown = newestFirst ? [...ofKind].reverse() : ofKind;
   const current = shown.find((i) => i.key === chosen) ?? shown[0];
   const apis = left.filter((i) => i.kind === "api");
   const ready = apis.filter((i) => verdictFor(resultOf(i), i.steps) === "ready");
@@ -60,6 +63,12 @@ export function Inbox({ items, now }: { items: ReviewItem[]; now: number }) {
     setChosen(key);
     setOpen(true);
     window.scrollTo(0, 0);
+  }
+
+  /** Turns the list around. The one being looked at stays open. */
+  function order(newest: boolean) {
+    setChosen(current?.key);
+    setNewestFirst(newest);
   }
 
   /** Takes decided ones off the list at once, and moves on to the one after. */
@@ -109,7 +118,20 @@ export function Inbox({ items, now }: { items: ReviewItem[]; now: number }) {
           </div>
         )}
 
-        <Picks>
+        {left.length > 1 && (
+          <div role="group" aria-label="Order" className="flex flex-wrap gap-x-5 gap-y-2 text-base">
+            <Chip on={!newestFirst} onClick={() => order(false)}>
+              Oldest first
+            </Chip>
+            <Chip on={newestFirst} onClick={() => order(true)}>
+              Newest first
+            </Chip>
+          </div>
+        )}
+        {hidden > 0 && <Note>{hidden} more sent in {hidden === 1 ? "is" : "are"} waiting, and will show up here as you decide these.</Note>}
+
+        {/* Made again when it's turned around, so that it starts at its top. */}
+        <Picks key={newestFirst ? "newest" : "oldest"}>
           {shown.map((item) => {
             const r = resultOf(item);
             const on = item.key === current?.key;

@@ -10,5 +10,5 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
   await connection();
   const { tab, listing } = await searchParams;
   if (tab && Object.hasOwn(MOVED, tab)) redirect(`/admin/${MOVED[tab]}${listing ? `?${new URLSearchParams({ listing })}` : ""}`);
-  return <Inbox items={await waitingItems()} now={new Date().getTime()} />;
+  return <Inbox {...await waitingItems()} now={new Date().getTime()} />;
 }
