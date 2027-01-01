@@ -58,6 +58,8 @@ npx autonomo-sdk risk 0x86b57bcb9d249cf096cf8e21426c9dc9cafdec49 --dry-run   # t
 To pay, put the agent wallet's key in `AUTONOMO_WALLET_KEY`. It's never taken as a flag, so it stays out of your
 shell history.
 
+`launches 20 --min-holders 5` lists only tokens that at least 5 buyers still hold.
+
 ```bash
 npx autonomo-sdk risk 0x86b57bcb9d249cf096cf8e21426c9dc9cafdec49
 npx autonomo-sdk call "explain this transaction" 0x… --max 0.02 --daily 0.5 --json
@@ -125,6 +127,27 @@ new Autonomo({
 A call over a limit is refused before anything is signed, with the reason. Spending is kept in
 `~/.autonomo/spend.json` (shared with the Python SDK); pass `spendStore: memoryStore()` or your own store to change
 that.
+
+## Runs with nobody watching
+
+On a runner that starts fresh each time, such as GitHub Actions, the home folder is empty on every run, so the daily
+limit would start again from zero. Keep the record somewhere that is saved between runs:
+
+```bash
+npx -y autonomo-sdk@0.3 risk 0x… --json --max 0.05 --daily 1 --spend-file memory/spend.json
+```
+
+`AUTONOMO_SPEND_FILE` does the same. A call is refused before it pays when the record can't be written. If writing
+fails after a payment, you still get the answer, and the receipt has `spendRecorded: false`. The limit counts what this
+record has seen, so two runs that each keep their own copy can both spend. The wallet's balance is the hard ceiling.
+
+Without `AUTONOMO_WALLET_KEY`, the command uses the key in `AEON_X402_WALLET_PRIVATE_KEY`, the name x402 skill packs
+share on Diel Cloud (formerly Aeon).
+
+## Ref codes
+
+`--ref CODE`, `AUTONOMO_REF` or `new Autonomo({ ref: "CODE" })` sends the ref code of whoever brought the call with each
+paid one. Private calls can't carry it. How codes earn: [autonomo.fun/rewards](https://autonomo.fun/rewards).
 
 ## Holder quota
 

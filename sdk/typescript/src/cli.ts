@@ -8,7 +8,7 @@
 //   AUTONOMO_WALLET_KEY=0x… npx autonomo-sdk quota     the wallet's holder quota today, free
 //
 // The answer goes to stdout and everything else (the receipt, questions, errors) to stderr, so `autonomo … | jq`
-// works. The wallet key is only ever read from AUTONOMO_WALLET_KEY, never from a flag, so it stays out of shell
+// works. The wallet key is only ever read from the environment, never from a flag, so it stays out of shell
 // history. The SDK's per-call cap and daily budget apply to every paid call. With --private the payment is made by
 // Gloam's own server, started on this machine with its own key and limits (see gloam.ts); no wallet key is needed.
 // A wallet with a holder quota (its own, or a holder's that linked it) gets its calls to the official APIs covered,
@@ -96,6 +96,9 @@ Options
   --no-quota                Pay for every call, even one the holder quota would cover
   --quota-holder <wallet>   For an agent wallet several holders linked: whose quota to use
   --dry-run                 Show the price instead of paying
+  --min-holders <n>         With launches: only tokens that at least this many buyers still hold (Robinhood Chain)
+  --spend-file <path>       Where the day's spending is kept (default ~/.autonomo/spend.json)
+  --ref <code>              The ref code of whoever brought the call, sent with a paid one: autonomo.fun/rewards
   --yes                     Don't ask before paying
   --json                    One JSON object on stdout: { data, receipt }
   --help, --version
@@ -104,6 +107,13 @@ Wallet
   Set AUTONOMO_WALLET_KEY to the private key of a wallet made just for the agent, holding only what it may spend.
   The same wallet pays with USDG or $AUTONOMO on Robinhood Chain, or with USDC on Base; it needs no ETH on either.
   find, quote, spend and --dry-run need no wallet. wallet only reads balances and signs nothing.
+  Without AUTONOMO_WALLET_KEY, the key in AEON_X402_WALLET_PRIVATE_KEY is used: the name x402 skill packs share on
+  Diel Cloud (formerly Aeon).
+
+Unattended runs
+  The daily limit only holds if the spend record outlives the run. On a runner that starts fresh each time, keep it
+  somewhere that is saved: --spend-file or AUTONOMO_SPEND_FILE. A call is refused before paying when the record can't
+  be written. AUTONOMO_REF does what --ref does.
 
 Holder quota
   A wallet that held 1,000,000 Autonomo-token on average over the previous UTC day, or an agent wallet a holder
@@ -124,6 +134,7 @@ Exit codes
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/;
 const TX_HASH = /^0x[0-9a-fA-F]{64}$/;
 const AMOUNT = /^\d+(\.\d+)?$/;
+const REF_CODE = /^[A-Za-z0-9]{3,20}$/;
 const GLOAM_SETUP = "Gloam needs its own key and limits in ~/.gloam/agent.env: autonomo.fun/docs/sdk#pay-privately-with-gloam";
 
 class UsageError extends Error {}
@@ -253,6 +264,9 @@ export async function run(argv: string[], io: Io): Promise<number> {
         "dry-run": { type: "boolean" },
         "no-quota": { type: "boolean" },
         "quota-holder": { type: "string" },
+        "min-holders": { type: "string" },
+        "spend-file": { type: "string" },
+        ref: { type: "string" },
         yes: { type: "boolean", short: "y" },
         json: { type: "boolean" },
         help: { type: "boolean", short: "h" },
@@ -293,10 +307,18 @@ export async function run(argv: string[], io: Io): Promise<number> {
     if (quotaHolder !== undefined && !ADDRESS.test(quotaHolder)) usage("--quota-holder takes the holder's wallet address.");
     if (values.private && values["quota-holder"] !== undefined) usage("--private pays through Gloam and never uses the holder quota, so it takes no --quota-holder.");
 
-    const store = io.spendStore ?? fileStore();
+    if (values["spend-file"] !== undefined && !values["spend-file"].trim()) usage("--spend-file takes a path, e.g. --spend-file spend.json.");
+    const spendFile = values["spend-file"]?.trim() ?? (io.env.AUTONOMO_SPEND_FILE?.trim() || undefined);
+    const ref = values.ref ?? (io.env.AUTONOMO_REF?.trim() || undefined);
+    if (ref !== undefined && !REF_CODE.test(ref)) usage("--ref takes a ref code: 3 to 20 letters or digits.");
+    if (values.private && values.ref !== undefined) usage("--private pays through Gloam, which can't pass on a ref code, so it takes no --ref.");
+    const walletKey = io.env.AUTONOMO_WALLET_KEY?.trim() || io.env.AEON_X402_WALLET_PRIVATE_KEY?.trim() || undefined;
+
+    const store = io.spendStore ?? fileStore(spendFile);
     const client = (withWallet: boolean) =>
       new Autonomo({
-        privateKey: withWallet ? io.env.AUTONOMO_WALLET_KEY || undefined : undefined,
+        privateKey: withWallet ? walletKey : undefined,
+        ref,
         payWith: payWith as TokenName | "auto",
         limits,
         borro: borro ? { account: borro } : undefined,
@@ -420,6 +442,13 @@ export async function run(argv: string[], io: Io): Promise<number> {
         if (!shortcut.chain) usage(`${command}${rest.length ? "" : " on its own"} doesn't read a chain, so it takes no --chain.`);
         path += `${path.includes("?") ? "&" : "?"}chain=${chain}`;
       }
+      const minHolders = values["min-holders"];
+      if (minHolders !== undefined) {
+        if (command !== "launches") usage("--min-holders goes with launches.");
+        if (!/^[1-9]\d{0,2}$/.test(minHolders) || Number(minHolders) > 100) usage("--min-holders takes a whole number from 1 to 100.");
+        if (values.chain?.toLowerCase() === "base") usage("--min-holders works on Robinhood Chain only.");
+        path += `&min_holders=${minHolders}`;
+      }
       opts = { slug: shortcut.slug, path };
     } else {
       return usage(`Unknown command "${command}". Run autonomo --help.`);
@@ -427,11 +456,11 @@ export async function run(argv: string[], io: Io): Promise<number> {
     if (values.chain !== undefined && (command === "call" || command === "quote")) {
       usage("--chain goes with the shortcuts. With call or quote, put chain=base in --path instead.");
     }
+    if (values["min-holders"] !== undefined && (command === "call" || command === "quote")) usage("--min-holders goes with launches.");
 
     if (quoteOnly) {
       // The price is shown for the agent's wallet when its key is set, so a holder sees the holder price. Nothing is signed.
-      const key = io.env.AUTONOMO_WALLET_KEY?.trim();
-      const payer = key && /^0x[0-9a-fA-F]{64}$/.test(key) ? privateKeyToAccount(key as `0x${string}`).address : undefined;
+      const payer = walletKey && /^0x[0-9a-fA-F]{64}$/.test(walletKey) ? privateKeyToAccount(walletKey as `0x${string}`).address : undefined;
       const q = await client(false).quote(words, { ...opts, payer });
       if (json) return print(q), EXIT.ok;
       io.out(`${q.api.name} (${q.api.slug})\n  ${q.url}`);
@@ -510,6 +539,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
       if (!(await io.confirm(question))) return io.err("Not paid."), EXIT.ok;
     }
     const { data, receipt } = await autonomo.call(words, opts);
+    if (receipt.spendRecorded === false) io.err("Paid, but the spend record couldn't be written, so this call isn't counted against the daily limit.");
     if (json) return print({ data, receipt }), EXIT.ok;
     print(data);
     io.err(receiptLine(receipt));

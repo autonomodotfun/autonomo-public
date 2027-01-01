@@ -19,7 +19,7 @@
 // dollars, so they share the dollar limits (limits.perCall.usdg and limits.daily.usdg). Calls the quota covers don't
 // count against them.
 
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import {
@@ -38,7 +38,7 @@ import {
 } from "viem";
 import { privateKeyToAccount, type PrivateKeyAccount } from "viem/accounts";
 
-export const VERSION = "0.2.0";
+export const VERSION = "0.3.0";
 
 const NETWORK = "eip155:4663";
 const CHAIN_ID = 4663;
@@ -86,6 +86,8 @@ export type GloamResult = { status: string; hash?: string; body?: string; httpSt
 export type SpendStore = {
   get(day: string): Promise<Partial<Record<TokenName, bigint>>> | Partial<Record<TokenName, bigint>>;
   add(day: string, token: TokenName, amount: bigint): Promise<void> | void;
+  /** Throws when a payment couldn't be recorded here. Asked before anything is paid. */
+  ready?(): Promise<void> | void;
 };
 
 /**
@@ -156,6 +158,11 @@ export type AutonomoOptions = {
   /** Borrow from a Borro credit line when the wallet is short of USDG. `account` is the line's address. */
   borro?: { account: Hex | string; mcpUrl?: string };
   spendStore?: SpendStore;
+  /**
+   * The ref code of whoever brought this call: 3 to 20 letters or digits, registered at autonomo.fun/dashboard. Sent
+   * with a paid call as X-Autonomo-Ref, never with a private one. See autonomo.fun/rewards.
+   */
+  ref?: string;
   /**
    * Use the holder quota when the wallet has one: calls to Autonomo's official APIs that the project pays for, for a
    * wallet that held 1,000,000 Autonomo-token on average over the previous UTC day, or an agent wallet a holder linked.
@@ -229,6 +236,8 @@ export type Receipt = {
   spentToday: string;
   /** Paid at the holder price: half, because the wallet held $20 of Autonomo-token on average the day before. */
   holderPrice: boolean;
+  /** Only there, and false, when the payment settled but couldn't be written to the spend record. */
+  spendRecorded?: false;
   /** What the holder quota did, when a day pass went with the call. */
   quota?: QuotaUse;
   /**
@@ -351,6 +360,14 @@ export function fileStore(file = join(homedir(), ".autonomo", "spend.json")): Sp
       mkdirSync(dirname(file), { recursive: true });
       writeFileSync(file, JSON.stringify(cur));
     },
+    ready() {
+      try {
+        mkdirSync(dirname(file), { recursive: true });
+        accessSync(existsSync(file) ? file : dirname(file), constants.W_OK);
+      } catch {
+        throw new Error(`the spend record at ${file} can't be written, so the daily limit couldn't hold`);
+      }
+    },
   };
 }
 
@@ -420,6 +437,7 @@ export class Autonomo {
   private readonly perCall: Record<LimitName, bigint>;
   private readonly daily: Record<LimitName, bigint>;
   private readonly store: SpendStore;
+  private readonly ref: string | null;
   private readonly gloam?: { fetchPaid: GloamFetchPaid };
   private readonly borro?: { account: Hex; mcpUrl: string };
   private readonly useQuota: boolean;
@@ -459,6 +477,8 @@ export class Autonomo {
       autonomo: units("autonomo", opts.limits?.daily?.autonomo, DEFAULT_LIMITS.daily.autonomo),
     };
     this.store = opts.spendStore ?? fileStore();
+    this.ref = opts.ref?.trim().toUpperCase() || null;
+    if (this.ref && !/^[A-Z0-9]{3,20}$/.test(this.ref)) fail("bad_ref", "ref should be a ref code: 3 to 20 letters or digits.");
     this.gloam = opts.gloam;
     if (opts.borro) this.borro = { account: getAddress(opts.borro.account), mcpUrl: opts.borro.mcpUrl ?? BORRO_MCP };
     this.useQuota = opts.quota !== false;
@@ -581,7 +601,22 @@ export class Autonomo {
     const holderPrice = this.holder.get(required) === true;
     const spent = await this.store.get(day);
 
+    // Once money has moved, a spend record that can't be written must not cost the caller the answer.
+    const record = async (token: TokenName, amount: bigint) => {
+      try {
+        await this.store.add(day, token, amount);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
     const pay = async (route: Route, token: Token, amount: bigint, send: () => Promise<{ res: Response; tx: string | null; extra?: Partial<Receipt> }>) => {
+      try {
+        await this.store.ready?.();
+      } catch (e) {
+        fail("spend_record", `Not paid: ${e instanceof Error ? e.message : String(e)}.`);
+      }
       const { res, tx, extra } = await send();
       if (res.status !== 200) {
         const reason = unb64<PaymentRequired>(res.headers.get("payment-required"))?.error;
@@ -594,8 +629,8 @@ export class Autonomo {
         }
         fail("payment_refused", reason ? `Payment refused: ${reason}` : `The API answered ${res.status}${detail ? `: ${detail}` : ""}. You aren't charged unless it settled.`);
       }
-      await this.store.add(day, token.name, amount);
-      const now = await this.store.get(day);
+      const recorded = await record(token.name, amount);
+      const now = recorded ? await this.store.get(day) : { ...spent, [token.name]: (spent[token.name] ?? 0n) + amount };
       const limit = limitOf(token.name);
       const after = limit === "usdg" ? (now.usdg ?? 0n) + (now.usdc ?? 0n) : (now.autonomo ?? 0n);
       const unit = limit === "usdg" ? "USDG and USDC" : token.symbol;
@@ -622,6 +657,7 @@ export class Autonomo {
         at: new Date().toISOString(),
         spentToday: `${formatUnits(after, token.decimals)} of ${formatUnits(this.daily[limit], token.decimals)} ${unit}`,
         holderPrice: holderPrice && route !== "gloam",
+        ...(recorded ? {} : { spendRecorded: false as const }),
         ...(quota ? { quota } : {}),
         ...extra,
         ...this.rateUrlOf(res),
@@ -652,7 +688,7 @@ export class Autonomo {
       return pay("gloam", TOKENS.usdg, amount, async () => {
         const r = await gloam.fetchPaid({ url, maxAmount: Number(formatUnits(most, 6)), prefer: "gloam-cashout" });
         if (r.status === "paid_not_served") {
-          await this.store.add(day, "usdg", amount);
+          await record("usdg", amount);
           fail("paid_not_served", `Paid through Gloam, but the API didn't answer yet: ${r.message ?? ""} Retry gloam_fetch_paid with this paymentHeader, don't pay again: ${r.paymentHeader ?? "(none)"}`);
         }
         if (r.status !== "ok") fail("payment_refused", `Gloam didn't pay: ${r.message ?? r.error ?? r.code ?? r.status}`);
@@ -811,7 +847,7 @@ export class Autonomo {
     const reason = res.headers.get("x-autonomo-quota-reason");
     // A 402 with no reason: the pass itself wasn't accepted (a new day on Autonomo's clock, an agent since unlinked).
     // Forget it, so the next call asks for a new one.
-    if (!reason) await Promise.resolve(this.quotaStore.set(key, null)).catch(() => {});
+    if (!reason) await this.keepPass(key, null);
     return { required: await this.readPriceList(res, url), use: { covered: false, holder, left, reason: reason ?? "not-accepted" } };
   }
 
@@ -854,6 +890,15 @@ export class Autonomo {
     };
   }
 
+  /** Remembers a day pass. A store that can't be written only means asking again next time. */
+  private async keepPass(key: string, entry: QuotaEntry | null): Promise<void> {
+    try {
+      await this.quotaStore.set(key, entry);
+    } catch {
+      // The pass in hand still works.
+    }
+  }
+
   /** Today's day pass: remembered, or asked for (once, however many calls want it). null when the wallet has none. */
   private async dayPass(account: PrivateKeyAccount, key: string): Promise<QuotaEntry | null> {
     const saved = await Promise.resolve(this.quotaStore.get(key)).catch(() => null);
@@ -862,7 +907,7 @@ export class Autonomo {
     if (!asking) {
       asking = this.askPass(account)
         .then(async (entry) => {
-          await Promise.resolve(this.quotaStore.set(key, entry)).catch(() => {});
+          await this.keepPass(key, entry);
           return entry.pass ? entry : null;
         })
         .finally(() => this.quotaAsking.delete(key));
@@ -968,7 +1013,10 @@ export class Autonomo {
         : { x402Version: required.x402Version, payload, extensions: required.extensions, resource: required.resource, accepted: offer };
     const header = b64(JSON.stringify(envelope));
     const res = await this.fetch(url, {
-      headers: required.x402Version === 1 ? { "X-PAYMENT": header } : { "PAYMENT-SIGNATURE": header },
+      headers: {
+        ...(required.x402Version === 1 ? { "X-PAYMENT": header } : { "PAYMENT-SIGNATURE": header }),
+        ...(this.ref ? { "X-Autonomo-Ref": this.ref } : {}),
+      },
       signal: AbortSignal.timeout(60_000),
     });
     const settled = unb64<{ transaction?: string }>(res.headers.get("payment-response") ?? res.headers.get("x-payment-response"));
