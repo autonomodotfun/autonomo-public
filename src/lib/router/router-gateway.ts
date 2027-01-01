@@ -11,6 +11,7 @@ import { carriedSlashesOf } from "@/lib/trust/bond-carry";
 import { SLASH_INTERVAL_S } from "@/lib/trust/bond-rules";
 import { BURN_BPS, noteBaseBurnCall, noteBurnCall, payToFor } from "@/lib/payments/burn";
 import { checkUpstream, forward, gatewayOffers, payeeOf, recordCall, uptimeHeaders } from "@/lib/gateway/gateway";
+import { paymentTaken, takePayment } from "@/lib/payments/one-call";
 import { acceptsFor, railForAsset, USDC_BASE, x402Server } from "@/lib/payments/payments";
 import { noteRewardsCall, refHeaderOf } from "@/lib/rewards/rewards";
 import {
@@ -199,8 +200,14 @@ export async function routeDeps(): Promise<RouteDeps<Gateway>> {
     load: routableGateways,
     required: async (g, request) => (await wrapperFor(g))(unpaid(request)),
     paid: async (g, request, inner) => {
-      work.set(request, inner);
-      return (await wrapperFor(g))(request as NextRequest);
+      const release = takePayment(request.headers);
+      if (!release) return paymentTaken();
+      try {
+        work.set(request, inner);
+        return await (await wrapperFor(g))(request as NextRequest);
+      } finally {
+        release();
+      }
     },
     paysFor: async (g, accepted) => {
       const to = typeof accepted.payTo === "string" ? accepted.payTo.toLowerCase() : "";

@@ -10,6 +10,7 @@ import { forward, gatewayOffers, getGateway, isOfficial, recordCall, payeeOf } f
 import { finishGloamPayment, gloamEnabledFor, gloamOfferedFor, gloamPaymentOf, issueGloamQuote, redeemGloamPayment } from "@/lib/payments/gloam";
 import { GLOAM_USDG, GLOAM_VAULT } from "@/lib/payments/gloam-check";
 import { minuteBudget } from "@/lib/flood/flood-limits";
+import { paymentTaken, takePayment } from "@/lib/payments/one-call";
 import { acceptsFor, railForAsset, x402Server, type HolderPricing } from "@/lib/payments/payments";
 import { holderPricingFor } from "@/lib/gateway/holder-pricing";
 import { HOLDER_HEADER, PAYER_HEADER } from "@/lib/payments/holder-rules";
@@ -175,7 +176,14 @@ async function handle(request: NextRequest, ctx: { params: Promise<{ slug: strin
   // A pass the quota couldn't serve names its wallet: the 402 lists that wallet's prices, as if it had sent X-Autonomo-Payer.
   const asked = quota.kind === "refused" && !request.headers.has(PAYER_HEADER) ? withPayer(request.headers, quota.wallet) : request.headers;
   const holder = await holderPricingFor(asked, g, basePayTo);
-  let res = await paidHandler(g, payTo, basePayTo, holder.pricing)(request);
+  const release = takePayment(request.headers);
+  if (!release) return withHeaders(paymentTaken(), slug);
+  let res: NextResponse;
+  try {
+    res = await paidHandler(g, payTo, basePayTo, holder.pricing)(request);
+  } finally {
+    release();
+  }
   // The Arena credits the wallet that paid, which a private payment hides: its 402 never offers one.
   if (res.status === 402 && gloamOfferedFor(g) && !isArenaGateway(g.slug)) res = await withGloamOption(res, request, g, payTo, path);
   if (holder.asked) res.headers.set(HOLDER_HEADER, holder.pricing ? "half" : "none");

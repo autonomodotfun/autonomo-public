@@ -12,7 +12,7 @@ import { base as baseChain } from "viem/chains";
 import { privateKeyToAccount } from "viem/accounts";
 import { TOKEN } from "@/lib/constants";
 import { holderAtomic } from "@/lib/payments/holder-rules";
-import { publicFailure, settleSender } from "@/lib/payments/settle-send";
+import { CHECK_UNAVAILABLE, PAYMENT_USED, publicFailure, publicRefusal, safeText, SETTLE_UNAVAILABLE, settleSender } from "@/lib/payments/settle-send";
 
 // x402 payments for hosted gateways.
 //
@@ -132,6 +132,8 @@ export function railForAsset(asset: string | undefined, network?: string): Rail 
 
 const INSUFFICIENT_BALANCE = new Set(["invalid_exact_evm_insufficient_balance", "permit2_insufficient_balance"]);
 
+const USDG_STATE_ABI = parseAbi(["function authorizationState(address authorizer, bytes32 nonce) view returns (bool)"]);
+
 /** The longest a settle waits for its transaction's receipt. The library's own 3 minutes outlast the gateway's 90 s. */
 const RECEIPT_MS = 30_000;
 
@@ -157,17 +159,41 @@ export function localFacilitator(): FacilitatorClient {
     getCode: (args) => client.getCode(args),
   }, { confirmationTimeoutMs: RECEIPT_MS });
   const facilitator = new x402Facilitator().register(TOKEN.network, new ExactEvmFacilitator(signer));
+
+  type Payment = Parameters<FacilitatorClient["verify"]>;
+  /** Whether this payment's signature was used or cancelled before, by USDG's own record. */
+  const alreadyUsed = async ([payload, requirements]: Payment) => {
+    const { from, nonce } = (payload.payload as { authorization?: { from?: Hex; nonce?: Hex } }).authorization ?? {};
+    if (!from || !nonce || requirements.asset.toLowerCase() !== USDG.address.toLowerCase()) return false;
+    return client.readContract({ address: USDG.address, abi: USDG_STATE_ABI, functionName: "authorizationState", args: [from, nonce] });
+  };
+  const check = async (...payment: Payment) => {
+    const out = await facilitator.verify(...payment);
+    if (!out.isValid || !(await alreadyUsed(payment))) return publicRefusal(out);
+    return { isValid: false, invalidReason: PAYMENT_USED, payer: out.payer };
+  };
+  /** Our own failures leave under one short name, with the reason in the log. */
+  const named = async <T>(name: string, run: () => Promise<T>): Promise<T> => {
+    try {
+      return await run();
+    } catch (e) {
+      console.error(name, safeText(e));
+      throw new Error(name);
+    }
+  };
+
   return {
     // The balance is already read at the latest block, but a payer who just received the money (an agent that
     // borrowed the price a moment before paying) can still look short on an RPC node a block behind. So a payment
     // refused only for its balance is checked once more, 2 seconds later. Nothing is sent before settle, so this is safe.
-    verify: async (payload, requirements) => {
-      const first = await facilitator.verify(payload, requirements);
-      if (first.isValid || !INSUFFICIENT_BALANCE.has(first.invalidReason ?? "")) return first;
-      await new Promise((r) => setTimeout(r, 2000));
-      return facilitator.verify(payload, requirements);
-    },
-    settle: async (payload, requirements) => publicFailure(await facilitator.settle(payload, requirements)),
+    verify: (payload, requirements) =>
+      named(CHECK_UNAVAILABLE, async () => {
+        const first = await check(payload, requirements);
+        if (first.isValid || !INSUFFICIENT_BALANCE.has(first.invalidReason ?? "")) return first;
+        await new Promise((r) => setTimeout(r, 2000));
+        return check(payload, requirements);
+      }),
+    settle: (payload, requirements) => named(SETTLE_UNAVAILABLE, async () => publicFailure(await facilitator.settle(payload, requirements))),
     getSupported: async () => facilitator.getSupported() as Awaited<ReturnType<FacilitatorClient["getSupported"]>>,
   };
 }

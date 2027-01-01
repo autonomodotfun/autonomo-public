@@ -23,6 +23,10 @@ import type { LocalAccount } from "viem/accounts";
  * time. The payer did nothing wrong, and nothing was charged. The router doesn't pause a wallet for it.
  */
 export const SETTLE_UNAVAILABLE = "settlement_unavailable";
+/** The same for a payment that couldn't be checked, before the API is called. */
+export const CHECK_UNAVAILABLE = "verification_unavailable";
+/** A payment whose signature was used or cancelled before, in the library's own word for it. */
+export const PAYMENT_USED = "invalid_exact_evm_nonce_already_used";
 
 /** How long a payment keeps trying for a free number. */
 const TRY_FOR_MS = 15_000;
@@ -185,6 +189,16 @@ export function settleSender(client: SettleClient, account: LocalAccount) {
   };
 }
 
+/** The short code a reason starts with. */
+const codeOf = (reason: string | undefined) => /^[a-z0-9_]+(?=$|:)/.exec(reason ?? "")?.[0];
+
+/** A refused payment as the caller may see it: the short code alone, like a failed settle below. */
+export function publicRefusal<T extends { isValid: boolean; invalidReason?: string; invalidMessage?: string }>(out: T): T {
+  if (out.isValid) return out;
+  const { invalidMessage: _, ...rest } = out;
+  return { ...rest, invalidReason: codeOf(out.invalidReason) ?? "invalid_payment" } as T;
+}
+
 /**
  * A failed settle as the caller may see it: the short code alone. The library's own text can carry the RPC's address,
  * and tells our failures apart from the payer's only in words.
@@ -193,6 +207,5 @@ export function publicFailure<T extends { success: boolean; errorReason?: string
   if (out.success) return out;
   const { errorMessage, ...rest } = out;
   const ours = `${out.errorReason} ${errorMessage}`.includes(SETTLE_UNAVAILABLE);
-  const code = /^[a-z0-9_]+(?=$|:)/.exec(out.errorReason ?? "")?.[0];
-  return { ...rest, errorReason: ours ? SETTLE_UNAVAILABLE : (code ?? "settlement_failed") } as T;
+  return { ...rest, errorReason: ours ? SETTLE_UNAVAILABLE : (codeOf(out.errorReason) ?? "settlement_failed") } as T;
 }

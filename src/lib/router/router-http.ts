@@ -37,9 +37,9 @@ export type RouteDeps<G> = {
 
 const JSON_HEADERS = { "Content-Type": "application/json" };
 // Settlement failures the payer caused: the balance was moved, the signature was already used or cancelled, the
-// Permit2 approval was withdrawn, or the transfer itself reverted. Our own failures come under other names
-// (settle-send.ts: settlement_unavailable), and "nonce" alone could be our gas wallet's transaction number.
-const PAYER_FAULT = /insufficient_balance|nonce_already_used|invalid_nonce|allowance_required|transaction_failed|simulation_failed/;
+// Permit2 approval was withdrawn, or the transfer itself reverted or wasn't there. Our own failures come under other
+// names (settle-send.ts: settlement_unavailable), and "nonce" alone could be our gas wallet's transaction number.
+const PAYER_FAULT = /insufficient_balance|nonce_already_used|invalid_nonce|allowance_required|transaction_failed|simulation_failed|transfer_event_mismatch/;
 const MAX_INPUTS = 12;
 const MAX_INPUT_CHARS = 2000;
 

@@ -11,7 +11,8 @@ import { generatePrivateKey, privateKeyToAccount } from "viem/accounts";
 process.env.FACILITATOR_PRIVATE_KEY = generatePrivateKey();
 process.env.ROBINHOOD_RPC_URL = "https://rpc.example/v2/secret-key";
 const { localFacilitator, USDG } = await import("./payments");
-const { publicFailure } = await import("./settle-send");
+const { CHECK_UNAVAILABLE, PAYMENT_USED, publicFailure, publicRefusal } = await import("./settle-send");
+const { TOKEN } = await import("@/lib/constants");
 
 const abi = parseAbi([
   "function transferWithAuthorization(address from, address to, uint256 value, uint256 validAfter, uint256 validBefore, bytes32 nonce, uint8 v, bytes32 r, bytes32 s)",
@@ -39,6 +40,8 @@ class FakeNode {
   estimateError: { code: number; message: string } | null = null;
   /** Whether a transaction already on the chain is refused by its number when it comes again, instead of "already known". */
   forgets = false;
+  /** When set, every request ends like this: an HTTP error, or no answer at all. */
+  fails: 429 | 500 | "no answer" | null = null;
   private counted: { at: number; count: number }[] = [];
 
   private mine(raw: Hex, from: Hex) {
@@ -107,6 +110,8 @@ class FakeNode {
   }
 
   fetch = async (_url: unknown, init?: RequestInit) => {
+    if (this.fails === "no answer") throw new TypeError("fetch failed");
+    if (this.fails) return new Response("no", { status: this.fails });
     const wait = (this.o.delayMs ?? 0) * (0.7 + Math.random() * 0.6);
     if (wait) await new Promise((r) => setTimeout(r, wait / 2));
     const body = JSON.parse(String(init?.body)) as Rpc | Rpc[];
@@ -246,4 +251,56 @@ test("a failure leaves as its short code: the library's text, with whatever it c
   assert.equal(failure("settlement_pending", "Timed out while waiting").errorReason, "settlement_pending");
   const fine = { success: true, transaction: "0x1" };
   assert.equal(publicFailure(fine), fine);
+});
+
+/** A payment in the token through Permit2, with a signature nobody made. */
+function permit2Payment() {
+  const from = privateKeyToAccount(generatePrivateKey()).address;
+  const requirements = { scheme: "exact", network: "eip155:4663", asset: TOKEN.address, amount: "5", payTo, maxTimeoutSeconds: 300, extra: { assetTransferMethod: "permit2" } };
+  const permit2Authorization = {
+    from, permitted: { token: TOKEN.address, amount: "5" }, spender: "0x402085c248EeA27D92E8b30b2C58ed07f9E20001", nonce: String(++n),
+    deadline: String(Math.floor(Date.now() / 1000) + 300), witness: { to: payTo, validAfter: "0" },
+  };
+  return [{ x402Version: 2, accepted: requirements, payload: { signature: `0x${"11".repeat(64)}1b`, permit2Authorization } }, requirements] as never as Parameters<ReturnType<typeof localFacilitator>["verify"]>;
+}
+
+test("a payment that can't be checked leaves one short reason, and no RPC address anywhere", async () => {
+  for (const fails of [429, 500, "no answer"] as const) {
+    for (const made of [permit2Payment(), await payment()]) {
+      for (const step of ["verify", "settle"] as const) {
+        const w = world();
+        w.node.fails = fails;
+        const out = await w.servers[0][step](...made).then(JSON.stringify, (e: Error) => e.message);
+        assert.doesNotMatch(out + logged.join(), /rpc\.example|secret-key/, `${step}, ${fails}`);
+        assert.match(out, /^(verification|settlement)_unavailable$|"(invalidReason|errorReason)":"[a-z0-9_]+"/);
+      }
+    }
+  }
+});
+
+test("a payment is good once: after it settled it is refused when it's checked, before any API is called", async () => {
+  const w = world();
+  const [p, r] = await payment();
+  assert.equal((await w.servers[0].verify(p, r)).isValid, true);
+  assert.equal((await w.servers[0].settle(p, r)).success, true);
+  const again = await w.servers[0].verify(p, r);
+  assert.deepEqual([again.isValid, again.invalidReason], [false, PAYMENT_USED]);
+  assert.equal(w.node.taken.size, 1);
+  assert.equal((await w.servers[0].verify(...(await payment()))).isValid, true, "the next payment is fine");
+});
+
+test("when the chain can't say whether a payment was used, it isn't taken", async () => {
+  const w = world();
+  const made = await payment();
+  const answers = w.node.fetch;
+  // Only this one question fails: 0xe94a0102 is authorizationState(address,bytes32).
+  globalThis.fetch = (async (u: unknown, i?: RequestInit) => (String(i?.body).includes("0xe94a0102") ? new Response("no", { status: 500 }) : answers(u, i))) as typeof fetch;
+  await assert.rejects(w.servers[0].verify(...made), { message: CHECK_UNAVAILABLE });
+});
+
+test("a refused payment leaves as its short code", () => {
+  const out = publicRefusal({ isValid: false, invalidReason: "permit2_simulation_failed: URL: https://rpc.example/v2/secret-key", invalidMessage: "https://rpc.example/v2/secret-key" });
+  assert.deepEqual(out, { isValid: false, invalidReason: "permit2_simulation_failed" });
+  assert.equal(publicRefusal({ isValid: false, invalidReason: "HTTP request failed" }).invalidReason, "invalid_payment");
+  assert.deepEqual(publicRefusal({ isValid: true }), { isValid: true });
 });
