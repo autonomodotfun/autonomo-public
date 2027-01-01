@@ -1,3 +1,4 @@
 node_modules/
 circuit/target/
 index.mjs
+pass/

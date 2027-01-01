@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { PageHead } from "@/components/page-head";
+import { reportShareOn } from "@/lib/agent/report-share";
 import { TOKEN } from "@/lib/constants";
 import { listAutonomoGateways } from "@/lib/directory/queries";
 import { isOfficial } from "@/lib/gateway/gateway";
@@ -12,6 +13,7 @@ import { holderPassOn, passHome, passLine } from "@/lib/private/pass-chain";
 import { passCredits } from "@/lib/private/pass-gateway";
 import { PASS_CREDITS } from "@/lib/private/pass-rules";
 import { HolderCalls } from "./holder-calls";
+import { PassInAi } from "./pass-in-ai";
 import { PrivatePass, type PassApi } from "./private-pass";
 
 // Private calls (src/lib/private): buy a pass, then ask the official APIs without showing which wallet asks. The page
@@ -87,7 +89,9 @@ export default async function PrivatePage() {
         )}
       </PageHead>
 
-      <PrivatePass home={home} apis={await apis()} holderPrice={holderPassOn()} holderUsd={holderMinUsd()} line={line} />
+      <PrivatePass home={home} apis={await apis()} holderPrice={holderPassOn()} holderUsd={holderMinUsd()} line={line} share={reportShareOn()} />
+
+      <PassInAi />
 
       {holders && <HolderCalls />}
 
@@ -132,7 +136,13 @@ export default async function PrivatePage() {
               so a call made while few people are here can be guessed.
             </li>
             <li>The relays are run by other people. Autonomo and a relay together could link your address to your question.</li>
-            <li>To never connect to this site, use the command line client. It needs the line&apos;s key and relays, just below.</li>
+            <li>
+              To never connect to this site, ask with the{" "}
+              <a href="#ai" className="text-ink underline underline-offset-4">
+                program on your computer
+              </a>
+              . Making a public link to a report does connect to it.
+            </li>
           </>
         ) : (
           <li>

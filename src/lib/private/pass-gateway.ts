@@ -7,6 +7,7 @@ import { officialPathAllowed, officialPathsText } from "@/lib/gateway/official-p
 import { dayName, dayOf } from "@/lib/payments/holder-rules";
 import { creditsFor, MAX_BODY_BYTES, readCallBody, type PassHome, type PrivateQuestion } from "@/lib/private/pass-rules";
 import { countCall, holdCredits, releaseCredits, spendCredits } from "@/lib/private/pass-store";
+import { withTicket } from "@/lib/private/pass-ticket";
 import { verifyCredit } from "@/lib/private/pass-verify";
 
 // A private call, paid with a pass's credits (src/app/api/private/call/route.ts).
@@ -26,6 +27,8 @@ export type PrivateDeps = {
   /** Calls the API, as the gateway does for a paid call. */
   forward: (g: Gateway, request: Request, path: string) => Promise<Response>;
   rootAt: (count: number) => Promise<bigint | null>;
+  /** The ticket for a Token Report's public page (pass-ticket.ts), or null when it gets none. Left out while sharing is off. */
+  ticket?: (answer: string) => string | null;
   now?: () => number;
 };
 
@@ -142,7 +145,28 @@ export async function privateCall(request: Request, deps: PrivateDeps): Promise<
     }
   }
 
-  return answerHeld(deps, g, question, { nullifiers: call.proofs.map((p) => p.nullifier), cost, usage: g.slug }, (taken) => call.proofs.filter((p) => taken.has(p.nullifier)).map((p) => p.credit));
+  const answer = await answerHeld(deps, g, question, { nullifiers: call.proofs.map((p) => p.nullifier), cost, usage: g.slug }, (taken) => call.proofs.filter((p) => taken.has(p.nullifier)).map((p) => p.credit));
+  return deps.ticket && g.slug === "token-report" && answer.status < 400 ? ticketed(answer, deps.ticket) : answer;
+}
+
+/** The report with its ticket. It is paid for by now, so whatever goes wrong here, it goes out as it came. */
+async function ticketed(answer: Response, ticketOf: (answer: string) => string | null) {
+  let text: string;
+  try {
+    text = await answer.text();
+  } catch (e) {
+    // The API broke off in the middle of its answer.
+    note("a report broke off", e);
+    return Response.json({ error: "api_failed", message: "The report broke off on its way. Its credits are used." }, { status: 502, headers: { ...HEADERS, [CREDITS_HEADER]: "spent" } });
+  }
+  let out = text;
+  try {
+    const ticket = ticketOf(text);
+    if (ticket) out = withTicket(text, ticket);
+  } catch (e) {
+    note("no ticket for a report", e);
+  }
+  return new Response(out, { status: answer.status, headers: answer.headers });
 }
 
 /** Holds a question's credits, asks the API, and spends them or gives them back. `used` says which were already gone, in

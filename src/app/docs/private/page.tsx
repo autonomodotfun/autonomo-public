@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { PageLink } from "@/components/page-link";
 import { TOKEN } from "@/lib/constants";
 import { holderMinUsd } from "@/lib/payments/holder-rules";
 import { passHome, passLine } from "@/lib/private/pass-chain";
@@ -84,13 +85,34 @@ export default function PrivateGuidePage() {
             ["Which wallet is asking", "Hidden from everyone, Autonomo included."],
             ["That your wallet bought a pass", "Visible. The purchase is on the chain."],
             ["Which API you call and what you ask", "Autonomo sees it, because it has to answer. The relays don't."],
-            ["Your IP address", "The relays see it. Autonomo's host sees it when you open the page, but not next to your question. If you turn the relays off, it arrives with your question."],
+            ["Your IP address", "The relays see it. Autonomo's host sees it when you open the page, but not next to your question. If you turn the relays off, it arrives with your question. Making a public link to a report goes straight to the site."],
             ["When you call", "Autonomo and the relays see it."],
           ]}
         />
         <p>
           You hide among everyone who bought a pass: the more passes are sold, the better it hides you. Asking about your own wallet says who you are. The
           relays are run by other people, and Autonomo and a relay together could link your address to your question.
+        </p>
+      </Section>
+
+      <Section title="In your AI app">
+        <p>
+          The same pass works in Claude Code, Codex, Cursor and other apps that run local MCP servers. A small open-source program on your own computer keeps
+          the pass, makes the proofs and sends your question through the relays. The line to add it is at{" "}
+          <Link href="/private#ai">Private calls</Link>.
+        </p>
+        <p>
+          It doesn&apos;t work through <PageLink href="/connect">Connect</PageLink>, on purpose. Connect runs on our server, so your pass would have to be there, and we
+          could tell whose questions are whose. For the same reason it can&apos;t work in the Claude or ChatGPT phone apps, which only reach servers. On a phone, ask
+          on the page.
+        </p>
+      </Section>
+
+      <Section title="Share a Token Report">
+        <p>
+          After a private Token Report you can make a public page with its short result. The page doesn&apos;t say who made it. Making it connects to this site
+          without the relays, so the site sees the IP address that wants a link to that report. If you would rather not, press <b>Copy as text</b>: that stays
+          on your device.
         </p>
       </Section>
 

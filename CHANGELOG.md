@@ -25,6 +25,14 @@ repo gets a copy of each release.
   $AUTONOMO, without saying which wallet is yours. No purchase, so nothing about it is on the chain. It starts at 20
   calls a week with 250,000 $AUTONOMO and goes up to 200 with 5 million, on your average of the last seven days. The
   steps are at [autonomo.fun/private](https://autonomo.fun/private#holders).
+- **Private answers you can read.** An answer at [autonomo.fun/private](https://autonomo.fun/private) now shows the
+  result, the warnings and the main numbers first, and fits a phone without scrolling sideways. Everything else is in
+  folds, with the raw answer last. An address pasted where a transaction hash belongs is caught before anything is sent.
+- **Share a private Token Report.** You can make a public link to one. The page doesn't say who made it, and nothing is
+  public until you press the button. Any answer can also be copied as text, which stays on your device.
+- **Your pass in your AI app.** The program for local mode also takes a pass: Claude Code, Codex, Cursor and other apps
+  that run local MCP servers can then ask with its credits, through the relays. It runs on your computer, so your pass
+  never reaches our server.
 - **The roadmap is up to date.** [/roadmap](https://autonomo.fun/roadmap) now shows what shipped since November 21: 31
   official APIs and five from other teams, the Router (moved up from Later), Autonomo in your AI app, agent keys, the
   holder price and holder calls, monthly rewards, the token page and eight more partners.

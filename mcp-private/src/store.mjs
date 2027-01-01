@@ -2,17 +2,31 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmdirSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-// What is kept between runs: which of the week's calls were used, and the day's list. One small file per wallet, named by
-// a hash, readable by this user only. The key and the questions are never written.
+// What is kept between runs: which of the week's calls were used and the day's list, or which of a pass's credits were.
+// One small file per wallet or pass, named by a hash, readable by this user only. The key, the pass and the questions are
+// never written.
 //
 // Losing it costs nothing but time: calls already spent are refused, and others are taken.
 
 /** A lock whose owner hasn't touched it for this long belongs to a program that died. */
 const STALE_MS = 30_000;
 
-export function holderStore(dir, wallet) {
+const numbers = (v) => Array.isArray(v) && v.every((n) => Number.isInteger(n) && n >= 0);
+
+export const holderStore = (dir, wallet) =>
+  fileStore(dir, `autonomo-private:${wallet}`, (raw) =>
+    Number.isInteger(raw?.week) && numbers(raw.used) && numbers(raw.shown)
+      ? { week: raw.week, used: raw.used, shown: raw.shown, list: raw.list && Number.isInteger(raw.list.day) && Array.isArray(raw.list.holders) && Array.isArray(raw.list.apis) ? raw.list : null }
+      : null,
+  );
+
+/** `secret`: the pass's own text. Only a hash of it names the file, and it can't be worked back. */
+export const passStore = (dir, secret) => fileStore(dir, `autonomo-private-pass:${secret}`, (raw) => (numbers(raw?.used) && numbers(raw.shown) ? { used: raw.used, shown: raw.shown } : null));
+
+/** `check`: what a file holds, or null when it is damaged. */
+function fileStore(dir, name, check) {
   mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const file = join(dir, `${createHash("sha256").update(`autonomo-private:${wallet}`).digest("hex").slice(0, 16)}.json`);
+  const file = join(dir, `${createHash("sha256").update(name).digest("hex").slice(0, 16)}.json`);
   const lock = `${file}.lock`;
   let queue = Promise.resolve();
 
@@ -58,15 +72,11 @@ export function holderStore(dir, wallet) {
       return mine;
     },
     read() {
-      let raw;
       try {
-        raw = JSON.parse(readFileSync(file, "utf8"));
+        return check(JSON.parse(readFileSync(file, "utf8")));
       } catch {
         return null;
       }
-      const numbers = (v) => Array.isArray(v) && v.every((n) => Number.isInteger(n) && n >= 0);
-      if (!Number.isInteger(raw?.week) || !numbers(raw.used) || !numbers(raw.shown)) return null;
-      return { week: raw.week, used: raw.used, shown: raw.shown, list: raw.list && Number.isInteger(raw.list.day) && Array.isArray(raw.list.holders) && Array.isArray(raw.list.apis) ? raw.list : null };
     },
     write(state) {
       // Whole or not at all: a file cut short would forget which calls were used.

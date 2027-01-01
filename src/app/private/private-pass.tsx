@@ -4,7 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import { encodeFunctionData, erc20Abi, parseAbi, type Hex } from "viem";
 import { reader, send, show, TOKENS, walletError, type Eip1193 } from "@/app/mcp/allowance/keys";
 import { Spinner } from "@/app/admin/spinner";
-import { JsonView } from "@/components/json-view";
+import { ShareReport } from "@/app/playground/share-report";
+import { AnswerView } from "@/components/answer-view";
+import { inputError } from "@/lib/answers/readable";
 import { TOKEN } from "@/lib/constants";
 import { onRobinhood } from "@/lib/wallet-chain";
 import { askHolder } from "@/lib/private/holder-ask";
@@ -13,6 +15,7 @@ import type { Line } from "@/lib/private/line-rules";
 import { askPrivately, creditsLeft, type AskResult } from "@/lib/private/pass-ask";
 import { commitmentOf, newSecret, packProof, readSecret, secretText, type Prove } from "@/lib/private/pass-client";
 import { PASS_CREDITS, type PassHome } from "@/lib/private/pass-rules";
+import { splitTicket } from "@/lib/private/pass-ticket";
 import { loadPass, savePass, type SavedPass } from "./pass-storage";
 
 // Buying a pass and making private calls. The order matters:
@@ -85,6 +88,12 @@ const prove: Prove = (input) =>
     w.postMessage({ id, input });
   });
 
+/** What a refused call says went wrong, in the API's own words. */
+const refusal = (body: unknown) => {
+  const { message } = (body ?? {}) as { message?: unknown };
+  return typeof message === "string" && message ? message.slice(0, 500) : "It gave no reason. Try again in a moment.";
+};
+
 const NEEDS: Record<string, string> = { token: "Token address", wallet: "Wallet address", address: "Address", hash: "Transaction hash" };
 const field = "field h-11 w-full bg-bg font-mono text-base";
 const quiet = "h-11 cursor-pointer rounded-md border border-line px-5 text-sm text-ink hover:border-faint disabled:cursor-not-allowed disabled:opacity-60";
@@ -92,7 +101,7 @@ const loud = "btn-brand h-11 cursor-pointer px-5 text-xs disabled:cursor-not-all
 
 type Sale = { price: bigint; holderPrice: bigint; stopped: boolean };
 
-export function PrivatePass({ home, apis, holderPrice, holderUsd, line }: { home: PassHome; apis: PassApi[]; holderPrice: boolean; holderUsd: number; line: Line | null }) {
+export function PrivatePass({ home, apis, holderPrice, holderUsd, line, share }: { home: PassHome; apis: PassApi[]; holderPrice: boolean; holderUsd: number; line: Line | null; /** Whether a Token Report can get a public page. */ share: boolean }) {
   const { contract } = home;
   const [ready, setReady] = useState(false);
   const [pass, setPass] = useState<SavedPass | null>(null);
@@ -109,11 +118,13 @@ export function PrivatePass({ home, apis, holderPrice, holderUsd, line }: { home
   const [error, setError] = useState<{ at: "buy" | "ask"; text: string } | null>(null);
   const [slug, setSlug] = useState(apis[0]?.slug ?? "");
   const [value, setValue] = useState("");
-  const [answer, setAnswer] = useState<AskResult | null>(null);
+  /** The last answer, with what was asked: the fields above may hold another question by now. */
+  const [answer, setAnswer] = useState<(AskResult & { api: PassApi; input: string }) | null>(null);
   /** Whether the next call goes through the relays, and whether the last one did. */
   const [relayed, setRelayed] = useState(line !== null);
   const [wasRelayed, setWasRelayed] = useState(false);
   const answerTitle = useRef<HTMLHeadingElement>(null);
+  const askTitle = useRef<HTMLHeadingElement>(null);
 
   const api = apis.find((a) => a.slug === slug) ?? null;
   const left = pass ? creditsLeft(pass) : 0;
@@ -190,7 +201,7 @@ export function PrivatePass({ home, apis, holderPrice, holderUsd, line }: { home
     const doing = (text: string, button: string) => setBusy({ at: "buy", text, button });
     try {
       const eth = (globalThis as { ethereum?: Eip1193 }).ethereum;
-      if (!eth) throw new Error("No browser wallet found. Open this page in a browser with a wallet.");
+      if (!eth) throw new Error("No wallet found in this browser. On a phone, open autonomo.fun/private in your wallet app's own browser, press \"I have one\" and paste the pass you saved.");
       doing("Connecting your wallet…", "Connecting…");
       const [account] = (await eth.request({ method: "eth_requestAccounts" })) as Hex[];
       if (!account) throw new Error("The wallet gave no account.");
@@ -240,7 +251,9 @@ export function PrivatePass({ home, apis, holderPrice, holderUsd, line }: { home
   async function ask() {
     if (!pass || !api || busy) return;
     const input = value.trim();
-    if (api.needs && !/^[A-Za-z0-9$]{1,100}$/.test(input)) return setError({ at: "ask", text: `Enter a ${(NEEDS[api.needs] ?? api.needs).toLowerCase()}.` });
+    // A wrong address or hash costs nothing either way, but this says so at once, and nothing leaves the device.
+    const wrong = api.needs ? inputError(api.needs, input) : null;
+    if (wrong) return setError({ at: "ask", text: wrong });
     if (left < api.credits) return setError({ at: "ask", text: `This call costs ${api.credits} ${api.credits === 1 ? "credit" : "credits"} and the pass has ${left} left.` });
     setError(null);
     setAnswer(null);
@@ -284,7 +297,7 @@ export function PrivatePass({ home, apis, holderPrice, holderUsd, line }: { home
           });
         },
       });
-      setAnswer(got);
+      setAnswer({ ...got, api, input });
       setTimeout(() => answerTitle.current?.focus(), 0);
     } catch (e) {
       // A TypeError is how the browser says a request didn't get through.
@@ -299,6 +312,20 @@ export function PrivatePass({ home, apis, holderPrice, holderUsd, line }: { home
     }
   }
 
+  /** The form, filled in for a Token Report. It isn't sent: it costs more, so that stays a press of its own. */
+  function toReport(input: string) {
+    if (!report) return;
+    setSlug(report.slug);
+    setValue(input);
+    setError(null);
+    setTimeout(() => {
+      askTitle.current?.scrollIntoView({ block: "start" });
+      askTitle.current?.focus({ preventScroll: true });
+    }, 0);
+  }
+
+  const report = apis.find((a) => a.slug === "token-report") ?? null;
+  const { body, ticket } = splitTicket(answer?.body);
   const buying = busy?.at === "buy";
   const asking = busy?.at === "ask";
 
@@ -340,7 +367,7 @@ export function PrivatePass({ home, apis, holderPrice, holderUsd, line }: { home
             <p className="mt-3 text-muted">
               {sale ? (
                 <>
-                  {PASS_CREDITS} calls for {show(sale.price, 6)} USDG
+                  {PASS_CREDITS} credits for {show(sale.price, 6)} USDG
                   {holderPrice && (
                     <>
                       , or {show(sale.holderPrice, 6)} USDG if you held ${holderUsd} of {TOKEN.symbol} yesterday
@@ -425,7 +452,7 @@ export function PrivatePass({ home, apis, holderPrice, holderUsd, line }: { home
       </section>
 
       <section className={box} aria-labelledby="ask-title">
-        <h2 id="ask-title" className="heading text-xl">
+        <h2 id="ask-title" ref={askTitle} tabIndex={-1} className="heading scroll-mt-28 text-xl outline-none">
           {bought ? "Ask privately" : "2. Ask privately"}
         </h2>
         <label htmlFor="ask-api" className="mt-4 block text-sm text-ink">
@@ -449,7 +476,7 @@ export function PrivatePass({ home, apis, holderPrice, holderUsd, line }: { home
               onChange={(e) => (setValue(e.target.value), setError(null))}
               autoComplete="off"
               spellCheck={false}
-              placeholder="0x…"
+              placeholder={api.needs === "hash" ? "0x… (64 characters)" : "0x…"}
               className={`${field} mt-1.5`}
             />
           </>
@@ -488,9 +515,34 @@ export function PrivatePass({ home, apis, holderPrice, holderUsd, line }: { home
             {answer.kept ? "Your credits were kept." : `${answer.credits} ${answer.credits === 1 ? "credit" : "credits"} used.`} Autonomo saw the question and that a
             valid pass asked it, not which one.{wasRelayed ? " It came from a relay, without your IP address." : ""}
           </p>
-          <div className="mt-4 max-h-[32rem] overflow-auto">
-            <JsonView text={JSON.stringify(answer.body, null, 2)} />
-          </div>
+          {answer.status < 400 ? (
+            <>
+              <div className="mt-6">
+                <AnswerView slug={answer.api.slug} name={answer.api.name} answer={body} />
+              </div>
+              {ticket && share && (
+                <ShareReport
+                  ticket={ticket}
+                  name="this token"
+                  note={
+                    line
+                      ? "Making the link doesn't go through the relays. This site then sees your IP address asking for a link to this report. Your wallet isn't sent, but if you used it here from the same connection, the two could be linked."
+                      : "This site sees your IP address asking for a link to this report. Your wallet isn't sent, but if you used it here from the same connection, the two could be linked."
+                  }
+                />
+              )}
+              {share && !ticket && report && answer.api.slug !== report.slug && answer.api.needs === "token" && (
+                <div className="mt-6 border-t border-line pt-5">
+                  <p className="text-base text-muted">A Token Report checks more, and can be shared with a public link.</p>
+                  <button type="button" onClick={() => toReport(answer.input)} disabled={!!busy} className={`${quiet} mt-3`}>
+                    Fill in a Token Report ({report.credits} credits)
+                  </button>
+                </div>
+              )}
+            </>
+          ) : (
+            <p className="mt-4 text-base text-ink [overflow-wrap:anywhere]">{refusal(answer.body)}</p>
+          )}
         </section>
       )}
     </div>

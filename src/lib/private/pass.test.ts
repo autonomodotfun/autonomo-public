@@ -334,6 +334,34 @@ test("a dearer call takes all its credits or none", async () => {
   assert.equal(asked.length, 1);
 });
 
+test("a Token Report comes with its ticket, and nothing else does or changes", async () => {
+  const asked: string[] = [];
+  const ticket = (answer: string) => (asked.push(answer), "a.b");
+  const ten = (from: number) => Array.from({ length: 10 }, (_, i) => from + i);
+  const res = await send(await call(REPORT, ten(50)), setup({ ticket }).deps);
+  assert.deepEqual([res.status, await res.json(), res.headers.get(CREDITS_HEADER), res.headers.get("cache-control")], [200, { light: "green", share_ticket: "a.b" }, "spent", "private, no-store"]);
+  assert.deepEqual(asked, ['{"light":"green"}']);
+  // Not another API's answer, and not a refusal.
+  assert.deepEqual(await (await send(await call(), setup({ ticket }).deps)).json(), { light: "green" });
+  assert.deepEqual(await (await send(await call(REPORT, ten(60)), setup({ ticket, forward: async () => Response.json({ error: "x" }, { status: 404 }) }).deps)).json(), { error: "x" });
+  assert.equal(asked.length, 1);
+  // It is paid for: a ticket that can't be made never costs the reader the report. What broke isn't in the log.
+  const real = console.error;
+  const said: string[] = [];
+  console.error = (...x: unknown[]) => void said.push(x.map(String).join(" "));
+  try {
+    const broken = await send(await call(REPORT, ten(60)), setup({ ticket: () => { throw new Error(TOKEN); } }).deps);
+    assert.deepEqual([broken.status, await broken.json()], [200, { light: "green" }]);
+    const none = await send(await call(REPORT, ten(70)), setup({ ticket: () => null }).deps);
+    assert.deepEqual(await none.json(), { light: "green" });
+    const cut = await send(await call(REPORT, ten(80)), setup({ ticket, forward: async () => new Response(new ReadableStream({ start: (c) => c.error(new Error(TOKEN)) }), { status: 200 }) }).deps);
+    assert.deepEqual([cut.status, cut.headers.get(CREDITS_HEADER)], [502, "spent"]);
+    assert.ok(said.length === 2 && said.every((x) => !x.includes(TOKEN)), said.join("\n"));
+  } finally {
+    console.error = real;
+  }
+});
+
 test("when the API fails the credit is kept, and works again", async () => {
   const failing = setup({ forward: async () => Response.json({ error: "no such token" }, { status: 404 }) });
   const body = await call();

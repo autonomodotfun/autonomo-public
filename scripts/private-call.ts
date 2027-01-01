@@ -17,6 +17,7 @@ import { askPrivately, creditsLeft, type PassState } from "@/lib/private/pass-as
 import { openLine } from "@/lib/private/line-client";
 import { readLine } from "@/lib/private/line-rules";
 import { packProof, readSecret } from "@/lib/private/pass-client";
+import { splitTicket } from "@/lib/private/pass-ticket";
 
 const [file, api, where, cost = "1"] = process.argv.slice(2);
 const contract = process.env.PRIVATE_PASS_ADDRESS as Hex | undefined;
@@ -73,6 +74,6 @@ const got = await askPrivately({
   },
 });
 line?.close();
-console.log(JSON.stringify(got.body, null, 2));
+console.log(JSON.stringify(splitTicket(got.body).body, null, 2));
 console.error(`${got.status} · ${got.kept ? "credits kept" : `${got.credits} spent`} · ${creditsLeft(state)} left · ${list.length} passes sold · ${line ? "through the relays" : "straight to the site"}`);
 process.exit(got.status < 400 ? 0 : 1);

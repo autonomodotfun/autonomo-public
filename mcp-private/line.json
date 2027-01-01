@@ -4,5 +4,6 @@
     "wss://nos.lol",
     "wss://relay.primal.net",
     "wss://nostr.mom"
-  ]
+  ],
+  "pass": "0x78d893184eCA909297c8b238bBC3a1f51E70eBD1"
 }

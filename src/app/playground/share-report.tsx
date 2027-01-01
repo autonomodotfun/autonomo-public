@@ -9,14 +9,16 @@ type Share = { kind: "idle" } | { kind: "working" } | { kind: "done"; url: strin
 
 const button = "inline-flex min-h-11 items-center justify-center rounded-md border border-line px-4 text-base hover:border-accent hover:text-accent";
 
-export function ShareReport({ ticket, name }: { ticket: string; name: string }) {
+/** `note`: what pressing the button tells this site, for a report that was asked privately. The request then carries no
+ * cookie, which could name a wallet, and no referrer. */
+export function ShareReport({ ticket, name, note }: { ticket: string; name: string; note?: string }) {
   const [share, setShare] = useState<Share>({ kind: "idle" });
 
   async function make() {
     if (share.kind === "working") return;
     setShare({ kind: "working" });
     try {
-      const res = await fetch("/api/research/share", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ticket }) });
+      const res = await fetch("/api/research/share", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ticket }), ...(note ? { credentials: "omit" as const, referrerPolicy: "no-referrer" as const, cache: "no-store" as const } : {}) });
       const body = await res.json().catch(() => null);
       if (res.ok && typeof body?.path === "string") setShare({ kind: "done", url: new URL(body.path, window.location.origin).href, post: String(body.post ?? "") });
       else setShare({ kind: "error", message: body?.error ?? "The link couldn't be made. Try again in a moment." });
@@ -52,6 +54,7 @@ export function ShareReport({ ticket, name }: { ticket: string; name: string }) 
           <p className="mt-2 max-w-3xl text-base text-muted">
             Makes a public page for {name} with the result, the score and the main warnings. The details stay here, and nothing says who made it.
           </p>
+          {note && <p className="mt-2 max-w-3xl text-base text-accent">{note}</p>}
           <button type="button" onClick={make} disabled={share.kind === "working"} className={`${button} mt-4 disabled:opacity-60`}>
             {share.kind === "working" ? "Making the link…" : "Create a public link"}
           </button>
