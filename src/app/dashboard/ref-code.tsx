@@ -47,6 +47,10 @@ export async function RefCodePanel({ owner, draft, note }: { owner: string; draf
           </dl>
           <p className="mt-4 text-muted">Send it with every paid call, as a header:</p>
           <pre className="mt-2 overflow-x-auto rounded-md border border-line bg-surface p-3 font-mono text-xs">X-Autonomo-Ref: {mine.refCode}</pre>
+          <p className="mt-2 text-muted">
+            Or add <code>--ref {mine.refCode}</code> to a paid <code>npx autonomo-sdk</code> command. In the TypeScript SDK
+            it&apos;s the <code>ref</code> option.
+          </p>
           <ul className="mt-4 list-disc space-y-1.5 pl-5 text-muted">
             <li>
               To be paid for a month you need calls from at least {REWARDS.integratorMinPayers} different wallets that aren&apos;t

@@ -74,6 +74,8 @@ npx autonomo-sdk price --yes | jq .
 # One object with both, for an agent to read.
 npx autonomo-sdk launches 5 --json`;
 
+const SCHEDULED = `npx -y autonomo-sdk@0.3 risk ${TOKEN_EXAMPLE} --json --max 0.05 --daily 1 --spend-file memory/spend.json`;
+
 export default function CliGuidePage() {
   return (
     <Page title="Use Autonomo from your terminal">
@@ -172,11 +174,14 @@ export default function CliGuidePage() {
             ["--max <dollars>", "Most to pay for one call, in USDG or USDC. Default 0.5"],
             ["--daily <dollars>", "Most to spend per UTC day, in USDG and USDC together. Default 5"],
             ["--max-autonomo, --daily-autonomo", `The same two limits in ${TOKEN.symbol}. Defaults 5,000 and 10,000`],
+            ["--spend-file <path>", "Where the day's spending is kept. Default ~/.autonomo/spend.json"],
             ["--pay-with <token>", `usdg, autonomo, usdc or auto. Default: USDG, then ${TOKEN.symbol}, then USDC on Base`],
             ["--chain <chain>", "robinhood or base: the chain an API reads. See Pay on Base"],
             ["--private", "Pay from your private Gloam balance"],
             ["--retry-header <header>", "With --private: finish a call that was paid but not answered"],
             ["--borro <credit line>", "Borrow from this Borro line when the wallet is short of USDG"],
+            ["--min-holders <n>", `With launches: only tokens at least this many buyers still hold, on ${TOKEN.chainName}`],
+            ["--ref <code>", <>The <Link href="/rewards#ref-codes">ref code</Link> of whoever brought the call, sent with a paid one</>],
             ["--slug <api> --path <path>", "With call or quote: use this API and path, skipping the search"],
             ["--help, --version", "Every option and exit code, and the version"],
           ]}
@@ -294,6 +299,16 @@ export default function CliGuidePage() {
           wallet key. Outside a terminal it never asks a question, so nothing hangs.
         </p>
         <Code code={SCRIPT} lang="bash" />
+        <p>
+          <b>On a schedule,</b> many machines start fresh for each run, GitHub Actions for example. The spending record would
+          start empty every time, and the daily limit from zero. Keep the record in a file that&apos;s saved between runs,
+          with <code>--spend-file</code> or <code>AUTONOMO_SPEND_FILE</code>:
+        </p>
+        <Code code={SCHEDULED} lang="bash" />
+        <p>
+          A call is refused before it pays when that file can&apos;t be written. Two runs that each keep their own copy can
+          both spend up to the limit, so the wallet&apos;s balance is the hard ceiling.
+        </p>
         <p>Each way a call can end has its own exit code:</p>
         <Table
           mono

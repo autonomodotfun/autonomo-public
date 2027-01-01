@@ -5,6 +5,15 @@ repo gets a copy of each release.
 
 ## January 1, 2027
 
+- **SDK 0.3.0, for agents that run on a schedule.** A machine that starts fresh for each run used to forget what it had
+  spent that day. `--spend-file` keeps the record in a file you choose, so the daily limit holds. When the record can't
+  be written, the call is refused before it pays.
+- **Your ref code, sent by the SDK.** Add `--ref YOURCODE` to a command, or the `ref` option in TypeScript, and it goes
+  with each paid call. How codes earn is at [autonomo.fun/rewards](https://autonomo.fun/rewards).
+- **Fixed for holders.** When the SDK couldn't save its files on a computer, it could pay for a call that a holder gets
+  for free. It now uses the free call.
+- **Also in 0.3.0.** `launches --min-holders 5` lists only tokens that at least 5 buyers still hold, and the receipt has
+  a link to say whether an answer was right.
 - **Share a token check.** After a full report in the [Playground](https://autonomo.fun/playground?mode=research), you can
   make a public link to it, with a picture for X. The page shows the result, the score, the main numbers and when it was
   checked, and it stays up for 30 days.

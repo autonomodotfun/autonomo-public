@@ -309,6 +309,8 @@ export default function SdkGuidePage() {
             ["--pay-with", "usdg, autonomo, usdc (on Base) or auto"],
             ["--private", "Pay from your private Gloam balance, with no wallet key"],
             ["--dry-run", "Show the price instead of paying"],
+            ["--spend-file", "Where the day's spending is kept. See Limits below"],
+            ["--ref", "A ref code to send with a paid call"],
             ["--json", "One object on stdout: the answer and the receipt"],
           ]}
         />
@@ -361,6 +363,12 @@ export default function SdkGuidePage() {
           Today&apos;s spending is kept in <code>~/.autonomo/spend.json</code>, shared by the TypeScript and Python SDKs.
           For a server with many agents, pass your own <code>spendStore</code> (<code>spend_store</code>).
         </p>
+        <p>
+          On a machine that starts fresh for each run, such as GitHub Actions, that file is empty every time and the daily
+          limit starts again from zero. Keep it somewhere that&apos;s saved between runs:{" "}
+          <code>spendStore: fileStore(&quot;path/spend.json&quot;)</code> in TypeScript, or <code>--spend-file</code> on the
+          command line. From TypeScript version 0.3.0, a call is refused before it pays when the file can&apos;t be written.
+        </p>
       </Section>
 
       <Section title="The receipt">
@@ -374,9 +382,11 @@ export default function SdkGuidePage() {
             ["tx, explorer", "The payment transaction and its link on Blockscout, or on Basescan for Base"],
             ["borrowTxs, approveTx", "Borro borrows and the one-time Permit2 approval, when there were any"],
             ["spentToday", "Today's total against the daily budget"],
+            ["rateUrl", "A free link to say whether the answer was right, within 24 hours. Not there for every call"],
+            ["spendRecorded", "Only there, and false, when the payment couldn't be written to the spend record"],
           ]}
         />
-        <p>Python uses snake_case for the same fields: <code>pay_to</code>, <code>borrow_txs</code>, <code>approve_tx</code>, <code>spent_today</code>.</p>
+        <p>Python uses snake_case for the same fields: <code>pay_to</code>, <code>borrow_txs</code>, <code>approve_tx</code>, <code>spent_today</code>. <code>rateUrl</code> and <code>spendRecorded</code> are in TypeScript only for now, from version 0.3.0.</p>
       </Section>
 
       <Section title="Look before paying">
@@ -397,6 +407,7 @@ export default function SdkGuidePage() {
           rows={[
             ["cannot_pay", "Over a limit, or the wallet can't afford any price the API takes. Nothing was signed"],
             ["over_limit", "A private call over a limit. Nothing was paid"],
+            ["spend_record", "TypeScript: the spend record can't be written, so the daily limit couldn't hold. Nothing was paid"],
             ["no_private_option", "The API doesn't offer Gloam. Nothing was paid"],
             ["no_wallet / no_gloam", "A key or the Gloam setup is missing"],
             ["borro_refused", "Borro refused the borrow, with its reason. Nothing was paid"],

@@ -142,6 +142,8 @@ one of the codes below.
 | `--daily-autonomo <amount>` | Most to spend per UTC day in $AUTONOMO (default 10000) |
 | `--pay-with <token>` | `usdg`, `autonomo`, `usdc` or `auto` |
 | `--chain <chain>` | `robinhood` or `base`, for the shortcuts that read a chain |
+| `--min-holders <n>` | With `launches`: only tokens at least this many buyers still hold (Robinhood Chain) |
+| `--spend-file <path>` | Where the day's spending is kept, for a machine that starts fresh on each run. Use the file the user chose, and never a new one to get past a limit |
 
 Left alone, the command pays with the first token the wallet can afford: USDG, then $AUTONOMO, then USDC on Base.
 `--pay-with usdc` pays on Base. Paying in $AUTONOMO costs 20% less.

@@ -131,8 +131,9 @@ export default async function RewardsPage() {
         </li>
       </ol>
       <p className="mt-4 text-sm text-muted">
-        The header works on every gateway address today. A <code>ref</code> option in the SDK, the CLI and the MCP server
-        is next.
+        The header works on every gateway address today. From version 0.3.0, the TypeScript SDK and its command send it for
+        you: the <code>ref</code> option, <code>--ref YOURCODE</code>, or <code>AUTONOMO_REF</code>. Private calls
+        can&apos;t carry a code. The Python SDK and the MCP server are next.
       </p>
 
       <h2 id="check" className="heading mt-12 scroll-mt-6 text-2xl">
