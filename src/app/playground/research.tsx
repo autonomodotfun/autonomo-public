@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type { OrbioState } from "./orbio";
+import { ShareReport } from "./share-report";
 import { PaidTiles, WorkingWall, type Lights, type WallApi } from "./wall";
 import type { CreatorRecord, HoldersCheck, LaunchCheck, Receipt, Report, ResearchEvent, ResearchStep, Verdict, WalletCheck } from "@/lib/agent/research";
 
@@ -35,6 +36,8 @@ type Run = {
   holder: WalletCheck | null;
   summary: string | null;
   receipts: Receipt[];
+  /** What Share sends to make the report's public page. Null while sharing is off. */
+  share: string | null;
   state: "working" | "done" | "fail";
   error: string;
 };
@@ -53,6 +56,7 @@ const newRun = (token: string): Run => ({
   holder: null,
   summary: null,
   receipts: [],
+  share: null,
   state: "working",
   error: "",
 });
@@ -75,6 +79,8 @@ function applyEvent(run: Run, e: ResearchEvent): Run {
       return { ...run, summary: e.text };
     case "done":
       return { ...run, receipts: e.receipts, state: "done" };
+    case "share":
+      return { ...run, share: e.ticket };
     case "error":
       return { ...stopSteps(run), state: "fail", error: e.message };
     default:
@@ -258,6 +264,7 @@ export function ResearchReport({
           <ReportView key={run.report.token} run={run} report={run.report} live={live} sample={sample} onPaid={research.addPaid} />
         </div>
       )}
+      {run.share && <ShareReport key={run.share} ticket={run.share} name={research.name} />}
       {run.state !== "working" && (
         <div className="mt-8">
           <PaidTiles apis={apis} receipts={paid} title="Paid for this report:" />

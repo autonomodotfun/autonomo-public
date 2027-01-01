@@ -127,6 +127,9 @@ export function Playground({
     const params = new URLSearchParams(window.location.search);
     if (params.get("mode") === "research") setMode("research");
     if (params.get("sample") === "1") setSampleAsked(true);
+    // From a shared report (/r/…): its token is ready in the box, and nothing starts until the visitor says so.
+    const token = params.get("token") ?? "";
+    if (params.get("mode") === "research" && ADDRESS.test(token)) setDraft(token);
   }, []);
   const [draft, setDraft] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);

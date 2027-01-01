@@ -175,6 +175,8 @@ export type ResearchEvent =
   | { type: "wallet"; role: "creator" | "holder"; check: WalletCheck }
   | { type: "summary"; text: string }
   | { type: "done"; receipts: Receipt[] }
+  /** After "done", while sharing is on: what the page sends back if the visitor presses Share (report-share.ts). */
+  | { type: "share"; ticket: string }
   | { type: "error"; message: string; freeLeft?: number };
 
 export type WalletResult = { ok: true; check: WalletCheck; receipt: Receipt } | { ok: false; error: string; resting?: boolean };

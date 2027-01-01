@@ -4,7 +4,8 @@ import { isAddress } from "viem";
 import { researchFreeDaily, reserveOnOrbio, reserveReport, returnOrbio, returnReport, webVisitorId, type Allowance } from "@/lib/agent/agent-limits";
 import { CONNECTION_COOKIE, requestConnection } from "@/lib/agent/orbio-connect";
 import { playgroundPaymentsEnabled } from "@/lib/agent/playground-pay";
-import { orbioReportDeps, researchToken, type ResearchEvent } from "@/lib/agent/research";
+import { type LaterChecks, noLaterChecks, noteLater, shareFacts, ticketFor } from "@/lib/agent/report-share";
+import { orbioReportDeps, researchToken, type Report, type ResearchEvent } from "@/lib/agent/research";
 import { researchSampleMode, sampleDeps } from "@/lib/agent/research-sample";
 
 // Up to four payments one after another, a first-time Permit2 approval at most, and the written summary.
@@ -27,6 +28,16 @@ function tooFast(visitor: string) {
   recent.set(visitor, hits);
   if (recent.size > 5000) recent.clear();
   return hits.length > 5;
+}
+
+/** A fault here only costs the Share button: the report is finished and stays as it is. */
+function offerShare(report: Report, later: LaterChecks, send: (e: ResearchEvent) => void) {
+  try {
+    const ticket = ticketFor(shareFacts(report, Date.now(), later));
+    if (ticket) send({ type: "share", ticket });
+  } catch (e) {
+    console.error("report share ticket failed", (e as Error)?.name);
+  }
 }
 
 export async function POST(request: Request) {
@@ -66,7 +77,11 @@ export async function POST(request: Request) {
   const stream = new ReadableStream({
     async start(controller) {
       // If the visitor leaves, the report still finishes what it paid for.
+      let report: Report | null = null;
+      const later = noLaterChecks();
       const send = (e: ResearchEvent) => {
+        if (e.type === "report") report = e.report;
+        else noteLater(later, e);
         if (open) controller.enqueue(encoder.encode(JSON.stringify(e) + "\n"));
       };
       const keepAlive = setInterval(() => send({ type: "ping" }), PING_MS);
@@ -75,6 +90,8 @@ export async function POST(request: Request) {
         const outcome = sample
           ? await researchToken(token, send, sampleDeps(token))
           : await researchToken(token, send, onOrbio && connection ? orbioReportDeps(connection.at) : undefined);
+        // Nothing is public yet: this is what Share sends back, if the visitor presses it.
+        if (outcome.ok && report) offerShare(report, later, send);
         if (!sample && !outcome.ok && outcome.refund) {
           if (onOrbio) {
             await returnOrbio(subject).catch(() => {});

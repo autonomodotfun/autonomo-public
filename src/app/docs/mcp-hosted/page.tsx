@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { ALLOWANCE_AUDIT_REPORT, TOKEN } from "@/lib/constants";
+import { reportShareOn } from "@/lib/agent/report-share";
 import { feedbackEnabled } from "@/lib/feedback/feedback-rules";
 import { allowanceEnv, hasPayeeRule } from "@/lib/mcp/allowance-rules";
 import { AppButtons } from "@/app/connect/app-buttons";
@@ -222,6 +223,13 @@ export default function HostedMcpPage() {
             <p>
               The free <code>rate_answer</code> tool tells an API&apos;s owner whether the last paid answer was right, once
               per answer and within 24 hours.
+            </p>
+          )}
+          {reportShareOn() && (
+            <p>
+              After a Token Report, ask your app for a public link: the free <code>share_report</code> tool makes a page
+              with the short result, to post on X or send on Telegram. Nothing is public until you ask, the page says
+              nothing about you, and the link works for 30 days.
             </p>
           )}
           <p>

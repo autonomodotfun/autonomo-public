@@ -157,6 +157,8 @@ test("a budget closed or used up asks to connect again; a chain that can't be re
     const c = await connect();
     Object.assign(chain, over);
     assert.equal((await call(tool("allowance"), `Bearer ${c.access_token}`)).status, 200, "what happened to it can still be read");
+    // The last report the budget paid for can still be shared: that is free.
+    assert.equal((await call(tool("share_report"), `Bearer ${c.access_token}`)).status, 200);
     assert.equal((await call(PAID, `Bearer ${c.access_token}`)).status, 401);
     assert.equal((await call(tool("find_apis"), `Bearer ${c.access_token}`)).status, 401, "that connection is over");
     Object.assign(chain, { closed: false, spent: 0n });

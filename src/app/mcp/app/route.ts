@@ -7,6 +7,7 @@ import { grantOf, revoke } from "@/lib/connect/connect-store";
 import { freeCalls, isFreeGrant } from "@/lib/connect/free-calls";
 import { freeCallsOn, freeDeps } from "@/lib/connect/free-chain";
 import { connectOn } from "@/lib/connect/http";
+import { sharer } from "@/lib/agent/report-share-mcp";
 import { allowanceDeps } from "@/lib/mcp/allowance-chain";
 import { rater, withFeedback } from "@/lib/feedback/feedback-mcp";
 import { FREE_TOOLS, hostedServer, type AllowancePayer } from "@/lib/mcp/hosted";
@@ -46,8 +47,8 @@ const rpcError = (status: number, message: string, headers: Record<string, strin
 
 type Message = { id?: unknown; method?: unknown; params?: { name?: unknown; _meta?: Record<string, unknown> | null } };
 const needsUser = (m: Message) => m?.method === "tools/call" && !(typeof m.params?.name === "string" && FREE_TOOLS.has(m.params.name));
-/** A call that is charged. `allowance` only reads what is left, and `rate_answer` is free. */
-const buys = (m: Message) => needsUser(m) && m.params?.name !== "allowance" && m.params?.name !== "rate_answer";
+/** A call that is charged. `allowance` only reads what is left, `rate_answer` and `share_report` are free. */
+const buys = (m: Message) => needsUser(m) && !["allowance", "rate_answer", "share_report"].includes(m.params?.name as string);
 
 /** ChatGPT puts fields of its own on its tool calls ("openai/session", "openai/subject"…). */
 const fromChatGpt = (messages: Message[]) => messages.length === 1 && Object.keys(messages[0]?.params?._meta ?? {}).some((k) => k.startsWith("openai/"));
@@ -121,7 +122,7 @@ export async function POST(request: Request) {
       }
       allowance = free ? holderPayer({ free, budget: payer }) : payer;
     }
-    const server = hostedServer({ origin: issuer(), allowance, app: true, holders, rate: rater(key), cantPay: () => cantPay(key.id ? (key.id as Hex) : null) });
+    const server = hostedServer({ origin: issuer(), allowance, app: true, holders, rate: rater(key), cantPay: () => cantPay(key.id ? (key.id as Hex) : null), share: sharer(issuer()) });
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     await server.connect(transport);
     return withCors(await transport.handleRequest(request, { parsedBody: body }));

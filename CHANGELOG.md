@@ -5,6 +5,13 @@ repo gets a copy of each release.
 
 ## January 1, 2027
 
+- **Share a token check.** After a full report in the [Playground](https://autonomo.fun/playground?mode=research), you can
+  make a public link to it, with a picture for X. The page shows the result, the score, the main numbers and when it was
+  checked, and it stays up for 30 days.
+- **Also from your AI app.** After a Token Report through [autonomo.fun/connect](https://autonomo.fun/connect), ask for a
+  link to share. It's free, and nothing is public until you ask.
+- **A shared page never looks better than its report.** Warnings about people, like a creator or linked wallets, stay in
+  the full report: the page only says how many more warnings there are.
 - **Local mode: free private calls for holders.** A small open-source program on your own computer proves that you hold
   $AUTONOMO, without saying which wallet is yours. No purchase, so nothing about it is on the chain. It starts at 20
   calls a week with 250,000 $AUTONOMO and goes up to 200 with 5 million, on your average of the last seven days. The

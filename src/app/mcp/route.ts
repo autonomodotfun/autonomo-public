@@ -1,5 +1,6 @@
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import { rater, withFeedback } from "@/lib/feedback/feedback-mcp";
+import { sharer } from "@/lib/agent/report-share-mcp";
 import { allowanceDeps } from "@/lib/mcp/allowance-chain";
 import { allowancePayer } from "@/lib/mcp/allowance-mode";
 import { allowanceEnv, parseAgentKey } from "@/lib/mcp/allowance-rules";
@@ -64,7 +65,7 @@ async function handle(request: Request) {
   }
   try {
     const allowance = key ? withFeedback(allowancePayer({ key, origin, deps: allowanceDeps() }), key) : null;
-    const server = hostedServer({ origin, allowance, keys: keysOn ? { badKey: Boolean(authorization) && !key } : null, rate: rater(key), cantPay: key ? () => cantPay(key.id) : null });
+    const server = hostedServer({ origin, allowance, keys: keysOn ? { badKey: Boolean(authorization) && !key } : null, rate: rater(key), cantPay: key ? () => cantPay(key.id) : null, share: sharer(origin) });
     const transport = new WebStandardStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     await server.connect(transport);
     return withCors(await transport.handleRequest(request, { parsedBody: body }));
