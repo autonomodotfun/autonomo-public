@@ -17,6 +17,7 @@ import {
   type Message,
   type Shared,
 } from "@/lib/private/line-rules";
+import { HOLDER_CALL, HOLDER_LIST, readHolderCall, type HolderAsk, type HolderCall } from "@/lib/private/holder-rules";
 import { readCallBody, type CreditProof, type PrivateCallBody } from "@/lib/private/pass-rules";
 
 // Autonomo's end of the private line: opens the calls that arrive through the relays, hands them to the site, and sends
@@ -39,6 +40,16 @@ export type DeskDeps = {
   /** Whether a proof holds. Checked here first: the site slows down whoever sends it bad proofs, and everyone on the line
    * comes to it from this one address. */
   holds: (call: PrivateCallBody, proof: CreditProof, root: bigint) => boolean;
+  /** Holders' calls (holder-desk.ts), when they are on. */
+  holders?: {
+    /** The list of holders and the APIs they can call, or null while there is none. */
+    list: () => string | null;
+    /** What is wrong with a call's day or week, before its proof is looked at. */
+    late: (call: HolderCall) => DeskAnswer | null;
+    holds: (call: HolderCall) => Promise<boolean>;
+    /** Hands the question to the site, without the proof. */
+    forward: (ask: HolderAsk) => Promise<DeskAnswer>;
+  };
   now?: () => number;
 };
 
@@ -76,6 +87,8 @@ export function lineDesk(deps: DeskDeps) {
     return b.take();
   };
   const checks = minuteBudget(1_200, now);
+  /** The list goes out in a few large messages, once a day to each holder. */
+  const lists = minuteBudget(300, now);
   let kept = 0;
   let busy = 0;
   let closing = false;
@@ -120,6 +133,33 @@ export function lineDesk(deps: DeskDeps) {
     }
   }
 
+  async function answerHolder(raw: unknown, a: Call): Promise<DeskAnswer> {
+    const { holders } = deps;
+    if (!holders) return refuse(503, "off", "Free private calls for holders are off right now, or just starting. Try again in a few minutes.");
+    if ((raw as { v: unknown }).v === HOLDER_LIST) {
+      if (!lists.take()) return refuse(429, "busy", "Too many readers right now. Try again in a minute.");
+      const text = holders.list();
+      return text === null ? refuse(503, "try_again", "Today's list of holders isn't ready yet. Try again in a few minutes.") : { status: 200, credits: "kept", type: "application/json", text };
+    }
+    const read = readHolderCall(raw);
+    if (!read.ok) return refuse(400, "bad_request", read.error);
+    const { call } = read;
+    if (line.length >= MAX_WAITING) return refuse(429, "busy", "Too many private calls right now. Your calls are kept.");
+    await turn();
+    try {
+      const late = holders.late(call);
+      if (late) return late;
+      if (!checks.take()) return refuse(429, "busy", "Too many private calls right now. Your calls are kept.");
+      const holds = await holders.holds(call).catch(() => null);
+      if (holds === null) return refuse(503, "try_again", "Proofs can't be checked right now. Your calls are kept.");
+      if (!holds) return refuse(402, "bad_proof", "The proof doesn't hold for this question and this list of holders.");
+      a.paid = true;
+      return await holders.forward({ api: call.api, path: call.path, query: call.query, tags: call.tags });
+    } finally {
+      done();
+    }
+  }
+
   async function run(c: Caller, n: number, payload: string) {
     const a: Call = { parts: null, head: {}, resent: 0, paid: false };
     c.calls.set(n, a);
@@ -136,8 +176,12 @@ export function lineDesk(deps: DeskDeps) {
       } catch {
         // Refused just below.
       }
-      const body = readCallBody(raw);
-      said = body.ok ? await answerTo(body.call, a) : refuse(400, "bad_request", body.error);
+      const v = raw && typeof raw === "object" ? (raw as { v?: unknown }).v : null;
+      if (v === HOLDER_CALL || v === HOLDER_LIST) said = await answerHolder(raw, a);
+      else {
+        const body = readCallBody(raw);
+        said = body.ok ? await answerTo(body.call, a) : refuse(400, "bad_request", body.error);
+      }
     } catch {
       // The site may have got the call before the connection broke: nobody knows whether the credits were spent.
       said = { status: 502, credits: null, type: "application/json", text: JSON.stringify({ error: "lost", message: "The answer was lost between Autonomo's own servers." }) };

@@ -7,17 +7,19 @@ import { isOfficial } from "@/lib/gateway/gateway";
 import { OFFICIAL_PATHS } from "@/lib/gateway/official-paths";
 import { holderMinUsd } from "@/lib/payments/holder-rules";
 import { retrySoon } from "@/lib/prerender";
+import { holderCallsOn } from "@/lib/private/holder-gateway";
 import { holderPassOn, passHome, passLine } from "@/lib/private/pass-chain";
 import { passCredits } from "@/lib/private/pass-gateway";
 import { PASS_CREDITS } from "@/lib/private/pass-rules";
+import { HolderCalls } from "./holder-calls";
 import { PrivatePass, type PassApi } from "./private-pass";
 
 // Private calls (src/lib/private): buy a pass, then ask the official APIs without showing which wallet asks. The page
-// answers 404 until PRIVATE_PASS is on. What it says is hidden, and what isn't, is the table below: when either changes,
-// change the table.
+// answers 404 until PRIVATE_PASS or HOLDER_PRIVATE_CALLS is on, and shows the one that is. What it says is hidden, and
+// what isn't, is the table below: when either changes, change the table.
 
 export function generateMetadata(): Metadata {
-  if (!passHome()) return { robots: { index: false } };
+  if (!passHome() && !holderCallsOn()) return { robots: { index: false } };
   return { title: "Private calls", description: "Call Autonomo's APIs without showing which wallet is asking.", referrer: "no-referrer" };
 }
 
@@ -56,17 +58,40 @@ const rows = (line: boolean): [string, Seen, Seen, Seen][] => [
 
 export default async function PrivatePage() {
   const home = passHome();
-  if (!home) notFound();
+  const holders = holderCallsOn();
+  if (!home) {
+    if (!holders) notFound();
+    return (
+      <div className="mx-auto max-w-6xl px-4 sm:px-6">
+        <PageHead label="Private calls" title="Ask without showing your wallet">
+          Holders of {TOKEN.symbol} get free calls each week. Each proves they hold it, without saying who they are.
+        </PageHead>
+        <HolderCalls />
+      </div>
+    );
+  }
   const line = passLine();
   return (
     <div className="mx-auto max-w-6xl px-4 sm:px-6">
       <PageHead label="Private calls" title="Ask without showing your wallet">
-        Buy a pass once. Each call then proves you have one, without saying which.
+        {holders ? (
+          <>
+            Buy a pass once, and each call proves you have one, without saying which. Holders of {TOKEN.symbol} also get free calls with{" "}
+            <a href="#holders" className="text-ink underline underline-offset-4">
+              local mode
+            </a>
+            .
+          </>
+        ) : (
+          "Buy a pass once. Each call then proves you have one, without saying which."
+        )}
       </PageHead>
 
       <PrivatePass home={home} apis={await apis()} holderPrice={holderPassOn()} holderUsd={holderMinUsd()} line={line} />
 
-      <h2 className="heading mt-14 text-2xl">Who sees what</h2>
+      {holders && <HolderCalls />}
+
+      <h2 className="heading mt-14 text-2xl">{holders ? "Who sees what with a pass" : "Who sees what"}</h2>
       <div className="mt-4 max-w-3xl overflow-x-auto rounded-lg border border-line">
         <table className="w-full min-w-[22rem] text-left text-sm">
           <thead className="text-faint">
@@ -96,7 +121,7 @@ export default async function PrivatePage() {
         </table>
       </div>
 
-      <h2 className="heading mt-12 text-2xl">Good to know</h2>
+      <h2 className="heading mt-12 text-2xl">{holders ? "Good to know about the pass" : "Good to know"}</h2>
       <ul className="mt-4 max-w-3xl list-disc space-y-2 pl-5 text-muted">
         <li>You hide among everyone who bought a pass. The more passes sold, the better it hides you.</li>
         <li>Wait a while between buying a pass and using it. A call seconds after a purchase is easy to guess.</li>

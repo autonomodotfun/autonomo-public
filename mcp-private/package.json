@@ -1,0 +1,53 @@
+{
+  "name": "autonomo-private",
+  "version": "0.1.0",
+  "description": "Ask Autonomo's APIs from your own computer without showing which wallet is asking. Free for $AUTONOMO holders.",
+  "homepage": "https://autonomo.fun",
+  "author": "Autonomo (https://autonomo.fun)",
+  "license": "MIT",
+  "type": "module",
+  "bin": {
+    "autonomo-private": "index.mjs"
+  },
+  "files": [
+    "index.mjs",
+    "proof.mjs",
+    "setup.mjs",
+    "setup.json",
+    "circuit.json",
+    "circuit/Nargo.toml",
+    "circuit/src/main.nr",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "os": [
+    "linux",
+    "darwin"
+  ],
+  "scripts": {
+    "build": "node build.mjs",
+    "circuit": "node build.mjs circuit",
+    "setup": "node build.mjs setup",
+    "prepublishOnly": "node build.mjs publish"
+  },
+  "keywords": [
+    "mcp",
+    "autonomo",
+    "robinhood-chain",
+    "zero-knowledge",
+    "privacy",
+    "model-context-protocol"
+  ],
+  "dependencies": {
+    "@aztec/bb.js": "5.3.0",
+    "@modelcontextprotocol/sdk": "1.32.1",
+    "@noir-lang/noir_js": "1.0.0",
+    "nostr-tools": "2.27.0",
+    "poseidon-lite": "0.3.0",
+    "viem": "2.58.19",
+    "zod": "4.6.7"
+  }
+}

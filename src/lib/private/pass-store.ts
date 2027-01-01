@@ -50,3 +50,25 @@ export async function countCall(db: DB, day: string, api: string, credits: numbe
     on conflict (day, api) do update set calls = pass_usage.calls + 1, credits = pass_usage.credits + excluded.credits
   `);
 }
+
+/** The row a week's calls for all holders together are counted in, on its Monday. Not an API's name, nor "holder/…". */
+const WEEK_ROW = "holders-week";
+
+/** Takes `cost` calls off the week for all holders together, or none when fewer than that are left. In one statement, so
+ * calls that come in together can't pass the limit. */
+export async function holdWeek(db: DB, monday: string, cost: number, most: number) {
+  const got = rowsOf(
+    await db.execute(sql`
+      insert into pass_usage (day, api, calls, credits) select ${monday}::date, ${WEEK_ROW}, 1, ${cost}::int where ${cost}::int <= ${most}::int
+      on conflict (day, api) do update set calls = pass_usage.calls + 1, credits = pass_usage.credits + excluded.credits
+        where pass_usage.credits + excluded.credits <= ${most}::int
+      returning credits
+    `),
+  );
+  return got.length === 1;
+}
+
+/** Gives them back: the call wasn't answered. */
+export async function giveBackWeek(db: DB, monday: string, cost: number) {
+  await db.execute(sql`update pass_usage set calls = calls - 1, credits = credits - ${cost}::int where day = ${monday}::date and api = ${WEEK_ROW}`);
+}

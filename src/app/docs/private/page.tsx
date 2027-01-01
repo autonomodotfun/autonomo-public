@@ -3,6 +3,8 @@ import Link from "next/link";
 import { TOKEN } from "@/lib/constants";
 import { holderMinUsd } from "@/lib/payments/holder-rules";
 import { passHome, passLine } from "@/lib/private/pass-chain";
+import { holderCallsOn } from "@/lib/private/holder-gateway";
+import { HOLDER_TIERS } from "@/lib/private/holder-rules";
 import { PASS_CREDITS } from "@/lib/private/pass-rules";
 import { Code, Faq, Page, Section, Step, Table } from "../ui";
 
@@ -103,6 +105,26 @@ export default function PrivateGuidePage() {
           credits you used are kept in <code>pass.txt.used.json</code>, so use one copy of the two files at a time.
         </p>
       </Section>
+
+      {holderCallsOn() && (
+        <Section title="Local mode, free for holders">
+          <p>
+            Hold enough {TOKEN.symbol} and you don&apos;t need a pass. A small open-source program on your own computer proves that you hold it, without
+            saying which wallet is yours. There is no purchase, so nothing about it is on the chain. The steps are at{" "}
+            <Link href="/private#holders">Private calls</Link>.
+          </p>
+          <Table rows={[...HOLDER_TIERS].reverse().map((t) => [`${t.minTokens.toLocaleString("en-US")} ${TOKEN.symbol}`, `${t.calls} calls a week`])} />
+          <p>
+            What counts is your average balance at the last seven midnights, UTC. Most answers take one call, a Token Report five. Calls start again on
+            Monday, 00:00 UTC. All holders together also have a limit for the week, so they can run out sooner.
+          </p>
+          <p>
+            Autonomo sees your question, and that one of the wallets on the list is asking. Not which one. The relays see your IP address, not the question.
+            The program is in the <a href="https://github.com/autonomodotfun/autonomo-public/tree/main/mcp-private">public repo</a>. It runs on Linux and
+            macOS, and on Windows inside WSL.
+          </p>
+        </Section>
+      )}
 
       <Section title="Questions">
         <Faq

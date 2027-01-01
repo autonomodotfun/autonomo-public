@@ -1,0 +1,11 @@
+[package]
+name = "autonomo_holder"
+type = "bin"
+authors = ["Autonomo"]
+compiler_version = ">=1.0.0"
+
+[dependencies]
+bignum = { git = "https://github.com/noir-lang/noir-bignum", tag = "v0.11.0" }
+noir_bigcurve = { git = "https://github.com/noir-lang/noir_bigcurve", tag = "v0.15.0" }
+poseidon = { git = "https://github.com/noir-lang/poseidon", tag = "v0.3.0" }
+keccak256 = { git = "https://github.com/noir-lang/keccak256", tag = "v0.1.3" }

@@ -59,6 +59,8 @@ export async function openLine(
     openMs?: number;
     answerMs?: number;
     quietMs?: number;
+    /** The size every call on this line is filled up to. */
+    callBytes?: number;
   } = {},
 ): Promise<OpenLine> {
   const now = o.now ?? Date.now;
@@ -130,7 +132,7 @@ export async function openLine(
         onMessage = () => {};
         catchUp = () => {};
       };
-      const post = () => say({ is: "call", n: id }, payload, CALL_BYTES, key!);
+      const post = () => say({ is: "call", n: id }, payload, o.callBytes ?? CALL_BYTES, key!);
       const over = setTimeout(() => {
         end();
         fail(new LostAnswer("The answer didn't arrive."));

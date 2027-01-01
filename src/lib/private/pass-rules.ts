@@ -36,9 +36,9 @@ export type CreditProof = { credit: number; nullifier: string; points: string[] 
 export type PrivateCallBody = PrivateQuestion & { v: 1; count: number; proofs: CreditProof[] };
 
 /** A keccak hash cut to 248 bits, which always fits the field (as Semaphore does it). */
-const toField = (data: Hex) => BigInt(keccak256(data)) >> 8n;
-const text = (s: string) => keccak256(stringToHex(s));
-const word = (n: number | bigint) => numberToHex(n, { size: 32 });
+export const toField = (data: Hex) => BigInt(keccak256(data)) >> 8n;
+export const text = (s: string) => keccak256(stringToHex(s));
+export const word = (n: number | bigint) => numberToHex(n, { size: 32 });
 const home = (h: PassHome): Hex[] => [word(h.chainId), pad(h.contract.toLowerCase() as Hex, { size: 32 })];
 
 /** The scope of a credit: the same for every pass, so it says nothing about whose credit it is. */
@@ -77,6 +77,14 @@ function fieldText(v: unknown, below = FIELD): v is string {
 /** The base field of BN254, which a proof's coordinates are elements of. */
 const BASE_FIELD = 21888242871839275222246405745257275088696311157297823662689037894645226208583n;
 
+/** What is wrong with a question's api, path or query, or null. */
+export function questionError(b: Record<string, unknown>): string | null {
+  if (typeof b.api !== "string" || !SLUG.test(b.api)) return "api must be an API's name, like token-risk.";
+  if (typeof b.path !== "string" || !PATH.test(b.path) || b.path.split("/").some((s) => s === "." || s === "..")) return "path must be a path of the API, like /risk/0x….";
+  if (typeof b.query !== "string" || !QUERY.test(b.query)) return "query must be an encoded query string without its question mark, or empty.";
+  return null;
+}
+
 /**
  * Reads a private call's body, or says what is wrong with it. Everything is checked for its one valid form. In
  * particular a nullifier must be below the field: the same number plus the field would pass a careless proof check and
@@ -89,9 +97,8 @@ export function readCallBody(raw: unknown): { ok: true; call: PrivateCallBody } 
   const known = new Set(["v", "api", "path", "query", "count", "proofs"]);
   if (Object.keys(b).some((k) => !known.has(k))) return no("Send only v, api, path, query, count and proofs.");
   if (b.v !== 1) return no("v must be 1.");
-  if (typeof b.api !== "string" || !SLUG.test(b.api)) return no("api must be an API's name, like token-risk.");
-  if (typeof b.path !== "string" || !PATH.test(b.path) || b.path.split("/").some((s) => s === "." || s === "..")) return no("path must be a path of the API, like /risk/0x….");
-  if (typeof b.query !== "string" || !QUERY.test(b.query)) return no("query must be an encoded query string without its question mark, or empty.");
+  const wrong = questionError(b);
+  if (wrong) return no(wrong);
   if (!Number.isInteger(b.count) || (b.count as number) < 1 || (b.count as number) > 2 ** TREE_DEPTH) return no("count must be the number of passes the proofs were made with.");
   if (!Array.isArray(b.proofs) || b.proofs.length < 1 || b.proofs.length > MAX_CALL_CREDITS) return no(`proofs must hold 1 to ${MAX_CALL_CREDITS} proofs.`);
   const proofs: CreditProof[] = [];
@@ -104,7 +111,7 @@ export function readCallBody(raw: unknown): { ok: true; call: PrivateCallBody } 
   }
   if (new Set(proofs.map((p) => p.nullifier)).size !== proofs.length) return no("The same credit is in there twice.");
   if (new Set(proofs.map((p) => p.credit)).size !== proofs.length) return no("The same credit number is in there twice.");
-  return { ok: true, call: { v: 1, api: b.api, path: b.path, query: b.query, count: b.count as number, proofs } };
+  return { ok: true, call: { v: 1, api: b.api as string, path: b.path as string, query: b.query as string, count: b.count as number, proofs } };
 }
 
 // ---------- the holder price of a pass ----------

@@ -5,7 +5,7 @@ import { isArenaGateway } from "@/lib/arena/arena";
 import { minuteBudget } from "@/lib/flood/flood-limits";
 import { officialPathAllowed, officialPathsText } from "@/lib/gateway/official-paths";
 import { dayName, dayOf } from "@/lib/payments/holder-rules";
-import { creditsFor, MAX_BODY_BYTES, readCallBody, type PassHome } from "@/lib/private/pass-rules";
+import { creditsFor, MAX_BODY_BYTES, readCallBody, type PassHome, type PrivateQuestion } from "@/lib/private/pass-rules";
 import { countCall, holdCredits, releaseCredits, spendCredits } from "@/lib/private/pass-store";
 import { verifyCredit } from "@/lib/private/pass-verify";
 
@@ -41,7 +41,7 @@ export const preflight = () => new Response(null, { status: 204, headers: HEADER
 /** Says what happened to the call's credits: "spent", or "kept" when they can be used again. */
 export const CREDITS_HEADER = "X-Autonomo-Credits";
 
-function say(status: number, error: string, message: string, more: Record<string, unknown> = {}) {
+export function say(status: number, error: string, message: string, more: Record<string, unknown> = {}) {
   return Response.json({ error, message, ...more }, { status, headers: { ...HEADERS, [CREDITS_HEADER]: "kept", ...(status === 429 || status === 503 ? { "Retry-After": "5" } : {}) } });
 }
 
@@ -71,7 +71,7 @@ function badProofs(visitor: string, now: number, add = 0) {
 }
 
 /** The body as text, or null when it is larger than allowed. Stops reading at the limit. */
-async function readBody(request: Request) {
+export async function readBody(request: Request) {
   if (Number(request.headers.get("content-length") ?? 0) > MAX_BODY_BYTES) return null;
   const reader = request.body?.getReader();
   if (!reader) return "";
@@ -90,7 +90,7 @@ async function readBody(request: Request) {
   return Buffer.concat(parts).toString("utf8");
 }
 
-const note = (what: string, e: unknown) => console.error(`private call: ${what}`, e instanceof Error ? e.name : "error");
+export const note = (what: string, e: unknown) => console.error(`private call: ${what}`, e instanceof Error ? e.name : "error");
 
 export async function privateCall(request: Request, deps: PrivateDeps): Promise<Response> {
   // A cookie would say who is asking: the site's own session names a wallet. Refused, so a client that sends one learns.
@@ -142,18 +142,29 @@ export async function privateCall(request: Request, deps: PrivateDeps): Promise<
     }
   }
 
+  return answerHeld(deps, g, question, { nullifiers: call.proofs.map((p) => p.nullifier), cost, usage: g.slug }, (taken) => call.proofs.filter((p) => taken.has(p.nullifier)).map((p) => p.credit));
+}
+
+/** Holds a question's credits, asks the API, and spends them or gives them back. `used` says which were already gone, in
+ * the caller's own numbers. For holders' calls too (holder-gateway.ts). */
+export async function answerHeld(
+  deps: Pick<PrivateDeps, "db" | "forward" | "now">,
+  g: Gateway,
+  call: PrivateQuestion,
+  credits: { nullifiers: string[]; cost: number; usage: string },
+  used: (taken: Set<string>) => unknown[],
+): Promise<Response> {
   let db: DB;
   let held: Awaited<ReturnType<typeof holdCredits>>;
   try {
     db = await deps.db();
-    held = await holdCredits(db, call.proofs.map((p) => p.nullifier));
+    held = await holdCredits(db, credits.nullifiers);
   } catch (e) {
     note("credits can't be held", e);
     return say(503, "try_again", "Autonomo is briefly unavailable. Your credits are kept.");
   }
   if (!held.ok) {
-    const gone = new Set(held.taken);
-    return say(409, "credit_used", "A credit was already used. Use others.", { used: call.proofs.filter((p) => gone.has(p.nullifier)).map((p) => p.credit) });
+    return say(409, "credit_used", "A credit was already used. Use others.", { used: used(new Set(held.taken)) });
   }
 
   // The API gets the question and nothing of the caller's request.
@@ -175,7 +186,7 @@ export async function privateCall(request: Request, deps: PrivateDeps): Promise<
     note("credits not settled", e);
     await settle(db, held.hold).catch((err) => note("credits not settled twice", err));
   }
-  if (sold) await countCall(db, dayName(dayOf(now / 1000)), g.slug, cost).catch((e) => note("call not counted", e));
+  if (sold) await countCall(db, dayName(dayOf((deps.now?.() ?? Date.now()) / 1000)), credits.usage, credits.cost).catch((e) => note("call not counted", e));
 
   const headers = new Headers(HEADERS);
   headers.set("Content-Type", answer.headers.get("content-type") ?? "application/json");
