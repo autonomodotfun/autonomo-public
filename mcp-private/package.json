@@ -2,7 +2,12 @@
   "name": "autonomo-private",
   "version": "0.1.0",
   "description": "Ask Autonomo's APIs from your own computer without showing which wallet is asking. Free for $AUTONOMO holders.",
-  "homepage": "https://autonomo.fun",
+  "homepage": "https://autonomo.fun/private",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/autonomodotfun/autonomo-public.git",
+    "directory": "mcp-private"
+  },
   "author": "Autonomo (https://autonomo.fun)",
   "license": "MIT",
   "type": "module",

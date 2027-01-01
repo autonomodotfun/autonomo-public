@@ -26,7 +26,8 @@ export function holderDesk(a: {
   function write() {
     const day = Math.max(...lists.keys());
     const l = lists.get(day);
-    if (!l) return;
+    // Not without the APIs: a holder's program keeps what it gets for the whole day.
+    if (!l || !apis.length) return;
     const midnights = Array.from({ length: AVERAGE_DAYS }, (_, i) => blocks.get(day - AVERAGE_DAYS + 1 + i));
     text = JSON.stringify({ v: HOLDER_LIST, day, root: String(l.root), midnights, holders: l.enough, apis });
   }
@@ -67,6 +68,7 @@ export function holderDesk(a: {
     refresh,
     /** The APIs to tell holders about. */
     offer(list: HolderApi[]) {
+      if (!list.length) return;
       apis = list;
       if (lists.size) write();
     },

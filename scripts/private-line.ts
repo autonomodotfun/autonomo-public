@@ -172,11 +172,15 @@ async function startHolders() {
       console.log(`today's list isn't there yet: ${e instanceof Error ? e.message.split("\n")[0].slice(0, 160) : "error"}`);
     }
   };
+  let known = false;
   const offer = async () => {
     try {
       const res = await fetch(at("/api/private/holder-call"), { signal: AbortSignal.timeout(20_000), redirect: "manual" });
       if (!res.ok) return console.log(`the site has no APIs for holders (${res.status}): is HOLDER_PRIVATE_CALLS on there?`);
-      desk.offer(((await res.json()) as { apis: HolderApi[] }).apis);
+      const { apis } = (await res.json()) as { apis: HolderApi[] };
+      desk.offer(apis);
+      if (!known && apis.length) console.log(`${apis.length} APIs for holders`);
+      known ||= apis.length > 0;
     } catch {
       console.log("the site's APIs for holders can't be read");
     }
@@ -185,6 +189,8 @@ async function startHolders() {
   await day();
   setInterval(day, 60_000);
   setInterval(offer, 5 * 60_000);
+  // At first more often: until the APIs are known, holders get no list.
+  const soon = setInterval(() => (known ? clearInterval(soon) : void offer()), 30_000);
   return desk.holders;
 }
 let holders: DeskDeps["holders"];

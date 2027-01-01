@@ -3,6 +3,13 @@
 What shipped on [autonomo.fun](https://autonomo.fun), newest first. Development happens in a private repo; this
 repo gets a copy of each release.
 
+## January 1, 2027
+
+- **Local mode: free private calls for holders.** A small open-source program on your own computer proves that you hold
+  $AUTONOMO, without saying which wallet is yours. No purchase, so nothing about it is on the chain. It starts at 20
+  calls a week with 250,000 $AUTONOMO and goes up to 200 with 5 million, on your average of the last seven days. The
+  steps are at [autonomo.fun/private](https://autonomo.fun/private#holders).
+
 ## December 31, 2026
 
 - **Private calls.** Buy a pass once at [autonomo.fun/private](https://autonomo.fun/private), then call Autonomo's own

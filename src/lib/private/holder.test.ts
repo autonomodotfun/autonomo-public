@@ -654,6 +654,21 @@ test("wallets without calls, unknown APIs and false proofs get nothing", async (
   assert.equal(w.s.asked.length, 0);
 });
 
+test("no list goes out before the desk knows the APIs", async () => {
+  const { chain } = chainOf(BALANCES);
+  const h = holderDesk({ home: HOME, decimals: 18, chain, seek: async () => Object.keys(BALANCES), verify, forward: async () => assert.fail("nothing is asked"), now: () => NOON * 1000 });
+  await h.refresh();
+  assert.equal(h.holders.list(), null, "a program would keep a list without APIs all day");
+  h.offer([]);
+  assert.equal(h.holders.list(), null);
+  h.offer(holderApis(Object.values(APIS), official));
+  const first = JSON.parse(h.holders.list()!) as { apis: unknown[]; day: number };
+  assert.deepEqual([first.apis.length > 0, first.day], [true, TODAY]);
+  // The site answers with none for a moment: what was known stays.
+  h.offer([]);
+  assert.deepEqual(JSON.parse(h.holders.list()!), first);
+});
+
 test("the desk moves on to the new day's list, and yesterday's still works meanwhile", async () => {
   let t = NOON * 1000;
   const w = await world({ now: () => t });

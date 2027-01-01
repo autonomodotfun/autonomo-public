@@ -59,6 +59,7 @@ const ROADMAP: Stage[] = [
             note: "The SDK, CLI, MCP server, LangChain tools and elizaOS plugin pay in USDC on Base too, from the same wallet and budget",
           },
           { title: "Private calls", note: "Buy a pass once, then call the official APIs with a zero-knowledge proof instead of your wallet" },
+          { title: "Local mode", note: "Free private calls for $AUTONOMO holders, from a program on their own computer" },
           { title: "Spending caps", note: "Per call and per day, and failed calls aren't charged" },
           { title: "llms.txt", note: "A plain-text map of Autonomo for AI agents" },
           { title: "Agent identity", note: "The official APIs are agent 26170 in the ERC-8004 registry on Robinhood Chain" },
