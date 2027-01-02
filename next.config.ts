@@ -15,6 +15,8 @@ const LOGOS = [
 const nextConfig: NextConfig = {
   // PGlite ships WASM + data files that must be loaded from node_modules at runtime.
   serverExternalPackages: ["@electric-sql/pglite"],
+  // The picture of a shared report reads its font from disk, so the two files go along with it.
+  outputFileTracingIncludes: { "/r/[id]/card.png": ["./src/assets/fonts/*.ttf"] },
   // No page has its pictures resized (they are plain <img> tags), so the resizer takes nothing: no other site's
   // pictures and none of ours, only the build's own files, which Next.js always lets in. Keep both lists here. Without
   // localPatterns it takes every picture on this site, and `unoptimized` doesn't close it, because Vercel's build

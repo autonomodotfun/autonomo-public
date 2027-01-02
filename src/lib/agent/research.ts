@@ -72,6 +72,8 @@ export type Report = {
   holders: number | null;
   top10Percent: number | null;
   largestPercent: number | null;
+  /** What can be taken out of the token's main pool, in dollars. */
+  exitUsd?: number | null;
   creatorPercent: number | null;
   launchBlockBuyers: number | null;
   launchBlockBuyersPercent: number | null;
@@ -242,6 +244,7 @@ export function reportFrom(data: unknown): Report | null {
     holders: num(d.holders?.count),
     top10Percent: num(d.holders?.top10Percent),
     largestPercent: num(d.holders?.largestPercent),
+    exitUsd: num(d.market?.exitLiquidityUsd),
     creatorPercent: num(d.supply?.creatorPercent),
     launchBlockBuyers: num(d.supply?.launchBlockBuyers),
     launchBlockBuyersPercent: num(d.supply?.launchBlockBuyersPercent),

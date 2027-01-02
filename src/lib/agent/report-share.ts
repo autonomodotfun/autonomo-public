@@ -7,7 +7,7 @@ import type { CreatorRecord, HoldersCheck, Report, ResearchEvent, Verdict } from
 // facts below, signed. Pressing Share sends the ticket back, and only then is anything saved. So the page can't be asked
 // to show a report that this server didn't make, and a report nobody shares leaves nothing behind.
 //
-// Only the short version is public: the verdict, the score, up to three warning signs and two figures. What the creator
+// Only the short version is public: the verdict, the score, up to three warning signs and four figures. What the creator
 // did, who is linked to whom, the launch, the wallets and the written read stay in the full report. No wallet address is
 // kept, not even the creator's, and nothing says who shared it.
 //
@@ -32,6 +32,10 @@ export type ShareFacts = {
   moreFlags: number;
   holders: number | null;
   top10Percent: number | null;
+  /** How much the largest wallet holds, never which one. Null in a report shared before these two were kept. */
+  largestPercent: number | null;
+  /** What can be taken out of the token's main pool, in dollars. */
+  exitUsd: number | null;
   /** When the report was made, in ms. */
   at: number;
 };
@@ -182,7 +186,8 @@ export function shareFactsFromTokenReport(answer: unknown, at: number): ShareFac
   const flags = all.flatMap((f) => flagOf(f) ?? []).sort((a, b) => WORST[a.severity] - WORST[b.severity]).slice(0, MOST_FLAGS);
   return factsFrom({
     token: d.token.address, name: d.token.name, symbol: d.token.symbol, chain: d.token.chain, verdict: worse ? light : level, score: worse ? null : d.risk.score,
-    flags, moreFlags: scored.length + own.length - flags.length, holders: d.holders?.count, top10Percent: d.holders?.top10WalletsPercent, at,
+    flags, moreFlags: scored.length + own.length - flags.length, holders: d.holders?.count, top10Percent: d.holders?.top10WalletsPercent,
+    largestPercent: d.holders?.largestWalletPercent, exitUsd: d.price?.exitLiquidityUsd, at,
   });
 }
 
@@ -205,6 +210,8 @@ export function factsFrom(v: unknown): ShareFacts | null {
     moreFlags: Math.floor(figure(d.moreFlags, 100) ?? 0),
     holders: figure(d.holders, 1e9),
     top10Percent: figure(d.top10Percent, 100),
+    largestPercent: figure(d.largestPercent, 100),
+    exitUsd: figure(d.exitUsd, 1e12),
     at,
   };
 }
@@ -254,8 +261,25 @@ export const SHARE_VERDICT: Record<Verdict, { label: string; line: string }> = {
 export const short = (a: string) => `${a.slice(0, 6)}…${a.slice(-4)}`;
 /** What to call the token. */
 export const titleOf = (f: Pick<ShareFacts, "symbol" | "token">) => (f.symbol ? `$${f.symbol}` : short(f.token));
-/** The same for the picture, whose letters only cover Latin text. */
-export const cardTitleOf = (f: Pick<ShareFacts, "symbol" | "token">) => (f.symbol && /^[\x20-\x7e]+$/.test(f.symbol) ? `$${f.symbol}` : short(f.token));
+/** The picture's letters only cover Latin text: for any other, the drawing library would go and fetch a font. */
+const DRAWN = /^[\x20-\x7e]+$/;
+/** The same for the picture. */
+export const cardTitleOf = (f: Pick<ShareFacts, "symbol" | "token">) => (f.symbol && DRAWN.test(f.symbol) ? `$${f.symbol}` : short(f.token));
+
+/**
+ * The one sentence the picture has room for: the worst warning and how many more there are. A picture travels without its
+ * page, so a bad result never stands there without a word, and a good one doesn't hide that the report lists something.
+ */
+export function cardLineOf(f: Pick<ShareFacts, "verdict" | "flags" | "moreFlags">): { text: string; warning: boolean } {
+  const warnings = f.flags.filter((x) => x.severity !== "info");
+  const shown = warnings.find((x) => DRAWN.test(x.text));
+  const more = warnings.length - (shown ? 1 : 0) + f.moreFlags;
+  const cut = (text: string) => (text.length > 84 ? `${text.slice(0, 83).trimEnd()}…` : text);
+  if (shown) return { text: `${cut(shown.text)}${more ? ` (+${more} more)` : ""}`, warning: true };
+  const inReport = more ? ` ${more} ${more === 1 ? "point" : "points"} to read in the full report.` : "";
+  if (f.verdict === "okay") return { text: `No major warning sign that day.${inReport}`, warning: false };
+  return { text: `${SHARE_VERDICT[f.verdict].line}${inReport}`, warning: true };
+}
 
 export const shareDate = (at: number) => new Date(at).toLocaleDateString("en-US", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 export const shareTime = (at: number) => `${shareDate(at)}, ${new Date(at).toISOString().slice(11, 16)} UTC`;

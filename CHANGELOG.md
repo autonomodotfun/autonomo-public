@@ -3,6 +3,11 @@
 What shipped on [autonomo.fun](https://autonomo.fun), newest first. Development happens in a private repo; this
 repo gets a copy of each release.
 
+## January 2, 2027
+
+- **A new picture for shared reports.** Posted on X, a link to a Token Report now shows the result in green, yellow or
+  red, the worst warning and up to four figures. A green one still says that it doesn't make a token safe.
+
 ## January 1, 2027
 
 - **SDK 0.3.0, for agents that run on a schedule.** A machine that starts fresh for each run used to forget what it had

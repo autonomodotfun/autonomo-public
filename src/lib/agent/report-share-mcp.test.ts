@@ -59,7 +59,7 @@ afterEach(() => void delete process.env.REPORT_SHARE);
 
 test("a report comes out as the page needs it, with nothing about people", () => {
   const f = facts();
-  assert.deepEqual(f, { token: TOKEN, chain: "robinhood", name: "Test", symbol: "TST", verdict: "okay", score: 1, flags: [{ severity: "info", text: "No scam pattern found in the checks that ran" }], moreFlags: 0, holders: 640, top10Percent: 14, at: NOW });
+  assert.deepEqual(f, { token: TOKEN, chain: "robinhood", name: "Test", symbol: "TST", verdict: "okay", score: 1, flags: [{ severity: "info", text: "No scam pattern found in the checks that ran" }], moreFlags: 0, holders: 640, top10Percent: 14, largestPercent: 3, exitUsd: 20_000, at: NOW });
   // Everything about the creator and linked wallets counts for the result, and only that.
   const people = { supply: { soldPercent: 4 }, launches: 12, summary: { linkedGroupsPercent: 45, snipersStillHoldPercent: 30 } };
   const a = answer(people);

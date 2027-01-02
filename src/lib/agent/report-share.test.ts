@@ -6,10 +6,11 @@ import { drizzle } from "drizzle-orm/pglite";
 import { migrate } from "drizzle-orm/pglite/migrator";
 import { POST as research } from "@/app/api/research/route";
 import { POST as share } from "@/app/api/research/share/route";
+import { HIGH_FROM, TITLE_WIDTH, titleSize } from "@/app/r/[id]/card.png/card";
 import { GET as card } from "@/app/r/[id]/card.png/route";
 import { schema, type DB } from "@/db";
 import { blankPg } from "../../../scripts/test-pg.mjs";
-import { cardTitleOf, factsFrom, FRESH_MS, isOld, isShareId, KEPT_MS, LATER_LIMITS, noLaterChecks, noteLater, postText, readTicket, SHARE_VERDICT, shareFacts, shareId, ticketFor, TICKET_MS, titleOf, type ShareFacts } from "./report-share";
+import { cardLineOf, cardTitleOf, factsFrom, FRESH_MS, isOld, isShareId, KEPT_MS, LATER_LIMITS, noLaterChecks, noteLater, postText, readTicket, SHARE_VERDICT, shareFacts, shareId, ticketFor, TICKET_MS, titleOf, type ShareFacts } from "./report-share";
 import { readShare, saveShare } from "./report-share-store";
 import { creatorRecordFrom, holdersCheckFrom, type Report, type ResearchEvent } from "./research";
 
@@ -50,7 +51,7 @@ afterEach(async () => {
 
 test("only the short version is public: no creator, holder, launch, price or wallet", () => {
   const f = facts();
-  assert.deepEqual(Object.keys(f).sort(), ["at", "chain", "flags", "holders", "moreFlags", "name", "score", "symbol", "token", "top10Percent", "verdict"]);
+  assert.deepEqual(Object.keys(f).sort(), ["at", "chain", "exitUsd", "flags", "holders", "largestPercent", "moreFlags", "name", "score", "symbol", "token", "top10Percent", "verdict"]);
   assert.ok(!JSON.stringify(f).toLowerCase().includes("dead"));
   assert.equal(f.chain, "robinhood");
   assert.equal(facts({ explorer: `https://base.blockscout.com/token/${TOKEN}` }).chain, "base");
@@ -238,13 +239,57 @@ test("the words never call a token safe, and always give the date", () => {
   assert.equal(isOld(facts(), NOW + FRESH_MS + 1), true);
 });
 
+test("the picture's sentence: the worst warning, and never silence under a bad result", () => {
+  const line = (verdict: "okay" | "careful" | "high", flags: ShareFacts["flags"] = [], moreFlags = 0) => cardLineOf({ verdict, flags, moreFlags });
+  const [bad, mid, info] = [{ severity: "high", text: "A test sale fails" }, { severity: "medium", text: "Only 12 holders so far" }, { severity: "info", text: "A remark" }] as ShareFacts["flags"];
+  assert.deepEqual(line("high", [bad]), { text: "A test sale fails", warning: true });
+  assert.deepEqual(line("high", [bad, mid, info], 4), { text: "A test sale fails (+5 more)", warning: true });
+  // One the picture's letters can't draw is counted, and the next one shown.
+  assert.deepEqual(line("high", [{ severity: "high", text: "One contract, 狗狗, holds 90%" }, mid]), { text: "Only 12 holders so far (+1 more)", warning: true });
+  assert.deepEqual(line("high"), { text: SHARE_VERDICT.high.line, warning: true });
+  assert.deepEqual(line("careful", [info], 2), { text: "The checks found warning signs. 2 points to read in the full report.", warning: true });
+  assert.deepEqual(line("okay", [info]), { text: "No major warning sign that day.", warning: false });
+  assert.deepEqual(line("okay", [], 1), { text: "No major warning sign that day. 1 point to read in the full report.", warning: false });
+  assert.ok(line("okay", [mid]).warning, "a smaller warning shows under a good result too");
+  assert.ok(line("high", [{ severity: "high", text: "x".repeat(160) }], 99).text.length <= 96);
+  for (const v of ["okay", "careful", "high"] as const) for (const more of [0, 1, 100]) assert.doesNotMatch(line(v, [], more).text, /safe/i);
+});
+
+test("a link made before the picture had four figures still works, and odd figures are left out", async () => {
+  const { largestPercent: _l, exitUsd: _e, ...before } = facts();
+  assert.deepEqual([factsFrom(before)?.largestPercent, factsFrom(before)?.exitUsd], [null, null]);
+  for (const odd of [-1, 101, NaN, "30", null]) assert.equal(factsFrom({ ...before, largestPercent: odd })?.largestPercent, null);
+  for (const odd of [-1, 1e13, Infinity, "9"]) assert.equal(factsFrom({ ...before, exitUsd: odd })?.exitUsd, null);
+  assert.deepEqual([facts({ exitUsd: 912.4 }).exitUsd, facts().largestPercent], [912.4, 30]);
+  await (await theDb).insert(schema.deskState).values({ name: "report_share:abcdefABCDEF", value: JSON.stringify(before), updatedAt: new Date() });
+  assert.equal((await picture("abcdefABCDEF")).status, 200);
+});
+
+test("the picture says from where a score is high, and that is where the Risk Checker puts it", async () => {
+  const { readFileSync } = await import("node:fs");
+  for (const file of ["risk.js", "_riskbase.js"]) {
+    const code = readFileSync(new URL(`../../../official-apis/tools/api/${file}`, import.meta.url), "utf8");
+    assert.match(code, new RegExp(`>= ${HIGH_FROM} \\? "high"`), file);
+  }
+});
+
+test("a name never runs over the robot, however wide its letters are", () => {
+  // Widths in Geist Bold: W is 1 em, M 0.9, Q 0.77, $ 0.65. A symbol has 16 letters at most.
+  for (const [c, em] of [["W", 1], ["M", 0.9], ["Q", 0.77]] as const) {
+    for (let n = 1; n <= 16; n++) assert.ok(titleSize(`$${c.repeat(n)}`) * (0.65 + n * em) <= TITLE_WIDTH, `${n} ${c}`);
+  }
+  assert.equal(titleSize("$AUTONOMO"), 92);
+  assert.ok(titleSize(`$${"W".repeat(16)}`) >= 44, "still easy to read");
+});
+
 test("the picture is drawn with nothing fetched, whatever the token is called", async () => {
   const real = globalThis.fetch;
   const asked: string[] = [];
   globalThis.fetch = (async (u: unknown) => (asked.push(String(u)), Promise.reject(new Error("no network")))) as typeof fetch;
   try {
     for (const symbol of ["TEST", "狗狗币", "🐸🐸", "a<b>&\"'", null]) {
-      const id = await saveShare(await theDb, `t${symbol}`, facts({ symbol }));
+      // The same for a contract's name in a warning.
+      const id = await saveShare(await theDb, `t${symbol}`, facts({ symbol, flags: [{ severity: "high", text: `One contract, ${symbol}, holds 31.2% of circulating supply` }] }));
       const res = await picture(id);
       const bytes = Buffer.from(await res.arrayBuffer());
       assert.equal(bytes.subarray(1, 4).toString(), "PNG", String(symbol));
